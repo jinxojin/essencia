@@ -269,5 +269,14 @@ cross to Kotlin as anything but Keystore-wrapped stored strings.
    Verified: assembleDebug + lint (0 errors) + JVM tests. Real
    phone↔desktop LAN test remains the ADR-0003 §5 go/no-go gate
    (hardware-blocked, unchanged).
-7. **File-backed blob sender** in `essencia-transport` (reader-based
-   `BlobSender`), before voice captures ride real sessions.
+7. **File-backed blob sender — ✅ done 2026-12-10:** `BlobSender`
+   streams from any `Read` (`new_reader`, declared size, incremental
+   BLAKE3 while sending; read failures/short reads end the blob
+   truncated so the receiver ACKs `ok=false` — receiver stays the
+   verifier). `BlobOffer::{memory,file}` replaces the in-memory
+   `(hash, bytes)` offer tuple; the session opens files lazily only
+   for wanted hashes (`BlobError::Io` counts as a failed blob). The
+   bridge now offers blob-store files without reading them into RAM;
+   received blobs still reassemble in memory on the receiver side
+   (bounded by the 256 MiB cap — a receiver-side spill-to-disk is a
+   possible follow-up, not needed for voice-sized blobs).

@@ -10,10 +10,10 @@ use essencia_core::domain::{Capture, SyncStamp};
 use essencia_core::ids::DeviceId;
 use essencia_core::store::Database;
 use essencia_core::workspace::Workspace;
-use essencia_transport::BlobExchange;
 use essencia_transport::iroh_transport::{
     advertise, bind_endpoint_with, memory_lookup, run_session_with_blobs, sync_now_with_blobs,
 };
+use essencia_transport::{BlobExchange, BlobOffer};
 use iroh::endpoint::Endpoint;
 
 async fn serve_blobs(
@@ -95,11 +95,11 @@ async fn two_endpoints_exchange_blobs_and_a_missing_one() {
     .unwrap();
 
     let exchange_a = BlobExchange {
-        offer: vec![(hash_a.clone(), blob_a.clone())],
+        offer: vec![BlobOffer::memory(hash_a.clone(), blob_a.clone())],
         wanted: vec![hash_b.clone(), missing.clone()],
     };
     let exchange_b = BlobExchange {
-        offer: vec![(hash_b.clone(), blob_b.clone())],
+        offer: vec![BlobOffer::memory(hash_b.clone(), blob_b.clone())],
         wanted: vec![hash_a.clone()],
     };
 

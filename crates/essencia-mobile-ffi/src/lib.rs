@@ -20,12 +20,12 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use essencia_core::ffi::{CoreError, CoreHandle};
 use essencia_core::ids::DeviceId;
 use essencia_core::workspace::Workspace;
-use essencia_transport::BlobExchange;
 use essencia_transport::blobs::MAX_BLOB_BYTES;
 use essencia_transport::iroh_transport::{
     CancelToken, IrohError, SessionControl, SessionStats, sync_now_with_blobs_controlled,
 };
 use essencia_transport::lan_discovery::bind_endpoint_lan;
+use essencia_transport::{BlobExchange, BlobOffer};
 use iroh::SecretKey;
 use tokio::runtime::Runtime;
 
@@ -220,24 +220,21 @@ impl TransportHandle {
             return Err(failure("peer is not paired"));
         }
 
-        // Offer every blob file present in blob_dir (the session only
-        // sends hashes the peer actually wants; senders verify hashes).
-        let mut offer: Vec<(String, Vec<u8>)> = Vec::new();
+        // Offer every blob file present in blob_dir as a streaming
+        // file offer (the session only sends hashes the peer wants;
+        // the sender streams from disk — no whole-file buffering).
+        let mut offer: Vec<BlobOffer> = Vec::new();
         let dir = Path::new(blob_dir);
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
                 let is_file = entry.file_type().map(|t| t.is_file()).unwrap_or(false);
-                let size_ok = entry
-                    .metadata()
-                    .map(|m| m.len() <= MAX_BLOB_BYTES)
-                    .unwrap_or(false);
+                let size = entry.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
                 if is_file
-                    && size_ok
+                    && size <= MAX_BLOB_BYTES
                     && let Some(hash) = path.file_name().and_then(|n| n.to_str())
-                    && let Ok(bytes) = std::fs::read(&path)
                 {
-                    offer.push((hash.to_string(), bytes));
+                    offer.push(BlobOffer::file(hash.to_string(), path, size));
                 }
             }
         }

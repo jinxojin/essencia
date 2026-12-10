@@ -2,13 +2,18 @@
 //!
 //! Blobs (voice audio, screenshots) never travel inside sealed events:
 //! events reference them by BLAKE3 hash, and this module moves the bytes.
-//! `BlobSender` turns one in-memory blob into `Begin`/`Chunk`/`End`
+//! `BlobSender` turns one blob (in memory, or streaming from a
+//! reader/file — ADR-0006 slice 7) into `Begin`/`Chunk`/`End`
 //! frames; `BlobReceiver` reassembles, verifies the hash, and answers
 //! with `BlobAck`. Both are pure state machines over `Message` — the
 //! session loop in `iroh_transport` owns the sockets, exactly like
 //! batches. A hostile or buggy peer can waste bandwidth but never land
 //! corrupt bytes: mismatched/oversized blobs are discarded and ACKed
 //! `ok = false` at `End` (never mid-stream, so frame order is preserved).
+
+use std::fmt;
+use std::io::Read;
+use std::path::PathBuf;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -24,8 +29,8 @@ pub const MAX_BLOB_BYTES: u64 = 256 * 1024 * 1024;
 /// What one side brings to the blob phase of a session.
 #[derive(Clone, Debug, Default)]
 pub struct BlobExchange {
-    /// `(blake3_hex, bytes)` this side can send if the peer wants them.
-    pub offer: Vec<(String, Vec<u8>)>,
+    /// Blobs this side can send if the peer wants them.
+    pub offer: Vec<BlobOffer>,
     /// BLAKE3 hex digests this side is missing and wants the peer to send.
     pub wanted: Vec<String>,
 }
@@ -37,15 +42,96 @@ impl BlobExchange {
     }
 }
 
-/// Sends one blob as a frame sequence. Constructing the sender verifies
-/// the declared hash against the bytes once, up front.
-#[derive(Debug)]
+/// One offered blob: either already in memory, or a file to stream
+/// from disk chunk by chunk (the shell's blob store — no whole-file
+/// buffering for large voice recordings, ADR-0006 slice 7).
+#[derive(Clone, Debug)]
+pub enum BlobOffer {
+    Memory {
+        hash: String,
+        data: Vec<u8>,
+    },
+    File {
+        hash: String,
+        path: PathBuf,
+        size: u64,
+    },
+}
+
+impl BlobOffer {
+    pub fn memory(hash: impl Into<String>, data: Vec<u8>) -> Self {
+        Self::Memory {
+            hash: hash.into(),
+            data,
+        }
+    }
+
+    pub fn file(hash: impl Into<String>, path: impl Into<PathBuf>, size: u64) -> Self {
+        Self::File {
+            hash: hash.into(),
+            path: path.into(),
+            size,
+        }
+    }
+
+    /// The BLAKE3 hex digest addressing this blob.
+    pub fn hash(&self) -> &str {
+        match self {
+            Self::Memory { hash, .. } => hash,
+            Self::File { hash, .. } => hash,
+        }
+    }
+
+    /// Builds the sender for this offer (file opened lazily here, so
+    /// unwanted offers cost nothing).
+    pub fn sender(&self) -> Result<BlobSender, BlobError> {
+        match self {
+            Self::Memory { hash, data } => BlobSender::new(hash.clone(), data.clone()),
+            Self::File { hash, path, size } => {
+                let file = std::fs::File::open(path).map_err(|_| BlobError::Io)?;
+                BlobSender::new_reader(hash.clone(), *size, file)
+            }
+        }
+    }
+}
+
+/// Sends one blob as a frame sequence. The in-memory constructor
+/// verifies the declared hash against the bytes once, up front; the
+/// reader constructor cannot (it would have to read the whole blob
+/// first), so it hashes incrementally while sending and the receiver
+/// remains the verifier — a corrupt source is ACKed `ok = false`.
 pub struct BlobSender {
     hash: String,
-    data: Vec<u8>,
-    offset: usize,
+    size: u64,
+    offset: u64,
     began: bool,
     ended: bool,
+    source: SenderSource,
+}
+
+enum SenderSource {
+    Memory {
+        data: Vec<u8>,
+    },
+    Reader {
+        reader: Box<dyn Read + Send>,
+        // Boxed: the hasher state is ~2 KiB, inline it would bloat
+        // every sender (clippy::large_enum_variant).
+        hasher: Box<blake3::Hasher>,
+        read_failed: bool,
+    },
+}
+
+impl fmt::Debug for BlobSender {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BlobSender")
+            .field("hash", &self.hash)
+            .field("size", &self.size)
+            .field("offset", &self.offset)
+            .field("began", &self.began)
+            .field("ended", &self.ended)
+            .finish_non_exhaustive()
+    }
 }
 
 impl BlobSender {
@@ -59,11 +145,38 @@ impl BlobSender {
             return Err(BlobError::HashMismatch);
         }
         Ok(Self {
+            size: data.len() as u64,
             hash,
-            data,
             offset: 0,
             began: false,
             ended: false,
+            source: SenderSource::Memory { data },
+        })
+    }
+
+    /// Streaming sender over any reader (e.g. an open blob file).
+    /// `size` is the declared blob length; reads stop there even if
+    /// the reader is longer. Fails only on an oversized declaration —
+    /// hash mismatches surface as a failed receiver ACK.
+    pub fn new_reader(
+        hash: impl Into<String>,
+        size: u64,
+        reader: impl Read + Send + 'static,
+    ) -> Result<Self, BlobError> {
+        if size > MAX_BLOB_BYTES {
+            return Err(BlobError::TooLarge(size));
+        }
+        Ok(Self {
+            hash: hash.into(),
+            size,
+            offset: 0,
+            began: false,
+            ended: false,
+            source: SenderSource::Reader {
+                reader: Box::new(reader),
+                hasher: Box::new(blake3::Hasher::new()),
+                read_failed: false,
+            },
         })
     }
 
@@ -78,27 +191,73 @@ impl BlobSender {
             self.began = true;
             return Some(Message::BlobBegin {
                 hash: self.hash.clone(),
-                size: self.data.len() as u64,
+                size: self.size,
             });
         }
         if self.ended {
             return None;
         }
-        if self.offset < self.data.len() {
-            let end = (self.offset + BLOB_CHUNK_BYTES).min(self.data.len());
-            let chunk = &self.data[self.offset..end];
-            let message = Message::BlobChunk {
-                hash: self.hash.clone(),
-                offset: self.offset as u64,
-                data: URL_SAFE_NO_PAD.encode(chunk),
-            };
-            self.offset = end;
-            return Some(message);
+        match &mut self.source {
+            SenderSource::Memory { data } => {
+                let start = self.offset as usize;
+                if start < data.len() {
+                    let end = (start + BLOB_CHUNK_BYTES).min(data.len());
+                    let message = Message::BlobChunk {
+                        hash: self.hash.clone(),
+                        offset: self.offset,
+                        data: URL_SAFE_NO_PAD.encode(&data[start..end]),
+                    };
+                    self.offset = end as u64;
+                    Some(message)
+                } else {
+                    self.ended = true;
+                    Some(Message::BlobEnd {
+                        hash: self.hash.clone(),
+                    })
+                }
+            }
+            SenderSource::Reader {
+                reader,
+                hasher,
+                read_failed,
+            } => {
+                if *read_failed || self.offset >= self.size {
+                    self.ended = true;
+                    return Some(Message::BlobEnd {
+                        hash: self.hash.clone(),
+                    });
+                }
+                let want = ((self.size - self.offset) as usize).min(BLOB_CHUNK_BYTES);
+                let mut buf = vec![0u8; want];
+                let mut filled = 0usize;
+                while filled < want {
+                    match reader.read(&mut buf[filled..]) {
+                        Ok(0) => break,
+                        Ok(n) => filled += n,
+                        Err(_) => {
+                            *read_failed = true;
+                            break;
+                        }
+                    }
+                }
+                if filled == 0 {
+                    // EOF (or read error) before the declared size:
+                    // end truncated; the receiver rejects on size/hash.
+                    self.ended = true;
+                    return Some(Message::BlobEnd {
+                        hash: self.hash.clone(),
+                    });
+                }
+                hasher.update(&buf[..filled]);
+                let message = Message::BlobChunk {
+                    hash: self.hash.clone(),
+                    offset: self.offset,
+                    data: URL_SAFE_NO_PAD.encode(&buf[..filled]),
+                };
+                self.offset += filled as u64;
+                Some(message)
+            }
         }
-        self.ended = true;
-        Some(Message::BlobEnd {
-            hash: self.hash.clone(),
-        })
     }
 }
 
@@ -263,6 +422,9 @@ pub enum BlobError {
     /// Frames arrived out of protocol order.
     #[error("blob protocol violation: {0}")]
     Protocol(&'static str),
+    /// The blob source (file) could not be opened/read.
+    #[error("blob source read failed")]
+    Io,
 }
 
 #[cfg(test)]
@@ -383,6 +545,106 @@ mod tests {
         let wanted = vec!["b".repeat(64), "c".repeat(64)];
         assert_eq!(receiver.mark_missing(&wanted), 2);
         assert_eq!(receiver.mark_missing(&wanted), 0);
+    }
+
+    #[test]
+    fn reader_round_trip_multi_chunk() {
+        use std::io::Cursor;
+        let data: Vec<u8> = (0u32..200_000).map(|i| (i % 251) as u8).collect();
+        let hash = content_hash(&data);
+        let mut sender =
+            BlobSender::new_reader(hash.clone(), data.len() as u64, Cursor::new(data.clone()))
+                .unwrap();
+        let mut receiver = BlobReceiver::default();
+        let ack = send_all(&mut sender, &mut receiver);
+        assert_eq!(
+            ack,
+            Some(Message::BlobAck {
+                hash: hash.clone(),
+                ok: true
+            })
+        );
+        assert_eq!(receiver.completed(), [(hash, data)]);
+    }
+
+    #[test]
+    fn reader_shorter_than_declared_fails_at_receiver() {
+        use std::io::Cursor;
+        let data = b"short".to_vec();
+        let hash = content_hash(&data);
+        // Declared size lies (10 > 5 bytes available): the receiver
+        // must ACK false and keep nothing.
+        let mut sender = BlobSender::new_reader(hash.clone(), 10, Cursor::new(data)).unwrap();
+        let mut receiver = BlobReceiver::default();
+        let ack = send_all(&mut sender, &mut receiver);
+        assert_eq!(
+            ack,
+            Some(Message::BlobAck {
+                hash: hash.clone(),
+                ok: false
+            })
+        );
+        assert!(receiver.completed().is_empty());
+        assert_eq!(receiver.failed(), [hash]);
+    }
+
+    #[test]
+    fn reader_corruption_fails_verification_at_receiver() {
+        use std::io::Cursor;
+        let data = b"voice bytes".to_vec();
+        let wrong_hash = content_hash(b"different bytes");
+        let mut sender =
+            BlobSender::new_reader(wrong_hash.clone(), data.len() as u64, Cursor::new(data))
+                .unwrap();
+        let mut receiver = BlobReceiver::default();
+        let ack = send_all(&mut sender, &mut receiver);
+        assert_eq!(
+            ack,
+            Some(Message::BlobAck {
+                hash: wrong_hash.clone(),
+                ok: false
+            })
+        );
+        assert!(receiver.completed().is_empty());
+    }
+
+    #[test]
+    fn new_reader_rejects_oversized_declaration() {
+        use std::io::Cursor;
+        assert!(matches!(
+            BlobSender::new_reader("a".repeat(64), MAX_BLOB_BYTES + 1, Cursor::new(vec![])),
+            Err(BlobError::TooLarge(_))
+        ));
+    }
+
+    #[test]
+    fn file_offer_streams_from_disk() {
+        let data: Vec<u8> = (0u32..90_000).map(|i| (i % 241) as u8).collect();
+        let hash = content_hash(&data);
+        let path = std::env::temp_dir().join(format!(
+            "essencia-blob-offer-test-{}-{hash}",
+            std::process::id()
+        ));
+        std::fs::write(&path, &data).unwrap();
+        let offer = BlobOffer::file(hash.clone(), &path, data.len() as u64);
+        let mut sender = offer.sender().unwrap();
+        let mut receiver = BlobReceiver::default();
+        let ack = send_all(&mut sender, &mut receiver);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            ack,
+            Some(Message::BlobAck {
+                hash: hash.clone(),
+                ok: true
+            })
+        );
+        assert_eq!(receiver.completed(), [(hash, data)]);
+    }
+
+    #[test]
+    fn memory_offer_still_verifies_hash_up_front() {
+        let offer = BlobOffer::memory("0".repeat(64), b"data".to_vec());
+        assert!(matches!(offer.sender(), Err(BlobError::HashMismatch)));
     }
 
     #[test]

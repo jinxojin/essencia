@@ -437,9 +437,9 @@ pub async fn run_session_with_blobs_controlled(
                 }
                 Message::BlobWant { hashes } => {
                     if peer_wanted.is_none() {
-                        for (hash, bytes) in &exchange.offer {
-                            if hashes.contains(hash) {
-                                match BlobSender::new(hash.clone(), bytes.clone()) {
+                        for offer in &exchange.offer {
+                            if hashes.iter().any(|h| h == offer.hash()) {
+                                match offer.sender() {
                                     Ok(sender) => send_queue.push_back(sender),
                                     Err(_) => stats.blob_failed += 1,
                                 }

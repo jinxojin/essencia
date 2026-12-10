@@ -31,7 +31,7 @@ pub mod iroh_transport;
 pub mod lan_discovery;
 
 pub use blobs::{
-    BLOB_CHUNK_BYTES, BlobError, BlobExchange, BlobReceiver, BlobSender, MAX_BLOB_BYTES,
+    BLOB_CHUNK_BYTES, BlobError, BlobExchange, BlobOffer, BlobReceiver, BlobSender, MAX_BLOB_BYTES,
 };
 pub use cursor::{advance_cursor, cursor_key, get_cursor};
 pub use framing::{Ack, Decoder, Message, encode_frame};

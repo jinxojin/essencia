@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 base64.workspace = true
+blake3.workspace = true
 essencia-core = { path = "../essencia-core", default-features = false, features = ["store"] }
 iroh = { workspace = true, optional = true }
 mdns-sd = { version = "0.22", optional = true }

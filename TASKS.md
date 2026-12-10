@@ -112,8 +112,10 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   `TransportHandle` façade ✅ (blocking sync/cancel/status, blob-dir
   files, converge+cancel host tests). Android wiring ✅ (slice 6:
   endpoint secret in Keystore store, foreground SyncService with
-  notification/Cancel/MulticastLock, Sync now button). Remaining:
-  file-backed blob sender (slice 7) + real-device LAN gate. Slices in ADR.
+  notification/Cancel/MulticastLock, Sync now button). File-backed
+  blob sender ✅ (slice 7: reader-based streaming offers; bridge
+  offers files without buffering). Remaining in M3: QR pairing UI +
+  real-device LAN gate. Slices in ADR.
 - [ ] Real phone↔desktop LAN/NAT test as go/no-go gate (ADR-0003 §5) —
   needs Android shell + hardware; same-host test is not sufficient proof.
 - [ ] QR scan screen (camera) + fingerprint comparison + peer management.

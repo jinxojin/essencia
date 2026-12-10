@@ -28,6 +28,7 @@ transitive graph is in `Cargo.lock`.
 
 | Crate | Version | License | Notes |
 |---|---|---|---|
+| blake3 | 1.8.9 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | Direct dep for incremental hashing in the streaming blob sender (slice 7); already used via essencia-core |
 | iroh | 1.6.0 | MIT OR Apache-2.0 | Optional, feature `iroh` (ADR-0002/0003) |
 | tokio | 1.54.1 | MIT | Optional, only via the `iroh` feature |
 | mdns-sd | 0.22.1 | Apache-2.0 OR MIT | Optional, feature `lan-discovery` (ADR-0004) |
