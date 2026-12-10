@@ -1,5 +1,9 @@
 [workspace]
-members = ["crates/essencia-core", "crates/essencia-transport"]
+members = [
+    "crates/essencia-core",
+    "crates/essencia-transport",
+    "crates/essencia-mobile-ffi",
+]
 resolver = "2"
 
 [workspace.package]

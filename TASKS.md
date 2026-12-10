@@ -100,6 +100,12 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [x] Production LAN binding: `bind_endpoint_lan` via mDNS (`mdns-sd`,
   ADR-0004, feature `lan-discovery`); same-host two-endpoint discovery
   test green. `MemoryLookup` remains the lookup feed behind it.
+- [x] ADR-0006 accepted, spike slice ✅: FFI transport surface — new
+  `essencia-mobile-ffi` bridge crate proven end-to-end (both ABIs,
+  debug+release, bindgen merges core+bridge metadata, `CoreHandle`
+  Kotlin API unchanged apart from the loaded library name). Remaining:
+  blocking `TransportHandle` façade, shared lock-per-operation
+  `Workspace` in core, persisted endpoint secret. Slices in the ADR.
 - [ ] Real phone↔desktop LAN/NAT test as go/no-go gate (ADR-0003 §5) —
   needs Android shell + hardware; same-host test is not sufficient proof.
 - [ ] QR scan screen (camera) + fingerprint comparison + peer management.
@@ -118,6 +124,10 @@ Full detail with touchpoints/acceptance tests: `docs/DESKTOP_HANDOFF.md`
   (PRINCIPLES §4); media blob files to shared content-addressed store.
 - [ ] Desktop ingress: apply `EventBatch` through the same `should_apply`,
   respecting AI field-group ownership (PRINCIPLES §5).
+- [ ] Note ADR-0006: mobile session entry points are moving to
+  Workspace-based signatures (lock-per-operation); target those (or the
+  unchanged pure `next_batch`/`handle_message`) for desktop ingress —
+  wire format/golden vectors unaffected.
 - [ ] Domain mapping decisions: capture relations, trash↔tombstone,
   extracted links, MCP-sourced rows in sync scope (desktop ADR).
 - [ ] End-to-end test: phone capture → desktop AI tags → phone sees tags.

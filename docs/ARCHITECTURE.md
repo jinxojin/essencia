@@ -25,6 +25,12 @@ essencia-core (this repo, M0)
 `sync` produces/consumes `EventBatch`, the transport ships opaque bytes over
 `iroh` (LAN/QUIC) or HTTPS to a self-hosted Essencia node.
 
+`essencia-mobile-ffi` (proposed, ADR-0006) is the Android cdylib bridge
+crate above core + transport: it owns the `TransportHandle` UniFFI object
+so Kotlin drives whole Rust sessions without a second transport
+implementation, sharing the core `Workspace` (lock-per-operation) with
+`CoreHandle`.
+
 ## Layer rules inside `essencia-core`
 
 | Module | May import | Must never |

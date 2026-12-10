@@ -67,11 +67,13 @@ dependencies {
 }
 
 // ---------------------------------------------------------------------------
-// Rust core wiring (PRINCIPLES §3: one core, thin shells).
-// cargo-ndk builds libessencia_core.so per ABI into src/main/jniLibs/ (git-
-// ignored); uniffi-bindgen regenerates Kotlin bindings into src/main/java/
-// uniffi/ (git-ignored, never hand-edited). Both run before the variant's
-// pre-build task and re-run every build (cargo/gradle do their own caching).
+// Rust wiring (PRINCIPLES §3: one core, thin shells).
+// cargo-ndk builds the bridge cdylib libessencia_mobile.so per ABI into
+// src/main/jniLibs/ (git-ignored; essencia-mobile-ffi over essencia-core +
+// essencia-transport, ADR-0006); uniffi-bindgen regenerates Kotlin bindings
+// for both components into src/main/java/uniffi/ (git-ignored, never
+// hand-edited). Both run before the variant's pre-build task and re-run
+// every build (cargo/gradle do their own caching).
 // ---------------------------------------------------------------------------
 
 val repoRoot: File = rootDir.parentFile
@@ -86,50 +88,63 @@ fun cargoEnvironment(): Map<String, String> = mapOf(
         ?: "${System.getProperty("user.home")}/Android/Sdk/ndk/28.2.13676358"),
 )
 
+// cargo-ndk copies every cdylib in the dep graph into jniLibs (core, iroh,
+// iroh-relay alongside the bridge). Verified via llvm-readelf: the bridge
+// .so needs only system libs, so the copies are packaging waste — delete.
+fun removeDepCdylibs() {
+    listOf("arm64-v8a", "x86_64").forEach { abi ->
+        val dir = File(jniLibsDir, abi)
+        listOf("libessencia_core.so", "libiroh.so", "libiroh_relay.so")
+            .forEach { File(dir, it).delete() }
+    }
+}
+
 val cargoNdkDebug by tasks.registering(Exec::class) {
     group = "essencia"
-    description = "Build essencia-core (debug) for Android ABIs via cargo-ndk."
+    description = "Build essencia-mobile-ffi (debug) for Android ABIs via cargo-ndk."
     workingDir(repoRoot)
     environment(cargoEnvironment())
     commandLine(
         "cargo", "ndk", "-t", "arm64-v8a", "-t", "x86_64",
         "-o", jniLibsDir.absolutePath,
-        "build", "-p", "essencia-core",
+        "build", "-p", "essencia-mobile-ffi",
     )
+    doLast { removeDepCdylibs() }
     outputs.upToDateWhen { false }
 }
 
 val cargoNdkRelease by tasks.registering(Exec::class) {
     group = "essencia"
-    description = "Build essencia-core (release) for Android ABIs via cargo-ndk."
+    description = "Build essencia-mobile-ffi (release) for Android ABIs via cargo-ndk."
     workingDir(repoRoot)
     environment(cargoEnvironment())
     commandLine(
         "cargo", "ndk", "-t", "arm64-v8a", "-t", "x86_64",
         "-o", jniLibsDir.absolutePath,
-        "build", "--release", "-p", "essencia-core",
+        "build", "--release", "-p", "essencia-mobile-ffi",
     )
+    doLast { removeDepCdylibs() }
     outputs.upToDateWhen { false }
 }
 
 val cargoBuildHost by tasks.registering(Exec::class) {
     group = "essencia"
-    description = "Build the host essencia-core cdylib that uniffi-bindgen reads."
+    description = "Build the host bridge cdylib that uniffi-bindgen reads."
     workingDir(repoRoot)
     environment(cargoEnvironment())
-    commandLine("cargo", "build", "-p", "essencia-core")
+    commandLine("cargo", "build", "-p", "essencia-mobile-ffi")
     outputs.upToDateWhen { false }
 }
 
 val generateUniFfiBindings by tasks.registering(Exec::class) {
     group = "essencia"
-    description = "Regenerate Kotlin UniFFI bindings from the built cdylib."
+    description = "Regenerate Kotlin UniFFI bindings from the built bridge cdylib."
     workingDir(repoRoot)
     environment(cargoEnvironment())
     commandLine(
-        "cargo", "run", "-p", "essencia-core", "--bin", "uniffi-bindgen", "--",
+        "cargo", "run", "-p", "essencia-mobile-ffi", "--bin", "uniffi-bindgen", "--",
         "generate",
-        "--library", File(repoRoot, "target/debug/libessencia_core.so").absolutePath,
+        "--library", File(repoRoot, "target/debug/libessencia_mobile.so").absolutePath,
         "--language", "kotlin",
         "--out-dir", generatedJavaDir.absolutePath,
     )

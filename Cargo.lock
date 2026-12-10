@@ -771,6 +771,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "essencia-mobile-ffi"
+version = "0.1.0"
+dependencies = [
+ "essencia-core",
+ "essencia-transport",
+ "uniffi",
+]
+
+[[package]]
 name = "essencia-transport"
 version = "0.1.0"
 dependencies = [

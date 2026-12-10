@@ -2,7 +2,9 @@
 
 Kotlin + Compose shell over the shared Rust core (`essencia-core` via
 UniFFI). Status: **scaffold builds** — debug + release APKs assemble with
-`libessencia_core.so` for arm64-v8a + x86_64, lint and JVM unit tests pass.
+`libessencia_mobile.so` (the `essencia-mobile-ffi` bridge over core +
+transport, ADR-0006 slice 1) for arm64-v8a + x86_64, lint and JVM unit
+tests pass.
 The activity persists identity (device secret + vault key AES-GCM-wrapped
 under an Android Keystore key, see `identity/DeviceIdentityStore.kt`) and
 opens the on-disk workspace DB (`filesDir/essencia.db`). Capture entry
@@ -53,9 +55,12 @@ cd android
 The build runs two custom tasks before each variant (wired in
 `app/build.gradle.kts`, see the comments there):
 
-1. `cargo ndk -t arm64-v8a -t x86_64 -o app/src/main/jniLibs build [-p essencia-core]`
-2. `uniffi-bindgen generate --library target/debug/libessencia_core.so
+1. `cargo ndk -t arm64-v8a -t x86_64 -o app/src/main/jniLibs build -p essencia-mobile-ffi`
+   (extra dep-graph `.so` copies are deleted afterwards — the bridge
+   library is self-contained)
+2. `uniffi-bindgen generate --library target/debug/libessencia_mobile.so
    --language kotlin --out-dir app/src/main/java`
+   (generates both `essencia_core` and `essencia_mobile` bindings)
 
 Both output trees are git-ignored and regenerated — never hand-edit
 `app/src/main/java/uniffi/**` or anything under `jniLibs/`.

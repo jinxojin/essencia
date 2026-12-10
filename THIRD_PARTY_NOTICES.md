@@ -32,6 +32,11 @@ transitive graph is in `Cargo.lock`.
 | tokio | 1.54.1 | MIT | Optional, only via the `iroh` feature |
 | mdns-sd | 0.22.1 | Apache-2.0 OR MIT | Optional, feature `lan-discovery` (ADR-0004) |
 
+## Bridge crate (`crates/essencia-mobile-ffi`, Android only)
+
+No new dependencies: it composes `essencia-core` (`store`+`ffi`) and
+`essencia-transport` (`iroh`+`lan-discovery`) above — see ADR-0006.
+
 ## Fonts, assets, references
 
 - No fonts or media assets are bundled in this repo yet. The Android shell

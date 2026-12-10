@@ -1,0 +1,22 @@
+[package]
+name = "essencia-mobile-ffi"
+description = "Android bridge cdylib: UniFFI surface over essencia-core + essencia-transport (ADR-0006)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+essencia-core = { path = "../essencia-core", features = ["store", "ffi"] }
+essencia-transport = { path = "../essencia-transport", features = ["iroh", "lan-discovery"] }
+uniffi = { workspace = true, features = ["cli"] }
+
+[lib]
+name = "essencia_mobile"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
