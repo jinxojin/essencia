@@ -10,45 +10,60 @@ use std::time::Duration;
 
 use essencia_core::crypto::VaultKey;
 use essencia_core::domain::{Capture, SyncStamp, Task, TaskStatus};
-use essencia_core::engine::SyncEngine;
 use essencia_core::ids::{DeviceId, EntityId};
 use essencia_core::store::Database;
 use essencia_core::sync::EntityKind;
+use essencia_core::workspace::Workspace;
 use essencia_transport::iroh_transport::{serve_and_sync, sync_now};
 use essencia_transport::lan_discovery::bind_endpoint_lan;
 
 #[tokio::test]
 async fn two_endpoints_find_each_other_via_mdns() {
     let vault = VaultKey::generate();
-    let mut db_a = Database::open_in_memory().unwrap();
-    let mut db_b = Database::open_in_memory().unwrap();
     let device_a = DeviceId::generate();
     let device_b = DeviceId::generate();
-    let mut engine_a = SyncEngine::load(&mut db_a, device_a.clone(), vault.clone()).unwrap();
-    let mut engine_b = SyncEngine::load(&mut db_b, device_b.clone(), vault.clone()).unwrap();
+    let ws_a = Workspace::new(
+        Database::open_in_memory().unwrap(),
+        device_a.clone(),
+        vault.clone(),
+    )
+    .unwrap();
+    let ws_b = Workspace::new(
+        Database::open_in_memory().unwrap(),
+        device_b.clone(),
+        vault.clone(),
+    )
+    .unwrap();
 
     let (endpoint_a, _disc_a) = bind_endpoint_lan(&device_a).await.unwrap();
     let (endpoint_b, _disc_b) = bind_endpoint_lan(&device_b).await.unwrap();
 
-    db_a.upsert_device(
-        &device_b,
-        "B",
-        &[0u8; 32],
-        Some(&endpoint_b.id().to_string()),
-        None,
-    )
+    ws_a.with(|db, _engine| {
+        db.upsert_device(
+            &device_b,
+            "B",
+            &[0u8; 32],
+            Some(&endpoint_b.id().to_string()),
+            None,
+        )
+        .unwrap()
+    })
     .unwrap();
-    db_b.upsert_device(
-        &device_a,
-        "A",
-        &[0u8; 32],
-        Some(&endpoint_a.id().to_string()),
-        None,
-    )
+    ws_b.with(|db, _engine| {
+        db.upsert_device(
+            &device_a,
+            "A",
+            &[0u8; 32],
+            Some(&endpoint_a.id().to_string()),
+            None,
+        )
+        .unwrap()
+    })
     .unwrap();
 
     let mut capture = Capture::note("lan note", "found via mdns", SyncStamp::legacy());
-    engine_a.save_capture(&mut db_a, &mut capture).unwrap();
+    ws_a.with(|db, engine| engine.save_capture(db, &mut capture).unwrap())
+        .unwrap();
     let mut task = Task {
         id: EntityId::new(),
         source_id: "local".into(),
@@ -59,7 +74,8 @@ async fn two_endpoints_find_each_other_via_mdns() {
         capture_id: None,
         stamp: SyncStamp::legacy(),
     };
-    engine_b.save_task(&mut db_b, &mut task).unwrap();
+    ws_b.with(|db, engine| engine.save_task(db, &mut task).unwrap())
+        .unwrap();
 
     // Discovery is asynchronous: retry the dial until the browse task has
     // fed the lookup (bounded, so a broken discovery fails, not hangs).
@@ -67,8 +83,8 @@ async fn two_endpoints_find_each_other_via_mdns() {
     for _attempt in 0..40 {
         let attempt = tokio::time::timeout(Duration::from_secs(2), async {
             tokio::join!(
-                serve_and_sync(&endpoint_b, &mut engine_b, &mut db_b),
-                sync_now(&endpoint_a, endpoint_b.id(), &mut engine_a, &mut db_a),
+                serve_and_sync(&endpoint_b, &ws_b),
+                sync_now(&endpoint_a, endpoint_b.id(), &ws_a),
             )
         })
         .await;
@@ -80,12 +96,15 @@ async fn two_endpoints_find_each_other_via_mdns() {
     assert!(synced, "endpoints never discovered each other via mDNS");
 
     assert_eq!(
-        db_b.capture(&capture.id).unwrap().unwrap().title,
+        ws_b.with(|db, _engine| db.capture(&capture.id).unwrap().unwrap().title)
+            .unwrap(),
         "lan note"
     );
     assert!(
-        db_a.local_stamp(EntityKind::Task, &task.id.to_string())
+        ws_a.with(|db, _engine| db
+            .local_stamp(EntityKind::Task, &task.id.to_string())
             .unwrap()
-            .is_some()
+            .is_some())
+            .unwrap()
     );
 }

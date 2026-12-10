@@ -117,4 +117,7 @@ pub enum SessionError {
     /// Batch application failed for a fatal reason.
     #[error(transparent)]
     Engine(#[from] EngineError),
+    /// Workspace lock poisoned (a thread panicked holding it).
+    #[error(transparent)]
+    Workspace(#[from] essencia_core::WorkspaceError),
 }

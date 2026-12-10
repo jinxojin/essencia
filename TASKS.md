@@ -103,9 +103,12 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [x] ADR-0006 accepted, spike slice ✅: FFI transport surface — new
   `essencia-mobile-ffi` bridge crate proven end-to-end (both ABIs,
   debug+release, bindgen merges core+bridge metadata, `CoreHandle`
-  Kotlin API unchanged apart from the loaded library name). Remaining:
-  blocking `TransportHandle` façade, shared lock-per-operation
-  `Workspace` in core, persisted endpoint secret. Slices in the ADR.
+  Kotlin API unchanged apart from the loaded library name).
+  `Workspace` extraction ✅ (core `workspace.rs`, `CoreHandle` wraps
+  `Arc<Workspace>`; concurrent-save tested). Transport session on
+  `&Workspace` ✅ (lock-per-op; save-during-session test). Remaining:
+  blocking `TransportHandle` façade, persisted endpoint secret.
+  Slices in the ADR.
 - [ ] Real phone↔desktop LAN/NAT test as go/no-go gate (ADR-0003 §5) —
   needs Android shell + hardware; same-host test is not sufficient proof.
 - [ ] QR scan screen (camera) + fingerprint comparison + peer management.

@@ -26,6 +26,7 @@ use crate::session::{SessionError, handle_message, next_batch};
 use essencia_core::engine::{DEFAULT_BATCH_LIMIT, SyncEngine};
 use essencia_core::ids::DeviceId;
 use essencia_core::store::Database;
+use essencia_core::workspace::Workspace;
 
 /// ALPN for the sync protocol.
 pub const ALPN: &[u8] = b"essencia-sync/v1";
@@ -85,15 +86,24 @@ pub fn advertise(lookup: &MemoryLookup, endpoint: &Endpoint) {
     ));
 }
 
+/// Runs one fallible synchronous workspace operation under the lock.
+/// The guard never escapes the closure, so no lock is ever held across
+/// an `.await` (ADR-0006 §3).
+fn with_workspace<T>(
+    workspace: &Workspace,
+    f: impl FnOnce(&mut Database, &mut SyncEngine) -> Result<T, SessionError>,
+) -> Result<T, IrohError> {
+    Ok(workspace.with(f).map_err(SessionError::from)??)
+}
+
 /// Dials a paired peer and runs a full symmetric sync session.
 pub async fn sync_now(
     endpoint: &Endpoint,
     peer: EndpointId,
-    engine: &mut SyncEngine,
-    db: &mut Database,
+    workspace: &Workspace,
 ) -> Result<SessionStats, IrohError> {
     let conn = endpoint.connect(peer, ALPN).await?;
-    run_session(conn, engine, db).await
+    run_session(conn, workspace).await
 }
 
 /// Dials a paired peer and runs a symmetric sync + blob exchange session.
@@ -101,35 +111,32 @@ pub async fn sync_now(
 pub async fn sync_now_with_blobs(
     endpoint: &Endpoint,
     peer: EndpointId,
-    engine: &mut SyncEngine,
-    db: &mut Database,
+    workspace: &Workspace,
     exchange: BlobExchange,
 ) -> Result<(SessionStats, Vec<(String, Vec<u8>)>), IrohError> {
     let conn = endpoint.connect(peer, ALPN).await?;
-    run_session_with_blobs(conn, engine, db, exchange).await
+    run_session_with_blobs(conn, workspace, exchange).await
 }
 
 /// Waits for one inbound peer connection and runs a full symmetric session.
 pub async fn serve_and_sync(
     endpoint: &Endpoint,
-    engine: &mut SyncEngine,
-    db: &mut Database,
+    workspace: &Workspace,
 ) -> Result<SessionStats, IrohError> {
     let incoming = endpoint.accept().await.ok_or(IrohError::NoIncoming)?;
     let conn = incoming.accept()?.await?;
-    run_session(conn, engine, db).await
+    run_session(conn, workspace).await
 }
 
 /// Runs the role-symmetric session on an established connection.
 pub async fn run_session(
     conn: Connection,
-    engine: &mut SyncEngine,
-    db: &mut Database,
+    workspace: &Workspace,
 ) -> Result<SessionStats, IrohError> {
     // A sync-only session still exchanges the (empty) blob handshake, so
     // the two session shapes are wire-identical up to the blob frames.
     Ok(
-        run_session_with_blobs(conn, engine, db, BlobExchange::empty())
+        run_session_with_blobs(conn, workspace, BlobExchange::empty())
             .await?
             .0,
     )
@@ -145,19 +152,19 @@ pub async fn run_session(
 /// the peer finished cleanly, and `Done`+`BlobPhaseDone` must have arrived.
 pub async fn run_session_with_blobs(
     conn: Connection,
-    engine: &mut SyncEngine,
-    db: &mut Database,
+    workspace: &Workspace,
     exchange: BlobExchange,
 ) -> Result<(SessionStats, Vec<(String, Vec<u8>)>), IrohError> {
     // Stream we opened: our outbound + the Ack stream returning to us.
     let (mut send, ack_recv) = conn.open_bi().await?;
+    let device = workspace
+        .with(|_db, engine| engine.device().clone())
+        .map_err(SessionError::from)?;
     // Announce ourselves *before* waiting for the peer's stream: a QUIC peer
     // learns of an opened stream only when its first bytes arrive, so waiting
     // on accept_bi first would make both sides wait for the other's Hello.
-    send.write_all(&encode_frame(&Message::Hello {
-        device: engine.device().clone(),
-    })?)
-    .await?;
+    send.write_all(&encode_frame(&Message::Hello { device })?)
+        .await?;
     // Stream the peer opened: its inbound + our Ack write-back.
     let (mut ack_send, mut inbound) = conn.accept_bi().await?;
 
@@ -190,9 +197,8 @@ pub async fn run_session_with_blobs(
     // the device claimed in Hello. A spoofed Hello from any other endpoint
     // is rejected before a single batch is applied. Peers paired without a
     // node id (mailbox-only) have nothing to match against here.
-    if let Some(paired) = db
-        .paired_device(&peer_device)
-        .map_err(SessionError::Store)?
+    if let Some(paired) =
+        with_workspace(workspace, |db, _engine| Ok(db.paired_device(&peer_device)?))?
         && let Some(expected) = &paired.node_id
         && *expected != conn.remote_id().to_string()
     {
@@ -236,7 +242,9 @@ pub async fn run_session_with_blobs(
                 Message::Done => peer_done = true,
                 Message::Hello { .. } => {}
                 Message::Batch { batch } => {
-                    let reply = handle_message(engine, db, &Message::Batch { batch })?;
+                    let reply = with_workspace(workspace, |db, engine| {
+                        handle_message(engine, db, &Message::Batch { batch })
+                    })?;
                     if let Some(outcome) = reply.outcome {
                         stats.applied += outcome.applied;
                         stats.duplicate += outcome.duplicate;
@@ -250,7 +258,9 @@ pub async fn run_session_with_blobs(
                     }
                 }
                 Message::Ack { ack } => {
-                    handle_message(engine, db, &Message::Ack { ack })?;
+                    with_workspace(workspace, |db, engine| {
+                        handle_message(engine, db, &Message::Ack { ack })
+                    })?;
                     awaiting_ack = false;
                 }
                 Message::BlobWant { hashes } => {
@@ -318,7 +328,9 @@ pub async fn run_session_with_blobs(
             && current_sender.is_none()
             && awaiting_blob.is_none();
         if !outbound_done && !awaiting_ack {
-            match next_batch(engine, db, &peer_device, DEFAULT_BATCH_LIMIT)? {
+            match with_workspace(workspace, |db, engine| {
+                next_batch(engine, db, &peer_device, DEFAULT_BATCH_LIMIT)
+            })? {
                 Some(message) => {
                     if let Message::Batch { batch } = &message {
                         stats.batches_sent += 1;

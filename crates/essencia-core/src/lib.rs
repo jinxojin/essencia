@@ -35,6 +35,8 @@ pub mod pairing;
 #[cfg(feature = "store")]
 pub mod store;
 pub mod sync;
+#[cfg(feature = "store")]
+pub mod workspace;
 
 pub use crypto::{CryptoError, DeviceIdentity, SealedEnvelope, VaultKey, content_hash};
 pub use domain::{
@@ -47,6 +49,8 @@ pub use pairing::{PairingError, PairingPayload};
 #[cfg(feature = "store")]
 pub use store::{Database, PairedDevice, StoreError};
 pub use sync::{EntityKind, EventBatch, Op, SyncError, SyncEvent, should_apply};
+#[cfg(feature = "store")]
+pub use workspace::{CoreInner, Workspace, WorkspaceError};
 
 #[cfg(feature = "ffi")]
 uniffi::setup_scaffolding!();

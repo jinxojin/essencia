@@ -7,9 +7,9 @@
 
 use essencia_core::crypto::{VaultKey, content_hash};
 use essencia_core::domain::{Capture, SyncStamp};
-use essencia_core::engine::SyncEngine;
 use essencia_core::ids::DeviceId;
 use essencia_core::store::Database;
+use essencia_core::workspace::Workspace;
 use essencia_transport::BlobExchange;
 use essencia_transport::iroh_transport::{
     advertise, bind_endpoint_with, memory_lookup, run_session_with_blobs, sync_now_with_blobs,
@@ -18,8 +18,7 @@ use iroh::endpoint::Endpoint;
 
 async fn serve_blobs(
     endpoint: &Endpoint,
-    engine: &mut SyncEngine,
-    db: &mut Database,
+    workspace: &Workspace,
     exchange: BlobExchange,
 ) -> (
     essencia_transport::iroh_transport::SessionStats,
@@ -31,7 +30,7 @@ async fn serve_blobs(
         .expect("accepted")
         .await
         .expect("connected");
-    run_session_with_blobs(conn, engine, db, exchange)
+    run_session_with_blobs(conn, workspace, exchange)
         .await
         .unwrap()
 }
@@ -39,12 +38,20 @@ async fn serve_blobs(
 #[tokio::test]
 async fn two_endpoints_exchange_blobs_and_a_missing_one() {
     let vault = VaultKey::generate();
-    let mut db_a = Database::open_in_memory().unwrap();
-    let mut db_b = Database::open_in_memory().unwrap();
     let device_a = DeviceId::generate();
     let device_b = DeviceId::generate();
-    let mut engine_a = SyncEngine::load(&mut db_a, device_a.clone(), vault.clone()).unwrap();
-    let mut engine_b = SyncEngine::load(&mut db_b, device_b.clone(), vault.clone()).unwrap();
+    let ws_a = Workspace::new(
+        Database::open_in_memory().unwrap(),
+        device_a.clone(),
+        vault.clone(),
+    )
+    .unwrap();
+    let ws_b = Workspace::new(
+        Database::open_in_memory().unwrap(),
+        device_b.clone(),
+        vault.clone(),
+    )
+    .unwrap();
 
     // Multi-chunk payloads (> BLOB_CHUNK_BYTES) in both directions.
     let blob_a: Vec<u8> = (0u32..150_000).map(|i| (i % 251) as u8).collect();
@@ -56,28 +63,35 @@ async fn two_endpoints_exchange_blobs_and_a_missing_one() {
     // A capture referencing blob_a rides the same session as the blobs.
     let mut capture = Capture::note("photo", "screenshot attached", SyncStamp::legacy());
     capture.image_asset = Some(hash_a.clone());
-    engine_a.save_capture(&mut db_a, &mut capture).unwrap();
+    ws_a.with(|db, engine| engine.save_capture(db, &mut capture).unwrap())
+        .unwrap();
 
     let lookup = memory_lookup();
     let endpoint_a = bind_endpoint_with(&lookup).await.unwrap();
     let endpoint_b = bind_endpoint_with(&lookup).await.unwrap();
     advertise(&lookup, &endpoint_a);
     advertise(&lookup, &endpoint_b);
-    db_a.upsert_device(
-        &device_b,
-        "B",
-        &[0u8; 32],
-        Some(&endpoint_b.id().to_string()),
-        None,
-    )
+    ws_a.with(|db, _engine| {
+        db.upsert_device(
+            &device_b,
+            "B",
+            &[0u8; 32],
+            Some(&endpoint_b.id().to_string()),
+            None,
+        )
+        .unwrap()
+    })
     .unwrap();
-    db_b.upsert_device(
-        &device_a,
-        "A",
-        &[0u8; 32],
-        Some(&endpoint_a.id().to_string()),
-        None,
-    )
+    ws_b.with(|db, _engine| {
+        db.upsert_device(
+            &device_a,
+            "A",
+            &[0u8; 32],
+            Some(&endpoint_a.id().to_string()),
+            None,
+        )
+        .unwrap()
+    })
     .unwrap();
 
     let exchange_a = BlobExchange {
@@ -90,14 +104,12 @@ async fn two_endpoints_exchange_blobs_and_a_missing_one() {
     };
 
     let peer_b = endpoint_b.id();
-    let ((stats_b, received_b), (stats_a, received_a)) = tokio::join!(
-        serve_blobs(&endpoint_b, &mut engine_b, &mut db_b, exchange_b),
-        async {
-            sync_now_with_blobs(&endpoint_a, peer_b, &mut engine_a, &mut db_a, exchange_a)
+    let ((stats_b, received_b), (stats_a, received_a)) =
+        tokio::join!(serve_blobs(&endpoint_b, &ws_b, exchange_b), async {
+            sync_now_with_blobs(&endpoint_a, peer_b, &ws_a, exchange_a)
                 .await
                 .unwrap()
-        },
-    );
+        },);
 
     // Each side received exactly the peer's offered blob, bytes intact.
     assert_eq!(received_b, vec![(hash_a.clone(), blob_a.clone())]);
@@ -114,6 +126,8 @@ async fn two_endpoints_exchange_blobs_and_a_missing_one() {
     assert_eq!(stats_b.blob_failed, 0);
 
     // The capture referencing blob_a synced in the same session.
-    let synced = db_b.capture(&capture.id).unwrap().unwrap();
+    let synced = ws_b
+        .with(|db, _engine| db.capture(&capture.id).unwrap().unwrap())
+        .unwrap();
     assert_eq!(synced.image_asset.as_deref(), Some(hash_a.as_str()));
 }

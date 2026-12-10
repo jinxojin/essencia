@@ -9,7 +9,7 @@
 //! * [`CoreHandle`] owns the `Database` + `SyncEngine`; its calls are
 //!   blocking SQLite work, so Kotlin must invoke them off the main thread.
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, MutexGuard};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -18,12 +18,13 @@ use crate::crypto::{DeviceIdentity, VaultKey};
 use crate::domain::{
     Capture, CaptureKind, Collection, CollectionKind, SpaceEvent, SyncStamp, Task, TaskStatus,
 };
-use crate::engine::{EngineError, SyncEngine};
+use crate::engine::EngineError;
 use crate::hlc::Hlc;
 use crate::ids::{DeviceId, EntityId};
 use crate::pairing::PairingPayload;
 use crate::store::{Database, StoreError};
 use crate::sync::EventBatch;
+use crate::workspace::{CoreInner, Workspace};
 
 /// FFI-visible error. One variant keeps Kotlin's generated exception simple.
 /// The field is `text`, not `message`: UniFFI-generated Kotlin would emit a
@@ -532,34 +533,43 @@ fn clamp_limit(limit: u32) -> usize {
     }
 }
 
-struct CoreInner {
-    db: Database,
-    engine: SyncEngine,
+impl From<crate::workspace::WorkspaceError> for CoreError {
+    fn from(error: crate::workspace::WorkspaceError) -> Self {
+        Self::Failure {
+            text: error.to_string(),
+        }
+    }
 }
 
-/// Open workspace handle for Kotlin: owns the database + sync engine.
+/// Open workspace handle for Kotlin: wraps the shared [`Workspace`]
+/// (the one database + sync engine; ADR-0006).
 ///
 /// Sync methods are blocking (rusqlite has no runtime); callers must invoke
 /// them off the Android main thread. Every save goes through the engine, so
 /// a row can never be written without its sealed sync event (PRINCIPLES §4).
 #[derive(uniffi::Object)]
 pub struct CoreHandle {
-    inner: Mutex<CoreInner>,
+    workspace: Arc<Workspace>,
 }
 
 impl CoreHandle {
     fn lock(&self) -> Result<MutexGuard<'_, CoreInner>, CoreError> {
-        self.inner
+        self.workspace
             .lock()
             .map_err(|_| failure("core handle lock poisoned"))
     }
 
     fn new(db: Database, device_id: DeviceId, vault: VaultKey) -> Result<Arc<Self>, CoreError> {
-        let mut db = db;
-        let engine = SyncEngine::load(&mut db, device_id, vault)?;
         Ok(Arc::new(Self {
-            inner: Mutex::new(CoreInner { db, engine }),
+            workspace: Workspace::new(db, device_id, vault)?,
         }))
+    }
+
+    /// The shared workspace behind this handle (Rust-only, not exported
+    /// over UniFFI): the transport bridge (ADR-0006) borrows the same
+    /// `Arc` so a sync session and Kotlin calls share one engine.
+    pub fn workspace(&self) -> Arc<Workspace> {
+        Arc::clone(&self.workspace)
     }
 }
 

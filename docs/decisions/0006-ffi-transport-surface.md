@@ -209,11 +209,22 @@ cross to Kotlin as anything but Keystore-wrapped stored strings.
    assemble with only `libessencia_mobile.so` per ABI; lint 0 errors
    (1 pre-existing warning), JVM tests pass. Slices 2–7 proceed on
    this foundation.
-2. **Core:** extract `Workspace`, rewrap `CoreHandle` (all existing FFI
-   tests green; `--no-default-features` still 0-dep).
-3. **Transport:** session entry points take `&Workspace` (lock-per-op);
-   existing iroh/blob/LAN tests green; add a test that a workspace save
-   completes while a session is between messages.
+2. **Core — ✅ done 2026-12-10:** `Workspace` extracted to
+   `essencia-core/src/workspace.rs` (store-gated, no UniFFI types);
+   `CoreHandle` now wraps `Arc<Workspace>` with a Rust-only
+   `workspace()` accessor, all FFI methods otherwise untouched. New
+   tests: save/list through `Workspace::with`, 8-thread concurrent
+   saves. `--no-default-features` still 0-dep (30 tests), store-only
+   build compiles without `ffi`, Android bindings/API unchanged.
+3. **Transport — ✅ done 2026-12-10:** session entry points
+   (`sync_now`, `sync_now_with_blobs`, `serve_and_sync`, `run_session*`)
+   take `&Workspace` and lock per operation via a `with_workspace`
+   helper (guard never escapes the closure — no lock across `.await`);
+   `SessionError` gained a `Workspace` variant. Pure
+   `next_batch`/`handle_message` keep engine/db signatures. Existing
+   iroh/blob/LAN tests green on the new shape, plus
+   `save_completes_while_session_in_flight`: a save on the same
+   workspace lands mid-session and travels on the next one.
 4. **Endpoint secret:** `bind_endpoint_lan` secret parameter + bridge
    generate/id functions; test stable id across rebind.
 5. **Bridge façade:** `TransportHandle` with runtime, one-session
