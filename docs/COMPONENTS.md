@@ -1,0 +1,68 @@
+# COMPONENTS.md — Essencia Mobile Compose component catalog
+
+Reusable Jetpack Compose primitives under
+`android/app/src/main/java/dev/essencia/mobile/components/`.
+Screens MUST compose these primitives rather than styling raw Material 3
+widgets inline. When a new reusable UI pattern is needed, add it here and to
+`components/` first, then reuse it.
+
+## 1. Theme root (`theme/`)
+
+- **`EssenciaTheme(mode: EssenciaThemeMode, content)`** — Provides
+  `LocalEssenciaColors`, `LocalEssenciaSpacing`, `LocalEssenciaTypography`, and
+  `LocalEssenciaRadius` for `Light`, `Dark`, and `ExtraDark` (OLED `#000000`).
+  Strips default Material elevation overlays and dynamic color schemes.
+- **`Tokens.kt`** — Single Kotlin home for all hex values, verified by unit
+  test against desktop `../open-essential/design/TOKENS.toml`.
+
+## 2. Surfaces & layout (`components/Surfaces.kt`)
+
+- **`EssenciaCard`** — Flat `surface` fill, `RoundedCornerShape(8.dp)`,
+  `1.dp` `borderSubtle` hairline, `EssenciaSpacing.lg` (`16.dp`) padding,
+  zero shadow/tonal elevation.
+- **`EssenciaSectionLabel`** — Uppercase `1–3` plain words (`"SYNC"`,
+  `"PAIRING"`, `"STORAGE"`), `MonoFont`, `11.sp`, `textMuted`, wide tracking.
+- **`EssenciaDivider`** — `1.dp` `HorizontalDivider` using `borderSubtle`.
+- **`EssenciaEmptyState(title, body, action?)`** — Full-width centered column
+  with `EssenciaSpacing.xl` vertical / `EssenciaSpacing.lg` horizontal padding
+  and optional single action button. Never use left-aligned ad-hoc placeholder
+  text.
+- **`EssenciaModalSheet`** — `surfaceRaised` background, top `8.dp` corners,
+  `1.dp` top hairline, zero blur/drop shadow, respects IME insets.
+
+## 3. Controls (`components/Controls.kt`)
+
+- **`EssenciaButton(label, variant, onClick, enabled, icon?)`** — `CircleShape`,
+  minimum `48.dp` touch target, `EssenciaSpacing.lg` horizontal padding:
+  - `Execute` — Essential Yellow fill + `#111111` ink (**max 1 per screen/sheet**).
+  - `Primary` — Monochrome high-contrast fill (`accentPrimary` / `textInverse`).
+  - `Secondary` — `surfaceSubtle` fill + `1.dp` `borderStrong` hairline.
+  - `Ghost` — Transparent fill + subtle press state, used for soft actions
+    including "Move to Trash".
+  - `Destructive` — Signal Red outline or fill ONLY for permanent delete /
+    unpair confirmation.
+- **`EssenciaIconButton(iconRes, contentDescription, onClick, tint?)`** —
+  `48.dp × 48.dp` touch target rendering a bundled monochrome vector drawable
+  (`24.dp` icon, `1.75.dp` rounded stroke).
+- **`EssenciaPill(label, selected, onClick)`** — `CircleShape` filter/tag chip
+  (`surfaceSubtle` unselected, high-contrast selected), wrapped with `FlowRow`
+  or horizontal scroll with clean bottom breathing room.
+- **`EssenciaSwitch(checked, onCheckedChange, contentDescription)`** — Flat
+  monochrome track + crisp thumb, `48.dp` touch target, zero Material ripple
+  bleed.
+- **`EssenciaTextField(value, onValueChange, placeholder, ...)`** — `6.dp`
+  radius, `surface` fill, `1.dp` `borderSubtle` (`borderStrong` on focus),
+  no Material filled-underline box.
+
+## 4. Feedback & sync (`components/Feedback.kt`)
+
+- **`EssenciaBanner(tone, title, detail, copyText?)`** — Honest status/error
+  banner (`Neutral`, `Warning`, `Error`). Body wrapped in `SelectionContainer`
+  with an optional one-tap Copy button so users can always copy errors or
+  pairing fingerprints.
+- **`EssenciaStatusChip(label, activeDotColor?)`** — Compact tabular-mono
+  status pill (`"LOCAL"`, `"SYNCING"`, `"PAIRED"`). Peer-sync status stays
+  visually distinct from local capture state.
+- **`EssenciaFingerprintBadge(fingerprint)`** — Monospace `abcd-ef01` pairing
+  verification badge (`fontFeatureSettings = "tnum"`), copyable and high
+  contrast for side-by-side desktop↔phone confirmation.

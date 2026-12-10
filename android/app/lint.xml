@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<issues format="6">
+
+    <!-- Generated UniFFI bindings probe java.lang.ref.Cleaner via
+         Class.forName at runtime (falling back to the JNA cleaner), so
+         the API-33 Cleaner calls are guarded; lint cannot see the probe.
+         Scope the suppression to the generated tree only — never broaden. -->
+    <issue id="NewApi">
+        <ignore path="src/main/java/uniffi/**" />
+    </issue>
+
+</issues>

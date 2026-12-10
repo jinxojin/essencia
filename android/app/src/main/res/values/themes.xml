@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Compose provides its own theming; this is only the host window theme. -->
+    <style name="Theme.Essencia" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

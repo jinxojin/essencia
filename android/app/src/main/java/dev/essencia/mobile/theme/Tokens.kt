@@ -1,0 +1,141 @@
+package dev.essencia.mobile.theme
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * Essencia design tokens — the ONLY file allowed to contain hex color
+ * literals (enforced by DesignRulesTest).
+ *
+ * Source of truth: desktop `design/TOKENS.toml`. Values are mirrored 1:1
+ * and verified by TokensParityTest against that file. Change tokens in
+ * TOKENS.toml first, then mirror them here.
+ */
+data class EssenciaColorPalette(
+    val background: Color,
+    val surface: Color,
+    val surfaceRaised: Color,
+    val textDisplay: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textMuted: Color,
+    val dividerSubtle: Color,
+    val dividerStrong: Color,
+    val accent: Color,
+    val accentText: Color,
+    val accentInk: Color,
+    val focusRing: Color,
+    val success: Color,
+    val warning: Color,
+    val error: Color,
+    val essentialYellow: Color,
+    val essentialYellowInk: Color,
+    val essentialYellowText: Color,
+    val essentialYellowSurface: Color,
+)
+
+object EssenciaTokens {
+    val Light: EssenciaColorPalette = EssenciaColorPalette(
+        background = Color(0xFFF2F2F2),
+        surface = Color(0xFFFFFFFF),
+        surfaceRaised = Color(0xFFEAEAEA),
+        textDisplay = Color(0xFF111111),
+        textPrimary = Color(0xFF1C1C1C),
+        textSecondary = Color(0xFF666666),
+        textMuted = Color(0xFF8C8C8C),
+        dividerSubtle = Color(0xFFE2E2E2),
+        dividerStrong = Color(0xFFCCCCCC),
+        accent = Color(0xFFD71921),
+        accentText = Color(0xFFC2141C),
+        accentInk = Color(0xFFFFFFFF),
+        focusRing = Color(0xFF2563EB),
+        success = Color(0xFF15803D),
+        warning = Color(0xFFB45309),
+        error = Color(0xFFC2141C),
+        essentialYellow = Color(0xFFF5C400),
+        essentialYellowInk = Color(0xFF111111),
+        essentialYellowText = Color(0xFF7A5900),
+        essentialYellowSurface = Color(0xFFFDF6D8),
+    )
+
+    val Dark: EssenciaColorPalette = EssenciaColorPalette(
+        background = Color(0xFF111111),
+        surface = Color(0xFF1A1A1A),
+        surfaceRaised = Color(0xFF242424),
+        textDisplay = Color(0xFFFFFFFF),
+        textPrimary = Color(0xFFEDEDED),
+        textSecondary = Color(0xFF9A9A9A),
+        textMuted = Color(0xFF6B6B6B),
+        dividerSubtle = Color(0xFF2A2A2A),
+        dividerStrong = Color(0xFF3D3D3D),
+        accent = Color(0xFFD71921),
+        accentText = Color(0xFFFF4438),
+        accentInk = Color(0xFFFFFFFF),
+        focusRing = Color(0xFF3B82F6),
+        success = Color(0xFF22C55E),
+        warning = Color(0xFFF59E0B),
+        error = Color(0xFFFF4438),
+        essentialYellow = Color(0xFFFFD400),
+        essentialYellowInk = Color(0xFF111111),
+        essentialYellowText = Color(0xFFFFD400),
+        essentialYellowSurface = Color(0xFF2B2510),
+    )
+
+    val ExtraDark: EssenciaColorPalette = EssenciaColorPalette(
+        background = Color(0xFF000000),
+        surface = Color(0xFF0E0E0E),
+        surfaceRaised = Color(0xFF171717),
+        textDisplay = Color(0xFFFFFFFF),
+        textPrimary = Color(0xFFEDEDED),
+        textSecondary = Color(0xFF8C8C8C),
+        textMuted = Color(0xFF5A5A5A),
+        dividerSubtle = Color(0xFF222222),
+        dividerStrong = Color(0xFF333333),
+        accent = Color(0xFFD71921),
+        accentText = Color(0xFFFF4438),
+        accentInk = Color(0xFFFFFFFF),
+        focusRing = Color(0xFF3B82F6),
+        success = Color(0xFF22C55E),
+        warning = Color(0xFFF59E0B),
+        error = Color(0xFFFF4438),
+        essentialYellow = Color(0xFFFFD400),
+        essentialYellowInk = Color(0xFF111111),
+        essentialYellowText = Color(0xFFFFD400),
+        essentialYellowSurface = Color(0xFF221D0A),
+    )
+}
+
+/** Spacing scale from TOKENS.toml [spacing] (4dp grid). */
+object EssenciaSpacing {
+    val xs: Dp = 4.dp
+    val sm: Dp = 8.dp
+    val smd: Dp = 12.dp
+    val md: Dp = 16.dp
+    val mlg: Dp = 20.dp
+    val lg: Dp = 24.dp
+    val xl: Dp = 32.dp
+    val xxl: Dp = 48.dp
+    val xxxl: Dp = 64.dp
+}
+
+/** Radii from TOKENS.toml [radius]. Cards/panels cap at medium (8dp). */
+object EssenciaRadius {
+    val none: Dp = 0.dp
+    val small: Dp = 6.dp
+    val medium: Dp = 8.dp
+    val pill: Dp = 9999.dp
+}
+
+/** Type sizes from TOKENS.toml [typography.desktop] (sp on mobile). */
+object EssenciaTypeSizes {
+    val display: TextUnit = 36.sp
+    val xl: TextUnit = 28.sp
+    val lg: TextUnit = 22.sp
+    val md: TextUnit = 18.sp
+    val body: TextUnit = 14.sp
+    val small: TextUnit = 13.sp
+    val caption: TextUnit = 11.sp
+}
