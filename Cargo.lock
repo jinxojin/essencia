@@ -393,6 +393,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "essencia-transport"
+version = "0.1.0"
+dependencies = [
+ "essencia-core",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "fallible-iterator"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

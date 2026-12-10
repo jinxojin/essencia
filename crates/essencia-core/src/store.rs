@@ -293,46 +293,87 @@ impl Database {
 
     /// Events with `seq > after_seq`, ascending.
     pub fn events_since(&self, after_seq: i64, limit: usize) -> Result<Vec<SyncEvent>, StoreError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT event_id, entity_kind, entity_id, op, hlc, device_id, payload_json, created_at
-             FROM sync_events WHERE seq > ?1 ORDER BY seq ASC LIMIT ?2",
-        )?;
-        let rows = stmt.query_map(params![after_seq, limit as i64], |row| {
-            let entity_kind: String = row.get(1)?;
-            let op: String = row.get(3)?;
-            let hlc: String = row.get(4)?;
-            let device_id: String = row.get(5)?;
-            let payload_json: String = row.get(6)?;
-            Ok((
+        self.events_after(after_seq, None, limit)
+    }
+
+    /// Events with `seq > after_seq`, excluding those authored by `exclude`,
+    /// ascending.
+    ///
+    /// This is the sync paging query: an event a peer authored is already in
+    /// that peer's append-only log — it wrote it — so re-delivering it only
+    /// burns page slots and forces pointless `Duplicate` ACKs.
+    pub fn events_since_except(
+        &self,
+        after_seq: i64,
+        exclude: &DeviceId,
+        limit: usize,
+    ) -> Result<Vec<SyncEvent>, StoreError> {
+        self.events_after(after_seq, Some(exclude.as_str()), limit)
+    }
+
+    fn events_after(
+        &self,
+        after_seq: i64,
+        exclude: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<SyncEvent>, StoreError> {
+        let sql = match exclude {
+            Some(_) => "SELECT event_id, entity_kind, entity_id, op, hlc, device_id, payload_json, created_at
+                        FROM sync_events WHERE seq > ?1 AND device_id != ?2 ORDER BY seq ASC LIMIT ?3",
+            None => "SELECT event_id, entity_kind, entity_id, op, hlc, device_id, payload_json, created_at
+                     FROM sync_events WHERE seq > ?1 ORDER BY seq ASC LIMIT ?2",
+        };
+        let map = |row: &rusqlite::Row| -> rusqlite::Result<Vec<String>> {
+            Ok(vec![
                 row.get::<_, String>(0)?,
-                entity_kind,
+                row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
-                op,
-                hlc,
-                device_id,
-                payload_json,
-                row.get::<_, Option<String>>(7)?,
-            ))
-        })?;
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, String>(6)?,
+                row.get::<_, Option<String>>(7)?.unwrap_or_default(),
+            ])
+        };
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = match exclude {
+            Some(device) => stmt.query_map(params![after_seq, device, limit as i64], map)?,
+            None => stmt.query_map(params![after_seq, limit as i64], map)?,
+        };
 
         let mut events = Vec::new();
         for row in rows {
-            let (event_id, kind, entity_id, op, hlc, device, payload, created_at) = row?;
+            let c = row?;
             events.push(SyncEvent {
-                event_id: EntityId::parse(event_id)
+                event_id: EntityId::parse(&c[0])
                     .map_err(|_| StoreError::Corrupt("sync_events.event_id"))?,
-                entity_kind: EntityKind::parse(&kind)
+                entity_kind: EntityKind::parse(&c[1])
                     .ok_or(StoreError::Corrupt("sync_events.entity_kind"))?,
-                entity_id,
-                op: Op::parse(&op).ok_or(StoreError::Corrupt("sync_events.op"))?,
-                hlc: Hlc::decode(&hlc).map_err(|_| StoreError::Corrupt("sync_events.hlc"))?,
-                device_id: DeviceId::parse(device)
+                entity_id: c[2].clone(),
+                op: Op::parse(&c[3]).ok_or(StoreError::Corrupt("sync_events.op"))?,
+                hlc: Hlc::decode(&c[4]).map_err(|_| StoreError::Corrupt("sync_events.hlc"))?,
+                device_id: DeviceId::parse(&c[5])
                     .map_err(|_| StoreError::Corrupt("sync_events.device_id"))?,
-                payload: serde_json::from_str(&payload).map_err(|_| StoreError::Encoding)?,
-                created_at,
+                payload: serde_json::from_str(&c[6]).map_err(|_| StoreError::Encoding)?,
+                created_at: (!c[7].is_empty()).then(|| c[7].clone()),
             });
         }
         Ok(events)
+    }
+
+    /// The log `seq` of one event id, or `None` if it is not in the log.
+    ///
+    /// The transport needs this to turn a peer's `event_id` ACK into a resume
+    /// cursor: cursors are `seq` values, and only the log's author knows them.
+    pub fn event_seq(&self, event_id: &EntityId) -> Result<Option<i64>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT seq FROM sync_events WHERE event_id = ?1",
+                params![event_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     /// Whether an event id is already in the log (idempotency check).
@@ -584,6 +625,26 @@ mod tests {
         assert_eq!(events.len(), 1);
         let decoded: Capture = events[0].open(&vault).unwrap();
         assert_eq!(decoded.title, "a");
+        assert_eq!(db.event_seq(&event.event_id).unwrap(), Some(seq_one));
+        assert_eq!(db.event_seq(&EntityId::new()).unwrap(), None);
+    }
+
+    #[test]
+    fn events_since_except_skips_peer_authored_rows() {
+        let mut db = db();
+        let vault = crate::crypto::VaultKey::generate();
+        let mine = DeviceId::generate();
+        let theirs = DeviceId::generate();
+        for (device, title) in [(&mine, "mine A"), (&theirs, "theirs"), (&mine, "mine B")] {
+            let capture = Capture::note(title, "b", stamp(device));
+            let event = SyncEvent::capture_upsert(&vault, &capture).unwrap();
+            db.append_event(&event).unwrap();
+        }
+        assert_eq!(db.events_since(0, 10).unwrap().len(), 3);
+        let outbound = db.events_since_except(0, &theirs, 10).unwrap();
+        assert_eq!(outbound.len(), 2, "the peer's own rows never page back");
+        assert!(outbound.iter().all(|e| e.device_id == mine));
+        assert_eq!(db.events_since_except(2, &theirs, 10).unwrap().len(), 1);
     }
 
     #[test]

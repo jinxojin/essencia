@@ -93,10 +93,14 @@ this rule; the desktop must call the same function rather than re-deriving it.
 EventBatch { from: device_id, events: [SyncEvent] }   // ascending HLC
 ```
 
-* Sender page: `events_since(after_seq, limit=256)`.
-* Receiver ACKs the highest `event_id` applied; `event_id` uniqueness makes
-  replays harmless.
-* Resume cursor is per peer, stored in `vault_meta` as `sync.cursor.<device>`.
+* Sender page: `events_since_except(after_seq, exclude=peer, limit=256)` —
+  events the peer authored are never paged back (its log already has them).
+* Receiver ACKs the highest event id of the batch, including events that
+  failed to decode: failed events are never logged and re-delivery would fail
+  forever, so ACKing past them prevents a poison-pill stall; the caller shows
+  `BatchOutcome::failed` to the user instead.
+* Resume cursor is per peer, stored in `vault_meta` as `sync.cursor.<device>`,
+  and only ever moves forward.
 
 ### Engine contract (`src/engine.rs`)
 

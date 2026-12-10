@@ -45,9 +45,11 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   Essential Space" toggle with an equally reachable restore.
 - [ ] Graceful degradation on non-Nothing devices (tile/share only).
 
-## M3 — Transport & pairing UI — ☐
-- [ ] `essencia-transport` crate: `EventBatch` framing, ACK/cursor logic.
-- [ ] `iroh` 1.6 endpoint + mDNS LAN discovery + `iroh-blobs` media transfer.
+## M3 — Transport & pairing UI — ◐ in progress
+- [x] `essencia-transport` crate: `EventBatch`/`Ack` framing (length-prefixed
+  JSON), ACK/cursor logic, two-device byte-pipe handoff tests (13 tests).
+- [ ] `iroh` 1.6 endpoint + mDNS LAN discovery + `iroh-blobs` media transfer
+  (needs an ADR for the new dependencies).
 - [ ] QR scan screen (camera) + fingerprint comparison + peer management.
 - [ ] Self-hosted Essentia node client (HTTP/WebDAV) with offline outbox.
 - [ ] Battery/thermal validation: sync session budget, no polling.
