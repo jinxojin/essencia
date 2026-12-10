@@ -10,9 +10,9 @@ import javax.crypto.SecretKey
 /**
  * Persisted device identity + vault key (PRINCIPLES §6): the device id is
  * stored in plain preferences (it is public pairing material), while the
- * device secret and vault key exist in preferences only as AES-GCM
- * ciphertext under an Android Keystore key. The vault key itself never
- * touches disk in the clear and never enters the database.
+ * device secret, vault key, and endpoint secret exist in preferences only
+ * as AES-GCM ciphertext under an Android Keystore key. Secrets never
+ * touch disk in the clear and never enter the database.
  *
  * Backup exclusion (manifest `dataExtractionRules`) covers this file too.
  */
@@ -20,6 +20,9 @@ data class StoredIdentity(
     val deviceId: String,
     val secretKeyBase64: String,
     val vaultKeyBase64: String,
+    /** iroh endpoint secret (ADR-0006 §5); empty on pre-slice-6 installs
+     *  until first launch generates and persists one. */
+    val endpointSecretBase64: String = "",
 )
 
 class DeviceIdentityStore(context: Context) {
@@ -31,10 +34,14 @@ class DeviceIdentityStore(context: Context) {
         val secretEnc = prefs.getString(KEY_SECRET_ENC, null) ?: return null
         val vaultEnc = prefs.getString(KEY_VAULT_ENC, null) ?: return null
         val cipher = VaultCipher(keystoreKey())
+        val endpointEnc = prefs.getString(KEY_ENDPOINT_ENC, null)
         return StoredIdentity(
             deviceId = deviceId,
             secretKeyBase64 = cipher.decrypt(secretEnc).toString(Charsets.UTF_8),
             vaultKeyBase64 = cipher.decrypt(vaultEnc).toString(Charsets.UTF_8),
+            endpointSecretBase64 = endpointEnc?.let {
+                cipher.decrypt(it).toString(Charsets.UTF_8)
+            } ?: "",
         )
     }
 
@@ -49,6 +56,10 @@ class DeviceIdentityStore(context: Context) {
             .putString(
                 KEY_VAULT_ENC,
                 cipher.encrypt(identity.vaultKeyBase64.toByteArray(Charsets.UTF_8)),
+            )
+            .putString(
+                KEY_ENDPOINT_ENC,
+                cipher.encrypt(identity.endpointSecretBase64.toByteArray(Charsets.UTF_8)),
             )
             .commit()
     }
@@ -80,5 +91,6 @@ class DeviceIdentityStore(context: Context) {
         const val KEY_DEVICE_ID = "device_id"
         const val KEY_SECRET_ENC = "secret_key_b64.enc"
         const val KEY_VAULT_ENC = "vault_key_b64.enc"
+        const val KEY_ENDPOINT_ENC = "endpoint_secret_b64.enc"
     }
 }

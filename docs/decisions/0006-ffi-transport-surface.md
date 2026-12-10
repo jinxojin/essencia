@@ -253,9 +253,20 @@ cross to Kotlin as anything but Keystore-wrapped stored strings.
    an idle peer returns `cancelled=true` with cursor unmoved; transport
    pre-cancelled-token test. (LAN tests serialize on a lock — parallel
    mDNS daemons on one host starve each other's discovery.)
-6. **Android:** `endpoint_secret_b64` in `DeviceIdentityStore`,
-   foreground `SyncService` (notification, Cancel, MulticastLock,
-   status polling), Gradle wiring to the bridge crate; real
+6. **Android — ✅ done 2026-12-10:** `endpoint_secret_b64` in
+   `DeviceIdentityStore` (Keystore-wrapped like the other secrets;
+   minted+persisted on first launch and migrated onto pre-slice-6
+   installs without touching the vault). Foreground `SyncService`
+   (`dataSync` type): owns the notification with a Cancel action,
+   holds `MulticastLock` for the session, computes wanted blob hashes
+   from local captures, drives one blocking `syncPeer`, polls
+   `status()` only while that session runs, and reports the honest
+   outcome (applied/blobs, cancelled, or the secret-free error).
+   `Sync now` in the scaffold UI starts it against the first paired
+   device (honest "no paired device yet" until QR pairing lands) and
+   requests `POST_NOTIFICATIONS` at tap time on Android 13+.
+   Manifest: INTERNET + network/multicast + FGS permissions.
+   Verified: assembleDebug + lint (0 errors) + JVM tests. Real
    phone↔desktop LAN test remains the ADR-0003 §5 go/no-go gate
    (hardware-blocked, unchanged).
 7. **File-backed blob sender** in `essencia-transport` (reader-based

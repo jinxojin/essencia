@@ -1,8 +1,13 @@
 package dev.essencia.mobile
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,8 +35,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import android.content.Intent
+import androidx.core.content.ContextCompat
 import dev.essencia.mobile.identity.DeviceIdentityStore
 import dev.essencia.mobile.identity.StoredIdentity
+import dev.essencia.mobile.sync.SyncService
+import dev.essencia.mobile.sync.SyncStateHolder
 import dev.essencia.mobile.theme.EssenciaPalette
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -44,6 +53,9 @@ import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.generateDeviceIdentity
 import uniffi.essencia_core.generateVaultKey
+import uniffi.essencia_mobile.TransportHandle
+import uniffi.essencia_mobile.generateEndpointSecret
+import uniffi.essencia_mobile.newTransportHandle
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -65,9 +77,10 @@ class MainActivity : ComponentActivity() {
 
 /**
  * First-run workspace screen: loads the Keystore-wrapped device
- * identity + vault key (creating them on first launch), opens the
- * on-disk workspace DB in `essencia-core`, and lists/saves notes.
- * Pairing and sync sessions are the next M1 steps (see TASKS.md).
+ * identity + vault key + endpoint secret (creating them on first
+ * launch), opens the on-disk workspace DB in `essencia-core`, lists/
+ * saves notes, and can start a foreground sync session with the first
+ * paired device. QR pairing UI is a later M3 step (see TASKS.md).
  *
  * The Capture button is the screen's single Execute action (Essential
  * Yellow, per the compose-design skill §3); all other colors/spacing
@@ -78,6 +91,7 @@ private fun EssenciaScaffoldScreen() {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
     var handle by remember { mutableStateOf<CoreHandle?>(null) }
+    var transport by remember { mutableStateOf<TransportHandle?>(null) }
     var deviceId by remember { mutableStateOf<String?>(null) }
     var notes by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -88,7 +102,7 @@ private fun EssenciaScaffoldScreen() {
         try {
             val result = withContext(Dispatchers.IO) {
                 val store = DeviceIdentityStore(context)
-                val identity = store.load() ?: run {
+                val loaded = store.load() ?: run {
                     val generated = generateDeviceIdentity()
                     val fresh = StoredIdentity(
                         deviceId = generated.deviceId,
@@ -98,17 +112,66 @@ private fun EssenciaScaffoldScreen() {
                     store.save(fresh)
                     fresh
                 }
+                // Pre-slice-6 installs have no endpoint secret yet:
+                // mint and persist one without touching the vault.
+                val identity = if (loaded.endpointSecretBase64.isEmpty()) {
+                    loaded.copy(endpointSecretBase64 = generateEndpointSecret())
+                        .also { store.save(it) }
+                } else {
+                    loaded
+                }
                 val dbPath = java.io.File(context.filesDir, "essencia.db").absolutePath
                 val opened = CoreHandle.open(dbPath, identity.deviceId, identity.vaultKeyBase64)
-                opened to identity.deviceId
+                val transportHandle = newTransportHandle(opened, identity.endpointSecretBase64)
+                SyncStateHolder.core = opened
+                SyncStateHolder.transport = transportHandle
+                Triple(opened, identity.deviceId, transportHandle)
             }
             handle = result.first
             deviceId = result.second
+            transport = result.third
             notes = withContext(Dispatchers.IO) { result.first.listCaptures(50u) }
         } catch (e: Exception) {
             error = e.message ?: "core failed to open"
         }
     }
+
+    // Sync start (ADR-0006 slice 6): resolves the first paired device
+    // with a node id and starts the foreground SyncService. On
+    // Android 13+ the notification permission is requested at this
+    // user-initiated moment, then sync starts either way.
+    val startSyncWithFirstPaired: () -> Unit = {
+        val current = handle
+        if (current != null) {
+            scope.launch {
+                try {
+                    val peer = withContext(Dispatchers.IO) {
+                        current.pairedDevices().firstOrNull { it.nodeId != null }
+                    }
+                    val nodeId = peer?.nodeId
+                    if (nodeId == null) {
+                        error = "No paired device yet — QR pairing arrives in a later step."
+                    } else {
+                        val intent = Intent(context, SyncService::class.java)
+                            .putExtra(SyncService.EXTRA_PEER_NODE_ID, nodeId)
+                        ContextCompat.startForegroundService(context, intent)
+                    }
+                } catch (e: Exception) {
+                    error = e.message ?: "sync failed to start"
+                }
+            }
+        }
+    }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        startSyncWithFirstPaired()
+    }
+    val needsNotifPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) != PackageManager.PERMISSION_GRANTED
 
     Column(
         modifier = Modifier
@@ -180,6 +243,17 @@ private fun EssenciaScaffoldScreen() {
                     }
                 },
             ) { Text("Delete newest") }
+            TextButton(
+                enabled = handle != null && transport != null,
+                colors = ButtonDefaults.textButtonColors(contentColor = colors.textPrimary),
+                onClick = {
+                    if (needsNotifPermission) {
+                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        startSyncWithFirstPaired()
+                    }
+                },
+            ) { Text("Sync now") }
         }
 
         if (error != null) {

@@ -5,10 +5,13 @@ UniFFI). Status: **scaffold builds** — debug + release APKs assemble with
 `libessencia_mobile.so` (the `essencia-mobile-ffi` bridge over core +
 transport, ADR-0006 slice 1) for arm64-v8a + x86_64, lint and JVM unit
 tests pass.
-The activity persists identity (device secret + vault key AES-GCM-wrapped
-under an Android Keystore key, see `identity/DeviceIdentityStore.kt`) and
-opens the on-disk workspace DB (`filesDir/essencia.db`). Capture entry
-points, pairing, and sync sessions are M1 proper next (see `../TASKS.md`).
+The activity persists identity (device secret + vault key + endpoint
+secret AES-GCM-wrapped under an Android Keystore key, see
+`identity/DeviceIdentityStore.kt`) and opens the on-disk workspace DB
+(`filesDir/essencia.db`). "Sync now" starts the foreground
+`sync/SyncService` (notification + Cancel + multicast lock) against
+the first paired device; QR pairing UI has not landed yet. Capture
+entry points are M1 proper next (see `../TASKS.md`).
 Runtime behavior on a real device/emulator has **not** been verified yet
 — no KVM on this machine and no device attached.
 
