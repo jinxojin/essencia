@@ -813,6 +813,13 @@ impl CoreHandle {
         Ok(())
     }
 
+    /// Removes a paired device (unpair). Returns whether it was paired.
+    pub fn remove_paired_device(&self, device_id: String) -> Result<bool, CoreError> {
+        let device = DeviceId::parse(device_id)?;
+        let mut inner = self.lock()?;
+        Ok(inner.db.remove_device(&device)?)
+    }
+
     /// All paired devices, in pairing order.
     pub fn paired_devices(&self) -> Result<Vec<PairedDeviceFfi>, CoreError> {
         let inner = self.lock()?;
@@ -971,6 +978,27 @@ mod tests {
             .unwrap();
         let replay = b.apply_batch_json(batch).unwrap();
         assert_eq!(replay.duplicate, 1);
+    }
+
+    #[test]
+    fn handle_pairs_and_unpairs_devices() {
+        let (handle, _, _) = handle();
+        let peer = generate_device_identity();
+        handle
+            .upsert_paired_device(
+                peer.device_id.clone(),
+                "Peer".into(),
+                peer.public_key_base64.clone(),
+                Some("node-1".into()),
+                None,
+            )
+            .unwrap();
+        assert_eq!(handle.paired_devices().unwrap().len(), 1);
+        assert!(handle.remove_paired_device(peer.device_id.clone()).unwrap());
+        assert!(handle.paired_devices().unwrap().is_empty());
+        // Second removal reports not-paired instead of failing.
+        assert!(!handle.remove_paired_device(peer.device_id).unwrap());
+        assert!(handle.remove_paired_device("not-hex".into()).is_err());
     }
 
     #[test]

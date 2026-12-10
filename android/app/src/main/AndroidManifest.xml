@@ -4,6 +4,9 @@
     <!-- LAN sync (ADR-0003/0006 slice 6): direct iroh/mDNS traffic plus
          the user-started foreground sync session. No location, no
          accounts, no push. -->
+    <!-- Camera only for scanning pairing QRs (ADR-0007); devices
+         without one can still show their own code to pair. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

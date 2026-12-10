@@ -38,6 +38,14 @@ transitive graph is in `Cargo.lock`.
 No new dependencies: it composes `essencia-core` (`store`+`ffi`) and
 `essencia-transport` (`iroh`+`lan-discovery`) above — see ADR-0006.
 
+## Android shell dependencies (`android/app/build.gradle.kts`)
+
+| Dependency | Version | License | Notes |
+|---|---|---|---|
+| JNA (`net.java.dev.jna:jna` @aar) | 5.14.0 | Apache-2.0 / LGPL-2.1-or-later | Required by UniFFI Kotlin bindings on Android |
+| ZXing core (`com.google.zxing:core`) | 3.5.3 | Apache-2.0 | QR generation for pairing (ADR-0007) |
+| zxing-android-embedded (`com.journeyapps`) | 4.3.0 | Apache-2.0 | QR scanning activity/contract for pairing (ADR-0007) |
+
 ## Fonts, assets, references
 
 - No fonts or media assets are bundled in this repo yet. The Android shell

@@ -1,0 +1,374 @@
+package dev.essencia.mobile.pairing
+
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import dev.essencia.mobile.theme.EssenciaRadius
+import dev.essencia.mobile.theme.EssenciaSpacing
+import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.EssenciaTypeSizes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.essencia_core.CoreHandle
+import uniffi.essencia_core.PairedDeviceFfi
+import uniffi.essencia_core.PairingPayloadFfi
+import uniffi.essencia_core.decodePairingPayload
+import uniffi.essencia_core.encodePairingPayload
+import uniffi.essencia_mobile.endpointIdFromSecret
+
+/**
+ * QR pairing (M3, ADR-0007): show our `ESSA1:` code, scan a peer's,
+ * compare fingerprints, then persist the pairing (and adopt the
+ * peer's vault when this device is still empty — see the confirm
+ * dialog rules). Peer list with unpair below.
+ *
+ * [onVaultAdopted] is called after a successful adopt-pairing with
+ * the new vault key; the owner reopens the workspace under it, which
+ * recomposes this screen with the fresh [CoreHandle].
+ */
+@Composable
+fun PairingScreen(
+    core: CoreHandle,
+    deviceId: String,
+    secretKeyBase64: String,
+    vaultKeyBase64: String,
+    endpointSecretBase64: String,
+    onVaultAdopted: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    val scope = rememberCoroutineScope()
+
+    var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var fingerprint by remember { mutableStateOf<String?>(null) }
+    var peers by remember { mutableStateOf<List<PairedDeviceFfi>>(emptyList()) }
+    var pending by remember { mutableStateOf<PairingPayloadFfi?>(null) }
+    var pendingAdoptsVault by remember { mutableStateOf(false) }
+    var pendingHasLocalData by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var messageIsError by remember { mutableStateOf(false) }
+
+    fun reloadPeers() {
+        scope.launch {
+            try {
+                peers = withContext(Dispatchers.IO) { core.pairedDevices() }
+            } catch (e: Exception) {
+                message = e.message ?: "failed to load paired devices"
+                messageIsError = true
+            }
+        }
+    }
+
+    val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val text = result.contents
+        if (text == null) {
+            message = "Scan cancelled."
+            messageIsError = false
+        } else {
+            scope.launch {
+                try {
+                    val decoded = withContext(Dispatchers.IO) { decodePairingPayload(text) }
+                    pendingAdoptsVault = decoded.vaultKeyBase64 != vaultKeyBase64
+                    pendingHasLocalData = withContext(Dispatchers.IO) {
+                        core.listCaptures(1u).isNotEmpty()
+                    }
+                    pending = decoded
+                } catch (e: Exception) {
+                    message = "That is not a valid Essencia pairing code."
+                    messageIsError = true
+                }
+            }
+        }
+    }
+
+    // (Re)generate our QR + peer list whenever the workspace handle
+    // changes (vault adoption swaps it) or on first composition.
+    LaunchedEffect(core) {
+        reloadPeers()
+        try {
+            val generated = withContext(Dispatchers.IO) {
+                val nodeId = endpointIdFromSecret(endpointSecretBase64)
+                val payload = encodePairingPayload(
+                    label = "Essencia Mobile",
+                    deviceId = deviceId,
+                    secretKeyBase64 = secretKeyBase64,
+                    vaultKeyBase64 = vaultKeyBase64,
+                    nodeId = nodeId,
+                    serverUrl = null,
+                )
+                val fp = decodePairingPayload(payload).fingerprint
+                payload to fp
+            }
+            fingerprint = generated.second
+            qrBitmap = withContext(Dispatchers.IO) { qrBitmap(generated.first, QR_SIZE_PX) }
+        } catch (e: Exception) {
+            message = e.message ?: "failed to build pairing code"
+            messageIsError = true
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .verticalScroll(rememberScrollState())
+            .padding(EssenciaSpacing.lg),
+    ) {
+        TextButton(onClick = onBack) { Text("Back") }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        Text("Pair device", fontSize = EssenciaTypeSizes.xl, color = colors.textDisplay)
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+
+        Text(
+            "Show this code on the other device",
+            fontSize = EssenciaTypeSizes.body,
+            color = colors.textPrimary,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        val bitmap = qrBitmap
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = "Essencia pairing QR code",
+                modifier = Modifier.size(240.dp),
+            )
+        } else {
+            Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textMuted)
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        fingerprint?.let { fp ->
+            Text(
+                "FINGERPRINT $fp",
+                fontSize = EssenciaTypeSizes.caption,
+                color = colors.textSecondary,
+                fontFamily = FontFamily.Monospace,
+            )
+            Text(
+                "Compare this fingerprint with the other device before accepting.",
+                fontSize = EssenciaTypeSizes.small,
+                color = colors.textMuted,
+            )
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        Text(
+            "This code contains your vault key. Only show or scan it with devices you intend to pair.",
+            fontSize = EssenciaTypeSizes.small,
+            color = colors.textSecondary,
+        )
+
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Text(
+            "Or scan the other device's code",
+            fontSize = EssenciaTypeSizes.body,
+            color = colors.textPrimary,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        TextButton(
+            colors = ButtonDefaults.textButtonColors(contentColor = colors.textPrimary),
+            onClick = {
+                val options = ScanOptions()
+                    .setPrompt("Scan the other device's Essencia pairing QR")
+                    .setOrientationLocked(true)
+                scanLauncher.launch(options)
+            },
+        ) { Text("Scan pairing QR") }
+
+        message?.let { msg ->
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                msg,
+                fontSize = EssenciaTypeSizes.small,
+                color = if (messageIsError) colors.error else colors.textSecondary,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Text("Paired devices", fontSize = EssenciaTypeSizes.body, color = colors.textPrimary)
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        if (peers.isEmpty()) {
+            Text(
+                "No paired devices yet.",
+                fontSize = EssenciaTypeSizes.small,
+                color = colors.textMuted,
+            )
+        }
+        peers.forEach { peer ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.surface, RoundedCornerShape(EssenciaRadius.medium))
+                    .padding(EssenciaSpacing.smd),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(peer.label, fontSize = EssenciaTypeSizes.body, color = colors.textPrimary)
+                    Text(
+                        "DEVICE ${peer.deviceId}",
+                        fontSize = EssenciaTypeSizes.caption,
+                        color = colors.textMuted,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text(
+                        peer.nodeId?.let { "NODE ${it.take(12)}…" } ?: "MAILBOX ONLY",
+                        fontSize = EssenciaTypeSizes.caption,
+                        color = colors.textMuted,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+                TextButton(
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+                    onClick = {
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    core.removePairedDevice(peer.deviceId)
+                                }
+                                reloadPeers()
+                                message = "Unpaired ${peer.label}."
+                                messageIsError = false
+                            } catch (e: Exception) {
+                                message = e.message ?: "unpair failed"
+                                messageIsError = true
+                            }
+                        }
+                    },
+                ) { Text("Unpair") }
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        }
+    }
+
+    pending?.let { candidate ->
+        val blocked = pendingAdoptsVault && pendingHasLocalData
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            containerColor = colors.surface,
+            title = { Text("Pair with ${candidate.label}?", color = colors.textDisplay) },
+            text = {
+                Column {
+                    Text(
+                        "FINGERPRINT ${candidate.fingerprint}",
+                        fontSize = EssenciaTypeSizes.small,
+                        color = colors.textSecondary,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    Text(
+                        "DEVICE ${candidate.deviceId}",
+                        fontSize = EssenciaTypeSizes.caption,
+                        color = colors.textMuted,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Text(
+                        candidate.nodeId?.let { "NODE ${it.take(12)}…" } ?: "MAILBOX ONLY (no direct node id)",
+                        fontSize = EssenciaTypeSizes.caption,
+                        color = colors.textMuted,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    Text(
+                        when {
+                            blocked ->
+                                "This phone already has local captures under its current vault. " +
+                                    "Pairing with a different vault is blocked until local data " +
+                                    "can be cleared (reset arrives in a later step)."
+                            pendingAdoptsVault ->
+                                "This phone is empty, so pairing will adopt this device's vault " +
+                                    "and reopen the workspace under it."
+                            else ->
+                                "Same vault. Pairing records this device for sync; nothing else changes."
+                        },
+                        fontSize = EssenciaTypeSizes.small,
+                        color = if (blocked) colors.error else colors.textSecondary,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    Text(
+                        "Only confirm if the fingerprint matches the other device's screen.",
+                        fontSize = EssenciaTypeSizes.small,
+                        color = colors.textMuted,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pending = null }) { Text("Cancel") }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !blocked,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.essentialYellow,
+                        contentColor = colors.essentialYellowInk,
+                    ),
+                    onClick = {
+                        val toPair = candidate
+                        val adopt = pendingAdoptsVault
+                        pending = null
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    core.upsertPairedDevice(
+                                        toPair.deviceId,
+                                        toPair.label,
+                                        toPair.publicKeyBase64,
+                                        toPair.nodeId,
+                                        toPair.serverUrl,
+                                    )
+                                }
+                                if (adopt) {
+                                    // Owner reopens the workspace under
+                                    // the new vault; LaunchedEffect(core)
+                                    // reloads peers/QR with the new handle.
+                                    onVaultAdopted(toPair.vaultKeyBase64)
+                                    message = "Paired with ${toPair.label} (vault adopted)."
+                                } else {
+                                    reloadPeers()
+                                    message = "Paired with ${toPair.label}."
+                                }
+                                messageIsError = false
+                            } catch (e: Exception) {
+                                message = e.message ?: "pairing failed"
+                                messageIsError = true
+                            }
+                        }
+                    },
+                ) { Text("Pair") }
+            },
+        )
+    }
+}
+
+private const val QR_SIZE_PX = 720

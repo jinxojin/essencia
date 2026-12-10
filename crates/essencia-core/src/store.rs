@@ -826,6 +826,18 @@ impl Database {
             .optional()?)
     }
 
+    /// Removes a paired device (unpair). Already-applied sealed events
+    /// from that device stay in the log (history is append-only); the
+    /// device simply loses future authentication/GC-quorum standing
+    /// (ADR-0005 §5, ADR-0007 §5).
+    pub fn remove_device(&mut self, device_id: &DeviceId) -> Result<bool, StoreError> {
+        let removed = self.conn.execute(
+            "DELETE FROM paired_devices WHERE device_id = ?1",
+            params![device_id.as_str()],
+        )?;
+        Ok(removed > 0)
+    }
+
     /// All paired devices, in pairing order.
     pub fn paired_devices(&self) -> Result<Vec<PairedDevice>, StoreError> {
         let mut stmt = self.conn.prepare(

@@ -61,6 +61,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     // UniFFI Kotlin bindings need JNA on Android (com.sun.jna.Pointer etc.).
     implementation("net.java.dev.jna:jna:5.14.0@aar")
+    // QR pairing (ADR-0007): generation + camera scanning, Apache-2.0.
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     // Test-only (Rollout #1 parity suite): no runtime footprint.
     testImplementation("junit:junit:4.13.2")

@@ -39,6 +39,7 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.identity.DeviceIdentityStore
 import dev.essencia.mobile.identity.StoredIdentity
+import dev.essencia.mobile.pairing.PairingScreen
 import dev.essencia.mobile.sync.SyncService
 import dev.essencia.mobile.sync.SyncStateHolder
 import dev.essencia.mobile.theme.EssenciaPalette
@@ -56,6 +57,16 @@ import uniffi.essencia_core.generateVaultKey
 import uniffi.essencia_mobile.TransportHandle
 import uniffi.essencia_mobile.generateEndpointSecret
 import uniffi.essencia_mobile.newTransportHandle
+
+/** Everything the first-launch open produced, kept as UI state. */
+private data class OpenWorkspace(
+    val core: CoreHandle,
+    val deviceId: String,
+    val transport: TransportHandle,
+    val secretKeyBase64: String,
+    val vaultKeyBase64: String,
+    val endpointSecretBase64: String,
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,6 +104,10 @@ private fun EssenciaScaffoldScreen() {
     var handle by remember { mutableStateOf<CoreHandle?>(null) }
     var transport by remember { mutableStateOf<TransportHandle?>(null) }
     var deviceId by remember { mutableStateOf<String?>(null) }
+    var secretKeyBase64 by remember { mutableStateOf<String?>(null) }
+    var vaultKeyBase64 by remember { mutableStateOf<String?>(null) }
+    var endpointSecretBase64 by remember { mutableStateOf<String?>(null) }
+    var showPairing by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf("") }
@@ -125,12 +140,22 @@ private fun EssenciaScaffoldScreen() {
                 val transportHandle = newTransportHandle(opened, identity.endpointSecretBase64)
                 SyncStateHolder.core = opened
                 SyncStateHolder.transport = transportHandle
-                Triple(opened, identity.deviceId, transportHandle)
+                OpenWorkspace(
+                    core = opened,
+                    deviceId = identity.deviceId,
+                    transport = transportHandle,
+                    secretKeyBase64 = identity.secretKeyBase64,
+                    vaultKeyBase64 = identity.vaultKeyBase64,
+                    endpointSecretBase64 = identity.endpointSecretBase64,
+                )
             }
-            handle = result.first
-            deviceId = result.second
-            transport = result.third
-            notes = withContext(Dispatchers.IO) { result.first.listCaptures(50u) }
+            handle = result.core
+            deviceId = result.deviceId
+            transport = result.transport
+            secretKeyBase64 = result.secretKeyBase64
+            vaultKeyBase64 = result.vaultKeyBase64
+            endpointSecretBase64 = result.endpointSecretBase64
+            notes = withContext(Dispatchers.IO) { result.core.listCaptures(50u) }
         } catch (e: Exception) {
             error = e.message ?: "core failed to open"
         }
@@ -172,6 +197,67 @@ private fun EssenciaScaffoldScreen() {
             context,
             Manifest.permission.POST_NOTIFICATIONS,
         ) != PackageManager.PERMISSION_GRANTED
+
+    // Pairing flow (M3): full-screen swap while active.
+    if (showPairing) {
+        val currentHandle = handle
+        val currentSecret = secretKeyBase64
+        val currentVault = vaultKeyBase64
+        val currentEndpointSecret = endpointSecretBase64
+        val currentDeviceId = deviceId
+        if (
+            currentHandle != null && currentSecret != null && currentVault != null &&
+            currentEndpointSecret != null && currentDeviceId != null
+        ) {
+            PairingScreen(
+                core = currentHandle,
+                deviceId = currentDeviceId,
+                secretKeyBase64 = currentSecret,
+                vaultKeyBase64 = currentVault,
+                endpointSecretBase64 = currentEndpointSecret,
+                onVaultAdopted = { newVault ->
+                    scope.launch {
+                        try {
+                            val reopened = withContext(Dispatchers.IO) {
+                                val store = DeviceIdentityStore(context)
+                                val current = store.load()
+                                    ?: error("identity missing")
+                                store.save(current.copy(vaultKeyBase64 = newVault))
+                                SyncStateHolder.transport?.shutdown()
+                                val dbPath = java.io.File(
+                                    context.filesDir,
+                                    "essencia.db",
+                                ).absolutePath
+                                val newCore = CoreHandle.open(
+                                    dbPath,
+                                    current.deviceId,
+                                    newVault,
+                                )
+                                val newTransport = newTransportHandle(
+                                    newCore,
+                                    current.endpointSecretBase64,
+                                )
+                                SyncStateHolder.core = newCore
+                                SyncStateHolder.transport = newTransport
+                                currentHandle.close()
+                                newCore to newTransport
+                            }
+                            handle = reopened.first
+                            transport = reopened.second
+                            vaultKeyBase64 = newVault
+                            notes = withContext(Dispatchers.IO) {
+                                reopened.first.listCaptures(50u)
+                            }
+                        } catch (e: Exception) {
+                            error = e.message ?: "vault adoption failed"
+                        }
+                    }
+                },
+                onBack = { showPairing = false },
+            )
+            return
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -255,6 +341,11 @@ private fun EssenciaScaffoldScreen() {
                 },
             ) { Text("Sync now") }
         }
+        TextButton(
+            enabled = handle != null && transport != null,
+            colors = ButtonDefaults.textButtonColors(contentColor = colors.textPrimary),
+            onClick = { showPairing = true },
+        ) { Text("Pair device") }
 
         if (error != null) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.smd))

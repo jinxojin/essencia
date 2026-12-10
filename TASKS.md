@@ -118,7 +118,11 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   real-device LAN gate. Slices in ADR.
 - [ ] Real phone↔desktop LAN/NAT test as go/no-go gate (ADR-0003 §5) —
   needs Android shell + hardware; same-host test is not sufficient proof.
-- [ ] QR scan screen (camera) + fingerprint comparison + peer management.
+- [x] QR pairing ✅ (ADR-0007): show-our-QR (ESSA1 payload incl. stable
+  node id) + camera scan via ZXing, fingerprint confirm before
+  persisting, vault-adoption rule for empty devices, paired-device
+  list + unpair (core `remove_paired_device`). Runtime camera flow
+  unverified (no device/KVM here) — compile/lint/JVM round-trip only.
 - [ ] Self-hosted `essencia-node` client (HTTPS mailbox, ADR-0003 §2) with
   offline outbox; pairing payload gains `vault_id` (pre-release ESSA1).
 - [ ] Battery/thermal validation: sync session budget, no polling.

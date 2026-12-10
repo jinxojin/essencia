@@ -8,10 +8,12 @@ tests pass.
 The activity persists identity (device secret + vault key + endpoint
 secret AES-GCM-wrapped under an Android Keystore key, see
 `identity/DeviceIdentityStore.kt`) and opens the on-disk workspace DB
-(`filesDir/essencia.db`). "Sync now" starts the foreground
+(`filesDir/essencia.db`). "Pair device" opens the QR pairing screen
+(show our `ESSA1:` code / scan theirs via ZXing, fingerprint confirm,
+peer list + unpair — ADR-0007); "Sync now" starts the foreground
 `sync/SyncService` (notification + Cancel + multicast lock) against
-the first paired device; QR pairing UI has not landed yet. Capture
-entry points are M1 proper next (see `../TASKS.md`).
+the first paired device. Capture entry points are M1 proper next
+(see `../TASKS.md`).
 Runtime behavior on a real device/emulator has **not** been verified yet
 — no KVM on this machine and no device attached.
 
