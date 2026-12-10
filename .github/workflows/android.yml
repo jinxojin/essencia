@@ -26,13 +26,21 @@ jobs:
       - name: Free disk space
         uses: jlumbroso/free-disk-space@main
         with:
-          tool-cache: true
+          preinstalled-runtimes: true
           android: true
           dotnet: true
           haskell: true
           large-packages: true
           docker-images: true
           swap-storage: true
+
+      # free-disk-space deletes /usr/local/lib/android; the runner user
+      # cannot recreate it (root-owned parent), which setup-android
+      # needs. Recreate it writable.
+      - name: Recreate Android SDK parent directory
+        run: |
+          sudo mkdir -p /usr/local/lib/android
+          sudo chown -R "$(whoami)" /usr/local/lib/android
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
