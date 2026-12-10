@@ -102,15 +102,23 @@ fun removeDepCdylibs() {
     }
 }
 
+// ABI list is overridable (CI builds arm64-v8a only to fit runner disk;
+// local default also covers x86_64 for emulators):
+//   ./gradlew :app:assembleDebug -PessenciaAbis=arm64-v8a
+val essenciaAbis: List<String> = (findProperty("essenciaAbis") as? String)
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?: listOf("arm64-v8a", "x86_64")
+
 val cargoNdkDebug by tasks.registering(Exec::class) {
     group = "essencia"
     description = "Build essencia-mobile-ffi (debug) for Android ABIs via cargo-ndk."
     workingDir(repoRoot)
     environment(cargoEnvironment())
     commandLine(
-        "cargo", "ndk", "-t", "arm64-v8a", "-t", "x86_64",
-        "-o", jniLibsDir.absolutePath,
-        "build", "-p", "essencia-mobile-ffi",
+        listOf("cargo", "ndk") + essenciaAbis.flatMap { listOf("-t", it) } +
+            listOf("-o", jniLibsDir.absolutePath, "build", "-p", "essencia-mobile-ffi"),
     )
     doLast { removeDepCdylibs() }
     outputs.upToDateWhen { false }
@@ -122,9 +130,8 @@ val cargoNdkRelease by tasks.registering(Exec::class) {
     workingDir(repoRoot)
     environment(cargoEnvironment())
     commandLine(
-        "cargo", "ndk", "-t", "arm64-v8a", "-t", "x86_64",
-        "-o", jniLibsDir.absolutePath,
-        "build", "--release", "-p", "essencia-mobile-ffi",
+        listOf("cargo", "ndk") + essenciaAbis.flatMap { listOf("-t", it) } +
+            listOf("-o", jniLibsDir.absolutePath, "build", "--release", "-p", "essencia-mobile-ffi"),
     )
     doLast { removeDepCdylibs() }
     outputs.upToDateWhen { false }

@@ -19,6 +19,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Runner disks are small (~14 GB free) and dual-ABI debug Rust
+      # builds + SDK/NDK overflow them ("No space left on device").
+      # Reclaim the preinstalled toolchains, then build arm64-v8a only
+      # (physical devices; x86_64 stays a local/emulator target).
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
@@ -56,7 +71,7 @@ jobs:
         working-directory: android
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
-        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest
+        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest -PessenciaAbis=arm64-v8a
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
