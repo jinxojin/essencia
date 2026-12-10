@@ -35,8 +35,8 @@ async fn two_endpoints_find_each_other_via_mdns() {
     )
     .unwrap();
 
-    let (endpoint_a, _disc_a) = bind_endpoint_lan(&device_a).await.unwrap();
-    let (endpoint_b, _disc_b) = bind_endpoint_lan(&device_b).await.unwrap();
+    let (endpoint_a, _disc_a) = bind_endpoint_lan(&device_a, None).await.unwrap();
+    let (endpoint_b, _disc_b) = bind_endpoint_lan(&device_b, None).await.unwrap();
 
     ws_a.with(|db, _engine| {
         db.upsert_device(

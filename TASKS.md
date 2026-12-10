@@ -106,9 +106,10 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   Kotlin API unchanged apart from the loaded library name).
   `Workspace` extraction ✅ (core `workspace.rs`, `CoreHandle` wraps
   `Arc<Workspace>`; concurrent-save tested). Transport session on
-  `&Workspace` ✅ (lock-per-op; save-during-session test). Remaining:
-  blocking `TransportHandle` façade, persisted endpoint secret.
-  Slices in the ADR.
+  `&Workspace` ✅ (lock-per-op; save-during-session test). Endpoint
+  secret ✅ (`bind_endpoint_lan` secret param; bridge
+  generate/id-from-secret; bound-id == derived-id test). Remaining:
+  blocking `TransportHandle` façade. Slices in the ADR.
 - [ ] Real phone↔desktop LAN/NAT test as go/no-go gate (ADR-0003 §5) —
   needs Android shell + hardware; same-host test is not sufficient proof.
 - [ ] QR scan screen (camera) + fingerprint comparison + peer management.

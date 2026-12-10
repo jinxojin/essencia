@@ -225,8 +225,16 @@ cross to Kotlin as anything but Keystore-wrapped stored strings.
    iroh/blob/LAN tests green on the new shape, plus
    `save_completes_while_session_in_flight`: a save on the same
    workspace lands mid-session and travels on the next one.
-4. **Endpoint secret:** `bind_endpoint_lan` secret parameter + bridge
-   generate/id functions; test stable id across rebind.
+4. **Endpoint secret — ✅ done 2026-12-10:** `bind_endpoint_lan(device,
+   Option<SecretKey>)` (iroh builder `.secret_key`; `None` = random
+   bind); transport test proves one secret reproduces the same
+   `EndpointId` across rebinds and a different secret differs. Bridge
+   free functions `generate_endpoint_secret` /
+   `endpoint_id_from_secret` (secret-free `CoreError` on malformed
+   input) replace the spike placeholders; bridge test binds a real
+   endpoint with the secret and asserts the bound id equals the derived
+   id. Kotlin persistence (`endpoint_secret_b64` in
+   `DeviceIdentityStore`) lands with slice 6.
 5. **Bridge façade:** `TransportHandle` with runtime, one-session
    guard, cancellation token in the session loop, progress cell,
    `SyncOutcomeFfi`/`SyncStatusFfi`; host end-to-end test — two bridge

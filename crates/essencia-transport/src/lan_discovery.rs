@@ -17,6 +17,7 @@ use std::net::{IpAddr, SocketAddr};
 
 use essencia_core::ids::DeviceId;
 use iroh::EndpointId;
+use iroh::SecretKey;
 use iroh::address_lookup::memory::MemoryLookup;
 use iroh::address_lookup::{EndpointData, EndpointInfo};
 use iroh::endpoint::Endpoint;
@@ -48,13 +49,23 @@ impl Drop for LanDiscovery {
 
 /// Binds an endpoint that discovers LAN peers via mDNS. Dial peers
 /// afterwards with the usual `sync_now(&endpoint, peer_id, …)`.
-pub async fn bind_endpoint_lan(device: &DeviceId) -> Result<(Endpoint, LanDiscovery), IrohError> {
+///
+/// With `secret = Some(..)` the endpoint id is derived from that secret
+/// key, so it stays stable across rebinds and process restarts (the
+/// persisted-secret flow of ADR-0006 §5: shells bind per session but
+/// pair by node id). `None` keeps today's random-per-bind identity.
+pub async fn bind_endpoint_lan(
+    device: &DeviceId,
+    secret: Option<SecretKey>,
+) -> Result<(Endpoint, LanDiscovery), IrohError> {
     let lookup = memory_lookup();
-    let endpoint = Endpoint::builder(Minimal)
+    let mut builder = Endpoint::builder(Minimal)
         .address_lookup(lookup.clone())
-        .alpns(vec![ALPN.to_vec()])
-        .bind()
-        .await?;
+        .alpns(vec![ALPN.to_vec()]);
+    if let Some(secret) = secret {
+        builder = builder.secret_key(secret);
+    }
+    let endpoint = builder.bind().await?;
 
     let daemon =
         ServiceDaemon::new().map_err(|e| IrohError::LanDiscovery(format!("daemon: {e}")))?;
@@ -176,6 +187,34 @@ mod tests {
         resolved.addresses = addresses;
         resolved.port = port;
         resolved
+    }
+
+    #[tokio::test]
+    async fn secret_key_makes_endpoint_id_stable_across_rebinds() {
+        // ADR-0006 §5: shells bind per session but pair by node id, so the
+        // persisted secret must reproduce the same EndpointId every bind.
+        let device = DeviceId::generate();
+        let secret = SecretKey::generate();
+
+        let (endpoint, _disc) = bind_endpoint_lan(&device, Some(secret.clone()))
+            .await
+            .unwrap();
+        let first = endpoint.id();
+        assert_eq!(first.to_string(), secret.public().to_string());
+        drop(endpoint);
+        drop(_disc);
+
+        let (endpoint, _disc) = bind_endpoint_lan(&device, Some(secret.clone()))
+            .await
+            .unwrap();
+        assert_eq!(endpoint.id(), first);
+        drop(endpoint);
+        drop(_disc);
+
+        let (endpoint, _disc) = bind_endpoint_lan(&device, Some(SecretKey::generate()))
+            .await
+            .unwrap();
+        assert_ne!(endpoint.id(), first);
     }
 
     #[tokio::test]

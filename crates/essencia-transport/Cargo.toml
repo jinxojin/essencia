@@ -11,12 +11,12 @@ repository.workspace = true
 [dependencies]
 base64.workspace = true
 essencia-core = { path = "../essencia-core", default-features = false, features = ["store"] }
-iroh = { version = "1.6", optional = true }
+iroh = { workspace = true, optional = true }
 mdns-sd = { version = "0.22", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { version = "1", features = ["rt", "net", "macros", "time"], optional = true }
+tokio = { workspace = true, optional = true }
 
 [features]
 iroh = ["dep:iroh", "dep:tokio"]
