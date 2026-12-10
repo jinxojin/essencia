@@ -13,14 +13,24 @@ base64.workspace = true
 blake3.workspace = true
 chacha20poly1305.workspace = true
 getrandom.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-uniffi = { workspace = true, features = ["cli"] }
+uniffi = { workspace = true, features = ["cli"], optional = true }
 uuid.workspace = true
 x25519-dalek.workspace = true
 zeroize.workspace = true
+
+# Feature gates (desktop adoption, HANDOFF D1): the pure layers
+# (ids/hlc/domain/crypto/sync/pairing) are always compiled; `store` pulls
+# rusqlite+libsqlite3-sys and `ffi` (which implies store) pulls UniFFI.
+# Desktop depends with default-features = false so neither the bundled
+# SQLite nor UniFFI enters its sqlx-based binary.
+[features]
+default = ["store", "ffi"]
+store = ["dep:rusqlite"]
+ffi = ["dep:uniffi", "store"]
 
 [lib]
 name = "essencia_core"
@@ -29,3 +39,8 @@ crate-type = ["lib", "cdylib", "staticlib"]
 [[bin]]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
+required-features = ["ffi"]
+
+[[example]]
+name = "gen_sync_vectors"
+required-features = ["store"]

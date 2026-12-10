@@ -1,0 +1,498 @@
+//! Direct peer-to-peer sync over `iroh` (ADR-0002), behind the `iroh` feature.
+//!
+//! One QUIC connection carries two bidirectional streams per side:
+//! the stream a side opens carries its `Hello`, its outbound `Batch` frames,
+//! and its `Done`, and receives that side's `Ack`s back; the stream it accepts
+//! carries the peer's outbound, and this side writes its `Ack`s back on it.
+//! Each side interleaves one write with a read on both streams, so there is
+//! no lockstep, no polling, and no head-of-line dependency between the two
+//! directions.
+//!
+//! The engine and database stay synchronous; only the byte pipe is async.
+//! Nothing here understands plaintext — the same sealed `EventBatch` frames
+//! as every other transport.
+
+use std::collections::BTreeSet;
+
+use iroh::EndpointId;
+use iroh::address_lookup::memory::MemoryLookup;
+use iroh::address_lookup::{EndpointData, EndpointInfo};
+use iroh::endpoint::presets::Minimal;
+use iroh::endpoint::{Connection, Endpoint, RecvStream};
+
+use crate::blobs::{BlobError, BlobExchange, BlobReceiver, BlobSender};
+use crate::framing::{Decoder, FrameError, Message, encode_frame};
+use crate::session::{SessionError, handle_message, next_batch};
+use essencia_core::engine::{DEFAULT_BATCH_LIMIT, SyncEngine};
+use essencia_core::ids::DeviceId;
+use essencia_core::store::Database;
+
+/// ALPN for the sync protocol.
+pub const ALPN: &[u8] = b"essencia-sync/v1";
+
+/// What one session accomplished.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SessionStats {
+    /// Outbound batch frames written.
+    pub batches_sent: usize,
+    /// Events inside those frames.
+    pub events_sent: usize,
+    /// Inbound events written to the local store.
+    pub applied: usize,
+    /// Inbound events already known.
+    pub duplicate: usize,
+    /// Inbound events older than the local row.
+    pub stale: usize,
+    /// Inbound events that failed to decode (surface these to the user).
+    pub failed: usize,
+    /// Blobs sent and ACKed `ok` by the peer.
+    pub blobs_sent: usize,
+    /// Blobs received and hash-verified.
+    pub blobs_received: usize,
+    /// Verified blob bytes received.
+    pub blob_bytes_received: u64,
+    /// Blobs that failed: rejected by the peer, corrupt, or missing
+    /// (wanted but never offered). Surface these to the user.
+    pub blob_failed: usize,
+}
+
+/// Shared in-process address table (ADR-0002).
+///
+/// Endpoints registered against the same `MemoryLookup` can dial each other by
+/// `EndpointId`. This is the addressing stand-in for tests and for the current
+/// milestone; real LAN discovery (mDNS or the pairing QR's published address)
+/// replaces it later without touching the session logic below.
+pub fn memory_lookup() -> MemoryLookup {
+    MemoryLookup::new()
+}
+
+/// Binds a sync endpoint with no relay and the given address table.
+pub async fn bind_endpoint_with(lookup: &MemoryLookup) -> Result<Endpoint, IrohError> {
+    Ok(Endpoint::builder(Minimal)
+        .address_lookup(lookup.clone())
+        .alpns(vec![ALPN.to_vec()])
+        .bind()
+        .await?)
+}
+
+/// Publishes `endpoint`'s bound sockets into `lookup`, so peers registered
+/// against the same table can dial it.
+pub fn advertise(lookup: &MemoryLookup, endpoint: &Endpoint) {
+    let addrs: BTreeSet<_> = endpoint.bound_sockets().into_iter().collect();
+    lookup.add_endpoint_info(EndpointInfo::from_parts(
+        endpoint.id(),
+        EndpointData::from(addrs),
+    ));
+}
+
+/// Dials a paired peer and runs a full symmetric sync session.
+pub async fn sync_now(
+    endpoint: &Endpoint,
+    peer: EndpointId,
+    engine: &mut SyncEngine,
+    db: &mut Database,
+) -> Result<SessionStats, IrohError> {
+    let conn = endpoint.connect(peer, ALPN).await?;
+    run_session(conn, engine, db).await
+}
+
+/// Dials a paired peer and runs a symmetric sync + blob exchange session.
+/// Returns the stats and every blob received (hash-verified) this session.
+pub async fn sync_now_with_blobs(
+    endpoint: &Endpoint,
+    peer: EndpointId,
+    engine: &mut SyncEngine,
+    db: &mut Database,
+    exchange: BlobExchange,
+) -> Result<(SessionStats, Vec<(String, Vec<u8>)>), IrohError> {
+    let conn = endpoint.connect(peer, ALPN).await?;
+    run_session_with_blobs(conn, engine, db, exchange).await
+}
+
+/// Waits for one inbound peer connection and runs a full symmetric session.
+pub async fn serve_and_sync(
+    endpoint: &Endpoint,
+    engine: &mut SyncEngine,
+    db: &mut Database,
+) -> Result<SessionStats, IrohError> {
+    let incoming = endpoint.accept().await.ok_or(IrohError::NoIncoming)?;
+    let conn = incoming.accept()?.await?;
+    run_session(conn, engine, db).await
+}
+
+/// Runs the role-symmetric session on an established connection.
+pub async fn run_session(
+    conn: Connection,
+    engine: &mut SyncEngine,
+    db: &mut Database,
+) -> Result<SessionStats, IrohError> {
+    // A sync-only session still exchanges the (empty) blob handshake, so
+    // the two session shapes are wire-identical up to the blob frames.
+    Ok(
+        run_session_with_blobs(conn, engine, db, BlobExchange::empty())
+            .await?
+            .0,
+    )
+}
+
+/// Runs the role-symmetric session with a blob exchange phase.
+///
+/// Phase order per direction: `Hello`, `BlobWant`, batches (one in flight,
+/// ACK-gated), blobs (one in flight, ACK-gated, only hashes the peer
+/// asked for), `BlobPhaseDone`, `Done`. `Done` and the ack-stream finish
+/// are gated on blob completion both ways, so a stream never closes
+/// mid-blob. Termination otherwise follows `run_session`: both EOFs mean
+/// the peer finished cleanly, and `Done`+`BlobPhaseDone` must have arrived.
+pub async fn run_session_with_blobs(
+    conn: Connection,
+    engine: &mut SyncEngine,
+    db: &mut Database,
+    exchange: BlobExchange,
+) -> Result<(SessionStats, Vec<(String, Vec<u8>)>), IrohError> {
+    // Stream we opened: our outbound + the Ack stream returning to us.
+    let (mut send, ack_recv) = conn.open_bi().await?;
+    // Announce ourselves *before* waiting for the peer's stream: a QUIC peer
+    // learns of an opened stream only when its first bytes arrive, so waiting
+    // on accept_bi first would make both sides wait for the other's Hello.
+    send.write_all(&encode_frame(&Message::Hello {
+        device: engine.device().clone(),
+    })?)
+    .await?;
+    // Stream the peer opened: its inbound + our Ack write-back.
+    let (mut ack_send, mut inbound) = conn.accept_bi().await?;
+
+    let mut inbound_decoder = Decoder::default();
+    let mut inbound_buf = vec![0u8; 64 * 1024];
+    let mut stats = SessionStats::default();
+
+    // The peer's first frame must be its Hello: it names the device our
+    // outbound cursor is keyed on. Anything queued behind it is processed
+    // after the cursor key is known.
+    let mut pending: Vec<Message> = Vec::new();
+    let mut peer_device: Option<DeviceId> = None;
+    while peer_device.is_none() {
+        let (messages, eof) =
+            read_more(&mut inbound_decoder, &mut inbound, &mut inbound_buf).await?;
+        if eof {
+            return Err(IrohError::Protocol("peer closed before its Hello"));
+        }
+        for message in messages {
+            match message {
+                Message::Hello { device } if peer_device.is_none() => peer_device = Some(device),
+                other => pending.push(other),
+            }
+        }
+    }
+    let peer_device = peer_device.expect("loop exits only with a Hello");
+
+    // Authenticate the peer (ADR-0003): the QUIC remote endpoint id is
+    // cryptographic identity, and it must match the paired `node_id` for
+    // the device claimed in Hello. A spoofed Hello from any other endpoint
+    // is rejected before a single batch is applied. Peers paired without a
+    // node id (mailbox-only) have nothing to match against here.
+    if let Some(paired) = db
+        .paired_device(&peer_device)
+        .map_err(SessionError::Store)?
+        && let Some(expected) = &paired.node_id
+        && *expected != conn.remote_id().to_string()
+    {
+        return Err(IrohError::Protocol(
+            "peer endpoint does not match the paired device",
+        ));
+    }
+
+    // Reader tasks own the two recv streams from here on. The previous
+    // design raced both reads with `tokio::select!`, and dropping the
+    // losing read future mid-read could discard a chunk already pulled
+    // from the QUIC stream — in practice the `Done` frame — leaving both
+    // sides spinning on an EOF-ready branch forever (observed: the
+    // two-endpoint test at 100% CPU, never terminating). Awaiting a
+    // channel is cancellation-safe, and each reader polls sequentially.
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<StreamItem, IrohError>>(64);
+    tokio::spawn(forward_stream(inbound, tx.clone(), true));
+    tokio::spawn(forward_stream(ack_recv, tx, false));
+
+    let mut outbound_done = false;
+    // One batch in flight per direction: paging again before its Ack would
+    // re-send the identical page (the cursor only moves on Ack), so wait.
+    let mut awaiting_ack = false;
+    let mut peer_done = false;
+    let mut acks_written_back = false;
+    let mut inbound_eof = false;
+    let mut acks_eof = false;
+    // Blob phase state (see run_session_with_blobs docs).
+    let mut blob_receiver = BlobReceiver::default();
+    let mut peer_wanted: Option<Vec<String>> = None;
+    let mut send_queue: std::collections::VecDeque<BlobSender> = std::collections::VecDeque::new();
+    let mut current_sender: Option<BlobSender> = None;
+    let mut awaiting_blob: Option<String> = None;
+    let mut want_sent = false;
+    let mut blob_phase_done_sent = false;
+    let mut peer_blob_phase_done = false;
+
+    loop {
+        for message in pending.drain(..) {
+            match message {
+                Message::Done => peer_done = true,
+                Message::Hello { .. } => {}
+                Message::Batch { batch } => {
+                    let reply = handle_message(engine, db, &Message::Batch { batch })?;
+                    if let Some(outcome) = reply.outcome {
+                        stats.applied += outcome.applied;
+                        stats.duplicate += outcome.duplicate;
+                        stats.stale += outcome.stale;
+                        stats.failed += outcome.failed.len();
+                    }
+                    if let Some(ack) = reply.ack {
+                        ack_send
+                            .write_all(&encode_frame(&Message::Ack { ack })?)
+                            .await?;
+                    }
+                }
+                Message::Ack { ack } => {
+                    handle_message(engine, db, &Message::Ack { ack })?;
+                    awaiting_ack = false;
+                }
+                Message::BlobWant { hashes } => {
+                    if peer_wanted.is_none() {
+                        for (hash, bytes) in &exchange.offer {
+                            if hashes.contains(hash) {
+                                match BlobSender::new(hash.clone(), bytes.clone()) {
+                                    Ok(sender) => send_queue.push_back(sender),
+                                    Err(_) => stats.blob_failed += 1,
+                                }
+                            }
+                        }
+                        peer_wanted = Some(hashes);
+                    }
+                }
+                blob_message @ (Message::BlobBegin { .. }
+                | Message::BlobChunk { .. }
+                | Message::BlobEnd { .. }) => {
+                    if let Some(ack) = blob_receiver.handle(&blob_message)? {
+                        if let Message::BlobAck { ok: true, .. } = &ack {
+                            stats.blobs_received += 1;
+                            stats.blob_bytes_received += blob_receiver
+                                .completed()
+                                .last()
+                                .map(|(_, bytes)| bytes.len() as u64)
+                                .unwrap_or(0);
+                        }
+                        ack_send.write_all(&encode_frame(&ack)?).await?;
+                    }
+                }
+                Message::BlobAck { hash, ok } => {
+                    if awaiting_blob.as_deref() == Some(hash.as_str()) {
+                        awaiting_blob = None;
+                        if ok {
+                            stats.blobs_sent += 1;
+                        } else {
+                            stats.blob_failed += 1;
+                        }
+                    }
+                }
+                Message::BlobPhaseDone => {
+                    peer_blob_phase_done = true;
+                    stats.blob_failed += blob_receiver.mark_missing(&exchange.wanted);
+                }
+            }
+        }
+        let inbound_blob_complete = peer_blob_phase_done
+            && exchange.wanted.iter().all(|hash| {
+                blob_receiver.completed().iter().any(|(h, _)| h == hash)
+                    || blob_receiver.failed().contains(hash)
+            });
+        if peer_done && inbound_blob_complete && !acks_written_back {
+            ack_send.finish()?;
+            acks_written_back = true;
+        }
+        if !want_sent {
+            send.write_all(&encode_frame(&Message::BlobWant {
+                hashes: exchange.wanted.clone(),
+            })?)
+            .await?;
+            want_sent = true;
+        }
+        let blob_send_complete = peer_wanted.is_some()
+            && send_queue.is_empty()
+            && current_sender.is_none()
+            && awaiting_blob.is_none();
+        if !outbound_done && !awaiting_ack {
+            match next_batch(engine, db, &peer_device, DEFAULT_BATCH_LIMIT)? {
+                Some(message) => {
+                    if let Message::Batch { batch } = &message {
+                        stats.batches_sent += 1;
+                        stats.events_sent += batch.len();
+                    }
+                    send.write_all(&encode_frame(&message)?).await?;
+                    awaiting_ack = true;
+                }
+                None => {
+                    if blob_send_complete && !blob_phase_done_sent {
+                        send.write_all(&encode_frame(&Message::BlobPhaseDone)?)
+                            .await?;
+                        blob_phase_done_sent = true;
+                    }
+                    if blob_send_complete && blob_phase_done_sent {
+                        send.write_all(&encode_frame(&Message::Done)?).await?;
+                        send.finish()?;
+                        outbound_done = true;
+                    }
+                }
+            }
+        }
+        // One blob frame per iteration, one blob in flight per direction.
+        if peer_wanted.is_some() && awaiting_blob.is_none() && !blob_phase_done_sent {
+            if current_sender.is_none() {
+                current_sender = send_queue.pop_front();
+            }
+            match &mut current_sender {
+                Some(sender) => {
+                    if let Some(message) = sender.next_message() {
+                        let is_end = matches!(message, Message::BlobEnd { .. });
+                        let hash = sender.hash().to_string();
+                        send.write_all(&encode_frame(&message)?).await?;
+                        if is_end {
+                            awaiting_blob = Some(hash);
+                            current_sender = None;
+                        }
+                    }
+                }
+                None => {
+                    send.write_all(&encode_frame(&Message::BlobPhaseDone)?)
+                        .await?;
+                    blob_phase_done_sent = true;
+                }
+            }
+        }
+        if inbound_eof && acks_eof {
+            break;
+        }
+        match rx.recv().await {
+            Some(Ok(StreamItem::Msg(message))) => pending.push(message),
+            Some(Ok(StreamItem::InboundEof)) => inbound_eof = true,
+            Some(Ok(StreamItem::AckEof)) => acks_eof = true,
+            Some(Err(error)) => return Err(error),
+            None => {
+                inbound_eof = true;
+                acks_eof = true;
+            }
+        }
+    }
+    // EOF or a peer close without `Done` means the peer abandoned the
+    // session mid-sync: surfaces as a protocol error, not a quiet success.
+    if !peer_done {
+        return Err(IrohError::Protocol("peer closed without Done"));
+    }
+    if !peer_blob_phase_done {
+        return Err(IrohError::Protocol("peer closed without BlobPhaseDone"));
+    }
+    Ok((stats, blob_receiver.take_completed()))
+}
+
+/// One item from a reader task: a decoded frame, or which stream reached EOF.
+#[derive(Debug)]
+enum StreamItem {
+    Msg(Message),
+    InboundEof,
+    AckEof,
+}
+
+/// Sequentially reads one recv stream and forwards decoded frames to the
+/// session loop. Never cancelled mid-read (see `run_session`), so no chunk
+/// pulled from the QUIC stream can be lost.
+async fn forward_stream(
+    mut recv: RecvStream,
+    tx: tokio::sync::mpsc::Sender<Result<StreamItem, IrohError>>,
+    is_inbound: bool,
+) {
+    let mut decoder = Decoder::default();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match read_more(&mut decoder, &mut recv, &mut buf).await {
+            Ok((messages, eof)) => {
+                for message in messages {
+                    if tx.send(Ok(StreamItem::Msg(message))).await.is_err() {
+                        return;
+                    }
+                }
+                if eof {
+                    let item = if is_inbound {
+                        StreamItem::InboundEof
+                    } else {
+                        StreamItem::AckEof
+                    };
+                    let _ = tx.send(Ok(item)).await;
+                    return;
+                }
+            }
+            Err(error) => {
+                let _ = tx.send(Err(error)).await;
+                return;
+            }
+        }
+    }
+}
+
+async fn read_more(
+    decoder: &mut Decoder,
+    recv: &mut RecvStream,
+    buf: &mut [u8],
+) -> Result<(Vec<Message>, bool), IrohError> {
+    match recv.read(buf).await {
+        Ok(Some(n)) => Ok((decoder.push(&buf[..n])?, false)),
+        Ok(None) => Ok((Vec::new(), true)),
+        // A peer that finished the session drops its Connection, which
+        // surfaces as an application close racing the stream FINs. The
+        // protocol's own `Done` frame (checked below in run_session) is what
+        // proves the peer sent everything, so a clean close ends the stream.
+        Err(iroh::endpoint::ReadError::ConnectionLost(
+            iroh::endpoint::ConnectionError::ApplicationClosed(_),
+        )) => Ok((Vec::new(), true)),
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// Transport failures. Every variant is secret-free.
+#[derive(Debug, thiserror::Error)]
+pub enum IrohError {
+    /// Endpoint bind failure.
+    #[error(transparent)]
+    Bind(#[from] iroh::endpoint::BindError),
+    /// Dial failure.
+    #[error(transparent)]
+    Connect(#[from] iroh::endpoint::ConnectError),
+    /// Incoming connection refused or failed.
+    #[error(transparent)]
+    Accept(#[from] iroh::endpoint::ConnectionError),
+    /// Handshake failure after accepting.
+    #[error(transparent)]
+    Connecting(#[from] iroh::endpoint::ConnectingError),
+    /// Stream write failure.
+    #[error(transparent)]
+    Write(#[from] iroh::endpoint::WriteError),
+    /// Stream read failure.
+    #[error(transparent)]
+    Read(#[from] iroh::endpoint::ReadError),
+    /// Stream already finished.
+    #[error(transparent)]
+    Closed(#[from] iroh::endpoint::ClosedStream),
+    /// Session logic failure.
+    #[error(transparent)]
+    Session(#[from] SessionError),
+    /// Frame codec failure.
+    #[error(transparent)]
+    Frame(#[from] FrameError),
+    /// Blob state-machine failure.
+    #[error(transparent)]
+    Blob(#[from] BlobError),
+    /// `serve_and_sync` found no endpoint listening.
+    #[error("no incoming connection")]
+    NoIncoming,
+    /// The peer did not follow the session protocol.
+    #[error("protocol violation: {0}")]
+    Protocol(&'static str),
+    /// LAN discovery (mDNS) setup failed.
+    #[error("lan discovery: {0}")]
+    LanDiscovery(String),
+}

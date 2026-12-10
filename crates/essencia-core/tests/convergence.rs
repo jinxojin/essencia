@@ -1,4 +1,6 @@
 //! Convergence tests: two devices, one vault key, hand-delivered batches.
+//! Requires the `store` feature (engine + rusqlite Database).
+#![cfg(feature = "store")]
 //!
 //! No sockets and no Android here on purpose — the engine is a pure function of
 //! (event, local stamp, store), so these tests prove the sync rules the real

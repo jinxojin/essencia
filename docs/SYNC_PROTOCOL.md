@@ -87,6 +87,20 @@ Every record carries `SyncStamp { hlc, device, deleted }`.
 `should_apply(local, incoming)` in `sync.rs` is the single implementation of
 this rule; the desktop must call the same function rather than re-deriving it.
 
+Captures carry a second, independent stamp for the AI field group
+(ADR-0005): the event header's `ai_hlc`/`ai_device` govern `summary`,
+`transcript`, `image_caption`, `ai_status`, and `ai_discarded_image`;
+all other capture fields (including `tags`, `links`, `collection_ids`,
+`trashed_at`, `audio_asset`) follow the user stamp. `audio_path` is a
+device-local locator stripped from sealed payloads (peers fetch the
+blob by `audio_asset` and resolve their own path). A header with `ai_hlc = 0` means
+never-enriched (legacy stamp). Enrichment-only events carry the existing
+user stamp in `hlc`, so they never disturb user fields. Field parity
+with desktop (2026-12-10): `created_label` and task `priority` are
+local-only and never synced; manual collection membership travels as
+`collection_ids` in the capture payload; smart membership is derived
+per device, never synced.
+
 ## 5. Batches and cursors
 
 ```
@@ -118,22 +132,39 @@ Local writes go through `save_capture` / `delete_capture` / `save_task` /
 `save_space_event` / `save_collection`, which tick the clock, write the row, and
 append the log entry in one step — a UI can never write a row without an event.
 
-## 6. Transports (M2)
+## 6. Transports (M2) — ADR-0003 hierarchy
 
 All transports are byte pipes with the same contract: deliver
 `EventBatch` JSON frames, at-least-once, in order per sender; the log dedupes.
+Attempts run only in user-visible sessions (no polling/push). In order:
 
-1. **Direct LAN / internet — `iroh` v1.6 + `iroh-blobs` 0.105.**
-   mDNS discovery on the local network, QUIC hole-punching otherwise, node id
-   exchanged at pairing. Blobs are addressed by BLAKE3 and verified after
-   transfer, so a hostile relay can withhold but never corrupt.
-2. **Self-hosted "Essentia node" (not built).** A minimal `axum` daemon that
-   stores opaque event batches and blobs per vault id, authenticated with the
-   vault-derived bearer token, deployable next to MinIO/Garage or exposing
-   WebDAV. The node never has the vault key; it can only count and forward.
-3. **Inbox semantics.** Desktop asleep → phone pushes batches to the node (or
-   holds them); desktop drains on next launch. No push notifications, no FCM,
-   no Google dependency.
+1. **Direct P2P on LAN — `iroh` (default, zero third parties).** mDNS
+   discovery via `bind_endpoint_lan` (`_essencia-sync._tcp.local.`, TXT =
+   device/node/addrs only, ADR-0004), node id exchanged at pairing, and
+   the connection's remote `EndpointId` authenticated against
+   `paired_devices` before applying. Same-host discovery is tested; the
+   real phone↔desktop LAN gate is still open.
+2. **Internet direct via iroh relay — explicit opt-in only** (n0 or a
+   user/self-hosted relay URL). Blobs are addressed by BLAKE3 and verified
+   after transfer, so a relay can withhold but never corrupt. `iroh-blobs`
+   is deferred (ADR-0002); the framed blob phase below ships first.
+   Implemented in `essencia-transport::blobs`: `BlobWant` exchange, then
+   `BlobBegin`/`BlobChunk` (64 KiB, base64) /`BlobEnd` per blob, one blob
+   in flight per direction with `BlobAck` gating, `BlobPhaseDone` before
+   `Done`. Hash/size mismatches and >256 MiB blobs are discarded and
+   ACKed `ok=false`; wanted hashes the peer never offers fail visibly in
+   session stats instead of hanging the session.
+3. **Self-hosted `essencia-node` mailbox (not built).** A minimal daemon
+   that stores opaque event batches and blobs per `vault_id`, authenticated
+   with a **node-scoped** bearer secret (node stores only its hash; clients
+   keep it in secure storage — supersedes the earlier "vault-derived token"
+   wording). The node never has the vault key, never merges, and is
+   non-authoritative: devices keep their own logs and heal any node loss
+   on the next direct session. HTTPS required for non-loopback URLs.
+4. **Inbox semantics.** Desktop asleep → phone pushes batches to the node
+   (or holds them); desktop drains on next launch. No push notifications,
+   no FCM, no Google dependency. Pairing gains a public `vault_id` routing
+   id pre-release (ADR-0003 follow-up; not yet in the `ESSA1` payload).
 
 ## 7. Media
 

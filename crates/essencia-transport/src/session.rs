@@ -82,6 +82,21 @@ pub fn handle_message(
                 outcome: None,
             })
         }
+        // Hello belongs to the session handshake; Done marks the peer's
+        // outbound as finished. Neither changes state here. Blob frames
+        // likewise: the connection session drives BlobReceiver directly,
+        // the pure batch session ignores them.
+        Message::Hello { .. }
+        | Message::Done
+        | Message::BlobWant { .. }
+        | Message::BlobBegin { .. }
+        | Message::BlobChunk { .. }
+        | Message::BlobEnd { .. }
+        | Message::BlobAck { .. }
+        | Message::BlobPhaseDone => Ok(HandleResult {
+            ack: None,
+            outcome: None,
+        }),
     }
 }
 

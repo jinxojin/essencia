@@ -1,0 +1,257 @@
+//! Production LAN binding: mDNS discovery for direct iroh peers
+//! (ADR-0004, feature `lan-discovery`).
+//!
+//! `bind_endpoint_lan` binds a `Minimal`-preset endpoint whose address
+//! lookup is fed by `_essencia-sync._tcp` announcements: TXT carries only
+//! public addressing (`device`, `node`, `addrs`), and resolved A/AAAA
+//! records are unioned with the TXT socket addresses. Discovery is a
+//! hint, never authority — a spoofed record at worst causes a dial that
+//! then fails paired-endpoint authentication in the session (ADR-0003).
+//!
+//! Lifetime is the caller's: dropping [`LanDiscovery`] shuts the daemon
+//! down and aborts the browse task. Bind it for a sync session on
+//! battery-powered devices; never as a hidden always-on service.
+
+use std::collections::BTreeSet;
+use std::net::{IpAddr, SocketAddr};
+
+use essencia_core::ids::DeviceId;
+use iroh::EndpointId;
+use iroh::address_lookup::memory::MemoryLookup;
+use iroh::address_lookup::{EndpointData, EndpointInfo};
+use iroh::endpoint::Endpoint;
+use iroh::endpoint::presets::Minimal;
+use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
+
+use crate::iroh_transport::{ALPN, IrohError, memory_lookup};
+
+/// mDNS service type for Essencia sync peers (mdns-sd 0.22 requires the
+/// full `._tcp.local.` suffix on both register and browse).
+pub const SERVICE_TYPE: &str = "_essencia-sync._tcp.local.";
+/// Cap on addresses taken from one announcement (spoof/bloat guard).
+const MAX_ADDRS: usize = 16;
+
+/// A bound endpoint plus its running LAN discovery. Drop to stop.
+pub struct LanDiscovery {
+    daemon: ServiceDaemon,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for LanDiscovery {
+    fn drop(&mut self) {
+        let _ = self.daemon.shutdown();
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}
+
+/// Binds an endpoint that discovers LAN peers via mDNS. Dial peers
+/// afterwards with the usual `sync_now(&endpoint, peer_id, …)`.
+pub async fn bind_endpoint_lan(device: &DeviceId) -> Result<(Endpoint, LanDiscovery), IrohError> {
+    let lookup = memory_lookup();
+    let endpoint = Endpoint::builder(Minimal)
+        .address_lookup(lookup.clone())
+        .alpns(vec![ALPN.to_vec()])
+        .bind()
+        .await?;
+
+    let daemon =
+        ServiceDaemon::new().map_err(|e| IrohError::LanDiscovery(format!("daemon: {e}")))?;
+
+    let sockets: Vec<SocketAddr> = endpoint.bound_sockets().into_iter().collect();
+    let port = sockets.first().map(|s| s.port()).unwrap_or(9);
+    let txt_addrs: Vec<String> = sockets
+        .iter()
+        .filter(|s| !s.ip().is_unspecified())
+        .take(MAX_ADDRS)
+        .map(|s| s.to_string())
+        .collect();
+    let txt_addrs = txt_addrs.join(",");
+    let instance = device.to_string();
+    let host = format!("essencia-{instance}.local.");
+    let node = endpoint.id().to_string();
+    let properties = [
+        ("device", instance.as_str()),
+        ("node", node.as_str()),
+        ("addrs", txt_addrs.as_str()),
+    ];
+    let info = ServiceInfo::new(
+        SERVICE_TYPE,
+        &instance,
+        &host,
+        &[] as &[IpAddr],
+        port,
+        &properties[..],
+    )
+    .map_err(|e| IrohError::LanDiscovery(format!("service info: {e}")))?
+    .enable_addr_auto();
+    daemon
+        .register(info)
+        .map_err(|e| IrohError::LanDiscovery(format!("register: {e}")))?;
+
+    let receiver = daemon
+        .browse(SERVICE_TYPE)
+        .map_err(|e| IrohError::LanDiscovery(format!("browse: {e}")))?;
+    let task = tokio::task::spawn_blocking(move || {
+        while let Ok(event) = receiver.recv() {
+            if let ServiceEvent::ServiceResolved(resolved) = event
+                && let Some((endpoint_id, addrs)) = parse_resolved(&resolved)
+            {
+                lookup.add_endpoint_info(EndpointInfo::from_parts(
+                    endpoint_id,
+                    EndpointData::from(addrs),
+                ));
+            }
+        }
+    });
+
+    Ok((
+        endpoint,
+        LanDiscovery {
+            daemon,
+            task: Some(task),
+        },
+    ))
+}
+
+/// Parses one resolved announcement into `(EndpointId, socket addrs)`.
+/// Unions TXT `addrs` with resolved A/AAAA + port. Strict shapes only:
+/// malformed records return `None` and are dropped, never partially used
+/// beyond the address set.
+fn parse_resolved(resolved: &ResolvedService) -> Option<(EndpointId, BTreeSet<SocketAddr>)> {
+    let device = resolved.txt_properties.get_property_val_str("device")?;
+    // Shape-check the device id even though lookup keys on EndpointId:
+    // a record without a well-formed device claim is not one of ours.
+    DeviceId::parse(device).ok()?;
+    let node = resolved.txt_properties.get_property_val_str("node")?;
+    let endpoint_id: EndpointId = node.parse().ok()?;
+
+    let mut addrs: BTreeSet<SocketAddr> = BTreeSet::new();
+    if let Some(txt) = resolved.txt_properties.get_property_val_str("addrs") {
+        for part in txt.split(',').take(MAX_ADDRS) {
+            if let Ok(addr) = part.trim().parse::<SocketAddr>()
+                && !addr.ip().is_unspecified()
+            {
+                addrs.insert(addr);
+            }
+        }
+    }
+    for ip in resolved.addresses.iter().map(|scoped| scoped.to_ip_addr()) {
+        if !ip.is_unspecified() && addrs.len() < MAX_ADDRS {
+            addrs.insert(SocketAddr::new(ip, resolved.port));
+        }
+    }
+    if addrs.is_empty() {
+        return None;
+    }
+    Some((endpoint_id, addrs))
+}
+
+/// The shared lookup type used by the LAN binding (see `bind_endpoint_lan`).
+pub type LanLookup = MemoryLookup;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resolved_with_txt(
+        entries: &[(&str, &str)],
+        addresses: std::collections::HashSet<mdns_sd::ScopedIp>,
+        port: u16,
+    ) -> ResolvedService {
+        // ResolvedService is non-exhaustive and TxtProperties has no
+        // public builder, so build via ServiceInfo (the crate's own
+        // conversion) and override the pub address/port fields.
+        let info = ServiceInfo::new(
+            SERVICE_TYPE,
+            "x",
+            "essencia-x.local.",
+            &[] as &[std::net::IpAddr],
+            port,
+            entries,
+        )
+        .unwrap();
+        let mut resolved = info.as_resolved_service();
+        resolved.addresses = addresses;
+        resolved.port = port;
+        resolved
+    }
+
+    #[tokio::test]
+    async fn parse_accepts_well_formed_announcement() {
+        // A minted endpoint id gives us a real, parseable EndpointId.
+        let endpoint = Endpoint::builder(Minimal).bind().await.unwrap();
+        let node = endpoint.id().to_string();
+        let device = DeviceId::generate();
+        let resolved = resolved_with_txt(
+            &[
+                ("device", device.as_str()),
+                ("node", &node),
+                ("addrs", "192.0.2.10:4000, 192.0.2.11:4000"),
+            ],
+            Default::default(),
+            9,
+        );
+        let (id, addrs) = parse_resolved(&resolved).unwrap();
+        assert_eq!(id, endpoint.id());
+        assert_eq!(addrs.len(), 2);
+        assert!(addrs.contains(&"192.0.2.10:4000".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn parse_unions_resolved_addresses_with_txt() {
+        let endpoint = Endpoint::builder(Minimal).bind().await.unwrap();
+        let node = endpoint.id().to_string();
+        let device = DeviceId::generate();
+        let mut addresses = std::collections::HashSet::new();
+        addresses.insert(mdns_sd::ScopedIp::from(
+            "198.51.100.7".parse::<std::net::IpAddr>().unwrap(),
+        ));
+        let resolved = resolved_with_txt(
+            &[("device", device.as_str()), ("node", &node), ("addrs", "")],
+            addresses,
+            5000,
+        );
+        let (_, addrs) = parse_resolved(&resolved).unwrap();
+        assert!(addrs.contains(&"198.51.100.7:5000".parse().unwrap()));
+    }
+
+    #[test]
+    fn parse_rejects_malformed_announcements() {
+        let device = DeviceId::generate();
+        // Bad device shape.
+        let resolved = resolved_with_txt(
+            &[
+                ("device", "nope"),
+                ("node", "whatever"),
+                ("addrs", "192.0.2.1:1"),
+            ],
+            Default::default(),
+            9,
+        );
+        assert!(parse_resolved(&resolved).is_none());
+        // Good device, garbage node id.
+        let resolved = resolved_with_txt(
+            &[
+                ("device", device.as_str()),
+                ("node", "!!"),
+                ("addrs", "192.0.2.1:1"),
+            ],
+            Default::default(),
+            9,
+        );
+        assert!(parse_resolved(&resolved).is_none());
+        // Good shapes, but every address is garbage/unspecified.
+        let resolved = resolved_with_txt(
+            &[
+                ("device", device.as_str()),
+                ("node", &"a".repeat(52)),
+                ("addrs", "garbage,0.0.0.0:9"),
+            ],
+            Default::default(),
+            9,
+        );
+        assert!(parse_resolved(&resolved).is_none());
+    }
+}

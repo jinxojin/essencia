@@ -1,7 +1,7 @@
 //! SQLite storage for one Essencia workspace.
 //!
-//! The schema is the desktop schema (`open-essential/migrations/0001..0004`)
-//! applied verbatim, plus `0005_sync_columns.sql` which adds the HLC tombstone
+//! The schema is the desktop schema (`open-essential/migrations/0001..0007`)
+//! applied verbatim, plus `0008_sync_columns.sql` which adds the HLC tombstone
 //! triple to every synced table and the append-only `sync_events` log. Using
 //! the same .sql files on both sides keeps `essencia-core` honest: a schema
 //! change is a shared migration, not a mobile-only dialect.
@@ -13,7 +13,8 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::domain::{
-    Capture, CaptureKind, Collection, SpaceEvent, SyncStamp, Task, normalize_tags,
+    AiStamp, Capture, CaptureKind, CaptureLink, Collection, CollectionKind, SpaceEvent, SyncStamp,
+    Task, TaskStatus, normalize_tags,
 };
 use crate::hlc::Hlc;
 use crate::ids::{DeviceId, EntityId};
@@ -28,8 +29,30 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0003_capture_media_and_ai.sql"),
     ),
     (4, include_str!("../migrations/0004_capture_tags.sql")),
-    (5, include_str!("../migrations/0005_sync_columns.sql")),
+    (
+        5,
+        include_str!("../migrations/0005_drop_seeded_demo_events.sql"),
+    ),
+    (6, include_str!("../migrations/0006_capture_trash.sql")),
+    (
+        7,
+        include_str!("../migrations/0007_drop_seeded_smart_collections.sql"),
+    ),
+    (8, include_str!("../migrations/0008_sync_columns.sql")),
 ];
+
+/// A paired peer device (public addressing only — never key material).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairedDevice {
+    /// 16-hex device id.
+    pub device_id: String,
+    /// Human label from pairing.
+    pub label: String,
+    /// iroh `EndpointId` string, when the peer dials directly.
+    pub node_id: Option<String>,
+    /// Self-hosted node base URL, when configured.
+    pub server_url: Option<String>,
+}
 
 /// An open workspace database.
 pub struct Database {
@@ -61,8 +84,60 @@ impl Database {
         let mut current: i64 = self
             .conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        // Desktop databases track migrations in SQLx's `_sqlx_migrations`
+        // table instead of `user_version` (HANDOFF D4). Treat its max
+        // version as a floor so a desktop-created DB is not re-migrated
+        // from scratch. This is read-only recognition: each engine still
+        // owns writes to its own databases.
+        let sqlx_current: i64 = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        if sqlx_current > current {
+            current = sqlx_current;
+        }
+        // Pre-release legacy: databases created before the renumbering carry
+        // `user_version = 5` meaning "sync applied" (the sync migration was
+        // 0005 then). If the sync tables exist at v5, 0006/0007 still apply
+        // but 0008 must be skipped (its columns already exist).
+        let legacy_sync = current == 5
+            && self
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sync_events'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap_or(0)
+                > 0;
+        if legacy_sync {
+            // Legacy v5-sync DBs skip 0008 below, but the dual-stamp columns
+            // (ADR-0005) postdate them — add any that are missing.
+            let has_ai_hlc = self
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('captures') WHERE name = 'ai_hlc'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap_or(0)
+                > 0;
+            if !has_ai_hlc {
+                self.conn.execute_batch(
+                    "ALTER TABLE captures ADD COLUMN ai_hlc TEXT;
+                     ALTER TABLE captures ADD COLUMN ai_origin_device TEXT;
+                     ALTER TABLE captures ADD COLUMN audio_asset TEXT;
+                     ALTER TABLE sync_events ADD COLUMN ai_hlc TEXT;
+                     ALTER TABLE sync_events ADD COLUMN ai_device TEXT;",
+                )?;
+            }
+        }
         for (version, sql) in MIGRATIONS {
-            if *version <= current {
+            if *version <= current || (legacy_sync && *version == 8) {
                 continue;
             }
             self.conn.execute_batch(sql)?;
@@ -82,12 +157,19 @@ impl Database {
     /// Inserts or replaces a capture, then rewrites its tags.
     pub fn upsert_capture(&mut self, capture: &Capture) -> Result<(), StoreError> {
         let tx = self.conn.transaction()?;
-        tx.execute(
+        Self::upsert_capture_on(&tx, capture)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn upsert_capture_on(conn: &Connection, capture: &Capture) -> Result<(), StoreError> {
+        conn.execute(
             "INSERT INTO captures (
                 capture_id, source_id, kind, title, summary, body, audio_duration,
                 image_caption, image_asset, created_label, created_at, audio_path,
-                transcript, ai_status, ai_discarded_image, hlc, origin_device, deleted
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '', ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+                transcript, ai_status, ai_discarded_image, hlc, origin_device, deleted,
+                deleted_at, ai_hlc, ai_origin_device, audio_asset
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '', ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
              ON CONFLICT(capture_id) DO UPDATE SET
                 source_id = excluded.source_id,
                 kind = excluded.kind,
@@ -104,7 +186,11 @@ impl Database {
                 ai_discarded_image = excluded.ai_discarded_image,
                 hlc = excluded.hlc,
                 origin_device = excluded.origin_device,
-                deleted = excluded.deleted",
+                deleted = excluded.deleted,
+                deleted_at = excluded.deleted_at,
+                ai_hlc = excluded.ai_hlc,
+                ai_origin_device = excluded.ai_origin_device,
+                audio_asset = excluded.audio_asset",
             params![
                 capture.id.to_string(),
                 capture.source_id,
@@ -123,43 +209,123 @@ impl Database {
                 capture.stamp.hlc.encode(),
                 capture.stamp.device.as_str(),
                 capture.stamp.deleted as i64,
+                capture.trashed_at,
+                capture.ai_stamp.hlc.encode(),
+                capture.ai_stamp.device.as_str(),
+                capture.audio_asset,
             ],
         )?;
         let capture_id = capture.id.to_string();
-        tx.execute(
+        conn.execute(
             "DELETE FROM capture_tags WHERE capture_id = ?1",
             params![capture_id],
         )?;
         for tag in normalize_tags(capture.tags.iter()) {
-            tx.execute(
+            conn.execute(
                 "INSERT OR IGNORE INTO capture_tags (capture_id, tag) VALUES (?1, ?2)",
                 params![capture_id, tag],
             )?;
         }
-        tx.commit()?;
+        conn.execute(
+            "DELETE FROM capture_links WHERE capture_id = ?1",
+            params![capture_id],
+        )?;
+        for (position, link) in capture.links.iter().enumerate() {
+            conn.execute(
+                "INSERT OR IGNORE INTO capture_links (capture_id, url, title, domain, position)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    capture_id,
+                    link.url,
+                    link.title,
+                    link.domain,
+                    position as i64
+                ],
+            )?;
+        }
+        conn.execute(
+            "DELETE FROM collection_captures WHERE capture_id = ?1",
+            params![capture_id],
+        )?;
+        for collection_id in &capture.collection_ids {
+            conn.execute(
+                "INSERT OR IGNORE INTO collection_captures (collection_id, capture_id)
+                 VALUES (?1, ?2)",
+                params![collection_id.to_string(), capture_id],
+            )?;
+        }
         Ok(())
     }
 
     /// Loads one capture (including tags), or `None` when absent/deleted.
     pub fn capture(&self, id: &EntityId) -> Result<Option<Capture>, StoreError> {
+        Ok(self
+            .capture_raw(id)?
+            .filter(|capture| !capture.stamp.deleted))
+    }
+
+    /// One capture including tombstones (engine merge decisions need the
+    /// stored row even when deleted; UI reads should use [`Self::capture`]).
+    pub fn capture_raw(&self, id: &EntityId) -> Result<Option<Capture>, StoreError> {
         let capture = self
             .conn
             .query_row(
                 "SELECT capture_id, source_id, kind, title, summary, body, audio_duration,
                         image_caption, image_asset, created_at, audio_path, transcript,
-                        ai_status, ai_discarded_image, hlc, origin_device, deleted
+                        ai_status, ai_discarded_image, hlc, origin_device, deleted,
+                        deleted_at, ai_hlc, ai_origin_device, audio_asset
                  FROM captures WHERE capture_id = ?1",
                 params![id.to_string()],
                 row_to_capture,
             )
             .optional()?;
         match capture {
-            Some(mut capture) if !capture.stamp.deleted => {
-                capture.tags = self.tags(id)?;
+            Some(mut capture) => {
+                self.hydrate(&mut capture)?;
                 Ok(Some(capture))
             }
-            _ => Ok(None),
+            None => Ok(None),
         }
+    }
+
+    /// Fills tags, links, and manual collection memberships from their
+    /// tables (row mappers leave them empty for `query_map` efficiency).
+    fn hydrate(&self, capture: &mut Capture) -> Result<(), StoreError> {
+        capture.tags = self.tags(&capture.id)?;
+        capture.links = self.links(&capture.id)?;
+        capture.collection_ids = self.collection_ids(&capture.id)?;
+        Ok(())
+    }
+
+    /// Extracted links for one capture, in stored order.
+    pub fn links(&self, capture_id: &EntityId) -> Result<Vec<CaptureLink>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT url, title, domain FROM capture_links WHERE capture_id = ?1 ORDER BY position",
+        )?;
+        let rows = stmt.query_map(params![capture_id.to_string()], |row| {
+            Ok(CaptureLink {
+                url: row.get(0)?,
+                title: row.get(1)?,
+                domain: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Manual collection memberships for one capture.
+    pub fn collection_ids(&self, capture_id: &EntityId) -> Result<Vec<EntityId>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT collection_id FROM collection_captures WHERE capture_id = ?1 ORDER BY collection_id",
+        )?;
+        let rows = stmt.query_map(params![capture_id.to_string()], |row| {
+            row.get::<_, String>(0)
+        })?;
+        let mut ids = Vec::new();
+        for row in rows {
+            let raw = row?;
+            ids.push(EntityId::parse(raw).map_err(|_| StoreError::Corrupt("collection_id"))?);
+        }
+        Ok(ids)
     }
 
     /// Full-text search over captures (FTS5 + BM25), newest first on ties.
@@ -171,7 +337,8 @@ impl Database {
             "SELECT c.capture_id, c.source_id, c.kind, c.title, c.summary, c.body,
                     c.audio_duration, c.image_caption, c.image_asset, c.created_at,
                     c.audio_path, c.transcript, c.ai_status, c.ai_discarded_image,
-                    c.hlc, c.origin_device, c.deleted
+                    c.hlc, c.origin_device, c.deleted, c.deleted_at, c.ai_hlc,
+                    c.ai_origin_device, c.audio_asset
              FROM captures_fts f
              JOIN captures c ON c.capture_id = f.capture_id
              WHERE captures_fts MATCH ?1 AND c.deleted = 0
@@ -181,9 +348,75 @@ impl Database {
         let rows = stmt.query_map(params![fts, limit as i64], row_to_capture)?;
         let mut captures = rows.collect::<Result<Vec<_>, _>>()?;
         for capture in &mut captures {
-            capture.tags = self.tags(&capture.id)?;
+            self.hydrate(capture)?;
         }
         Ok(captures)
+    }
+
+    /// Most recently written active captures, newest first. Trashed
+    /// captures (`deleted_at` set, desktop semantics) are hidden here too,
+    /// matching desktop list/search behavior.
+    pub fn list_captures(&self, limit: usize) -> Result<Vec<Capture>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT capture_id, source_id, kind, title, summary, body, audio_duration,
+                    image_caption, image_asset, created_at, audio_path, transcript,
+                    ai_status, ai_discarded_image, hlc, origin_device, deleted,
+                    deleted_at, ai_hlc, ai_origin_device, audio_asset
+             FROM captures WHERE deleted = 0 AND deleted_at IS NULL
+             ORDER BY rowid DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], row_to_capture)?;
+        let mut captures = rows.collect::<Result<Vec<_>, _>>()?;
+        for capture in &mut captures {
+            self.hydrate(capture)?;
+        }
+        Ok(captures)
+    }
+
+    /// Most recently written active tasks, newest first.
+    pub fn list_tasks(&self, limit: usize) -> Result<Vec<Task>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT task_id, source_id, title, due_label, status, capture_id,
+                    due_at, hlc, origin_device, deleted
+             FROM tasks WHERE deleted = 0 ORDER BY rowid DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], row_to_task)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Most recently written active collections, newest first.
+    pub fn list_collections(&self, limit: usize) -> Result<Vec<Collection>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT collection_id, source_id, name, kind, rule, hlc, origin_device, deleted
+             FROM collections WHERE deleted = 0 ORDER BY rowid DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], row_to_collection)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Most recently written active space events, newest first.
+    pub fn list_space_events(&self, limit: usize) -> Result<Vec<SpaceEvent>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT event_id, source_id, title, time_label, location, hlc, origin_device, deleted
+             FROM events WHERE deleted = 0 ORDER BY rowid DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], row_to_space_event)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// One task by id (tombstones read as absent).
+    pub fn task(&self, id: &EntityId) -> Result<Option<Task>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT task_id, source_id, title, due_label, status, capture_id,
+                        due_at, hlc, origin_device, deleted
+                 FROM tasks WHERE task_id = ?1",
+                params![id.to_string()],
+                row_to_task,
+            )
+            .optional()?
+            .filter(|task| !task.stamp.deleted))
     }
 
     /// Tag list for one capture, in insertion order.
@@ -197,7 +430,11 @@ impl Database {
 
     /// Upserts a task.
     pub fn upsert_task(&mut self, task: &Task) -> Result<(), StoreError> {
-        self.conn.execute(
+        Self::upsert_task_on(&self.conn, task)
+    }
+
+    fn upsert_task_on(conn: &Connection, task: &Task) -> Result<(), StoreError> {
+        conn.execute(
             "INSERT INTO tasks (task_id, source_id, title, due_label, status, capture_id,
                                 due_at, hlc, origin_device, deleted)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
@@ -224,7 +461,11 @@ impl Database {
 
     /// Upserts a space event.
     pub fn upsert_event(&mut self, event: &SpaceEvent) -> Result<(), StoreError> {
-        self.conn.execute(
+        Self::upsert_event_on(&self.conn, event)
+    }
+
+    fn upsert_event_on(conn: &Connection, event: &SpaceEvent) -> Result<(), StoreError> {
+        conn.execute(
             "INSERT INTO events (event_id, source_id, title, time_label, location,
                                  hlc, origin_device, deleted)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -248,7 +489,11 @@ impl Database {
 
     /// Upserts a collection.
     pub fn upsert_collection(&mut self, collection: &Collection) -> Result<(), StoreError> {
-        self.conn.execute(
+        Self::upsert_collection_on(&self.conn, collection)
+    }
+
+    fn upsert_collection_on(conn: &Connection, collection: &Collection) -> Result<(), StoreError> {
+        conn.execute(
             "INSERT INTO collections (collection_id, source_id, name, kind, rule,
                                       hlc, origin_device, deleted)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -272,23 +517,120 @@ impl Database {
 
     /// Appends an event to the log; duplicate `event_id`s are ignored.
     pub fn append_event(&mut self, event: &SyncEvent) -> Result<i64, StoreError> {
+        Self::append_event_on(&self.conn, event)
+    }
+
+    fn append_event_on(conn: &Connection, event: &SyncEvent) -> Result<i64, StoreError> {
         let payload = serde_json::to_string(&event.payload).map_err(|_| StoreError::Encoding)?;
-        self.conn.execute(
+        conn.execute(
             "INSERT OR IGNORE INTO sync_events
-                (event_id, entity_kind, entity_id, op, hlc, device_id, payload_json, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(?8, datetime('now')))",
+                (event_id, entity_kind, entity_id, op, hlc, ai_hlc, ai_device, device_id, payload_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, COALESCE(?10, datetime('now')))",
             params![
                 event.event_id.to_string(),
                 event.entity_kind.as_str(),
                 event.entity_id,
                 event.op.as_str(),
                 event.hlc.encode(),
+                event.ai_hlc.map(|hlc| hlc.encode()),
+                event.ai_device.as_ref().map(|d| d.as_str().to_string()),
                 event.device_id.as_str(),
                 payload,
                 event.created_at,
             ],
         )?;
-        Ok(self.conn.last_insert_rowid())
+        Ok(conn.last_insert_rowid())
+    }
+
+    // — Atomic entity + event writes (PRINCIPLES §4) —
+    //
+    // A row without its log event (or vice versa) is silent divergence, so
+    // the sync engine must never upsert and append in separate transactions.
+    // Each method below commits row + event (+ optional meta) together and
+    // returns the event's log `seq`.
+
+    /// Atomically upserts a capture and appends its sync event.
+    pub fn upsert_capture_logged(
+        &mut self,
+        capture: &Capture,
+        event: &SyncEvent,
+        meta: Option<(&str, &str)>,
+    ) -> Result<i64, StoreError> {
+        let tx = self.conn.transaction()?;
+        Self::upsert_capture_on(&tx, capture)?;
+        let seq = Self::append_event_on(&tx, event)?;
+        if let Some((key, value)) = meta {
+            Self::set_meta_on(&tx, key, value)?;
+        }
+        tx.commit()?;
+        Ok(seq)
+    }
+
+    /// Atomically upserts a task and appends its sync event.
+    pub fn upsert_task_logged(
+        &mut self,
+        task: &Task,
+        event: &SyncEvent,
+        meta: Option<(&str, &str)>,
+    ) -> Result<i64, StoreError> {
+        let tx = self.conn.transaction()?;
+        Self::upsert_task_on(&tx, task)?;
+        let seq = Self::append_event_on(&tx, event)?;
+        if let Some((key, value)) = meta {
+            Self::set_meta_on(&tx, key, value)?;
+        }
+        tx.commit()?;
+        Ok(seq)
+    }
+
+    /// Atomically upserts a space event and appends its sync event.
+    pub fn upsert_space_event_logged(
+        &mut self,
+        event_record: &SpaceEvent,
+        event: &SyncEvent,
+        meta: Option<(&str, &str)>,
+    ) -> Result<i64, StoreError> {
+        let tx = self.conn.transaction()?;
+        Self::upsert_event_on(&tx, event_record)?;
+        let seq = Self::append_event_on(&tx, event)?;
+        if let Some((key, value)) = meta {
+            Self::set_meta_on(&tx, key, value)?;
+        }
+        tx.commit()?;
+        Ok(seq)
+    }
+
+    /// Atomically upserts a collection and appends its sync event.
+    pub fn upsert_collection_logged(
+        &mut self,
+        collection: &Collection,
+        event: &SyncEvent,
+        meta: Option<(&str, &str)>,
+    ) -> Result<i64, StoreError> {
+        let tx = self.conn.transaction()?;
+        Self::upsert_collection_on(&tx, collection)?;
+        let seq = Self::append_event_on(&tx, event)?;
+        if let Some((key, value)) = meta {
+            Self::set_meta_on(&tx, key, value)?;
+        }
+        tx.commit()?;
+        Ok(seq)
+    }
+
+    /// Atomically appends a (stale) event and optional meta — the apply
+    /// path for events that lost the conflict check but must still be logged.
+    pub fn append_event_logged(
+        &mut self,
+        event: &SyncEvent,
+        meta: Option<(&str, &str)>,
+    ) -> Result<i64, StoreError> {
+        let tx = self.conn.transaction()?;
+        let seq = Self::append_event_on(&tx, event)?;
+        if let Some((key, value)) = meta {
+            Self::set_meta_on(&tx, key, value)?;
+        }
+        tx.commit()?;
+        Ok(seq)
     }
 
     /// Events with `seq > after_seq`, ascending.
@@ -318,9 +660,9 @@ impl Database {
         limit: usize,
     ) -> Result<Vec<SyncEvent>, StoreError> {
         let sql = match exclude {
-            Some(_) => "SELECT event_id, entity_kind, entity_id, op, hlc, device_id, payload_json, created_at
+            Some(_) => "SELECT event_id, entity_kind, entity_id, op, hlc, device_id, payload_json, created_at, ai_hlc, ai_device
                         FROM sync_events WHERE seq > ?1 AND device_id != ?2 ORDER BY seq ASC LIMIT ?3",
-            None => "SELECT event_id, entity_kind, entity_id, op, hlc, device_id, payload_json, created_at
+            None => "SELECT event_id, entity_kind, entity_id, op, hlc, device_id, payload_json, created_at, ai_hlc, ai_device
                      FROM sync_events WHERE seq > ?1 ORDER BY seq ASC LIMIT ?2",
         };
         let map = |row: &rusqlite::Row| -> rusqlite::Result<Vec<String>> {
@@ -333,6 +675,8 @@ impl Database {
                 row.get::<_, String>(5)?,
                 row.get::<_, String>(6)?,
                 row.get::<_, Option<String>>(7)?.unwrap_or_default(),
+                row.get::<_, Option<String>>(8)?.unwrap_or_default(),
+                row.get::<_, Option<String>>(9)?.unwrap_or_default(),
             ])
         };
         let mut stmt = self.conn.prepare(sql)?;
@@ -352,6 +696,14 @@ impl Database {
                 entity_id: c[2].clone(),
                 op: Op::parse(&c[3]).ok_or(StoreError::Corrupt("sync_events.op"))?,
                 hlc: Hlc::decode(&c[4]).map_err(|_| StoreError::Corrupt("sync_events.hlc"))?,
+                ai_hlc: (!c[8].is_empty())
+                    .then(|| Hlc::decode(&c[8]))
+                    .transpose()
+                    .map_err(|_| StoreError::Corrupt("sync_events.ai_hlc"))?,
+                ai_device: (!c[9].is_empty())
+                    .then(|| DeviceId::parse(&c[9]))
+                    .transpose()
+                    .map_err(|_| StoreError::Corrupt("sync_events.ai_device"))?,
                 device_id: DeviceId::parse(&c[5])
                     .map_err(|_| StoreError::Corrupt("sync_events.device_id"))?,
                 payload: serde_json::from_str(&c[6]).map_err(|_| StoreError::Encoding)?,
@@ -451,9 +803,52 @@ impl Database {
         Ok(())
     }
 
+    /// The paired-device row for one device id, if paired.
+    ///
+    /// Transports use this to authenticate a connecting peer: the remote
+    /// iroh `EndpointId` must match `node_id` for the claimed device id
+    /// (ADR-0003) before any batch is applied.
+    pub fn paired_device(&self, device_id: &DeviceId) -> Result<Option<PairedDevice>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT device_id, label, node_id, server_url FROM paired_devices WHERE device_id = ?1",
+                params![device_id.as_str()],
+                |row| {
+                    Ok(PairedDevice {
+                        device_id: row.get(0)?,
+                        label: row.get(1)?,
+                        node_id: row.get(2)?,
+                        server_url: row.get(3)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// All paired devices, in pairing order.
+    pub fn paired_devices(&self) -> Result<Vec<PairedDevice>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT device_id, label, node_id, server_url FROM paired_devices ORDER BY paired_at, device_id",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(PairedDevice {
+                device_id: row.get(0)?,
+                label: row.get(1)?,
+                node_id: row.get(2)?,
+                server_url: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Stores a small local setting (device label, last HLC, sync cursor...).
     pub fn set_meta(&mut self, key: &str, value: &str) -> Result<(), StoreError> {
-        self.conn.execute(
+        Self::set_meta_on(&self.conn, key, value)
+    }
+
+    fn set_meta_on(conn: &Connection, key: &str, value: &str) -> Result<(), StoreError> {
+        conn.execute(
             "INSERT INTO vault_meta (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![key, value],
@@ -474,11 +869,68 @@ impl Database {
     }
 }
 
+fn stamp_from(hlc: Option<String>, device: Option<String>, deleted: i64) -> SyncStamp {
+    SyncStamp {
+        hlc: hlc
+            .as_deref()
+            .and_then(|raw| Hlc::decode(raw).ok())
+            .unwrap_or(Hlc::ZERO),
+        device: device
+            .as_deref()
+            .and_then(|raw| DeviceId::parse(raw).ok())
+            .unwrap_or_else(DeviceId::legacy),
+        deleted: deleted != 0,
+    }
+}
+
+fn row_to_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
+    let status: String = row.get(4)?;
+    let capture_id: Option<String> = row.get(5)?;
+    Ok(Task {
+        id: EntityId::parse(row.get::<_, String>(0)?).map_err(|_| rusqlite::Error::InvalidQuery)?,
+        source_id: row.get(1)?,
+        title: row.get(2)?,
+        due_label: row.get(3)?,
+        status: TaskStatus::parse(&status).ok_or(rusqlite::Error::InvalidQuery)?,
+        capture_id: capture_id
+            .map(EntityId::parse)
+            .transpose()
+            .map_err(|_| rusqlite::Error::InvalidQuery)?,
+        due_at: row.get(6)?,
+        stamp: stamp_from(row.get(7)?, row.get(8)?, row.get(9)?),
+    })
+}
+
+fn row_to_collection(row: &rusqlite::Row<'_>) -> rusqlite::Result<Collection> {
+    let kind: String = row.get(3)?;
+    Ok(Collection {
+        id: EntityId::parse(row.get::<_, String>(0)?).map_err(|_| rusqlite::Error::InvalidQuery)?,
+        source_id: row.get(1)?,
+        name: row.get(2)?,
+        kind: CollectionKind::parse(&kind).ok_or(rusqlite::Error::InvalidQuery)?,
+        rule: row.get(4)?,
+        stamp: stamp_from(row.get(5)?, row.get(6)?, row.get(7)?),
+    })
+}
+
+fn row_to_space_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<SpaceEvent> {
+    Ok(SpaceEvent {
+        id: EntityId::parse(row.get::<_, String>(0)?).map_err(|_| rusqlite::Error::InvalidQuery)?,
+        source_id: row.get(1)?,
+        title: row.get(2)?,
+        time_label: row.get(3)?,
+        location: row.get(4)?,
+        stamp: stamp_from(row.get(5)?, row.get(6)?, row.get(7)?),
+    })
+}
+
 fn row_to_capture(row: &rusqlite::Row<'_>) -> rusqlite::Result<Capture> {
     let kind: String = row.get(2)?;
     let hlc: Option<String> = row.get(14)?;
     let device: Option<String> = row.get(15)?;
     let capture_id: String = row.get(0)?;
+    let ai_hlc: Option<String> = row.get(18)?;
+    let ai_device: Option<String> = row.get(19)?;
     Ok(Capture {
         id: EntityId::parse(capture_id).map_err(|_| rusqlite::Error::InvalidQuery)?,
         source_id: row.get(1)?,
@@ -495,6 +947,17 @@ fn row_to_capture(row: &rusqlite::Row<'_>) -> rusqlite::Result<Capture> {
         ai_status: row.get(12)?,
         ai_discarded_image: row.get::<_, i64>(13)? != 0,
         tags: Vec::new(),
+        ai_stamp: match (ai_hlc.as_deref(), ai_device.as_deref()) {
+            (Some(raw_hlc), Some(raw_device)) => AiStamp {
+                hlc: Hlc::decode(raw_hlc).unwrap_or(Hlc::ZERO),
+                device: DeviceId::parse(raw_device).unwrap_or_else(|_| DeviceId::legacy()),
+            },
+            _ => AiStamp::legacy(),
+        },
+        links: Vec::new(),
+        audio_asset: row.get(20)?,
+        collection_ids: Vec::new(),
+        trashed_at: row.get(17)?,
         stamp: SyncStamp {
             hlc: hlc
                 .as_deref()
@@ -558,9 +1021,45 @@ mod tests {
     }
 
     #[test]
+    fn capture_round_trips_links_collections_trash_and_ai_stamp() {
+        let device = DeviceId::generate();
+        let mut db = db();
+        let mut capture = Capture::note("T", "body", stamp(&device));
+        capture.links = vec![CaptureLink {
+            url: "https://example.com/a".to_string(),
+            title: "A".to_string(),
+            domain: "example.com".to_string(),
+        }];
+        capture.trashed_at = Some("2026-12-10T10:00:00".to_string());
+        capture.ai_stamp = AiStamp {
+            hlc: Hlc::new(999, 2),
+            device: device.clone(),
+        };
+        let collection = Collection {
+            id: EntityId::new(),
+            source_id: "local".to_string(),
+            name: "Manual".to_string(),
+            kind: CollectionKind::Manual,
+            rule: None,
+            stamp: stamp(&device),
+        };
+        db.upsert_collection(&collection).unwrap();
+        capture.collection_ids = vec![collection.id.clone()];
+        db.upsert_capture(&capture).unwrap();
+
+        // capture_raw sees trashed rows (list views hide them).
+        let loaded = db.capture_raw(&capture.id).unwrap().unwrap();
+        assert_eq!(loaded.links, capture.links);
+        assert_eq!(loaded.collection_ids, capture.collection_ids);
+        assert_eq!(loaded.trashed_at.as_deref(), Some("2026-12-10T10:00:00"));
+        assert_eq!(loaded.ai_stamp, capture.ai_stamp);
+        assert!(db.list_captures(10).unwrap().is_empty(), "trashed hidden");
+    }
+
+    #[test]
     fn migrations_apply_to_latest_version_and_are_idempotent() {
         let db = db();
-        assert_eq!(db.schema_version().unwrap(), 5);
+        assert_eq!(db.schema_version().unwrap(), 8);
         assert!(db.meta("device_id").unwrap().is_none());
     }
 

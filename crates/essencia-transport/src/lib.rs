@@ -19,10 +19,20 @@
 //! needs an ADR in `docs/decisions/` first; this crate stays dependency-free
 //! beyond `essencia-core` so framing stays testable on the host.
 
+pub mod blobs;
 pub mod cursor;
 pub mod framing;
 pub mod session;
 
+#[cfg(feature = "iroh")]
+pub mod iroh_transport;
+
+#[cfg(feature = "lan-discovery")]
+pub mod lan_discovery;
+
+pub use blobs::{
+    BLOB_CHUNK_BYTES, BlobError, BlobExchange, BlobReceiver, BlobSender, MAX_BLOB_BYTES,
+};
 pub use cursor::{advance_cursor, cursor_key, get_cursor};
 pub use framing::{Ack, Decoder, Message, encode_frame};
-pub use session::{HandleResult, default_limit, handle_message, next_batch};
+pub use session::{HandleResult, SessionError, default_limit, handle_message, next_batch};

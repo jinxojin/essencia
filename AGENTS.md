@@ -2,10 +2,14 @@
 
 Always-loaded rules for any agent (human or AI) working in this repository.
 This file is the mobile half of a two-repo brain: read
-`~/Projects/open-essential/AGENTS.md`, `docs/ARCHITECTURE.md`, `TASKS.md`, and
-`docs/decisions/` in the desktop repo before cross-cutting changes. Nothing here
-overrides the desktop's ADRs; where the two disagree, the desktop ADR wins until
-a new ADR here records the divergence.
+`~/Projects/open-essential/AGENTS.md`, `docs/ARCHITECTURE.md`, `TASKS.md`,
+`docs/DESIGN_SYSTEM.md`, `docs/COMPONENTS.md`, and `docs/decisions/` before
+cross-cutting or UI changes. Nothing here overrides the desktop's ADRs; where
+the two disagree, the desktop ADR wins until a new ADR here records the
+divergence. The framework is `docs/PRINCIPLES.md` (canonical name **Essencia**);
+connectivity is ADR-0003 (P2P-first, self-hosted mailbox, relay opt-in). This
+repo's lead does **not** edit the desktop repo — cross-repo needs go through the
+coordination protocol in `docs/PRINCIPLES.md`.
 
 ## Project identity
 
@@ -15,28 +19,65 @@ Nothing Technology Ltd. Never claim affiliation, never ship Nothing assets or
 trademarks, and never invent undocumented Nothing MCP or Essential Key
 capabilities — record unknowns as unknown and stop.
 
-## Rules inherited from the desktop (adapted, not weakened)
+## Execution discipline (OpenCode / agent guardrails)
+
+1. **Verify before citing.** Never state file paths, line numbers, schema
+   columns, or test counts from memory. Read or grep the file first, then cite
+   only what you directly observed.
+2. **Tight slice scope ("remaster", not overhaul).** Keep each task focused
+   (typically 1–4 files, one clear responsibility). Do not opportunistically
+   refactor unrelated modules, reformat untouched files, or broaden scope.
+3. **Honest verification only.** Never claim a build, lint, or test passed
+   unless you ran the exact command in this turn and observed exit code 0.
+   Never silence warnings with `#[allow(...)]` or `@Suppress` to pass a gate.
+4. **Stop on unknowns or policy gates.** Do not add dependencies without an
+   accepted ADR in `docs/decisions/` first. Do not run `git commit` or
+   `git push` unless explicitly asked by the user.
+5. **Load the right skill before editing.** Load
+   `.agents/skills/essencia-mobile/SKILL.md` for Rust core / FFI / sync /
+   transport work, and `.agents/skills/essencia-compose-design/SKILL.md` before
+   writing or editing **any** Jetpack Compose UI.
+
+## Rules inherited from Essencia Desktop (adapted, not weakened)
 
 1. **License:** GPL-3.0-or-later everywhere, `publish = false`, no proprietary
-   dependencies. MIT/Apache-2.0 crates are compatible; anything else needs an ADR.
-2. **"Remaster", not overhaul:** keep changes focused and minimal; do not
-   broaden scope beyond the task; do not commit unless asked.
-3. **Design tokens are canonical:** colors/spacing/radius come from the desktop's
-   `design/TOKENS.toml` semantics. Compose mirrors them — no hardcoded hex in
-   composables, no shadows, no gradients, no glassmorphism, at most one dot-matrix
-   texture per screen, red only as a signal.
-4. **No fabricated capabilities:** only implement documented behavior. Every
-   failure surfaced to the user must be honest and copyable.
-5. **Validation gate (all must pass, 0 warnings):** `cargo fmt --check`,
-   `cargo check`, `cargo clippy --all-targets --all-features -- -D warnings`,
-   `cargo test`, `cargo build --release`. Android: `./gradlew lintDebug testDebugUnitTest`.
-6. **Dependencies need an ADR** in `docs/decisions/` before they are added.
-7. **New behavior ships with tests.**
-8. **No secrets in the repo or logs:** device secret keys and vault keys live in
-   platform secure storage (Android Keystore-wrapped), never in SQLite, logs,
-   fixtures, or committed files.
-9. **Keep the desktop's layer boundaries intact** where the code is shared: the
-   core never imports UI, and transports never see plaintext entity data.
+   dependencies. MIT/Apache-2.0 crates are compatible; anything else (including
+   MPL-2.0 like `uniffi`) requires an explicit ADR note and notice in
+   `THIRD_PARTY_NOTICES.md`.
+2. **Design tokens are canonical (`design/TOKENS.toml` in desktop repo).**
+   Follow `docs/DESIGN_SYSTEM.md §0` and `docs/COMPONENTS.md` mechanically in
+   every Compose pass:
+   - Three palettes: **Light**, **Dark**, **Extra Dark (OLED `#000000`)**.
+   - **Zero** hardcoded `Color(0x...)` hex literals outside `theme/Tokens.kt`.
+   - **Zero** `MaterialTheme.colorScheme` / `dynamicDarkColorScheme` /
+     `dynamicLightColorScheme` — always use `EssenciaTheme.colors`.
+   - **Zero** `shadow(`, `shadowElevation`, `tonalElevation`,
+     `Brush.linearGradient`, `Brush.radialGradient`, or `blur(`. Depth comes
+     from solid surface tiers + `1.dp` hairlines only.
+   - **Execute budget:** `EssenciaButtonVariant.Execute` (Essential Yellow fill)
+     is **max 1 per screen / modal / bottom sheet**. Signal Red (`#D71921`) is
+     strictly for live recording indicators, alerts, and permanent-delete
+     destructive actions — never routine buttons.
+   - **Typography:** `Doto` display font at `>= 28.sp` only (max 1 hero/metric
+     per screen). Tabular monospace (`fontFeatureSettings = "tnum"`) for all
+     counts, timers, timestamps, and sync readouts.
+   - **Grid & touch:** Strict `4.dp` spacing grid (`4, 8, 12, 16, 24, 32, 48`),
+     card radius `<= 8.dp`, pill/button radius `CircleShape`, minimum `48.dp`
+     touch target, bundled vector drawables for icons (never unverified
+     Unicode symbols).
+   - **Honest copyable status:** Every error and sync status banner must be
+     selectable or have a one-tap Copy action.
+3. **No fabricated capabilities:** Only implement documented behavior. Never
+   fake sync progress, AI results, or hardware capabilities.
+4. **Dependencies need an ADR** in `docs/decisions/` before they are added.
+5. **New behavior ships with tests.**
+6. **No secrets in the repo or logs:** Device secret keys and vault keys live
+   in platform secure storage (Android Keystore-wrapped), never in SQLite,
+   logs, fixtures, or committed files.
+7. **Strict layer boundaries:** `essencia-core` never imports UI; `store`
+   (`rusqlite`) and `ffi` (`uniffi`) stay behind optional Cargo features so
+   desktop can depend on the pure core (`--no-default-features`) with zero
+   SQLite/UniFFI baggage; transports never see plaintext entity data.
 
 ## Mobile-specific rules
 
@@ -47,21 +88,22 @@ capabilities — record unknowns as unknown and stop.
 2. **FFI is a narrow door.** `src/ffi.rs` exports plain data only (strings,
    bytes, records). No rusqlite types, no generics, no `unwrap` on user input;
    every error becomes `CoreError` with a secret-free message.
-3. **SQLite schema is shared, engine is not.** `migrations/0001..0004` are byte
+3. **SQLite schema is shared, engine is not.** `migrations/0001..0007` are byte
    copies of the desktop's files and must be re-copied, never edited, when
-   desktop migrates. Mobile-only additions are new numbered migrations that stay
-   additive (see ADR-0001).
+   desktop migrates. Sync additions are additive-only at the next shared
+   migration number (`0008_sync_columns.sql`, see ADR-0001 & ADR-0005).
 4. **Ordering authority is the HLC.** Never sort synced rows by wall-clock text
-   or rowid. Never hard-delete a synced entity — write a tombstone; deletes must
-   travel as events.
-5. **Transports are dumb.** `essencia-transport` (M2) moves sealed bytes and
-   acknowledges them. A LAN peer, an `iroh` relay, or a self-hosted Essentia node
-   must never need the vault key.
+   or rowid. Never hard-delete a synced entity — write a tombstone; deletes
+   must travel as events. Dual-stamp captures keep USER fields (including
+   `tags` and `links`) on `stamp` and AI fields on `ai_stamp` (ADR-0005).
+5. **Transports are dumb.** `essencia-transport` moves sealed bytes and
+   acknowledges them. A LAN peer, an `iroh` relay, or a self-hosted
+   `essencia-node` must never need the vault key.
 6. **Capture is instant.** The phone's job is to capture and enqueue, not to
-   infer. Heavy AI (vision/text/ASR) runs on the desktop; the phone may add
-   lightweight on-device inference later, never as a prerequisite for capture.
+   infer. Heavy AI (vision/text/ASR) runs on the desktop; capture never waits
+   on AI, sync, or network.
 7. **Battery and silence.** No polling loops, no wake locks without an explicit
-   user-visible session, no background service that the user did not start.
+   user-visible foreground session, no background service the user did not start.
 8. **Privacy hardening is part of the feature.** `android:allowBackup="false"`,
    `android:fullBackupContent`/`dataExtractionRules` excluding the vault DB and
    keys, and no analytics, crash reporting, or telemetry SDKs.
@@ -71,6 +113,8 @@ capabilities — record unknowns as unknown and stop.
 ```
 android/app/src/main/java/dev/essencia/mobile/
   MainActivity.kt            Compose host, single-activity
+  theme/                     Tokens.kt (synced to desktop TOKENS.toml), EssenciaTheme.kt
+  components/                Reusable Essencia Compose primitives (docs/COMPONENTS.md)
   capture/                   QuickSettings tile, share sheet, screen capture
   essentialkey/              AccessibilityService state machine + Shizuku gate
   sync/                      foreground sync session, QR pairing UI
@@ -81,3 +125,26 @@ android/app/src/main/java/dev/essencia/mobile/
 single/double/triple/long press to capture actions; single press on Nothing OS
 additionally requires the *optional* Shizuku `pm disable-user` toggle for the
 built-in Essential Space package, always paired with a one-tap restore.
+
+## Validation gate (all applicable checks must pass, 0 errors/warnings)
+
+Run from the repo root before declaring work done:
+
+```sh
+cargo fmt --check
+cargo check --workspace
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace
+cargo test -p essencia-core --no-default-features
+cargo test -p essencia-transport --features iroh
+cargo build --release
+```
+
+When touching `ffi.rs`, UniFFI bindings, or anything under `android/`:
+
+```sh
+cd android && ./gradlew assembleDebug lintDebug testDebugUnitTest
+```
+
+When touching Compose UI, also run the mechanical grep check in
+`.agents/skills/essencia-compose-design/SKILL.md`.

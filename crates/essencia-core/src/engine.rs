@@ -115,15 +115,61 @@ impl SyncEngine {
     }
 
     /// Stamps, writes, and logs a capture. Tag edits ride on the capture record.
+    ///
+    /// AI-group preservation (ADR-0005): if the stored row has a newer AI
+    /// stamp than the incoming copy, the stored AI fields win — a plain
+    /// user save can never clobber enrichment with stale AI fields.
     pub fn save_capture(
         &mut self,
         db: &mut Database,
         capture: &mut Capture,
     ) -> Result<SyncEvent, EngineError> {
+        if let Some(existing) = db.capture_raw(&capture.id)?
+            && capture.ai_stamp <= existing.ai_stamp
+        {
+            capture.summary = existing.summary.clone();
+            capture.transcript = existing.transcript.clone();
+            capture.image_caption = existing.image_caption.clone();
+            capture.ai_status = existing.ai_status.clone();
+            capture.ai_discarded_image = existing.ai_discarded_image;
+            capture.ai_stamp = existing.ai_stamp.clone();
+        }
         capture.stamp = self.stamp(db, capture.stamp.deleted)?;
-        db.upsert_capture(capture)?;
         let event = SyncEvent::capture_upsert(&self.vault, capture)?;
-        db.append_event(&event)?;
+        db.upsert_capture_logged(capture, &event, None)?;
+        Ok(event)
+    }
+
+    /// Applies AI enrichment to one capture and logs a capture_ai event
+    /// (ADR-0005): ticks only the AI stamp. The event header carries the
+    /// capture's existing user stamp, so receivers keep their user
+    /// fields even if they edited the capture after the AI read it.
+    /// Only AI-group fields are taken from `enrichment` (summary,
+    /// transcript, image_caption, ai_status, ai_discarded_image);
+    /// tags and links are user-group and are NOT changed here.
+    pub fn enrich_capture(
+        &mut self,
+        db: &mut Database,
+        enrichment: &Capture,
+    ) -> Result<SyncEvent, EngineError> {
+        let mut stored =
+            db.capture_raw(&enrichment.id)?
+                .ok_or(EngineError::Store(StoreError::Corrupt(
+                    "enrich: capture not found",
+                )))?;
+        stored.summary = enrichment.summary.clone();
+        stored.transcript = enrichment.transcript.clone();
+        stored.image_caption = enrichment.image_caption.clone();
+        stored.ai_status = enrichment.ai_status.clone();
+        stored.ai_discarded_image = enrichment.ai_discarded_image;
+        let ai_hlc = self.clock.tick();
+        self.persist(db)?;
+        stored.ai_stamp = crate::domain::AiStamp {
+            hlc: ai_hlc,
+            device: self.device.clone(),
+        };
+        let event = SyncEvent::capture_ai_upsert(&self.vault, &stored)?;
+        db.upsert_capture_logged(&stored, &event, None)?;
         Ok(event)
     }
 
@@ -134,9 +180,8 @@ impl SyncEngine {
         capture: &mut Capture,
     ) -> Result<SyncEvent, EngineError> {
         capture.stamp = self.stamp(db, true)?;
-        db.upsert_capture(capture)?;
         let event = SyncEvent::capture_upsert(&self.vault, capture)?;
-        db.append_event(&event)?;
+        db.upsert_capture_logged(capture, &event, None)?;
         Ok(event)
     }
 
@@ -147,9 +192,8 @@ impl SyncEngine {
         task: &mut Task,
     ) -> Result<SyncEvent, EngineError> {
         task.stamp = self.stamp(db, task.stamp.deleted)?;
-        db.upsert_task(task)?;
         let event = SyncEvent::task_upsert(&self.vault, task)?;
-        db.append_event(&event)?;
+        db.upsert_task_logged(task, &event, None)?;
         Ok(event)
     }
 
@@ -160,9 +204,8 @@ impl SyncEngine {
         event: &mut SpaceEvent,
     ) -> Result<SyncEvent, EngineError> {
         event.stamp = self.stamp(db, event.stamp.deleted)?;
-        db.upsert_event(event)?;
         let log_entry = SyncEvent::space_event_upsert(&self.vault, event)?;
-        db.append_event(&log_entry)?;
+        db.upsert_space_event_logged(event, &log_entry, None)?;
         Ok(log_entry)
     }
 
@@ -173,9 +216,8 @@ impl SyncEngine {
         collection: &mut Collection,
     ) -> Result<SyncEvent, EngineError> {
         collection.stamp = self.stamp(db, collection.stamp.deleted)?;
-        db.upsert_collection(collection)?;
         let event = SyncEvent::collection_upsert(&self.vault, collection)?;
-        db.append_event(&event)?;
+        db.upsert_collection_logged(collection, &event, None)?;
         Ok(event)
     }
 
@@ -189,6 +231,13 @@ impl SyncEngine {
             return Ok(ApplyOutcome::Duplicate);
         }
 
+        // Captures merge per field-group (ADR-0005 dual stamps) and need
+        // the decoded payload even when the user stamp alone is stale
+        // (an AI-only event carries an old user stamp by design).
+        if event.entity_kind == EntityKind::Capture {
+            return self.apply_capture(db, event);
+        }
+
         // Decode before touching the log: a batch from the wrong vault must not
         // leave rows behind.
         let mut record_stamp = SyncStamp {
@@ -199,42 +248,46 @@ impl SyncEngine {
 
         let local = db.local_stamp(event.entity_kind, &event.entity_id.to_string())?;
         if !should_apply(local.as_ref(), &record_stamp) {
-            db.append_event(event)?;
             self.clock.observe(event.hlc);
-            self.persist(db)?;
+            let encoded = self.clock.last().encode();
+            db.append_event_logged(event, Some((META_LAST_HLC, encoded.as_str())))?;
             return Ok(ApplyOutcome::Stale);
         }
 
+        // Row + log event +observed HLC commit together (PRINCIPLES §4): a
+        // crash mid-apply must never leave a row without its event, or an
+        // event whose observation was lost (the clock could then re-emit a
+        // stamp that loses to the very event it arrived after).
+        self.clock.observe(event.hlc);
+        let encoded = self.clock.last().encode();
+        let meta = Some((META_LAST_HLC, encoded.as_str()));
         match event.entity_kind {
             EntityKind::Capture => {
                 let mut capture: Capture = event.open(&self.vault)?;
                 record_stamp.deleted |= capture.stamp.deleted;
                 capture.stamp = record_stamp;
-                db.upsert_capture(&capture)?;
+                db.upsert_capture_logged(&capture, event, meta)?;
             }
             EntityKind::Task => {
                 let mut task: Task = event.open(&self.vault)?;
                 record_stamp.deleted |= task.stamp.deleted;
                 task.stamp = record_stamp;
-                db.upsert_task(&task)?;
+                db.upsert_task_logged(&task, event, meta)?;
             }
             EntityKind::SpaceEvent => {
                 let mut space_event: SpaceEvent = event.open(&self.vault)?;
                 record_stamp.deleted |= space_event.stamp.deleted;
                 space_event.stamp = record_stamp;
-                db.upsert_event(&space_event)?;
+                db.upsert_space_event_logged(&space_event, event, meta)?;
             }
             EntityKind::Collection => {
                 let mut collection: Collection = event.open(&self.vault)?;
                 record_stamp.deleted |= collection.stamp.deleted;
                 collection.stamp = record_stamp;
-                db.upsert_collection(&collection)?;
+                db.upsert_collection_logged(&collection, event, meta)?;
             }
         }
 
-        db.append_event(event)?;
-        self.clock.observe(event.hlc);
-        self.persist(db)?;
         Ok(ApplyOutcome::Applied)
     }
 
@@ -273,10 +326,120 @@ impl SyncEngine {
         ))
     }
 
+    /// Dual-group capture apply (ADR-0005): user fields follow the header
+    /// user stamp, AI fields follow the header `ai_hlc`; each group is
+    /// taken from whichever side wins its own stamp. Header stamps are
+    /// authoritative over payload claims in both groups.
+    fn apply_capture(
+        &mut self,
+        db: &mut Database,
+        event: &SyncEvent,
+    ) -> Result<ApplyOutcome, EngineError> {
+        let mut incoming: Capture = event.open(&self.vault)?;
+        let user_stamp = SyncStamp {
+            hlc: event.hlc,
+            device: event.device_id.clone(),
+            deleted: event.op == Op::Delete || incoming.stamp.deleted,
+        };
+        // Header wins for the AI stamp too — except the legacy case: a
+        // ZERO ai_hlc means "never enriched" and must normalize to the
+        // reserved legacy stamp, or copies of one capture would carry
+        // different (0, author) stamps and never compare equal.
+        let incoming_ai = match event.ai_hlc {
+            Some(hlc) if hlc != Hlc::ZERO => crate::domain::AiStamp {
+                hlc,
+                device: event
+                    .ai_device
+                    .clone()
+                    .unwrap_or_else(|| event.device_id.clone()),
+            },
+            _ => crate::domain::AiStamp::legacy(),
+        };
+        let local = db.capture_raw(&incoming.id)?;
+        let user_wins = match &local {
+            Some(local) => should_apply(Some(&local.stamp), &user_stamp),
+            None => true,
+        };
+        let ai_wins = match &local {
+            Some(local) => incoming_ai > local.ai_stamp,
+            None => true,
+        };
+        self.clock.observe(event.hlc);
+        if let Some(ai_hlc) = event.ai_hlc {
+            self.clock.observe(ai_hlc);
+        }
+        let encoded = self.clock.last().encode();
+        let meta = Some((META_LAST_HLC, encoded.as_str()));
+        if !user_wins && !ai_wins {
+            db.append_event_logged(event, meta)?;
+            return Ok(ApplyOutcome::Stale);
+        }
+        let merged = match local {
+            Some(local) => {
+                merge_capture(local, incoming, user_stamp, incoming_ai, user_wins, ai_wins)
+            }
+            None => {
+                incoming.stamp = user_stamp;
+                incoming.ai_stamp = incoming_ai;
+                incoming
+            }
+        };
+        db.upsert_capture_logged(&merged, event, meta)?;
+        Ok(ApplyOutcome::Applied)
+    }
+
     fn persist(&mut self, db: &mut Database) -> Result<(), EngineError> {
         db.set_meta(META_LAST_HLC, &self.clock.last().encode())?;
         Ok(())
     }
+}
+
+/// Per-group merge of two versions of one capture (ADR-0005).
+/// USER group: source/kind/title/body/created/media refs/tags/links/
+/// collection_ids/trashed_at and the tombstone flag.
+/// AI group: summary/transcript/image_caption/ai_status/
+/// ai_discarded_image. Winning side supplies its group's fields
+/// and its stamp; losing side's fields are kept verbatim.
+/// `audio_path` is neither group: it is a device-local locator and is
+/// always kept from the local row (payloads carry `audio_asset`).
+fn merge_capture(
+    local: Capture,
+    mut incoming: Capture,
+    user_stamp: SyncStamp,
+    incoming_ai: crate::domain::AiStamp,
+    user_wins: bool,
+    ai_wins: bool,
+) -> Capture {
+    if user_wins {
+        incoming.stamp = user_stamp;
+    } else {
+        incoming.source_id = local.source_id.clone();
+        incoming.kind = local.kind;
+        incoming.title = local.title.clone();
+        incoming.body = local.body.clone();
+        incoming.created_at = local.created_at.clone();
+        incoming.audio_duration = local.audio_duration.clone();
+        incoming.audio_asset = local.audio_asset.clone();
+        incoming.image_asset = local.image_asset.clone();
+        incoming.tags = local.tags.clone();
+        incoming.links = local.links.clone();
+        incoming.collection_ids = local.collection_ids.clone();
+        incoming.trashed_at = local.trashed_at.clone();
+        incoming.stamp = local.stamp.clone();
+    }
+    if ai_wins {
+        incoming.ai_stamp = incoming_ai;
+    } else {
+        incoming.summary = local.summary.clone();
+        incoming.transcript = local.transcript.clone();
+        incoming.image_caption = local.image_caption.clone();
+        incoming.ai_status = local.ai_status.clone();
+        incoming.ai_discarded_image = local.ai_discarded_image;
+        incoming.ai_stamp = local.ai_stamp.clone();
+    }
+    // Local-only locator: never taken from a payload (stripped at seal).
+    incoming.audio_path = local.audio_path.clone();
+    incoming
 }
 
 /// Engine failures. A `Store` error is fatal for the operation; a `Sync` error
@@ -415,6 +578,90 @@ mod tests {
             peer_db.capture(&capture.id).unwrap().unwrap().body,
             "peer edit"
         );
+    }
+
+    #[test]
+    fn user_and_ai_edits_both_survive_sync_in_either_order() {
+        let vault = VaultKey::generate();
+        let mut phone_db = Database::open_in_memory().unwrap();
+        let mut desktop_db = Database::open_in_memory().unwrap();
+        let mut phone = node_with(&mut phone_db, &vault);
+        let mut desktop = node_with(&mut desktop_db, &vault);
+
+        let mut capture = Capture::note("Shared", "original", SyncStamp::legacy());
+        phone.save_capture(&mut phone_db, &mut capture).unwrap();
+        let shared = phone_db.capture(&capture.id).unwrap().unwrap();
+        desktop
+            .apply(
+                &mut desktop_db,
+                &SyncEvent::capture_upsert(&vault, &shared).unwrap(),
+            )
+            .unwrap();
+
+        // Phone edits user fields; desktop enriches AI fields from its
+        // now-stale copy — the concurrent case ADR-0005 exists for.
+        let mut phone_copy = phone_db.capture(&capture.id).unwrap().unwrap();
+        phone_copy.body = "phone edit".to_string();
+        // Links are USER group (ADR-0005 correction): the phone pasted this
+        // URL itself; the desktop AI template below carries a competing
+        // link that enrichment must ignore.
+        phone_copy.links = vec![crate::domain::CaptureLink {
+            url: "https://example.com/phone".to_string(),
+            title: "Phone".to_string(),
+            domain: "example.com".to_string(),
+        }];
+        phone.save_capture(&mut phone_db, &mut phone_copy).unwrap();
+
+        let mut template = desktop_db.capture(&capture.id).unwrap().unwrap();
+        template.summary = "AI summary".to_string();
+        template.transcript = Some("the transcript".to_string());
+        template.links = vec![crate::domain::CaptureLink {
+            url: "https://example.com/desktop".to_string(),
+            title: "Desktop".to_string(),
+            domain: "example.com".to_string(),
+        }];
+        desktop.enrich_capture(&mut desktop_db, &template).unwrap();
+
+        // Exchange everything both ways (duplicates are ignored).
+        for event in phone.outbound(&phone_db, 0, 256).unwrap().events {
+            desktop.apply(&mut desktop_db, &event).unwrap();
+        }
+        for event in desktop.outbound(&desktop_db, 0, 256).unwrap().events {
+            phone.apply(&mut phone_db, &event).unwrap();
+        }
+
+        let phone_row = phone_db.capture(&capture.id).unwrap().unwrap();
+        let desktop_row = desktop_db.capture(&capture.id).unwrap().unwrap();
+        assert_eq!(phone_row, desktop_row, "both groups converge identically");
+        assert_eq!(phone_row.body, "phone edit", "user edit survives");
+        assert_eq!(phone_row.summary, "AI summary", "AI enrichment survives");
+        assert_eq!(phone_row.links.len(), 1);
+        assert_eq!(
+            phone_row.links[0].url, "https://example.com/phone",
+            "user-pasted link survives AI enrichment"
+        );
+    }
+
+    #[test]
+    fn plain_save_preserves_ai_fields_from_stale_copy() {
+        let vault = VaultKey::generate();
+        let mut db = Database::open_in_memory().unwrap();
+        let mut engine = node_with(&mut db, &vault);
+        let mut capture = Capture::note("T", "body", SyncStamp::legacy());
+        engine.save_capture(&mut db, &mut capture).unwrap();
+
+        let stale = db.capture(&capture.id).unwrap().unwrap();
+        let mut template = stale.clone();
+        template.summary = "enriched".to_string();
+        engine.enrich_capture(&mut db, &template).unwrap();
+
+        // Saving the stale copy with a body edit must not clobber AI fields.
+        let mut edit = stale;
+        edit.body = "new body".to_string();
+        engine.save_capture(&mut db, &mut edit).unwrap();
+        let stored = db.capture(&capture.id).unwrap().unwrap();
+        assert_eq!(stored.body, "new body");
+        assert_eq!(stored.summary, "enriched");
     }
 
     #[test]

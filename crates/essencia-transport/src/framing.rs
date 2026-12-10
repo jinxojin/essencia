@@ -25,10 +25,36 @@ pub struct Ack {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Message {
+    /// First frame of every session: announces the sender's device id, so
+    /// both sides know the peer-device cursor key before paging starts.
+    /// Transport framing only (ADR-0002); not part of the frozen batch wire
+    /// format.
+    Hello { device: DeviceId },
     /// A page of sealed events in ascending log order.
     Batch { batch: EventBatch },
     /// Receipt for a delivered batch.
     Ack { ack: Ack },
+    /// Our outbound side is finished; the stream is closed right after.
+    Done,
+    /// Blob phase opening: hashes (BLAKE3 hex) the sender is missing and
+    /// wants the peer to send. Sent once per session by each side.
+    BlobWant { hashes: Vec<String> },
+    /// Start of one blob transfer (`hash` is its BLAKE3 hex digest).
+    BlobBegin { hash: String, size: u64 },
+    /// One chunk; `data` is base64 (no pad), `offset` its byte offset.
+    BlobChunk {
+        hash: String,
+        offset: u64,
+        data: String,
+    },
+    /// Last frame of one blob; the receiver verifies and ACKs.
+    BlobEnd { hash: String },
+    /// Receipt for one blob; `ok = false` means hash/size verification
+    /// failed (or the blob exceeded the size cap) and it was discarded.
+    BlobAck { hash: String, ok: bool },
+    /// This side has sent every wanted blob it offers (or had none).
+    /// Sent before `Done`; after it, no more `Blob*` frames arrive.
+    BlobPhaseDone,
 }
 
 /// Hard cap on a single frame; pages are 256 events, so legitimate frames are
@@ -152,6 +178,38 @@ mod tests {
         bytes.extend(encode_frame(&b).unwrap());
         let mut decoder = Decoder::default();
         assert_eq!(decoder.push(&bytes).unwrap(), vec![a, b]);
+    }
+
+    #[test]
+    fn blob_frames_round_trip() {
+        let messages = vec![
+            Message::BlobWant {
+                hashes: vec!["a".repeat(64)],
+            },
+            Message::BlobBegin {
+                hash: "a".repeat(64),
+                size: 3,
+            },
+            Message::BlobChunk {
+                hash: "a".repeat(64),
+                offset: 0,
+                data: "eHk".to_string(),
+            },
+            Message::BlobEnd {
+                hash: "a".repeat(64),
+            },
+            Message::BlobAck {
+                hash: "a".repeat(64),
+                ok: true,
+            },
+            Message::BlobPhaseDone,
+        ];
+        let mut bytes = Vec::new();
+        for message in &messages {
+            bytes.extend(encode_frame(message).unwrap());
+        }
+        let mut decoder = Decoder::default();
+        assert_eq!(decoder.push(&bytes).unwrap(), messages);
     }
 
     #[test]

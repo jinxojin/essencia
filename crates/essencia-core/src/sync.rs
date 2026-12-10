@@ -93,8 +93,20 @@ pub struct SyncEvent {
     pub entity_id: String,
     /// Upsert or tombstone.
     pub op: Op,
-    /// HLC of the write.
+    /// HLC of the write (user-group stamp for captures).
     pub hlc: Hlc,
+    /// AI-group HLC for capture events (ADR-0005 dual-stamp header);
+    /// `None` for non-capture kinds and legacy events. The applying
+    /// engine trusts this over any AI stamp claimed in the payload,
+    /// exactly like `hlc` for the user stamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_hlc: Option<Hlc>,
+    /// Device that produced the AI enrichment (may differ from
+    /// `device_id`, the user-stamp author, e.g. desktop-enriched
+    /// captures edited on the phone). Paired with `ai_hlc` as the
+    /// authoritative AI stamp; `None` on legacy/non-capture events.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_device: Option<DeviceId>,
     /// Device that produced the write.
     pub device_id: DeviceId,
     /// Sealed entity payload (JSON plaintext inside).
@@ -123,6 +135,8 @@ impl SyncEvent {
             entity_id: entity_id.into(),
             op,
             hlc,
+            ai_hlc: None,
+            ai_device: None,
             device_id: device,
             payload,
             created_at: None,
@@ -137,9 +151,15 @@ impl SyncEvent {
         serde_json::from_slice(&plaintext).map_err(|_| SyncError::Decode)
     }
 
-    /// Convenience: build a capture upsert event.
+    /// Convenience: build a capture upsert event. The header carries
+    /// both stamps (user `hlc` + `ai_hlc`) so receivers merge per group.
+    /// `audio_path` is stripped from the sealed payload (D9): it is a
+    /// device-local locator; peers fetch the blob by `audio_asset`.
     pub fn capture_upsert(vault: &VaultKey, capture: &Capture) -> Result<Self, SyncError> {
-        Self::seal(
+        let mut wire = capture.clone();
+        wire.audio_path = None;
+        let capture = &wire;
+        let mut event = Self::seal(
             vault,
             capture.stamp.device.clone(),
             capture.stamp.hlc,
@@ -151,7 +171,20 @@ impl SyncEvent {
                 Op::Upsert
             },
             capture,
-        )
+        )?;
+        event.ai_hlc = Some(capture.ai_stamp.hlc);
+        event.ai_device = Some(capture.ai_stamp.device.clone());
+        Ok(event)
+    }
+
+    /// Builds an AI-enrichment-only capture event (ADR-0005): the header
+    /// `hlc` is the capture's existing user stamp (so receivers keep
+    /// their user fields), and `ai_hlc` is the enrichment stamp ticked
+    /// by the enriching device (`capture.ai_stamp.hlc` must equal it).
+    pub fn capture_ai_upsert(vault: &VaultKey, capture: &Capture) -> Result<Self, SyncError> {
+        let mut event = Self::capture_upsert(vault, capture)?;
+        event.ai_hlc = Some(capture.ai_stamp.hlc);
+        Ok(event)
     }
 
     /// Convenience: build a task upsert event.

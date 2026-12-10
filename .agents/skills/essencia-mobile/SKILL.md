@@ -1,69 +1,83 @@
 ---
 name: essencia-mobile
-description: Use when working in the Essencia mobile repo or on essencia-core: sync schema, HLC, crypto envelopes, UniFFI, Android capture. Pairs with the desktop's essential-design skill.
+description: Use when working in the Essencia mobile repo or on essencia-core/essencia-transport: sync schema, HLC, dual-stamp captures, crypto envelopes, UniFFI, Android capture/sync. Pair with essencia-compose-design for any Android Compose UI work.
 ---
 
-# Essencia Mobile — agent skill
+# Essencia Mobile — core & platform skill
 
-This skill is loaded for any work in `~/Projects/essencia-mobile` (shared Rust
-core, Android shell, transports). It is the mobile half of the two-repo brain:
-the desktop repo's `AGENTS.md` and `.agents/skills/essential-design/` still
-apply for product identity and visual language.
+Loaded for Rust core, transport, FFI, and Android platform work in
+`~/Projects/essencia-mobile`. For **any** Jetpack Compose UI work, also load
+`.agents/skills/essencia-compose-design/SKILL.md`.
 
 ## Triggers
 
-- Editing anything under `crates/essencia-core/`.
-- Changing `migrations/*.sql`, the sync wire format, HLC, or crypto.
-- Adding UniFFI exports or Kotlin interop.
-- Working on Android capture entry points, the Essential Key remapper, or the
-  pairing/sync UI.
-- Reviewing whether a change would break desktop compatibility.
+- Editing anything under `crates/essencia-core/` or `crates/essencia-transport/`.
+- Changing `migrations/*.sql`, the sync wire format, HLC, dual-stamp logic, or crypto.
+- Adding UniFFI exports (`src/ffi.rs`) or regenerating Kotlin bindings.
+- Working on Android capture entry points, the Essential Key remapper, or foreground sync plumbing.
+- Reviewing whether a change affects desktop compatibility (`~/Projects/open-essential`).
 
 ## Hard rules
 
-1. **Schema is desktop-owned.** `migrations/0001..0004` are byte copies; re-copy
-   from `~/Projects/open-essential/migrations/` instead of editing. New sync
-   needs a new additive migration (`0006_...`), never a rewrite of 0005.
-2. **Wire format is frozen at v1.** Changing a field means a version bump in
-   `docs/SYNC_PROTOCOL.md` and a new envelope version, with a test that old
+1. **Schema is desktop-owned.** `migrations/0001..0007` are byte copies; re-copy
+   from `~/Projects/open-essential/migrations/` instead of editing. Sync
+   additions live in additive migrations at the next free shared number
+   (`0008_sync_columns.sql`, see ADR-0001 & ADR-0005). `migrate()` respects
+   `_sqlx_migrations` max version as a read-only floor. Entity + `sync_events`
+   writes always commit in one transaction (`*_logged` store methods).
+2. **Pure-core feature isolation.** `store` (`rusqlite`) and `ffi` (`uniffi`)
+   MUST stay behind optional Cargo features so desktop can depend on
+   `essencia-core` with `default-features = false` and zero SQLite/UniFFI link
+   conflicts. Always verify `cargo test -p essencia-core --no-default-features`.
+3. **Wire format discipline.** `docs/SYNC_PROTOCOL.md` is normative. Changing a
+   wire field requires bumping the version and shipping a test proving old
    envelopes still open.
-3. **Ciphertext only on the wire.** No transport, relay, node, log line, or
+4. **Ciphertext only on the wire.** No transport, relay, node, log line, or
    error message may contain plaintext entity data or key material. Errors are
-   secret-free strings.
-4. **HLC is the only order.** No `ORDER BY created_at` for merge decisions, no
-   wall-clock arithmetic for conflicts, no hard deletes of synced rows.
-5. **FFI is plain data.** `src/ffi.rs` exports strings/bytes/records; no
-   rusqlite types, no panics on user input, every error is `CoreError`.
-6. **Capture never waits on AI.** The phone enqueues; desktop infers. On-device
-   inference is strictly optional and never a prerequisite.
-7. **No telemetry, no cloud SDK, no `allowBackup`.** This is a privacy product;
-   a dependency that phones home fails review regardless of convenience.
-8. **Battery honesty.** No polling loops, no alarms without user intent, and a
-   sync session is visible and cancellable.
-9. **Mobile UI mirrors the desktop tokens.** Monochrome surface tiers, red only
-   as a signal, radius ≤ 8dp on cards/panels, one dot-matrix texture per screen,
-   no shadows/gradients/glassmorphism, no hardcoded hex in composables.
-10. **Validate before claiming done:** `cargo fmt --check`, `cargo check`,
-    `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`,
-    `cargo build --release`; Android `./gradlew lintDebug testDebugUnitTest` when
-    an SDK is installed. Do not claim an Android build you did not run — this
-    machine currently has no SDK/NDK.
+   secret-free strings (`CoreError`).
+5. **HLC & dual-stamp authority.** Never use `ORDER BY created_at` for merge
+   decisions, never do wall-clock conflict resolution, and never hard-delete
+   synced rows (tombstones + unpair GC quorum per ADR-0005 §5). Keep USER
+   fields (including `tags` and `links`) under `stamp` and AI fields under
+   `ai_stamp`. Never re-introduce tag union-merge (it breaks tag deletion).
+6. **FFI is plain data.** `src/ffi.rs` exports strings/bytes/records only; no
+   `rusqlite` types, no panics on user input, every error becomes `CoreError`.
+   After changing `src/ffi.rs`, regenerate bindings and rebuild Android `.so`
+   libraries cleanly.
+7. **Capture never waits on AI or network.** The phone captures and enqueues
+   instantly; desktop runs heavy AI.
+8. **No telemetry, no cloud SDK, no `allowBackup`.** Privacy hardening is
+   mandatory; any dependency that phones home fails review.
+9. **Battery honesty.** No polling loops, no alarms/wakelocks without an
+   explicit user-visible foreground session, and every sync session is visible
+   and cancellable.
+10. **Verify before claiming done (all applicable gates, 0 warnings):**
+    ```sh
+    cargo fmt --check
+    cargo check --workspace
+    cargo clippy --workspace --all-targets --all-features -- -D warnings
+    cargo test --workspace
+    cargo test -p essencia-core --no-default-features
+    cargo test -p essencia-transport --features iroh
+    cargo build --release
+    ```
+    And when touching `ffi.rs`, UniFFI bindings, or `android/`:
+    ```sh
+    cd android && ./gradlew assembleDebug lintDebug testDebugUnitTest
+    ```
+    Never claim a build or test passed unless you ran it in this turn and saw
+    exit code 0.
 
 ## Reference index
 
-- `docs/SYNC_PROTOCOL.md` — the normative wire format (identity, pairing, event
-  log, conflict rule, batches, transports, media).
+- `AGENTS.md` — always-loaded repo rules & OpenCode execution guardrails.
+- `docs/SYNC_PROTOCOL.md` — normative wire format (identity, pairing, event log,
+  conflict rule, batches, transports, media).
 - `docs/ARCHITECTURE.md` — crate graph, module import table, storage rationale.
-- `docs/decisions/0001-shared-core-and-storage.md` — why one core, two engines,
-  transport outside.
-- `../open-essential/AGENTS.md` — desktop rules, layer graph, validation gate.
-- `../open-essential/.agents/skills/essential-design/` — visual language
-  (tokens, components, hard don'ts) to mirror in Compose.
-
-## Known environment gaps (as of M0)
-
-- No Android SDK/NDK, no `cargo-ndk`, no Gradle on this machine; M1 scaffolding
-  can be written but not built until they are installed.
-- `uniffi-bindgen` prints a harmless warning when `ktlint` is absent.
-- Desktop still uses `sqlx`; the shared-migration adoption is M4 and needs a
-  desktop-side ADR.
+- `docs/PRINCIPLES.md` — cross-repo framework and coordination protocol.
+- `docs/DESIGN_SYSTEM.md` & `docs/COMPONENTS.md` — mobile visual language and
+  Compose component catalog (synced to desktop `design/TOKENS.toml`).
+- `docs/DESKTOP_HANDOFF.md` — itemized desktop coordination list (D1–D12).
+- `docs/decisions/` — accepted ADRs (`0001`–`0005`).
+- `../open-essential/design/TOKENS.toml` — canonical visual tokens (read-only
+  reference; never edit desktop files from this repo).

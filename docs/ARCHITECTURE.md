@@ -23,7 +23,7 @@ essencia-core (this repo, M0)
 
 `essencia-transport` (M2) will sit *beside* the core, not inside it:
 `sync` produces/consumes `EventBatch`, the transport ships opaque bytes over
-`iroh` (LAN/QUIC) or HTTPS to a self-hosted Essentia node.
+`iroh` (LAN/QUIC) or HTTPS to a self-hosted Essencia node.
 
 ## Layer rules inside `essencia-core`
 
@@ -35,7 +35,7 @@ essencia-core (this repo, M0)
 | `crypto` | ids | domain, store, network |
 | `sync` | domain, crypto, hlc, ids | store, network |
 | `store` | domain, sync, rusqlite | ffi, network |
-| `ffi` | crypto, ids, pairing, (later store/sync) | rusqlite types leaking out |
+| `ffi` | crypto, ids, pairing, store, engine, sync | rusqlite types leaking out |
 
 The FFI module is a *leaf*: it is allowed to call downward, nothing calls into
 it.
@@ -45,10 +45,10 @@ it.
 The desktop owns a SQLx pool; the core owns a `rusqlite` connection. They share
 one schema textually:
 
-* `migrations/0001..0004` — byte-for-byte copies of the desktop files
+* `migrations/0001..0007` — byte-for-byte copies of the desktop files
   (`0001_initial`, `0002_timestamps`, `0003_capture_media_and_ai`,
   `0004_capture_tags`). Re-copy, never edit.
-* `migrations/0005_sync_columns.sql` — the additive sync migration: `hlc`,
+* `migrations/0008_sync_columns.sql` — the additive sync migration: `hlc`,
   `origin_device`, `deleted` on captures/tasks/events/collections, plus
   `sync_events`, `paired_devices`, `vault_meta`.
 

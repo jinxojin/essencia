@@ -1,6 +1,6 @@
 //! Cross-repo guard: the copied desktop migrations must stay byte-identical.
 //!
-//! `migrations/0001..0004` are copies of `open-essential/migrations/`. If the
+//! `migrations/0001..0007` are copies of `open-essential/migrations/`. If the
 //! desktop team revises them, this test fails locally until they are re-copied
 //! (and the sync migration is reviewed against the change). It skips cleanly
 //! when the desktop checkout is absent, so CI and fresh clones still pass.
@@ -9,11 +9,14 @@
 
 use std::path::{Path, PathBuf};
 
-const SHARED: [&str; 4] = [
+const SHARED: [&str; 7] = [
     "0001_initial.sql",
     "0002_timestamps.sql",
     "0003_capture_media_and_ai.sql",
     "0004_capture_tags.sql",
+    "0005_drop_seeded_demo_events.sql",
+    "0006_capture_trash.sql",
+    "0007_drop_seeded_smart_collections.sql",
 ];
 
 fn desktop_migrations() -> Option<PathBuf> {

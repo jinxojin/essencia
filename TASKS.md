@@ -4,6 +4,35 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`
 (Android adds `./gradlew lintDebug testDebugUnitTest`).
 
+## Framework — ✅ adopted 2026-12-10 (`docs/PRINCIPLES.md`, ADR-0003)
+- [x] Canonical name locked: **Essencia** (node: `essencia-node`); "Essentia"
+  swept from living docs (accepted ADRs immutable, corrected via new ADRs).
+- [x] Connectivity decision: P2P-first → self-hosted mailbox → relay opt-in
+  (ADR-0003); same sealed framing on every leg.
+- [x] Migration renumber: desktop `0005..0007` copied verbatim; sync is now
+  `0008_sync_columns.sql` (one desktop-owned sequence — PRINCIPLES §4).
+  Legacy pre-release DBs at v5 (sync-as-0005) upgrade via `store.rs` guard.
+- [x] Atomic entity+event writes (`*_logged` store methods, engine rewired);
+  paired-endpoint authentication in the iroh session (ADR-0003 §1).
+- [x] iroh session hang fixed: reader tasks + channel (select-cancellation
+  lost the `Done` frame) and one-batch-in-flight flow control.
+- [x] Repo hygiene: `LICENSE`, `THIRD_PARTY_NOTICES.md`, CI (default + iroh),
+  workspace MSRV aligned to desktop 1.94.
+- [x] Desktop verdict received (HANDOFF D1–D12): D1 feature gates done
+  (pure core builds `--no-default-features`); AI split resolved by
+  ADR-0005 dual-stamp (implemented + tested); D10 answers verified and
+  implemented (`created_label`/`priority` local-only, links +
+  `collection_ids` + `trashed_at` in core payload, SQLx-version floor
+  recognition in core migrate). Tag union-merge dropped (desktop D7).
+- [ ] **Pre-M1 decisions remaining**: confirm desktop 0005–0007 landing
+  with desktop team (coordination, §M4); capture relations sync-vs-derive
+  (D2 core ranker relocation pending desktop); `audio_asset` core field
+  for D9 (blob transport done, payload field pending desktop migration);
+  vault-key recovery UX (§6); MPL-2.0 `uniffi` license review (§10);
+  Compose token generation from desktop `TOKENS.toml`.
+- [ ] `essencia-node` spec + dependency ADR (storage, retention, token
+  provisioning) — separate from client work.
+
 ## M0 — Shared core — ✅ done (2026-12-09)
 - [x] Cargo workspace: `crates/essencia-core`, GPL-3.0-or-later, `publish = false`.
 - [x] UUIDv7 entity ids + 16-hex device ids.
@@ -15,26 +44,35 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [x] `SyncEngine`: stamp local edits, seal into the log, page outbound
   batches, apply peer batches (dedupe → conflict rule → write), header stamps
   win over payload stamps.
-- [x] Shared migrations `0001..0004` (copied) + additive `0005_sync_columns.sql`.
+- [x] Shared migrations `0001..0007` (copied) + additive `0008_sync_columns.sql`.
 - [x] `rusqlite` store with FTS5 search, tag rewrite, event paging, peer table.
 - [x] `ESSA1:` QR pairing payload + human fingerprint.
 - [x] UniFFI boundary; `cdylib` builds and Kotlin bindings generate (verified).
-- [x] 48 tests green (43 unit, 4 two-device convergence, 1 desktop migration
+- [x] Test suites green (core unit, two-device convergence, desktop migration
   parity); clippy clean with `-D warnings`; release `cdylib` builds.
+  (Counts intentionally not restated — see CI.)
 
-## M1 — Android shell — ☐ scaffolded, not built
-- [ ] Install Android SDK + NDK, `cargo-ndk`, JDK 21; document versions in
-  `android/README.md`.
-- [ ] Gradle project (Kotlin 2.x, Compose BOM, minSdk 31 / target 36).
-- [ ] `cargo-ndk` + `uniffi-bindgen` Gradle tasks wiring `essencia-core`.
+## M1 — Android shell — ◐ scaffold builds (2026-12-10)
+- [x] Install Android SDK + NDK, `cargo-ndk`, JDK 21 (user-local; no sudo);
+  versions documented in `android/README.md`.
+- [x] FFI `CoreHandle`: open DB, capture/task/collection/event save+list,
+  FTS search, tombstone delete, outbound/apply batch JSON, paired devices
+  (store list methods added; Kotlin bindings generation verified).
+- [x] Gradle project (Kotlin 2.2.20, Compose BOM 2025.09.00, AGP 8.13.2,
+  minSdk 31 / target 36); debug+release APKs assemble with
+  `libessencia_core.so` (arm64-v8a + x86_64); lint + unit tests pass.
+- [x] `cargo-ndk` + `uniffi-bindgen` Gradle tasks wiring `essencia-core`
+  (generated bindings/jniLibs git-ignored, regenerated per build).
 - [ ] Single-activity Compose shell mirroring the desktop's monochrome design
-  tokens and six-tab settings drill-down.
+  tokens and six-tab settings drill-down. (Scaffold activity exists:
+  in-memory core proof-of-path only — persistent identity/DB next.)
 - [ ] Capture entry points: Quick Settings `TileService`, share sheet,
   `AccessibilityService.takeScreenshot()` (Android 11+), in-app compose.
 - [ ] Foreground voice recorder (WAV) → event enqueue; no upload without a
   visible session.
-- [ ] Privacy hardening: `allowBackup=false`, `dataExtractionRules`, no backup of
-  DB/keys, no analytics.
+- [x] Privacy hardening (scaffold): `allowBackup=false`,
+  `fullBackupContent` + `dataExtractionRules` exclude everything, no
+  analytics SDKs. (Re-verify once real DB/keys exist in M1 proper.)
 - [ ] Review-before-commit inbox + recoverable 30-day trash.
 
 ## M2 — Essential Key remapper — ☐
@@ -45,16 +83,37 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   Essential Space" toggle with an equally reachable restore.
 - [ ] Graceful degradation on non-Nothing devices (tile/share only).
 
-## M3 — Transport & pairing UI — ◐ in progress
+## M3 — Transport & pairing UI — ◐ in progress (ADR-0002, ADR-0003)
 - [x] `essencia-transport` crate: `EventBatch`/`Ack` framing (length-prefixed
-  JSON), ACK/cursor logic, two-device byte-pipe handoff tests (13 tests).
-- [ ] `iroh` 1.6 endpoint + mDNS LAN discovery + `iroh-blobs` media transfer
-  (needs an ADR for the new dependencies).
+  JSON), ACK/cursor logic, two-device byte-pipe handoff tests.
+- [x] `iroh` 1.6 role-symmetric session behind feature `iroh`, incl.
+  paired-endpoint authentication and one-batch-in-flight flow control;
+  two-endpoint in-process convergence test green.
+- [x] Framed blob transfer on the P2P connection (`blobs.rs` state
+  machines + gated blob phase in the iroh session; multi-chunk
+  two-endpoint test green). `iroh-blobs` remains deferred (ADR-0002);
+  caller-side blob sourcing (file ↔ exchange) lands with the shells.
+- [x] Production LAN binding: `bind_endpoint_lan` via mDNS (`mdns-sd`,
+  ADR-0004, feature `lan-discovery`); same-host two-endpoint discovery
+  test green. `MemoryLookup` remains the lookup feed behind it.
+- [ ] Real phone↔desktop LAN/NAT test as go/no-go gate (ADR-0003 §5) —
+  needs Android shell + hardware; same-host test is not sufficient proof.
 - [ ] QR scan screen (camera) + fingerprint comparison + peer management.
-- [ ] Self-hosted Essentia node client (HTTP/WebDAV) with offline outbox.
+- [ ] Self-hosted `essencia-node` client (HTTPS mailbox, ADR-0003 §2) with
+  offline outbox; pairing payload gains `vault_id` (pre-release ESSA1).
 - [ ] Battery/thermal validation: sync session budget, no polling.
 
 ## M4 — Desktop interop — ☐ (coordination with desktop team)
-- [ ] Desktop ADR adopting `essencia-core` + `0005_sync_columns.sql`.
-- [ ] Desktop ingress: apply `EventBatch` through the same `should_apply`.
+Coordination protocol: `docs/PRINCIPLES.md` §Coordination. Mobile lead does
+not edit the desktop repo; items below are requests for its maintainer.
+Full detail with touchpoints/acceptance tests: `docs/DESKTOP_HANDOFF.md`
+(D1 core adoption … D12 backup/vectors).
+- [ ] Desktop ADR adopting `essencia-core` (pure domain/HLC/crypto/sync
+  parts) + `0008_sync_columns.sql`; confirm `0005..0007` landing there.
+- [ ] Desktop dual-write: entity + sealed event in one SQLx transaction
+  (PRINCIPLES §4); media blob files to shared content-addressed store.
+- [ ] Desktop ingress: apply `EventBatch` through the same `should_apply`,
+  respecting AI field-group ownership (PRINCIPLES §5).
+- [ ] Domain mapping decisions: capture relations, trash↔tombstone,
+  extracted links, MCP-sourced rows in sync scope (desktop ADR).
 - [ ] End-to-end test: phone capture → desktop AI tags → phone sees tags.

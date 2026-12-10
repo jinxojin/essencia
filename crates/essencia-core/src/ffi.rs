@@ -6,31 +6,42 @@
 //!   `Result<T, rusqlite::Error>`; every failure becomes [`CoreError`].
 //! * Key material is returned to the caller exactly once (to be stored in
 //!   Android Keystore-wrapped storage) and is never persisted by the core.
-//! * Each exported call must be cheap or explicitly async; blocking SQLite work
-//!   stays behind the `Database` wrapper added in the storage milestone.
+//! * [`CoreHandle`] owns the `Database` + `SyncEngine`; its calls are
+//!   blocking SQLite work, so Kotlin must invoke them off the main thread.
+
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use crate::crypto::{DeviceIdentity, VaultKey};
-use crate::ids::DeviceId;
+use crate::domain::{
+    Capture, CaptureKind, Collection, CollectionKind, SpaceEvent, SyncStamp, Task, TaskStatus,
+};
+use crate::engine::{EngineError, SyncEngine};
+use crate::hlc::Hlc;
+use crate::ids::{DeviceId, EntityId};
 use crate::pairing::PairingPayload;
+use crate::store::{Database, StoreError};
+use crate::sync::EventBatch;
 
 /// FFI-visible error. One variant keeps Kotlin's generated exception simple.
+/// The field is `text`, not `message`: UniFFI-generated Kotlin would emit a
+/// `val message` hiding `Throwable.message`, which Kotlin 2.2 rejects.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum CoreError {
     /// Any core failure, with a human-readable, secret-free message.
-    #[error("{message}")]
+    #[error("{text}")]
     Failure {
         /// What went wrong.
-        message: String,
+        text: String,
     },
 }
 
 impl From<crate::pairing::PairingError> for CoreError {
     fn from(error: crate::pairing::PairingError) -> Self {
         Self::Failure {
-            message: error.to_string(),
+            text: error.to_string(),
         }
     }
 }
@@ -38,7 +49,23 @@ impl From<crate::pairing::PairingError> for CoreError {
 impl From<crate::crypto::CryptoError> for CoreError {
     fn from(error: crate::crypto::CryptoError) -> Self {
         Self::Failure {
-            message: error.to_string(),
+            text: error.to_string(),
+        }
+    }
+}
+
+impl From<StoreError> for CoreError {
+    fn from(error: StoreError) -> Self {
+        Self::Failure {
+            text: error.to_string(),
+        }
+    }
+}
+
+impl From<EngineError> for CoreError {
+    fn from(error: EngineError) -> Self {
+        Self::Failure {
+            text: error.to_string(),
         }
     }
 }
@@ -46,7 +73,7 @@ impl From<crate::crypto::CryptoError> for CoreError {
 impl From<crate::ids::IdError> for CoreError {
     fn from(error: crate::ids::IdError) -> Self {
         Self::Failure {
-            message: error.to_string(),
+            text: error.to_string(),
         }
     }
 }
@@ -118,10 +145,10 @@ pub fn encode_pairing_payload(
     let secret = URL_SAFE_NO_PAD
         .decode(secret_key_base64)
         .map_err(|_| CoreError::Failure {
-            message: "device secret is not valid base64".to_string(),
+            text: "device secret is not valid base64".to_string(),
         })?;
     let secret: [u8; 32] = secret.try_into().map_err(|_| CoreError::Failure {
-        message: "device secret must be 32 bytes".to_string(),
+        text: "device secret must be 32 bytes".to_string(),
     })?;
     let identity = DeviceIdentity::from_secret(secret);
     let vault = VaultKey::from_base64(&vault_key_base64)?;
@@ -150,6 +177,647 @@ pub fn decode_pairing_payload(code: String) -> Result<PairingPayloadFfi, CoreErr
 #[uniffi::export]
 pub fn blob_hash(bytes: Vec<u8>) -> String {
     crate::crypto::content_hash(&bytes)
+}
+
+/// Plain-data capture record crossing the UniFFI boundary.
+/// `kind` is the wire value (`note`/`voice`/`screenshot`/`web`); an empty
+/// `id` on save means "mint a new UUIDv7". Stamp fields are informational
+/// on the way in (the engine restamps every save) and authoritative on
+/// the way out.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct CaptureFfi {
+    pub id: String,
+    pub source_id: String,
+    pub kind: String,
+    pub title: String,
+    pub summary: String,
+    pub body: String,
+    pub created_at: Option<String>,
+    pub audio_path: Option<String>,
+    /// BLAKE3 hex of the audio blob (synced); `audio_path` stays local.
+    pub audio_asset: Option<String>,
+    pub audio_duration: Option<String>,
+    pub transcript: Option<String>,
+    pub image_caption: Option<String>,
+    pub image_asset: Option<String>,
+    pub ai_status: String,
+    pub ai_discarded_image: bool,
+    pub tags: Vec<String>,
+    /// AI-group stamp HLC (empty/zero = never enriched).
+    pub ai_hlc: String,
+    /// AI-group stamp device id.
+    pub ai_origin_device: String,
+    /// Extracted links (AI group).
+    pub links: Vec<CaptureLinkFfi>,
+    /// Manual collection memberships (user group).
+    pub collection_ids: Vec<String>,
+    /// Trash stamp; `None` = active. Distinct from `deleted` (tombstone).
+    pub trashed_at: Option<String>,
+    pub hlc: String,
+    pub origin_device: String,
+    pub deleted: bool,
+}
+
+/// One extracted link as plain data.
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct CaptureLinkFfi {
+    pub url: String,
+    pub title: String,
+    pub domain: String,
+}
+
+impl From<&Capture> for CaptureFfi {
+    fn from(capture: &Capture) -> Self {
+        Self {
+            id: capture.id.to_string(),
+            source_id: capture.source_id.clone(),
+            kind: capture.kind.as_str().to_string(),
+            title: capture.title.clone(),
+            summary: capture.summary.clone(),
+            body: capture.body.clone(),
+            created_at: capture.created_at.clone(),
+            audio_path: capture.audio_path.clone(),
+            audio_asset: capture.audio_asset.clone(),
+            audio_duration: capture.audio_duration.clone(),
+            transcript: capture.transcript.clone(),
+            image_caption: capture.image_caption.clone(),
+            image_asset: capture.image_asset.clone(),
+            ai_status: capture.ai_status.clone(),
+            ai_discarded_image: capture.ai_discarded_image,
+            tags: capture.tags.clone(),
+            ai_hlc: capture.ai_stamp.hlc.encode(),
+            ai_origin_device: capture.ai_stamp.device.as_str().to_string(),
+            links: capture
+                .links
+                .iter()
+                .map(|link| CaptureLinkFfi {
+                    url: link.url.clone(),
+                    title: link.title.clone(),
+                    domain: link.domain.clone(),
+                })
+                .collect(),
+            collection_ids: capture
+                .collection_ids
+                .iter()
+                .map(|id| id.to_string())
+                .collect(),
+            trashed_at: capture.trashed_at.clone(),
+            hlc: capture.stamp.hlc.encode(),
+            origin_device: capture.stamp.device.as_str().to_string(),
+            deleted: capture.stamp.deleted,
+        }
+    }
+}
+
+impl CaptureFfi {
+    fn into_capture(self) -> Result<Capture, CoreError> {
+        let id = if self.id.is_empty() {
+            EntityId::new()
+        } else {
+            EntityId::parse(self.id)?
+        };
+        let kind = CaptureKind::parse(&self.kind).ok_or_else(|| failure("invalid capture kind"))?;
+        Ok(Capture {
+            id,
+            source_id: if self.source_id.is_empty() {
+                "local".to_string()
+            } else {
+                self.source_id
+            },
+            kind,
+            title: self.title,
+            summary: self.summary,
+            body: self.body,
+            created_at: self.created_at,
+            audio_path: self.audio_path,
+            audio_asset: self.audio_asset,
+            audio_duration: self.audio_duration,
+            transcript: self.transcript,
+            image_caption: self.image_caption,
+            image_asset: self.image_asset,
+            ai_status: if self.ai_status.is_empty() {
+                "idle".to_string()
+            } else {
+                self.ai_status
+            },
+            ai_discarded_image: self.ai_discarded_image,
+            tags: self.tags,
+            ai_stamp: crate::domain::AiStamp {
+                hlc: Hlc::decode(&self.ai_hlc).unwrap_or(Hlc::ZERO),
+                device: DeviceId::parse(&self.ai_origin_device)
+                    .unwrap_or_else(|_| DeviceId::legacy()),
+            },
+            links: self
+                .links
+                .into_iter()
+                .map(|link| crate::domain::CaptureLink {
+                    url: link.url,
+                    title: link.title,
+                    domain: link.domain,
+                })
+                .collect(),
+            collection_ids: self
+                .collection_ids
+                .into_iter()
+                .map(EntityId::parse)
+                .collect::<Result<Vec<_>, _>>()?,
+            trashed_at: self.trashed_at,
+            stamp: stamp_from(self.hlc, self.origin_device, self.deleted),
+        })
+    }
+}
+
+/// Plain-data task record. `status` is `upcoming`/`overdue`/`completed`.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct TaskFfi {
+    pub id: String,
+    pub source_id: String,
+    pub title: String,
+    pub due_at: Option<String>,
+    pub due_label: String,
+    pub status: String,
+    pub capture_id: Option<String>,
+    pub hlc: String,
+    pub origin_device: String,
+    pub deleted: bool,
+}
+
+impl From<&Task> for TaskFfi {
+    fn from(task: &Task) -> Self {
+        Self {
+            id: task.id.to_string(),
+            source_id: task.source_id.clone(),
+            title: task.title.clone(),
+            due_at: task.due_at.clone(),
+            due_label: task.due_label.clone(),
+            status: task.status.as_str().to_string(),
+            capture_id: task.capture_id.as_ref().map(|id| id.to_string()),
+            hlc: task.stamp.hlc.encode(),
+            origin_device: task.stamp.device.as_str().to_string(),
+            deleted: task.stamp.deleted,
+        }
+    }
+}
+
+impl TaskFfi {
+    fn into_task(self) -> Result<Task, CoreError> {
+        let id = if self.id.is_empty() {
+            EntityId::new()
+        } else {
+            EntityId::parse(self.id)?
+        };
+        let status =
+            TaskStatus::parse(&self.status).ok_or_else(|| failure("invalid task status"))?;
+        let capture_id = match &self.capture_id {
+            Some(raw) if !raw.is_empty() => Some(EntityId::parse(raw.clone())?),
+            _ => None,
+        };
+        Ok(Task {
+            id,
+            source_id: if self.source_id.is_empty() {
+                "local".to_string()
+            } else {
+                self.source_id
+            },
+            title: self.title,
+            due_at: self.due_at,
+            due_label: self.due_label,
+            status,
+            capture_id,
+            stamp: stamp_from(self.hlc, self.origin_device, self.deleted),
+        })
+    }
+}
+
+/// Plain-data collection record. `kind` is `manual`/`smart`.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct CollectionFfi {
+    pub id: String,
+    pub source_id: String,
+    pub name: String,
+    pub kind: String,
+    pub rule: Option<String>,
+    pub hlc: String,
+    pub origin_device: String,
+    pub deleted: bool,
+}
+
+impl From<&Collection> for CollectionFfi {
+    fn from(collection: &Collection) -> Self {
+        Self {
+            id: collection.id.to_string(),
+            source_id: collection.source_id.clone(),
+            name: collection.name.clone(),
+            kind: collection.kind.as_str().to_string(),
+            rule: collection.rule.clone(),
+            hlc: collection.stamp.hlc.encode(),
+            origin_device: collection.stamp.device.as_str().to_string(),
+            deleted: collection.stamp.deleted,
+        }
+    }
+}
+
+impl CollectionFfi {
+    fn into_collection(self) -> Result<Collection, CoreError> {
+        let id = if self.id.is_empty() {
+            EntityId::new()
+        } else {
+            EntityId::parse(self.id)?
+        };
+        let kind =
+            CollectionKind::parse(&self.kind).ok_or_else(|| failure("invalid collection kind"))?;
+        Ok(Collection {
+            id,
+            source_id: if self.source_id.is_empty() {
+                "local".to_string()
+            } else {
+                self.source_id
+            },
+            name: self.name,
+            kind,
+            rule: self.rule,
+            stamp: stamp_from(self.hlc, self.origin_device, self.deleted),
+        })
+    }
+}
+
+/// Plain-data calendar-event record.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SpaceEventFfi {
+    pub id: String,
+    pub source_id: String,
+    pub title: String,
+    pub time_label: String,
+    pub location: String,
+    pub hlc: String,
+    pub origin_device: String,
+    pub deleted: bool,
+}
+
+impl From<&SpaceEvent> for SpaceEventFfi {
+    fn from(event: &SpaceEvent) -> Self {
+        Self {
+            id: event.id.to_string(),
+            source_id: event.source_id.clone(),
+            title: event.title.clone(),
+            time_label: event.time_label.clone(),
+            location: event.location.clone(),
+            hlc: event.stamp.hlc.encode(),
+            origin_device: event.stamp.device.as_str().to_string(),
+            deleted: event.stamp.deleted,
+        }
+    }
+}
+
+impl SpaceEventFfi {
+    fn into_space_event(self) -> Result<SpaceEvent, CoreError> {
+        let id = if self.id.is_empty() {
+            EntityId::new()
+        } else {
+            EntityId::parse(self.id)?
+        };
+        Ok(SpaceEvent {
+            id,
+            source_id: if self.source_id.is_empty() {
+                "local".to_string()
+            } else {
+                self.source_id
+            },
+            title: self.title,
+            time_label: self.time_label,
+            location: self.location,
+            stamp: stamp_from(self.hlc, self.origin_device, self.deleted),
+        })
+    }
+}
+
+/// A paired peer as shown in Settings (public addressing only).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct PairedDeviceFfi {
+    pub device_id: String,
+    pub label: String,
+    pub node_id: Option<String>,
+    pub server_url: Option<String>,
+}
+
+/// Aggregate outcome of applying one inbound batch.
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct BatchOutcomeFfi {
+    pub applied: i64,
+    pub duplicate: i64,
+    pub stale: i64,
+    /// Secret-free `"event_id: reason"` entries for events that failed.
+    pub failed: Vec<String>,
+}
+
+fn failure(message: &str) -> CoreError {
+    CoreError::Failure {
+        text: message.to_string(),
+    }
+}
+
+fn stamp_from(hlc: String, origin_device: String, deleted: bool) -> SyncStamp {
+    SyncStamp {
+        hlc: Hlc::decode(&hlc).unwrap_or(Hlc::ZERO),
+        device: DeviceId::parse(&origin_device).unwrap_or_else(|_| DeviceId::legacy()),
+        deleted,
+    }
+}
+
+fn clamp_limit(limit: u32) -> usize {
+    if limit == 0 {
+        50
+    } else {
+        (limit as usize).min(500)
+    }
+}
+
+struct CoreInner {
+    db: Database,
+    engine: SyncEngine,
+}
+
+/// Open workspace handle for Kotlin: owns the database + sync engine.
+///
+/// Sync methods are blocking (rusqlite has no runtime); callers must invoke
+/// them off the Android main thread. Every save goes through the engine, so
+/// a row can never be written without its sealed sync event (PRINCIPLES §4).
+#[derive(uniffi::Object)]
+pub struct CoreHandle {
+    inner: Mutex<CoreInner>,
+}
+
+impl CoreHandle {
+    fn lock(&self) -> Result<MutexGuard<'_, CoreInner>, CoreError> {
+        self.inner
+            .lock()
+            .map_err(|_| failure("core handle lock poisoned"))
+    }
+
+    fn new(db: Database, device_id: DeviceId, vault: VaultKey) -> Result<Arc<Self>, CoreError> {
+        let mut db = db;
+        let engine = SyncEngine::load(&mut db, device_id, vault)?;
+        Ok(Arc::new(Self {
+            inner: Mutex::new(CoreInner { db, engine }),
+        }))
+    }
+}
+
+#[uniffi::export]
+impl CoreHandle {
+    /// Opens (creating/migrating) the workspace database at `path`.
+    #[uniffi::constructor]
+    pub fn open(
+        path: String,
+        device_id: String,
+        vault_key_base64: String,
+    ) -> Result<Arc<Self>, CoreError> {
+        let device = DeviceId::parse(device_id)?;
+        let vault = VaultKey::from_base64(&vault_key_base64)?;
+        Self::new(Database::open(path)?, device, vault)
+    }
+
+    /// Opens an ephemeral in-memory workspace (tests, previews, showcase).
+    #[uniffi::constructor]
+    pub fn open_in_memory(
+        device_id: String,
+        vault_key_base64: String,
+    ) -> Result<Arc<Self>, CoreError> {
+        let device = DeviceId::parse(device_id)?;
+        let vault = VaultKey::from_base64(&vault_key_base64)?;
+        Self::new(Database::open_in_memory()?, device, vault)
+    }
+
+    /// This device's 16-hex id.
+    pub fn device_id(&self) -> Result<String, CoreError> {
+        Ok(self.lock()?.engine.device().to_string())
+    }
+
+    /// Encoded HLC clock head (diagnostics / About screen).
+    pub fn last_hlc(&self) -> Result<String, CoreError> {
+        Ok(self.lock()?.engine.last_hlc().encode())
+    }
+
+    /// Stamps, writes, and logs a capture. Returns the stamped record.
+    pub fn save_capture(&self, capture: CaptureFfi) -> Result<CaptureFfi, CoreError> {
+        let mut capture = capture.into_capture()?;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// Convenience for the capture fast-path: a new text note.
+    pub fn save_note(
+        &self,
+        title: String,
+        body: String,
+        created_at: Option<String>,
+    ) -> Result<CaptureFfi, CoreError> {
+        let mut capture = Capture::note(title, body, SyncStamp::legacy());
+        capture.created_at = created_at;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// One active capture by id (`None` when absent or tombstoned).
+    pub fn get_capture(&self, id: String) -> Result<Option<CaptureFfi>, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let inner = self.lock()?;
+        Ok(inner.db.capture(&entity)?.as_ref().map(CaptureFfi::from))
+    }
+
+    /// Active captures, most recently written first.
+    pub fn list_captures(&self, limit: u32) -> Result<Vec<CaptureFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_captures(clamp_limit(limit))?
+            .iter()
+            .map(CaptureFfi::from)
+            .collect())
+    }
+
+    /// Tombstones a capture and logs the delete. Returns the stamped record.
+    pub fn delete_capture(&self, id: String) -> Result<CaptureFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let mut inner = self.lock()?;
+        let mut capture = inner
+            .db
+            .capture(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.delete_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// FTS5 search over active captures (BM25 order).
+    pub fn search_captures(&self, query: String, limit: u32) -> Result<Vec<CaptureFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .search(&query, clamp_limit(limit))?
+            .iter()
+            .map(CaptureFfi::from)
+            .collect())
+    }
+
+    /// Stamps, writes, and logs a task.
+    pub fn save_task(&self, task: TaskFfi) -> Result<TaskFfi, CoreError> {
+        let mut task = task.into_task()?;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_task(db, &mut task)?;
+        Ok(TaskFfi::from(&task))
+    }
+
+    /// Changes a task's status (`upcoming`/`overdue`/`completed`) and logs it.
+    pub fn set_task_status(&self, id: String, status: String) -> Result<TaskFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let status = TaskStatus::parse(&status).ok_or_else(|| failure("invalid task status"))?;
+        let mut inner = self.lock()?;
+        let mut task = inner
+            .db
+            .task(&entity)?
+            .ok_or_else(|| failure("task not found"))?;
+        task.status = status;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_task(db, &mut task)?;
+        Ok(TaskFfi::from(&task))
+    }
+
+    /// Active tasks, most recently written first.
+    pub fn list_tasks(&self, limit: u32) -> Result<Vec<TaskFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_tasks(clamp_limit(limit))?
+            .iter()
+            .map(TaskFfi::from)
+            .collect())
+    }
+
+    /// Stamps, writes, and logs a collection.
+    pub fn save_collection(&self, collection: CollectionFfi) -> Result<CollectionFfi, CoreError> {
+        let mut collection = collection.into_collection()?;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_collection(db, &mut collection)?;
+        Ok(CollectionFfi::from(&collection))
+    }
+
+    /// Active collections, most recently written first.
+    pub fn list_collections(&self, limit: u32) -> Result<Vec<CollectionFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_collections(clamp_limit(limit))?
+            .iter()
+            .map(CollectionFfi::from)
+            .collect())
+    }
+
+    /// Stamps, writes, and logs a calendar event.
+    pub fn save_space_event(&self, event: SpaceEventFfi) -> Result<SpaceEventFfi, CoreError> {
+        let mut event = event.into_space_event()?;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_space_event(db, &mut event)?;
+        Ok(SpaceEventFfi::from(&event))
+    }
+
+    /// Active calendar events, most recently written first.
+    pub fn list_space_events(&self, limit: u32) -> Result<Vec<SpaceEventFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_space_events(clamp_limit(limit))?
+            .iter()
+            .map(SpaceEventFfi::from)
+            .collect())
+    }
+
+    /// Serialized next outbound `EventBatch` JSON for `peer_device_id`
+    /// starting after log `seq` (peer-authored events excluded). An empty
+    /// batch means the peer is fully caught up.
+    pub fn outbound_batch_json(
+        &self,
+        peer_device_id: String,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<String, CoreError> {
+        let peer = DeviceId::parse(peer_device_id)?;
+        let inner = self.lock()?;
+        let events = inner
+            .db
+            .events_since_except(after_seq, &peer, clamp_limit(limit))?;
+        let batch = EventBatch::new(inner.engine.device().clone(), events);
+        serde_json::to_string(&batch).map_err(|_| failure("failed to encode batch"))
+    }
+
+    /// Applies one inbound `EventBatch` JSON (see `SYNC_PROTOCOL.md` §5).
+    /// Failed events are reported, never silently swallowed.
+    pub fn apply_batch_json(&self, json: String) -> Result<BatchOutcomeFfi, CoreError> {
+        let batch: EventBatch =
+            serde_json::from_str(&json).map_err(|_| failure("invalid batch json"))?;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        let outcome = engine.apply_batch(db, &batch)?;
+        Ok(BatchOutcomeFfi {
+            applied: outcome.applied as i64,
+            duplicate: outcome.duplicate as i64,
+            stale: outcome.stale as i64,
+            failed: outcome
+                .failed
+                .iter()
+                .map(|f| format!("{}: {}", f.event_id, f.reason))
+                .collect(),
+        })
+    }
+
+    /// Records/updates a paired device (public addressing only).
+    pub fn upsert_paired_device(
+        &self,
+        device_id: String,
+        label: String,
+        public_key_base64: String,
+        node_id: Option<String>,
+        server_url: Option<String>,
+    ) -> Result<(), CoreError> {
+        let device = DeviceId::parse(device_id)?;
+        let public = URL_SAFE_NO_PAD
+            .decode(public_key_base64)
+            .map_err(|_| failure("public key is not valid base64"))?;
+        if public.len() != 32 {
+            return Err(failure("public key must be 32 bytes"));
+        }
+        self.lock()?.db.upsert_device(
+            &device,
+            &label,
+            &public,
+            node_id.as_deref(),
+            server_url.as_deref(),
+        )?;
+        Ok(())
+    }
+
+    /// All paired devices, in pairing order.
+    pub fn paired_devices(&self) -> Result<Vec<PairedDeviceFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .paired_devices()?
+            .iter()
+            .map(|d| PairedDeviceFfi {
+                device_id: d.device_id.clone(),
+                label: d.label.clone(),
+                node_id: d.node_id.clone(),
+                server_url: d.server_url.clone(),
+            })
+            .collect())
+    }
 }
 
 #[cfg(test)]
@@ -201,5 +869,106 @@ mod tests {
             blob_hash(b"hello".to_vec()),
             crate::crypto::content_hash(b"hello")
         );
+    }
+
+    fn handle() -> (Arc<CoreHandle>, String, String) {
+        let device = generate_device_identity();
+        let vault = generate_vault_key();
+        let handle = CoreHandle::open_in_memory(device.device_id.clone(), vault.clone()).unwrap();
+        (handle, device.device_id, vault)
+    }
+
+    #[test]
+    fn handle_saves_lists_searches_and_deletes_captures() {
+        let (handle, device_id, _) = handle();
+        let saved = handle
+            .save_note("Idea".into(), "body with zebra stripes".into(), None)
+            .unwrap();
+        assert!(!saved.id.is_empty());
+        assert_eq!(saved.origin_device, device_id);
+        assert!(!saved.hlc.is_empty());
+        assert!(!saved.deleted);
+
+        let listed = handle.list_captures(10).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].title, "Idea");
+        assert_eq!(
+            handle.get_capture(saved.id.clone()).unwrap().unwrap().body,
+            "body with zebra stripes"
+        );
+        assert_eq!(handle.search_captures("zebra".into(), 10).unwrap().len(), 1);
+        assert_eq!(
+            handle.search_captures("absent".into(), 10).unwrap().len(),
+            0
+        );
+
+        let tombstoned = handle.delete_capture(saved.id.clone()).unwrap();
+        assert!(tombstoned.deleted);
+        assert!(handle.list_captures(10).unwrap().is_empty());
+        assert!(handle.get_capture(saved.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn handle_tasks_round_trip_status_changes() {
+        let (handle, _, _) = handle();
+        let task = handle
+            .save_task(TaskFfi {
+                id: String::new(),
+                source_id: "local".into(),
+                title: "develop film".into(),
+                due_at: None,
+                due_label: String::new(),
+                status: "upcoming".into(),
+                capture_id: None,
+                hlc: String::new(),
+                origin_device: String::new(),
+                deleted: false,
+            })
+            .unwrap();
+        assert_eq!(handle.list_tasks(10).unwrap().len(), 1);
+        let done = handle
+            .set_task_status(task.id.clone(), "completed".into())
+            .unwrap();
+        assert_eq!(done.status, "completed");
+        assert!(handle.set_task_status(task.id, "bogus".into()).is_err());
+    }
+
+    #[test]
+    fn two_handles_converge_through_batch_json() {
+        let vault = generate_vault_key();
+        let dev_a = generate_device_identity();
+        let dev_b = generate_device_identity();
+        let a = CoreHandle::open_in_memory(dev_a.device_id.clone(), vault.clone()).unwrap();
+        let b = CoreHandle::open_in_memory(dev_b.device_id.clone(), vault.clone()).unwrap();
+
+        let saved = a
+            .save_note("Phone note".into(), "from the phone".into(), None)
+            .unwrap();
+        let batch = a
+            .outbound_batch_json(dev_b.device_id.clone(), 0, 256)
+            .unwrap();
+        let outcome = b.apply_batch_json(batch).unwrap();
+        assert_eq!(outcome.applied, 1);
+        assert!(outcome.failed.is_empty());
+        assert_eq!(
+            b.get_capture(saved.id.clone()).unwrap().unwrap().title,
+            "Phone note"
+        );
+
+        // Replay is a duplicate, not a rewind.
+        let batch = a
+            .outbound_batch_json(dev_b.device_id.clone(), 0, 256)
+            .unwrap();
+        let replay = b.apply_batch_json(batch).unwrap();
+        assert_eq!(replay.duplicate, 1);
+    }
+
+    #[test]
+    fn handle_rejects_bad_inputs_without_panicking() {
+        assert!(CoreHandle::open_in_memory("nope".into(), generate_vault_key()).is_err());
+        let (handle, _, _) = handle();
+        assert!(handle.apply_batch_json("not json".into()).is_err());
+        assert!(handle.get_capture("not-a-uuid".into()).is_err());
+        assert!(handle.outbound_batch_json("short".into(), 0, 10).is_err());
     }
 }

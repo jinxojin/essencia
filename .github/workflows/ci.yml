@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: fmt / check / clippy / test (default + iroh)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format check
+        run: cargo fmt --check
+      - name: Check (all features)
+        run: cargo check --all-features
+      - name: Clippy (all features, warnings are failures)
+        run: cargo clippy --all-targets --all-features -- -D warnings
+      - name: Test (default features)
+        run: cargo test
+      - name: Test (iroh feature)
+        run: cargo test -p essencia-transport --features iroh
+      - name: Test (LAN discovery feature)
+        run: cargo test -p essencia-transport --features lan-discovery
+      - name: Release build
+        run: cargo build --release

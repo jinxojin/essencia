@@ -1,11 +1,11 @@
 //! Domain records shared by Essencia Desktop and Essencia Mobile.
 //!
 //! Field names and value domains mirror the desktop SQLite schema
-//! (`open-essential/migrations/0001..0004`) so the two storages can hold the
+//! (`open-essential/migrations/0001..0007`) so the two storages can hold the
 //! same rows. Every record additionally carries a [`SyncStamp`]: the HLC of the
 //! last write, the device that produced it, and a tombstone flag. That triple
 //! is what the sync log uses to resolve concurrent edits; it is additive to the
-//! desktop schema (see `migrations/0005_sync_columns.sql`).
+//! desktop schema (see `migrations/0008_sync_columns.sql`).
 
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +33,57 @@ impl SyncStamp {
             deleted: false,
         }
     }
+}
+
+/// AI-group stamp: who produced the current AI enrichment and when.
+///
+/// Captures carry two independent stamps (ADR-0005): the user stamp
+/// (`SyncStamp`) governs user fields, the AI stamp governs AI fields
+/// (`summary`, `transcript`, `image_caption`, `ai_status`,
+/// `ai_discarded_image`, `links`). Ordering is `(hlc, device)`, exactly
+/// like `SyncStamp`, so both groups converge independently under LWW.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct AiStamp {
+    /// HLC of the AI pass that produced the current AI fields.
+    pub hlc: Hlc,
+    /// Device that ran the AI pass.
+    pub device: DeviceId,
+}
+
+impl AiStamp {
+    /// Stamp for captures that were never AI-enriched: epoch HLC and the
+    /// reserved legacy device, so every peer resolves them identically.
+    pub fn legacy() -> Self {
+        Self {
+            hlc: Hlc::ZERO,
+            device: DeviceId::legacy(),
+        }
+    }
+
+    /// Whether this is the never-enriched stamp.
+    pub fn is_legacy(&self) -> bool {
+        self.hlc == Hlc::ZERO && self.device == DeviceId::legacy()
+    }
+}
+
+impl Default for AiStamp {
+    fn default() -> Self {
+        Self::legacy()
+    }
+}
+
+/// One link extracted from a capture (AI group; desktop `capture_links`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureLink {
+    /// Link target.
+    #[serde(default)]
+    pub url: String,
+    /// Link title (AI-extracted, may be empty).
+    #[serde(default)]
+    pub title: String,
+    /// Host domain.
+    #[serde(default)]
+    pub domain: String,
 }
 
 /// Kind of capture in the library.
@@ -103,9 +154,36 @@ pub struct Capture {
     pub ai_status: String,
     /// Whether the AI pass discarded its image input.
     pub ai_discarded_image: bool,
-    /// Normalized tags.
+    /// Normalized tags. USER group (ADR-0005): AI tag proposals are
+    /// applied by the desktop as user-stamped saves gated on the user
+    /// stamp not having moved; there is no tag union-merge (it would
+    /// make tag deletion impossible).
     pub tags: Vec<String>,
-    /// Sync metadata.
+    /// AI-group stamp (see [`AiStamp`]); legacy until first enrichment.
+    #[serde(default)]
+    pub ai_stamp: AiStamp,
+    /// Extracted links. USER group (ADR-0005 correction 2026-12-10):
+    /// users paste URLs in Quick Capture and share via Android
+    /// `ACTION_SEND` without AI running, so AI passes must not
+    /// overwrite/drop them. Travels inside the capture payload.
+    #[serde(default)]
+    pub links: Vec<CaptureLink>,
+    /// BLAKE3 hex of the audio blob, when synced (D9) mirroring
+    /// `image_asset`. `audio_path` is a device-local locator only and
+    /// is stripped from sealed payloads; peers resolve their own path
+    /// after fetching+verifying the blob by this hash.
+    #[serde(default)]
+    pub audio_asset: Option<String>,
+    /// Manual collection memberships. USER group; smart membership is
+    /// derived live from rules on each device, never synced.
+    #[serde(default)]
+    pub collection_ids: Vec<EntityId>,
+    /// Trash stamp (floating-local `YYYY-MM-DDTHH:MM:SS`, desktop
+    /// `deleted_at` verbatim): `Some` = in Trash (hidden, restorable).
+    /// Distinct from `stamp.deleted` (sync tombstone, ADR-0005/HANDOFF D8).
+    #[serde(default)]
+    pub trashed_at: Option<String>,
+    /// Sync metadata (user stamp).
     pub stamp: SyncStamp,
 }
 
@@ -128,6 +206,11 @@ impl Capture {
             ai_status: "idle".to_string(),
             ai_discarded_image: false,
             tags: Vec::new(),
+            ai_stamp: AiStamp::legacy(),
+            links: Vec::new(),
+            audio_asset: None,
+            collection_ids: Vec::new(),
+            trashed_at: None,
             stamp,
         }
     }

@@ -25,20 +25,28 @@ crates/essencia-core/          shared Rust core (uniffi-exposed)
   src/store.rs                 rusqlite schema + FTS5 (shared .sql migrations)
   src/pairing.rs               ESSA1: QR pairing payload + fingerprint
   src/ffi.rs                   UniFFI boundary for Kotlin
-  migrations/                  0001..0004 copied verbatim from desktop, 0005 sync
-android/                       Kotlin + Compose shell (scaffolding milestone)
-docs/                          architecture, sync protocol, ADRs
+  migrations/                  0001..0007 copied verbatim from desktop, 0008 sync
+android/                       Kotlin + Compose shell (not yet created — M1)
+docs/                          principles, architecture, sync protocol, ADRs
 .agents/skills/                agent rules for this repo
 ```
 
 ## Status
 
-- **M0 shared core — done and verified** (`cargo test`: 36 passed).
+- **M0 shared core — done and verified** (`cargo test` + clippy green;
+  see CI — counts rot in prose, so they are not restated here).
   Migrations, HLC, crypto envelopes, pairing QR, sealed event log, FTS5 search,
   and generated Kotlin bindings all exercised by tests.
-- **M1 Android shell — scaffold only**: Gradle/Compose/capture entry points and
-  the Essential Key remapper need an SDK/NDK install (none on this machine yet).
-- **M2 transport**: `iroh` LAN/QUIC + self-hosted Essentia node (not built).
+- **Framework — adopted** (`docs/PRINCIPLES.md`, ADR-0003): P2P-first sync
+  with optional self-hosted `essencia-node` mailbox; internet relay opt-in.
+- **M1 Android shell — scaffold builds**: `android/` exists (Gradle 8.13 /
+  AGP 8.13.2 / Kotlin 2.2.20, SDK 36, NDK r28c, rustup + cargo-ndk);
+  debug+release APKs assemble with the Rust core for arm64-v8a/x86_64.
+  In-memory proof-of-path activity only — persistent identity, capture
+  entry points, pairing, and sync sessions are next (see `android/README.md`).
+- **M3 transport — in progress**: `EventBatch`/`Ack` framing and the
+  role-symmetric `iroh` session are implemented and tested behind the
+  `iroh` feature; LAN discovery, blob frames, and the node are not built.
 
 ## Verify
 

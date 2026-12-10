@@ -40,7 +40,7 @@ pub struct PairingPayload {
     pub vault_key: String,
     /// `iroh` endpoint (node) id, when the device is reachable over iroh.
     pub node_id: Option<String>,
-    /// Self-hosted Essentia node base URL, when configured.
+    /// Self-hosted Essencia node base URL, when configured.
     pub server_url: Option<String>,
     /// Emitting device's wall clock at encode time (unix seconds).
     pub created_at: u64,

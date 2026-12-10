@@ -25,25 +25,30 @@
 
 pub mod crypto;
 pub mod domain;
+#[cfg(feature = "store")]
 pub mod engine;
+#[cfg(feature = "ffi")]
 pub mod ffi;
 pub mod hlc;
 pub mod ids;
 pub mod pairing;
+#[cfg(feature = "store")]
 pub mod store;
 pub mod sync;
 
 pub use crypto::{CryptoError, DeviceIdentity, SealedEnvelope, VaultKey, content_hash};
 pub use domain::{
-    Capture, CaptureKind, Collection, CollectionKind, SpaceEvent, SyncStamp, Task, TaskStatus,
-    normalize_tags,
+    AiStamp, Capture, CaptureKind, CaptureLink, Collection, CollectionKind, SpaceEvent, SyncStamp,
+    Task, TaskStatus, normalize_tags,
 };
 pub use hlc::{Hlc, HlcClock};
 pub use ids::{DeviceId, EntityId};
 pub use pairing::{PairingError, PairingPayload};
-pub use store::{Database, StoreError};
+#[cfg(feature = "store")]
+pub use store::{Database, PairedDevice, StoreError};
 pub use sync::{EntityKind, EventBatch, Op, SyncError, SyncEvent, should_apply};
 
+#[cfg(feature = "ffi")]
 uniffi::setup_scaffolding!();
 
 /// Semver of the shared core, surfaced in both apps' About screens.

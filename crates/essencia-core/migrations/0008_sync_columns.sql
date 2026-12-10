@@ -1,4 +1,6 @@
--- 0005_sync_columns.sql — Essencia sync: HLC stamps, tombstones, event log.
+-- 0008_sync_columns.sql — Essencia sync: HLC stamps, tombstones, event log.
+-- Renumbered from 0005 pre-release when desktop 0005..0007 landed (ADR-0003
+-- follow-up): one shared sequence, desktop owns the numbering.
 --
 -- Additive migration shared by Essencia Desktop and Essencia Mobile. Every
 -- synced table gains the same triple:
@@ -12,11 +14,18 @@
 -- `vault_meta` holds small local settings (device label, sync cursors).
 --
 -- Existing rows upgrade with NULL hlc/origin_device and deleted = 0, so the
--- upgrade path from 0001..0004 carries zero data loss.
+-- upgrade path from 0001..0007 carries zero data loss.
 
 ALTER TABLE captures ADD COLUMN hlc TEXT;
 ALTER TABLE captures ADD COLUMN origin_device TEXT;
 ALTER TABLE captures ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+-- AI-group stamp (ADR-0005 dual-stamp): enrichment converges independently
+-- of user edits. NULL/legacy = never enriched.
+ALTER TABLE captures ADD COLUMN ai_hlc TEXT;
+ALTER TABLE captures ADD COLUMN ai_origin_device TEXT;
+-- Audio blob content hash (D9), mirroring image_asset. audio_path stays a
+-- device-local locator and is stripped from sealed payloads.
+ALTER TABLE captures ADD COLUMN audio_asset TEXT;
 
 ALTER TABLE tasks ADD COLUMN hlc TEXT;
 ALTER TABLE tasks ADD COLUMN origin_device TEXT;
@@ -43,6 +52,8 @@ CREATE TABLE IF NOT EXISTS sync_events (
     entity_id TEXT NOT NULL,
     op TEXT NOT NULL CHECK (op IN ('upsert', 'delete')),
     hlc TEXT NOT NULL,
+    ai_hlc TEXT,
+    ai_device TEXT,
     device_id TEXT NOT NULL,
     payload_json TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))

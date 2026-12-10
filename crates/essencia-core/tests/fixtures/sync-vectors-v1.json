@@ -1,0 +1,1028 @@
+{
+  "audio_asset_example": "04862c0bf900fd3993a003640513e66abf30ffccc68c23f6bbeb38af1eb3ebb6",
+  "comment": "Golden sync vectors v1. Fixed test keys are NOT secrets; never reuse. Regenerate: cargo run -p essencia-core --example gen_sync_vectors",
+  "matrix": [
+    {
+      "expected": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200020
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": "04862c0bf900fd3993a003640513e66abf30ffccc68c23f6bbeb38af1eb3ebb6",
+        "audio_duration": null,
+        "audio_path": "/phone/voice.wav",
+        "body": "phone edit",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d1",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [
+          {
+            "domain": "example.com",
+            "title": "Phone",
+            "url": "https://example.com/phone"
+          }
+        ],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "AI summary",
+        "tags": [],
+        "title": "Golden",
+        "transcript": "the transcript",
+        "trashed_at": null
+      },
+      "expected_present": true,
+      "incoming": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200020
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": "04862c0bf900fd3993a003640513e66abf30ffccc68c23f6bbeb38af1eb3ebb6",
+        "audio_duration": null,
+        "audio_path": "/home/desktop/voice.wav",
+        "body": "stale body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d1",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [
+          {
+            "domain": "example.com",
+            "title": "Desktop",
+            "url": "https://example.com/desktop"
+          }
+        ],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200000
+          }
+        },
+        "summary": "AI summary",
+        "tags": [],
+        "title": "Golden",
+        "transcript": "the transcript",
+        "trashed_at": null
+      },
+      "incoming_ai_only": true,
+      "local": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "0000000000000000",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 0
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": "04862c0bf900fd3993a003640513e66abf30ffccc68c23f6bbeb38af1eb3ebb6",
+        "audio_duration": null,
+        "audio_path": "/phone/voice.wav",
+        "body": "phone edit",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d1",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [
+          {
+            "domain": "example.com",
+            "title": "Phone",
+            "url": "https://example.com/phone"
+          }
+        ],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "",
+        "tags": [],
+        "title": "Golden",
+        "transcript": null,
+        "trashed_at": null
+      },
+      "name": "user_vs_ai__ai_event_arrives_after_user_edit"
+    },
+    {
+      "expected": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200020
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": "04862c0bf900fd3993a003640513e66abf30ffccc68c23f6bbeb38af1eb3ebb6",
+        "audio_duration": null,
+        "audio_path": "/home/desktop/voice.wav",
+        "body": "phone edit",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d2",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [
+          {
+            "domain": "example.com",
+            "title": "Phone",
+            "url": "https://example.com/phone"
+          }
+        ],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "AI summary",
+        "tags": [],
+        "title": "Golden",
+        "transcript": "the transcript",
+        "trashed_at": null
+      },
+      "expected_present": true,
+      "incoming": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "0000000000000000",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 0
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": "04862c0bf900fd3993a003640513e66abf30ffccc68c23f6bbeb38af1eb3ebb6",
+        "audio_duration": null,
+        "audio_path": "/phone/voice.wav",
+        "body": "phone edit",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d2",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [
+          {
+            "domain": "example.com",
+            "title": "Phone",
+            "url": "https://example.com/phone"
+          }
+        ],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "",
+        "tags": [],
+        "title": "Golden",
+        "transcript": null,
+        "trashed_at": null
+      },
+      "incoming_ai_only": false,
+      "local": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200020
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": "04862c0bf900fd3993a003640513e66abf30ffccc68c23f6bbeb38af1eb3ebb6",
+        "audio_duration": null,
+        "audio_path": "/home/desktop/voice.wav",
+        "body": "stale body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d2",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200000
+          }
+        },
+        "summary": "AI summary",
+        "tags": [],
+        "title": "Golden",
+        "transcript": "the transcript",
+        "trashed_at": null
+      },
+      "name": "user_vs_ai__user_event_arrives_after_enrichment"
+    },
+    {
+      "expected": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "0000000000000000",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 0
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d3",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200011
+          }
+        },
+        "summary": "",
+        "tags": [
+          "a"
+        ],
+        "title": "Golden",
+        "transcript": null,
+        "trashed_at": null
+      },
+      "expected_present": true,
+      "incoming": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "0000000000000000",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 0
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d3",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200011
+          }
+        },
+        "summary": "",
+        "tags": [
+          "a"
+        ],
+        "title": "Golden",
+        "transcript": null,
+        "trashed_at": null
+      },
+      "incoming_ai_only": false,
+      "local": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "0000000000000000",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 0
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d3",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "",
+        "tags": [
+          "a",
+          "b"
+        ],
+        "title": "Golden",
+        "transcript": null,
+        "trashed_at": null
+      },
+      "name": "tag_deletion_no_resurrection"
+    },
+    {
+      "expected": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200020
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d4",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [
+          {
+            "domain": "example.com",
+            "title": "User",
+            "url": "https://example.com/user"
+          }
+        ],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "enriched",
+        "tags": [],
+        "title": "Golden",
+        "transcript": null,
+        "trashed_at": null
+      },
+      "expected_present": true,
+      "incoming": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200020
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d4",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [
+          {
+            "domain": "example.com",
+            "title": "AI",
+            "url": "https://example.com/ai"
+          }
+        ],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "enriched",
+        "tags": [],
+        "title": "Golden",
+        "transcript": null,
+        "trashed_at": null
+      },
+      "incoming_ai_only": true,
+      "local": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "0000000000000000",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 0
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d4",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [
+          {
+            "domain": "example.com",
+            "title": "User",
+            "url": "https://example.com/user"
+          }
+        ],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "",
+        "tags": [],
+        "title": "Golden",
+        "transcript": null,
+        "trashed_at": null
+      },
+      "name": "links_user_group_survives_enrichment"
+    },
+    {
+      "expected": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "0000000000000000",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 0
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d5",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "",
+        "tags": [],
+        "title": "Golden",
+        "transcript": null,
+        "trashed_at": "2026-12-10T10:00:00"
+      },
+      "expected_present": true,
+      "incoming": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "0000000000000000",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 0
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d5",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "",
+        "tags": [],
+        "title": "Golden",
+        "transcript": null,
+        "trashed_at": "2026-12-10T10:00:00"
+      },
+      "incoming_ai_only": false,
+      "local": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "0000000000000000",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 0
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d5",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200000
+          }
+        },
+        "summary": "",
+        "tags": [],
+        "title": "Golden",
+        "transcript": null,
+        "trashed_at": null
+      },
+      "name": "trash_field_not_tombstone"
+    },
+    {
+      "expected": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "0000000000000000",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 0
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d6",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": true,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "",
+        "tags": [],
+        "title": "Golden",
+        "transcript": null,
+        "trashed_at": null
+      },
+      "expected_present": false,
+      "incoming": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "0000000000000000",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 0
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d6",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": true,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200010
+          }
+        },
+        "summary": "",
+        "tags": [],
+        "title": "Golden",
+        "transcript": null,
+        "trashed_at": null
+      },
+      "incoming_ai_only": false,
+      "local": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "0000000000000000",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 0
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": null,
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000d6",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000200000
+          }
+        },
+        "summary": "",
+        "tags": [],
+        "title": "Golden",
+        "transcript": null,
+        "trashed_at": null
+      },
+      "name": "tombstone_delete"
+    }
+  ],
+  "pairing": {
+    "device_id": "1111111111111111",
+    "ess1": "ESSA1:eyJ2IjoxLCJsYWJlbCI6IlBpeGVsIDgiLCJkZXZpY2VfaWQiOiIxMTExMTExMTExMTExMTExIiwieDI1NTE5X3B1YmxpYyI6IlhmN2RPMnZVZjItaWp1RmRscDFic09wVGQwMUlpOXI1M3h4dUFTU3o3eUkiLCJ2YXVsdF9rZXkiOiJCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjSEJ3Y0hCd2NIQndjIiwibm9kZV9pZCI6Im5vZGUtZml4ZWQiLCJzZXJ2ZXJfdXJsIjpudWxsLCJjcmVhdGVkX2F0IjoxNzk2OTI3MzMyfQ",
+    "expected_fingerprint": "6f27-fe45",
+    "label": "Pixel 8",
+    "node_id": "node-fixed",
+    "vault_key_b64": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+    "x25519_public_b64": "Xf7dO2vUf2-ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI"
+  },
+  "sealed": [
+    {
+      "audio_path_stripped": true,
+      "entity": "capture",
+      "event": {
+        "ai_device": "2222222222222222",
+        "ai_hlc": {
+          "counter": 0,
+          "wall_ms": 1700000100002
+        },
+        "created_at": null,
+        "device_id": "1111111111111111",
+        "entity_id": "01890a5d-0000-7000-8000-0000000000c1",
+        "entity_kind": "capture",
+        "event_id": "01890a5d-0000-7000-8000-0000000000e1",
+        "hlc": {
+          "counter": 1,
+          "wall_ms": 1700000100001
+        },
+        "op": "upsert",
+        "payload": {
+          "ciphertext": "NRRtoxuFLmA_ji11CPzax2RvaoZKa7DIyUpxHMocW2FTxrHk4-aGW4A1xP3IkJNeOsEuzIOTCGauve6bF27SxfPduVMRM44d-1muylrmaCI4mDALfy7ruP7eAYXmBvtPP7b5jZzUoq-8Ab0FahYOMm7O4ipz80nkdKbpotp2JbVqEtPbOhagCj4b2d374CDkXJbzcIxzQINgLA8wGxWVBN-Jk_9sgsorXfj4bssM9eK7oV0HYib_hv73OCR18TG6XJlp8Uiksvsj2DK1af8axFCu4H7gBsrnxZuysLSmXS7dIEzi-pwzTCFVckBNrZOPCfjPB0HLfg2VH2EGL7UuhR47p_Wf4yCnqyOgWLkEwh81n2gwfwycz11SfcRRalSviMVp0gC3o3jhKeVyOifkKqx5dBJeHgn48qUu9BCHNW5RBr-fyDVoz5lzyZg8WEywTdHZhg4i7xedGZdvJI2VWQ3dN42FrW12_-xAhyyPthhl7IMnQ7lNpgmWAnlZJX4lo1M93h7aznbC2q08Kv2iE101idjrdtc3cVBCjmHAFdwIaE2PyPrjMNcFHePeyVxUFGDYLki40w8AFf5lPXYr9XBPadi_SBcFH5nPg9ABroLOHMzVWIGui4ym4XIFzW6ogGiWFzxZ-bK6nEGW_jb65A0PLIo2PSL1OUjyvx8oxK92CEmrqPeCTeHxxKl662izFoneKUrXBQK1L2PfPg9eJMPKvKqL0Alj8y8EBOvvCdIcI2PvBbLidh-iflUa_-5qlb39vRYxrq6ZBTASYq2MomLfHbQ83OMZrIZk6IMsUiiEZKY0Ym_mVHJECtJ6xdu7kAqslrtrvxe7SZy9SVj4_piu7SudVzZzxAqGeYi-9LSjOqrer0zVgEXXKiMOVxUsk7-ketUXLe4-dXZoeaBAH2vOuflFL4cDUM6zUSONu0VOlsx7zvo3BLpAFQ",
+          "nonce": "ERERERERERERERER",
+          "v": 1
+        }
+      },
+      "expect_error": false,
+      "expected": {
+        "ai_discarded_image": false,
+        "ai_stamp": {
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000100002
+          }
+        },
+        "ai_status": "idle",
+        "audio_asset": "04862c0bf900fd3993a003640513e66abf30ffccc68c23f6bbeb38af1eb3ebb6",
+        "audio_duration": null,
+        "audio_path": null,
+        "body": "golden body",
+        "collection_ids": [],
+        "created_at": null,
+        "id": "01890a5d-0000-7000-8000-0000000000c1",
+        "image_asset": null,
+        "image_caption": null,
+        "kind": "note",
+        "links": [
+          {
+            "domain": "example.com",
+            "title": "Golden",
+            "url": "https://example.com/golden"
+          }
+        ],
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 1,
+            "wall_ms": 1700000100001
+          }
+        },
+        "summary": "",
+        "tags": [
+          "golden"
+        ],
+        "title": "Golden",
+        "transcript": null,
+        "trashed_at": null
+      },
+      "name": "capture",
+      "vault_key_b64": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+    },
+    {
+      "entity": "task",
+      "event": {
+        "created_at": null,
+        "device_id": "2222222222222222",
+        "entity_id": "01890a5d-0000-7000-8000-0000000000c2",
+        "entity_kind": "task",
+        "event_id": "01890a5d-0000-7000-8000-0000000000e2",
+        "hlc": {
+          "counter": 0,
+          "wall_ms": 1700000100003
+        },
+        "op": "upsert",
+        "payload": {
+          "ciphertext": "u7Z20KemId4g4dbcxzFHjnzNl9GgXJWpSaHU2l6O4ltqXhBZbPslkS06eIhDPUV22r7X3XU6ngjhUpUAqr1C3kjXHVFcXu82YB1qZdshRbuiCPAXtTclkpB9hZIOfYW-d_-9IWG1DW2gdHUtizwVs8MlqaTJboePQG1gPsBZZUAaujRlFbKOPC4Wyqg9CCt7bkos3OFTnJxMWRdkY7HtSKjeEMJf0xyM3DQF3O3orzJlKRBcz1Skj_2Nzj82z-WFTMXkoArfBzGKJdBEKAeoi2nzpU2SUe5MCnelUjkSEfFXkaxx4cC1YzWSIYfo7xWN_BhhA_4OGqi9dMkhVVgeON0YgmseGMmZKFbsvHk9l9O5iDhfgC-vOLMGoaKW8MArJDc9dVvoyir5KWf3dIXnL7vLhuZ4Q1gtliga7PpadAXWndE6WG28",
+          "nonce": "IiIiIiIiIiIiIiIi",
+          "v": 1
+        }
+      },
+      "expect_error": false,
+      "expected": {
+        "capture_id": "01890a5d-0000-7000-8000-0000000000c1",
+        "due_at": "2026-12-11T09:00:00",
+        "due_label": "tomorrow",
+        "id": "01890a5d-0000-7000-8000-0000000000c2",
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000100003
+          }
+        },
+        "status": "upcoming",
+        "title": "golden task"
+      },
+      "name": "task",
+      "vault_key_b64": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+    },
+    {
+      "entity": "space_event",
+      "event": {
+        "created_at": null,
+        "device_id": "1111111111111111",
+        "entity_id": "01890a5d-0000-7000-8000-0000000000c3",
+        "entity_kind": "space_event",
+        "event_id": "01890a5d-0000-7000-8000-0000000000e3",
+        "hlc": {
+          "counter": 0,
+          "wall_ms": 1700000100004
+        },
+        "op": "upsert",
+        "payload": {
+          "ciphertext": "anKtY0l9FXp9_f2Xrf2NU1twQ_f7hsEAjKDotFQTBeGb7d7zmm1-JZqFiYtyZ48egCFvmnk7OmHqnXnPdZUaYHUla2fyAOyMT1a_n9WbBMMVzx6K2Zy8GQANRnBy5hPbgpx76-4SM5ZFKxdYWPtrzdH85ajqSuNGb9Y6tM-l-FbMRUrEi9_rFUPplz4BW6RAqWvWJwnQJybQDBRQ_CUJwteacjLObQaR9Fv3R2MjW4Mq82ds8HtVBsVRy5PGcvddu1oVopxE5EeRuvwLhkE92pJAr3GXabAh7q1V_-Bw4kQ9zRnFb_rPjMLRIN7bDOLdHs5T8N2VXOPkpOM",
+          "nonce": "MzMzMzMzMzMzMzMz",
+          "v": 1
+        }
+      },
+      "expect_error": false,
+      "expected": {
+        "id": "01890a5d-0000-7000-8000-0000000000c3",
+        "location": "studio",
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "1111111111111111",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000100004
+          }
+        },
+        "time_label": "tomorrow 9:00",
+        "title": "golden event"
+      },
+      "name": "space_event",
+      "vault_key_b64": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+    },
+    {
+      "entity": "collection",
+      "event": {
+        "created_at": null,
+        "device_id": "2222222222222222",
+        "entity_id": "01890a5d-0000-7000-8000-0000000000c4",
+        "entity_kind": "collection",
+        "event_id": "01890a5d-0000-7000-8000-0000000000e4",
+        "hlc": {
+          "counter": 0,
+          "wall_ms": 1700000100005
+        },
+        "op": "upsert",
+        "payload": {
+          "ciphertext": "JJc6qisgdCbVCNACh72uLPcFa5OPiLizRzhAI1N34Y_B-hwydogB_EjwLNrQ-PYilsOmGmWvDusZCmkziDIBhjqj5BebAKOYnrcrGJYO_wyXCN0bEyOc3ZWMcbFLRI9lW0BYedztEDb8mwKzYTJbnNPiKL5mGgBvEgXmZfgQBo4BzO18kRUitWviN0MRyAUAhfwtqDXopVSYlFDDP4Ii9NkGqZKBv9KQh-seaCC4_AhSxp-pEmG6h9YxiXFzdAEfuN3TLdKtogOKqGwbiQswfiqyMud48a2Xb8NEEcb4AQ",
+          "nonce": "RERERERERERERERE",
+          "v": 1
+        }
+      },
+      "expect_error": false,
+      "expected": {
+        "id": "01890a5d-0000-7000-8000-0000000000c4",
+        "kind": "manual",
+        "name": "Golden",
+        "rule": null,
+        "source_id": "local",
+        "stamp": {
+          "deleted": false,
+          "device": "2222222222222222",
+          "hlc": {
+            "counter": 0,
+            "wall_ms": 1700000100005
+          }
+        }
+      },
+      "name": "collection",
+      "vault_key_b64": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+    },
+    {
+      "entity": "capture",
+      "event": {
+        "ai_device": "2222222222222222",
+        "ai_hlc": {
+          "counter": 0,
+          "wall_ms": 1700000100002
+        },
+        "created_at": null,
+        "device_id": "1111111111111111",
+        "entity_id": "01890a5d-0000-7000-8000-0000000000c1",
+        "entity_kind": "capture",
+        "event_id": "01890a5d-0000-7000-8000-0000000000e1",
+        "hlc": {
+          "counter": 1,
+          "wall_ms": 1700000100001
+        },
+        "op": "upsert",
+        "payload": {
+          "ciphertext": "NRRtoxuFLmA_ji11CPzax2RvaoZKa7DIyUpxHMocW2FTxrHk4-aGW4A1xP3IkJNeOsEuzIOTCGauve6bF27SxfPduVMRM44d-1muylrmaCI4mDALfy7ruP7eAYXmBvtPP7b5jZzUoq-8Ab0FahYOMm7O4ipz80nkdKbpotp2JbVqEtPbOhagCj4b2d374CDkXJbzcIxzQINgLA8wGxWVBN-Jk_9sgsorXfj4bssM9eK7oV0HYib_hv73OCR18TG6XJlp8Uiksvsj2DK1af8axFCu4H7gBsrnxZuysLSmXS7dIEzi-pwzTCFVckBNrZOPCfjPB0HLfg2VH2EGL7UuhR47p_Wf4yCnqyOgWLkEwh81n2gwfwycz11SfcRRalSviMVp0gC3o3jhKeVyOifkKqx5dBJeHgn48qUu9BCHNW5RBr-fyDVoz5lzyZg8WEywTdHZhg4i7xedGZdvJI2VWQ3dN42FrW12_-xAhyyPthhl7IMnQ7lNpgmWAnlZJX4lo1M93h7aznbC2q08Kv2iE101idjrdtc3cVBCjmHAFdwIaE2PyPrjMNcFHePeyVxUFGDYLki40w8AFf5lPXYr9XBPadi_SBcFH5nPg9ABroLOHMzVWIGui4ym4XIFzW6ogGiWFzxZ-bK6nEGW_jb65A0PLIo2PSL1OUjyvx8oxK92CEmrqPeCTeHxxKl662izFoneKUrXBQK1L2PfPg9eJMPKvKqL0Alj8y8EBOvvCdIcI2PvBbLidh-iflUa_-5qlb39vRYxrq6ZBTASYq2MomLfHbQ83OMZrIZk6IMsUiiEZKY0Ym_mVHJECtJ6xdu7kAqslrtrvxe7SZy9SVj4_piu7SudVzZzxAqGeYi-9LSjOqrer0zVgEXXKiMOVxUsk7-ketUXLe4-dXZoeaBAH2vOuflFL4cDUM6zUSONu0VOlsx7zvo3BLpAFQ",
+          "nonce": "ERERERERERERERER",
+          "v": 1
+        }
+      },
+      "expect_error": true,
+      "expected": null,
+      "name": "tamper_wrong_key",
+      "vault_key_b64": "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk"
+    },
+    {
+      "entity": "capture",
+      "event": {
+        "ai_device": "2222222222222222",
+        "ai_hlc": {
+          "counter": 0,
+          "wall_ms": 1700000100002
+        },
+        "created_at": null,
+        "device_id": "1111111111111111",
+        "entity_id": "01890a5d-0000-7000-8000-0000000000c1",
+        "entity_kind": "capture",
+        "event_id": "01890a5d-0000-7000-8000-0000000000e1",
+        "hlc": {
+          "counter": 1,
+          "wall_ms": 1700000100001
+        },
+        "op": "upsert",
+        "payload": {
+          "ciphertext": "NRRtoxuFLmA_ji11CPzax2RvaoZKa7DIyUpxHMocW2FTxrHk4-aGW4A1xP3IkJNeOsEuzIOTCGauve6bF27SxfPduVMRM44d-1muylrmaCI4mDALfy7ruP7eAYXmBvtPP7b5jZzUoq-8Ab0FahYOMm7O4ipz80nkdKbpotp2JbVqEtPbOhagCj4b2d374CDkXJbzcIxzQINgLA8wGxWVBN-Jk_9sgsorXfj4bssM9eK7oV0HYib_hv73OCR18TG6XJlp8Uiksvsj2DK1af8axFCu4H7gBsrnxZuysLSmXS7dIEzi-pwzTCFVckBNrZOPCfjPB0HLfg2VH2EGL7UuhR47p_Wf4yCnqyOgWLkEwh81n2gwfwycz11SfcRRalSviMVp0gC3o3jhKeVyOifkKqx5dBJeHgn48qUu9BCHNW5RBr-fyDVoz5lzyZg8WEywTdHZhg4i7xedGZdvJI2VWQ3dN42FrW12_-xAhyyPthhl7IMnQ7lNpgmWAnlZJX4lo1M93h7aznbC2q08Kv2iE101idjrdtc3cVBCjmHAFdwIaE2PyPrjMNcFHePeyVxUFGDYLki40w8AFf5lPXYr9XBPadi_SBcFH5nPg9ABroLOHMzVWIGui4ym4XIFzW6ogGiWFzxZ-bK6nEGW_jb65A0PLIo2PSL1OUjyvx8oxK92CEmrqPeCTeHxxKl662izFoneKUrXBQK1L2PfPg9eJMPKvKqL0Alj8y8EBOvvCdIcI2PvBbLidh-iflUa_-5qlb39vRYxrq6ZBTASYq2MomLfHbQ83OMZrIZk6IMsUiiEZKY0Ym_mVHJECtJ6xdu7kAqslrtrvxe7SZy9SVj4_piu7SudVzZzxAqGeYi-9LSjOqrer0zVgEXXKiMOVxUsk7-ketUXLe4-dXZoeaBAH2vOuflFL4cDUM6zUSONu0VOlsx7zvo3BLpAFQ",
+          "nonce": "7hERERERERERERER",
+          "v": 1
+        }
+      },
+      "expect_error": true,
+      "expected": null,
+      "name": "tamper_nonce",
+      "vault_key_b64": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+    },
+    {
+      "entity": "capture",
+      "event": {
+        "ai_device": "2222222222222222",
+        "ai_hlc": {
+          "counter": 0,
+          "wall_ms": 1700000100002
+        },
+        "created_at": null,
+        "device_id": "1111111111111111",
+        "entity_id": "01890a5d-0000-7000-8000-0000000000c1",
+        "entity_kind": "capture",
+        "event_id": "01890a5d-0000-7000-8000-0000000000e1",
+        "hlc": {
+          "counter": 1,
+          "wall_ms": 1700000100001
+        },
+        "op": "upsert",
+        "payload": {
+          "ciphertext": "NRRtoxuFLmA_ji11CPzax2RvaoZKa7DIyUpxHMocW2FTxrHk4-aGW4A1xP3IkJNeOsEuzIOTCGauve6bF27SxfPduVMRM44d-1muylrmaCI4mDALfy7ruP7eAYXmBvtPP7b5jZzUoq-8Ab0FahYOMm7O4ipz80nkdKbpotp2JbVqEtPbOhagCj4b2d374CDkXJbzcIxzQINgLA8wGxWVBN-Jk_9sgsorXfj4bssM9eK7oV0HYib_hv73OCR18TG6XJlp8Uiksvsj2DK1af8axFCu4H7gBsrnxZuysLSmXS7dIEzi-pwzTCFVckBNrZOPCfjPB0HLfg2VH2EGL7UuhR47p_Wf4yCnqyOgWLkEwh81n2gwfwycz11SfcRRalSviMVp0gC3o3jhKeVyOifkKqx5dBJeHgn48qUu9BCHNW5RBr-fyDVoz5lzyZg8WEywTdHZhg4i7xedGZdvJI2VWQ3dN42FrW12_-xAhyyPthhl7IMnQ7lNpgmWAnlZJX4lo1M93h7aznbC2q08Kv2iE101idjrdtc3cVBCjmHAFdwIaE2PyPrjMNcFHePeyVxUFGDYLki40w8AFf5lPXYr9XBPadi_SBcFH5nPg9ABroLOHMzVWIGui4ym4XIFzW6ogGiWFzxZ-bK6nEGW_jb65A0PLIo2PSL1OUjyvx8oxK92CEmrqPeCTeHxxKl662izFoneKUrXBQK1L2PfPg9eJMPKvKqL0Alj8y8EBOvvCdIcI2PvBbLidh-iflUa_-5qlb39vRYxrq6ZBTASYq2MomLfHbQ83OMZrIZk6IMsUiiEZKY0Ym_mVHJECtJ6xdu7kAqslrtrvxe7SZy9SVj4_piu7SudVzZzxAqGeYi-9LSjOqrer0zVgEXXKiMOVxUsk7-ketUXLe4-dXZoeaBAH2vOuflFL4cDUM6zKhSWuaT-DdmulxaYh-AhdQ",
+          "nonce": "ERERERERERERERER",
+          "v": 1
+        }
+      },
+      "expect_error": true,
+      "expected": null,
+      "name": "tamper_wrong_aad",
+      "vault_key_b64": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+    }
+  ],
+  "vault_key_b64": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+  "version": 1
+}
