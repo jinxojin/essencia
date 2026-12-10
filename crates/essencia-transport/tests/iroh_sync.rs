@@ -13,8 +13,10 @@ use essencia_core::sync::EntityKind;
 use essencia_core::workspace::Workspace;
 use iroh::endpoint::Endpoint;
 
+use essencia_transport::BlobExchange;
 use essencia_transport::iroh_transport::{
-    SessionStats, advertise, bind_endpoint_with, memory_lookup, run_session, sync_now,
+    CancelToken, IrohError, SessionControl, SessionStats, advertise, bind_endpoint_with,
+    memory_lookup, run_session, serve_and_sync, sync_now, sync_now_with_blobs_controlled,
 };
 
 fn note(title: &str) -> Capture {
@@ -242,4 +244,88 @@ async fn save_completes_while_session_in_flight() {
             .unwrap(),
         "saved during sync"
     );
+}
+
+/// ADR-0006 slice 5: a cancelled token aborts the session with partial
+/// stats and — because cursors only advance on Ack — leaves resume
+/// state untouched, so the same session can simply be retried.
+#[tokio::test]
+async fn precancelled_token_aborts_without_advancing_cursor() {
+    let vault = VaultKey::generate();
+    let device_a = DeviceId::generate();
+    let device_b = DeviceId::generate();
+    let ws_a = Workspace::new(
+        Database::open_in_memory().unwrap(),
+        device_a.clone(),
+        vault.clone(),
+    )
+    .unwrap();
+    let ws_b = Workspace::new(
+        Database::open_in_memory().unwrap(),
+        device_b.clone(),
+        vault.clone(),
+    )
+    .unwrap();
+
+    let mut capture = note("never sent");
+    ws_a.with(|db, engine| engine.save_capture(db, &mut capture).unwrap())
+        .unwrap();
+
+    let lookup = memory_lookup();
+    let endpoint_a = bind_endpoint_with(&lookup).await.unwrap();
+    let endpoint_b = bind_endpoint_with(&lookup).await.unwrap();
+    advertise(&lookup, &endpoint_a);
+    advertise(&lookup, &endpoint_b);
+    ws_a.with(|db, _engine| {
+        db.upsert_device(
+            &device_b,
+            "B",
+            &[0u8; 32],
+            Some(&endpoint_b.id().to_string()),
+            None,
+        )
+        .unwrap()
+    })
+    .unwrap();
+    ws_b.with(|db, _engine| {
+        db.upsert_device(
+            &device_a,
+            "A",
+            &[0u8; 32],
+            Some(&endpoint_a.id().to_string()),
+            None,
+        )
+        .unwrap()
+    })
+    .unwrap();
+
+    let token = Arc::new(CancelToken::new());
+    token.cancel();
+    let progress = Arc::new(std::sync::Mutex::new(SessionStats::default()));
+    let control = SessionControl {
+        cancel: Some(token),
+        progress: Some(Arc::clone(&progress)),
+    };
+    let peer_b = endpoint_b.id();
+    // No serving future is joined: the pre-cancelled dial side aborts
+    // before connecting, so a serve future would wait forever. The
+    // bound B endpoint only provides a real address to dial.
+    let _serve = serve_and_sync(&endpoint_b, &ws_b);
+    let dial_result = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        sync_now_with_blobs_controlled(&endpoint_a, peer_b, &ws_a, BlobExchange::empty(), control),
+    )
+    .await
+    .expect("cancelled session must return promptly");
+    match dial_result {
+        Err(IrohError::Cancelled(stats)) => {
+            assert_eq!(*progress.lock().unwrap(), stats);
+        }
+        other => panic!("expected Cancelled, got {other:?}"),
+    }
+    // Nothing was ACKed, so A's resume cursor for B never moved.
+    let cursor = ws_a
+        .with(|db, _engine| essencia_transport::cursor::get_cursor(db, &device_b).unwrap())
+        .unwrap();
+    assert_eq!(cursor, 0);
 }

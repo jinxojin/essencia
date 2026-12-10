@@ -13,6 +13,8 @@
 //! as every other transport.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use iroh::EndpointId;
 use iroh::address_lookup::memory::MemoryLookup;
@@ -55,6 +57,78 @@ pub struct SessionStats {
     /// Blobs that failed: rejected by the peer, corrupt, or missing
     /// (wanted but never offered). Surface these to the user.
     pub blob_failed: usize,
+}
+
+/// Cooperative cancellation for a running session (ADR-0006 slice 5).
+///
+/// The session checks the flag at every loop iteration and selects on
+/// [`CancelToken::wait`] while blocked reading, so `cancel()` lands
+/// promptly without dropping futures mid-frame on the normal path.
+#[derive(Debug, Default)]
+pub struct CancelToken {
+    cancelled: AtomicBool,
+    notify: tokio::sync::Notify,
+}
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Requests cancellation; wakes any in-flight wait.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// Resolves once `cancel()` has been called (immediately if already).
+    pub async fn wait(&self) {
+        loop {
+            if self.is_cancelled() {
+                return;
+            }
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            // Register before re-checking, closing the lost-wakeup race.
+            if notified.as_mut().enable() {
+                return;
+            }
+            if self.is_cancelled() {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+/// Optional per-session hooks: cancellation plus a progress cell the
+/// session updates with its running stats (shells poll it to render a
+/// live, honest progress readout — ADR-0006 §4).
+#[derive(Clone, Default)]
+pub struct SessionControl {
+    pub cancel: Option<Arc<CancelToken>>,
+    pub progress: Option<Arc<Mutex<SessionStats>>>,
+}
+
+impl SessionControl {
+    fn check_cancel(&self, stats: SessionStats) -> Result<(), IrohError> {
+        match &self.cancel {
+            Some(token) if token.is_cancelled() => Err(IrohError::Cancelled(stats)),
+            _ => Ok(()),
+        }
+    }
+
+    fn publish(&self, stats: SessionStats) {
+        if let Some(cell) = &self.progress
+            && let Ok(mut guard) = cell.lock()
+        {
+            *guard = stats;
+        }
+    }
 }
 
 /// Shared in-process address table (ADR-0002).
@@ -114,8 +188,69 @@ pub async fn sync_now_with_blobs(
     workspace: &Workspace,
     exchange: BlobExchange,
 ) -> Result<(SessionStats, Vec<(String, Vec<u8>)>), IrohError> {
-    let conn = endpoint.connect(peer, ALPN).await?;
-    run_session_with_blobs(conn, workspace, exchange).await
+    sync_now_with_blobs_controlled(
+        endpoint,
+        peer,
+        workspace,
+        exchange,
+        SessionControl::default(),
+    )
+    .await
+}
+
+/// Like [`sync_now_with_blobs`], with cancellation + progress hooks.
+pub async fn sync_now_with_blobs_controlled(
+    endpoint: &Endpoint,
+    peer: EndpointId,
+    workspace: &Workspace,
+    exchange: BlobExchange,
+    control: SessionControl,
+) -> Result<(SessionStats, Vec<(String, Vec<u8>)>), IrohError> {
+    // A just-bound LAN endpoint discovers peers asynchronously via
+    // mDNS: an immediate dial can fail with "no addressing
+    // information" until the browse task resolves the peer. Retry
+    // briefly (cancellation-aware) instead of surfacing that race.
+    // Retry until a 20s deadline (fast-failing "no addressing yet"
+    // errors cycle in ~250ms; a resolving-but-dead address burns the
+    // per-attempt timeout). Cancellation interrupts immediately.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    let conn = loop {
+        control.check_cancel(SessionStats::default())?;
+        // Per-attempt timeout: a dial to a not-yet-resolved address can
+        // otherwise hang inside QUIC for ~30s, starving the retry loop.
+        let attempt_fut = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            endpoint.connect(peer, ALPN),
+        );
+        match attempt_fut.await {
+            Ok(Ok(conn)) => break conn,
+            Ok(Err(error)) => {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(error.into());
+                }
+            }
+            Err(_elapsed) => {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(IrohError::Protocol(
+                        "peer unreachable after discovery retries",
+                    ));
+                }
+            }
+        }
+        match &control.cancel {
+            Some(token) => {
+                tokio::select! {
+                    biased;
+                    _ = token.wait() => {
+                        return Err(IrohError::Cancelled(SessionStats::default()));
+                    }
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
+                }
+            }
+            None => tokio::time::sleep(std::time::Duration::from_millis(250)).await,
+        }
+    };
+    run_session_with_blobs_controlled(conn, workspace, exchange, control).await
 }
 
 /// Waits for one inbound peer connection and runs a full symmetric session.
@@ -155,6 +290,21 @@ pub async fn run_session_with_blobs(
     workspace: &Workspace,
     exchange: BlobExchange,
 ) -> Result<(SessionStats, Vec<(String, Vec<u8>)>), IrohError> {
+    run_session_with_blobs_controlled(conn, workspace, exchange, SessionControl::default()).await
+}
+
+/// Runs the blob-phase session with cancellation + progress hooks
+/// (ADR-0006 slice 5). Cancellation returns [`IrohError::Cancelled`]
+/// carrying the stats accumulated so far; cursors only ever advanced on
+/// Ack, so an aborted session is always safe to retry.
+pub async fn run_session_with_blobs_controlled(
+    conn: Connection,
+    workspace: &Workspace,
+    exchange: BlobExchange,
+    control: SessionControl,
+) -> Result<(SessionStats, Vec<(String, Vec<u8>)>), IrohError> {
+    let mut stats = SessionStats::default();
+    control.check_cancel(stats)?;
     // Stream we opened: our outbound + the Ack stream returning to us.
     let (mut send, ack_recv) = conn.open_bi().await?;
     let device = workspace
@@ -165,12 +315,21 @@ pub async fn run_session_with_blobs(
     // on accept_bi first would make both sides wait for the other's Hello.
     send.write_all(&encode_frame(&Message::Hello { device })?)
         .await?;
+    control.check_cancel(stats)?;
     // Stream the peer opened: its inbound + our Ack write-back.
-    let (mut ack_send, mut inbound) = conn.accept_bi().await?;
+    let (mut ack_send, mut inbound) = match &control.cancel {
+        Some(token) => {
+            tokio::select! {
+                biased;
+                _ = token.wait() => return Err(IrohError::Cancelled(stats)),
+                pair = conn.accept_bi() => pair?,
+            }
+        }
+        None => conn.accept_bi().await?,
+    };
 
     let mut inbound_decoder = Decoder::default();
     let mut inbound_buf = vec![0u8; 64 * 1024];
-    let mut stats = SessionStats::default();
 
     // The peer's first frame must be its Hello: it names the device our
     // outbound cursor is keyed on. Anything queued behind it is processed
@@ -178,8 +337,19 @@ pub async fn run_session_with_blobs(
     let mut pending: Vec<Message> = Vec::new();
     let mut peer_device: Option<DeviceId> = None;
     while peer_device.is_none() {
-        let (messages, eof) =
-            read_more(&mut inbound_decoder, &mut inbound, &mut inbound_buf).await?;
+        control.check_cancel(stats)?;
+        let (messages, eof) = match &control.cancel {
+            Some(token) => {
+                tokio::select! {
+                    biased;
+                    _ = token.wait() => return Err(IrohError::Cancelled(stats)),
+                    // Dropping this read on the cancel path only: the
+                    // session is being abandoned anyway.
+                    read = read_more(&mut inbound_decoder, &mut inbound, &mut inbound_buf) => read?,
+                }
+            }
+            None => read_more(&mut inbound_decoder, &mut inbound, &mut inbound_buf).await?,
+        };
         if eof {
             return Err(IrohError::Protocol("peer closed before its Hello"));
         }
@@ -237,6 +407,8 @@ pub async fn run_session_with_blobs(
     let mut peer_blob_phase_done = false;
 
     loop {
+        control.check_cancel(stats)?;
+        control.publish(stats);
         for message in pending.drain(..) {
             match message {
                 Message::Done => peer_done = true,
@@ -316,6 +488,8 @@ pub async fn run_session_with_blobs(
             ack_send.finish()?;
             acks_written_back = true;
         }
+        // (Protocol-complete break is at the end of the loop body,
+        // after the outbound section has had its chance to finish.)
         if !want_sent {
             send.write_all(&encode_frame(&Message::BlobWant {
                 hashes: exchange.wanted.clone(),
@@ -380,11 +554,68 @@ pub async fn run_session_with_blobs(
         if inbound_eof && acks_eof {
             break;
         }
-        match rx.recv().await {
+        // Protocol-complete: the peer sent everything (Done +
+        // BlobPhaseDone, blobs resolved) and so did we. Stream FINs
+        // normally confirm this promptly, but a peer that drops its
+        // connection right after finishing may reset or never FIN its
+        // ack stream — waiting for those EOFs can degrade to the QUIC
+        // idle timeout (~30s). So: once protocol-complete, give EOFs a
+        // short grace period (long enough for our final frames to
+        // reach the peer before we drop the connection), then break
+        // regardless. Any Ack still in flight only costs a duplicate
+        // on the next session (at-least-once + dedupe).
+        let protocol_complete =
+            peer_done && inbound_blob_complete && outbound_done && blob_phase_done_sent;
+        let item = if protocol_complete {
+            match &control.cancel {
+                Some(token) => {
+                    tokio::select! {
+                        biased;
+                        _ = token.wait() => return Err(IrohError::Cancelled(stats)),
+                        item = tokio::time::timeout(
+                            std::time::Duration::from_secs(2),
+                            rx.recv(),
+                        ) => match item {
+                            Ok(item) => item,
+                            Err(_elapsed) => break,
+                        },
+                    }
+                }
+                None => {
+                    match tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv()).await {
+                        Ok(item) => item,
+                        Err(_elapsed) => break,
+                    }
+                }
+            }
+        } else {
+            match &control.cancel {
+                Some(token) => {
+                    tokio::select! {
+                        biased;
+                        _ = token.wait() => return Err(IrohError::Cancelled(stats)),
+                        item = rx.recv() => item,
+                    }
+                }
+                None => rx.recv().await,
+            }
+        };
+        match item {
             Some(Ok(StreamItem::Msg(message))) => pending.push(message),
             Some(Ok(StreamItem::InboundEof)) => inbound_eof = true,
             Some(Ok(StreamItem::AckEof)) => acks_eof = true,
-            Some(Err(error)) => return Err(error),
+            Some(Err(error)) => {
+                // A peer that finished (Done + BlobPhaseDone received)
+                // may drop its endpoint, resetting the streams before
+                // their FINs arrive. The protocol frames already proved
+                // the peer sent everything, so treat that as EOF.
+                if peer_done && peer_blob_phase_done {
+                    inbound_eof = true;
+                    acks_eof = true;
+                } else {
+                    return Err(error);
+                }
+            }
             None => {
                 inbound_eof = true;
                 acks_eof = true;
@@ -399,6 +630,7 @@ pub async fn run_session_with_blobs(
     if !peer_blob_phase_done {
         return Err(IrohError::Protocol("peer closed without BlobPhaseDone"));
     }
+    control.publish(stats);
     Ok((stats, blob_receiver.take_completed()))
 }
 
@@ -507,4 +739,8 @@ pub enum IrohError {
     /// LAN discovery (mDNS) setup failed.
     #[error("lan discovery: {0}")]
     LanDiscovery(String),
+    /// The caller cancelled the session via its `CancelToken`; carries
+    /// the stats accumulated before cancellation.
+    #[error("sync cancelled")]
+    Cancelled(SessionStats),
 }

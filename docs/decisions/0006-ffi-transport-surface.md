@@ -235,11 +235,24 @@ cross to Kotlin as anything but Keystore-wrapped stored strings.
    endpoint with the secret and asserts the bound id equals the derived
    id. Kotlin persistence (`endpoint_secret_b64` in
    `DeviceIdentityStore`) lands with slice 6.
-5. **Bridge façade:** `TransportHandle` with runtime, one-session
-   guard, cancellation token in the session loop, progress cell,
-   `SyncOutcomeFfi`/`SyncStatusFfi`; host end-to-end test — two bridge
-   handles over one `MemoryLookup`-equivalent converge and exchange a
-   blob; cancel returns partial outcome without advancing cursors.
+5. **Bridge façade — ✅ done 2026-12-10:** `TransportHandle`
+   (`new_transport_handle(core, endpoint_secret)`; blocking
+   `sync_peer` / `cancel` / `status` / `shutdown`), one-session guard,
+   Rust-owned multi-thread Tokio runtime (created lazily, `Arc` so
+   teardown never blocks the caller), progress cell + phase snapshot,
+   paired-node check before dial, blob files read from / written to
+   `blob_dir` only after hash verification, panic-guarded `block_on`.
+   Transport gained `CancelToken` + `SessionControl` (progress sink),
+   `sync_now_with_blobs_controlled`, a bounded mDNS-addressing dial
+   retry (20s deadline, 2s per attempt — a fresh bind otherwise races
+   discovery), and a protocol-complete grace: once Done+BlobPhaseDone
+   flowed both ways, EOFs get 2s then the session ends regardless of
+   stream FINs (a peer dropping its connection after finishing could
+   otherwise stall the session to the QUIC idle timeout). Host tests:
+   two-handles converge + blob exchange over real mDNS; cancel against
+   an idle peer returns `cancelled=true` with cursor unmoved; transport
+   pre-cancelled-token test. (LAN tests serialize on a lock — parallel
+   mDNS daemons on one host starve each other's discovery.)
 6. **Android:** `endpoint_secret_b64` in `DeviceIdentityStore`,
    foreground `SyncService` (notification, Cancel, MulticastLock,
    status polling), Gradle wiring to the bridge crate; real

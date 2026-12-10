@@ -11,10 +11,23 @@
 //! and 4 (endpoint secret helpers below). The `TransportHandle` session
 //! façade is slice 5; the Android foreground service is slice 6.
 
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use essencia_core::ffi::CoreError;
+use essencia_core::ffi::{CoreError, CoreHandle};
+use essencia_core::ids::DeviceId;
+use essencia_core::workspace::Workspace;
+use essencia_transport::BlobExchange;
+use essencia_transport::blobs::MAX_BLOB_BYTES;
+use essencia_transport::iroh_transport::{
+    CancelToken, IrohError, SessionControl, SessionStats, sync_now_with_blobs_controlled,
+};
+use essencia_transport::lan_discovery::bind_endpoint_lan;
 use iroh::SecretKey;
+use tokio::runtime::Runtime;
 
 fn failure(text: &str) -> CoreError {
     CoreError::Failure {
@@ -51,6 +64,323 @@ fn parse_endpoint_secret(secret_base64: &str) -> Result<SecretKey, CoreError> {
     Ok(SecretKey::from_bytes(&bytes))
 }
 
+/// Aggregate outcome of one finished (or cancelled) sync session.
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct SyncOutcomeFfi {
+    pub applied: i64,
+    pub duplicate: i64,
+    pub stale: i64,
+    /// Events that failed to decode (secret-free count).
+    pub failed: i64,
+    pub batches_sent: i64,
+    pub events_sent: i64,
+    pub blobs_sent: i64,
+    pub blobs_received: i64,
+    pub blob_bytes_received: u64,
+    pub blob_failed: i64,
+    /// The user cancelled this session (partial stats above).
+    pub cancelled: bool,
+}
+
+/// Live snapshot while a session runs (polled by the foreground
+/// service only during an active, user-started session — ADR-0006 §4).
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct SyncStatusFfi {
+    /// `idle` / `syncing` / `done` / `failed` / `cancelled`.
+    pub phase: String,
+    pub applied: i64,
+    pub duplicate: i64,
+    pub stale: i64,
+    pub failed: i64,
+    pub batches_sent: i64,
+    pub events_sent: i64,
+    pub blobs_sent: i64,
+    pub blobs_received: i64,
+    pub blob_bytes_received: u64,
+    pub blob_failed: i64,
+}
+
+fn outcome_from(stats: SessionStats, cancelled: bool) -> SyncOutcomeFfi {
+    SyncOutcomeFfi {
+        applied: stats.applied as i64,
+        duplicate: stats.duplicate as i64,
+        stale: stats.stale as i64,
+        failed: stats.failed as i64,
+        batches_sent: stats.batches_sent as i64,
+        events_sent: stats.events_sent as i64,
+        blobs_sent: stats.blobs_sent as i64,
+        blobs_received: stats.blobs_received as i64,
+        blob_bytes_received: stats.blob_bytes_received,
+        blob_failed: stats.blob_failed as i64,
+        cancelled,
+    }
+}
+
+/// Blocking transport façade for Kotlin (ADR-0006 §2/§4): owns a Tokio
+/// runtime, binds endpoint + LAN discovery per session with the
+/// persisted endpoint secret, and runs the shared Rust session against
+/// the same `Workspace` its `CoreHandle` uses. `sync_peer` blocks the
+/// calling thread for the session's duration — call it from an IO
+/// dispatcher / service executor, never the UI thread. One session at
+/// a time per handle (and per process: construct exactly one).
+#[derive(uniffi::Object)]
+pub struct TransportHandle {
+    workspace: Arc<Workspace>,
+    device: DeviceId,
+    secret: SecretKey,
+    runtime: Mutex<Option<Arc<Runtime>>>,
+    running: AtomicBool,
+    cancel: Mutex<Option<Arc<CancelToken>>>,
+    progress: Arc<Mutex<SessionStats>>,
+    phase: Mutex<String>,
+}
+
+/// Creates the (single) transport handle for a workspace. The endpoint
+/// secret is the persisted one from `generate_endpoint_secret` (§5).
+#[uniffi::export]
+pub fn new_transport_handle(
+    core: Arc<CoreHandle>,
+    endpoint_secret_base64: String,
+) -> Result<Arc<TransportHandle>, CoreError> {
+    let secret = parse_endpoint_secret(&endpoint_secret_base64)?;
+    let workspace = core.workspace();
+    let device = workspace
+        .with(|_db, engine| engine.device().clone())
+        .map_err(|e| failure(&e.to_string()))?;
+    Ok(Arc::new(TransportHandle {
+        workspace,
+        device,
+        secret,
+        runtime: Mutex::new(None),
+        running: AtomicBool::new(false),
+        cancel: Mutex::new(None),
+        progress: Arc::new(Mutex::new(SessionStats::default())),
+        phase: Mutex::new("idle".to_string()),
+    }))
+}
+
+struct RunningGuard<'a>(&'a AtomicBool);
+
+impl Drop for RunningGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+impl TransportHandle {
+    fn runtime(&self) -> Result<Arc<Runtime>, CoreError> {
+        let mut slot = self
+            .runtime
+            .lock()
+            .map_err(|_| failure("transport runtime lock poisoned"))?;
+        if let Some(runtime) = slot.as_ref() {
+            return Ok(Arc::clone(runtime));
+        }
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|_| failure("failed to start sync runtime"))?;
+        let runtime = Arc::new(runtime);
+        *slot = Some(Arc::clone(&runtime));
+        Ok(runtime)
+    }
+
+    fn set_phase(&self, phase: &str) {
+        if let Ok(mut guard) = self.phase.lock() {
+            *guard = phase.to_string();
+        }
+    }
+
+    fn sync_peer_inner(
+        &self,
+        peer_node_id: &str,
+        blob_dir: &str,
+        wanted_hashes: Vec<String>,
+    ) -> Result<SyncOutcomeFfi, CoreError> {
+        let peer: iroh::EndpointId = peer_node_id
+            .parse()
+            .map_err(|_| failure("invalid peer node id"))?;
+        // Defense in depth: only dial paired node ids. The session's
+        // remote-id authentication against paired_devices remains the
+        // authority (ADR-0003 §1).
+        let paired = self
+            .workspace
+            .with(|db, _engine| {
+                db.paired_devices()
+                    .map(|devices| {
+                        devices
+                            .iter()
+                            .any(|d| d.node_id.as_deref() == Some(peer_node_id))
+                    })
+                    .unwrap_or(false)
+            })
+            .map_err(|e| failure(&e.to_string()))?;
+        if !paired {
+            return Err(failure("peer is not paired"));
+        }
+
+        // Offer every blob file present in blob_dir (the session only
+        // sends hashes the peer actually wants; senders verify hashes).
+        let mut offer: Vec<(String, Vec<u8>)> = Vec::new();
+        let dir = Path::new(blob_dir);
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let is_file = entry.file_type().map(|t| t.is_file()).unwrap_or(false);
+                let size_ok = entry
+                    .metadata()
+                    .map(|m| m.len() <= MAX_BLOB_BYTES)
+                    .unwrap_or(false);
+                if is_file
+                    && size_ok
+                    && let Some(hash) = path.file_name().and_then(|n| n.to_str())
+                    && let Ok(bytes) = std::fs::read(&path)
+                {
+                    offer.push((hash.to_string(), bytes));
+                }
+            }
+        }
+
+        let token = Arc::new(CancelToken::new());
+        if let Ok(mut slot) = self.cancel.lock() {
+            *slot = Some(Arc::clone(&token));
+        }
+        if let Ok(mut cell) = self.progress.lock() {
+            *cell = SessionStats::default();
+        }
+        self.set_phase("syncing");
+        let control = SessionControl {
+            cancel: Some(token),
+            progress: Some(Arc::clone(&self.progress)),
+        };
+
+        let runtime = self.runtime()?;
+        let workspace = Arc::clone(&self.workspace);
+        let device = self.device.clone();
+        let secret = self.secret.clone();
+        let exchange = BlobExchange {
+            offer,
+            wanted: wanted_hashes,
+        };
+        let session = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            runtime.block_on(async move {
+                let (endpoint, discovery) = bind_endpoint_lan(&device, Some(secret)).await?;
+                let out =
+                    sync_now_with_blobs_controlled(&endpoint, peer, &workspace, exchange, control)
+                        .await;
+                drop(endpoint);
+                drop(discovery);
+                out
+            })
+        }));
+
+        if let Ok(mut slot) = self.cancel.lock() {
+            *slot = None;
+        }
+
+        match session {
+            Err(_) => Err(failure("sync session panicked")),
+            Ok(Err(IrohError::Cancelled(stats))) => Ok(outcome_from(stats, true)),
+            Ok(Err(error)) => Err(failure(&error.to_string())),
+            Ok(Ok((stats, received))) => {
+                // Persist only hash-verified blobs (the receiver already
+                // verified BLAKE3; completed hashes are strict hex).
+                std::fs::create_dir_all(dir)
+                    .map_err(|_| failure("failed to create blob directory"))?;
+                for (hash, bytes) in &received {
+                    std::fs::write(dir.join(hash), bytes)
+                        .map_err(|_| failure("failed to store received blob"))?;
+                }
+                Ok(outcome_from(stats, false))
+            }
+        }
+    }
+}
+
+#[uniffi::export]
+impl TransportHandle {
+    /// Syncs with a paired peer: binds endpoint + LAN discovery, runs
+    /// the full symmetric session (batches + blob phase), unbinds.
+    /// Blocks until the session ends or `cancel()` lands. Blobs live
+    /// as files in `blob_dir` named by their BLAKE3 hash.
+    pub fn sync_peer(
+        &self,
+        peer_node_id: String,
+        blob_dir: String,
+        wanted_hashes: Vec<String>,
+    ) -> Result<SyncOutcomeFfi, CoreError> {
+        if self.running.swap(true, Ordering::SeqCst) {
+            return Err(failure("sync already in progress"));
+        }
+        let _guard = RunningGuard(&self.running);
+        let result = self.sync_peer_inner(&peer_node_id, &blob_dir, wanted_hashes);
+        self.set_phase(match &result {
+            Ok(outcome) if outcome.cancelled => "cancelled",
+            Ok(_) => "done",
+            Err(_) => "failed",
+        });
+        result
+    }
+
+    /// Requests cancellation of the running session (no-op when idle).
+    /// `sync_peer` then returns promptly with `cancelled = true`.
+    pub fn cancel(&self) -> Result<(), CoreError> {
+        let token = self
+            .cancel
+            .lock()
+            .map_err(|_| failure("transport lock poisoned"))?
+            .clone();
+        if let Some(token) = token {
+            token.cancel();
+        }
+        Ok(())
+    }
+
+    /// Current phase + counters so far (safe to poll during a session).
+    pub fn status(&self) -> Result<SyncStatusFfi, CoreError> {
+        let stats = *self
+            .progress
+            .lock()
+            .map_err(|_| failure("transport lock poisoned"))?;
+        let phase = self
+            .phase
+            .lock()
+            .map_err(|_| failure("transport lock poisoned"))?
+            .clone();
+        let outcome = outcome_from(stats, false);
+        Ok(SyncStatusFfi {
+            phase,
+            applied: outcome.applied,
+            duplicate: outcome.duplicate,
+            stale: outcome.stale,
+            failed: outcome.failed,
+            batches_sent: outcome.batches_sent,
+            events_sent: outcome.events_sent,
+            blobs_sent: outcome.blobs_sent,
+            blobs_received: outcome.blobs_received,
+            blob_bytes_received: outcome.blob_bytes_received,
+            blob_failed: outcome.blob_failed,
+        })
+    }
+
+    /// Releases the runtime (call when idle, e.g. service teardown).
+    /// The handle must not be used for sync afterwards. Named
+    /// `shutdown`, not `close`: UniFFI's Kotlin objects already
+    /// implement `AutoCloseable.close()` for pointer disposal.
+    pub fn shutdown(&self) -> Result<(), CoreError> {
+        self.cancel()?;
+        if let Ok(mut slot) = self.runtime.lock() {
+            *slot = None;
+        }
+        if let Ok(mut cell) = self.progress.lock() {
+            *cell = SessionStats::default();
+        }
+        self.set_phase("idle");
+        Ok(())
+    }
+}
+
 uniffi::setup_scaffolding!();
 
 #[cfg(test)]
@@ -77,8 +407,13 @@ mod tests {
         );
     }
 
+    /// Serializes tests that bind real mDNS endpoints: several daemons
+    /// on one host starve each other's discovery and flake timeouts.
+    static LAN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[tokio::test]
     async fn bound_endpoint_id_matches_derived_id() {
+        let _lan_guard = LAN_LOCK.lock().await;
         // The pairing screen shows `endpoint_id_from_secret`; a session
         // binds with the same secret — the two ids must be identical.
         let secret_base64 = generate_endpoint_secret();
@@ -99,5 +434,173 @@ mod tests {
         assert!(endpoint_id_from_secret("!!!".into()).is_err());
         assert!(endpoint_id_from_secret(URL_SAFE_NO_PAD.encode([0u8; 8])).is_err());
         assert!(endpoint_id_from_secret(String::new()).is_err());
+    }
+
+    fn pair_handles() -> (
+        Arc<CoreHandle>,
+        Arc<CoreHandle>,
+        String,
+        String,
+        essencia_core::ids::DeviceId,
+    ) {
+        use essencia_core::crypto::VaultKey;
+        let vault = VaultKey::generate().to_base64();
+        let device_a = essencia_core::ids::DeviceId::generate();
+        let device_b = essencia_core::ids::DeviceId::generate();
+        let core_a = CoreHandle::open_in_memory(device_a.to_string(), vault.clone()).unwrap();
+        let core_b = CoreHandle::open_in_memory(device_b.to_string(), vault).unwrap();
+        let secret_a = generate_endpoint_secret();
+        let secret_b = generate_endpoint_secret();
+        let node_a = endpoint_id_from_secret(secret_a.clone()).unwrap();
+        let node_b = endpoint_id_from_secret(secret_b.clone()).unwrap();
+        core_a
+            .upsert_paired_device(
+                device_b.to_string(),
+                "B".into(),
+                URL_SAFE_NO_PAD.encode([3u8; 32]),
+                Some(node_b.clone()),
+                None,
+            )
+            .unwrap();
+        core_b
+            .upsert_paired_device(
+                device_a.to_string(),
+                "A".into(),
+                URL_SAFE_NO_PAD.encode([4u8; 32]),
+                Some(node_a),
+                None,
+            )
+            .unwrap();
+        (core_a, core_b, secret_a, secret_b, device_b)
+    }
+
+    fn unique_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "essencia-bridge-test-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn two_handles_converge_and_exchange_blob() {
+        let _lan_guard = LAN_LOCK.lock().await;
+        let (core_a, core_b, secret_a, secret_b, _device_b) = pair_handles();
+        let node_b = endpoint_id_from_secret(secret_b.clone()).unwrap();
+        let saved = core_a
+            .save_note("phone note".into(), "body".into(), None)
+            .unwrap();
+
+        // A offers one blob file; B wants it (serving side runs the
+        // plain transport session on B's workspace).
+        let blob: Vec<u8> = (0u32..80_000).map(|i| (i % 251) as u8).collect();
+        let hash = essencia_core::crypto::content_hash(&blob);
+        let dir_a = unique_dir("a");
+        std::fs::write(dir_a.join(&hash), &blob).unwrap();
+
+        let ws_b = core_b.workspace();
+        let secret_b_key = parse_endpoint_secret(&secret_b).unwrap();
+        let device_b = ws_b.with(|_db, engine| engine.device().clone()).unwrap();
+        // Endpoint owned by the test (not the serve task): dropping it
+        // mid-session would reset the dial side's streams.
+        let (endpoint_b, _disc_b) = bind_endpoint_lan(&device_b, Some(secret_b_key))
+            .await
+            .unwrap();
+        let hash_b_side = hash.clone();
+        let serve = tokio::spawn(async move {
+            let endpoint = endpoint_b.clone();
+            let incoming = endpoint.accept().await.expect("incoming");
+            let conn = incoming.accept().unwrap().await.unwrap();
+            essencia_transport::iroh_transport::run_session_with_blobs(
+                conn,
+                &ws_b,
+                BlobExchange {
+                    offer: vec![],
+                    wanted: vec![hash_b_side],
+                },
+            )
+            .await
+            .unwrap()
+        });
+
+        let handle_a = new_transport_handle(core_a, secret_a).unwrap();
+        let dir_a_str = dir_a.to_string_lossy().into_owned();
+        let outcome =
+            tokio::task::spawn_blocking(move || handle_a.sync_peer(node_b, dir_a_str, vec![]))
+                .await
+                .unwrap()
+                .unwrap();
+        let (serve_stats, received) =
+            tokio::time::timeout(std::time::Duration::from_secs(30), serve)
+                .await
+                .unwrap()
+                .unwrap();
+
+        assert!(!outcome.cancelled);
+        assert_eq!(outcome.blobs_sent, 1);
+        assert_eq!(serve_stats.blobs_received, 1);
+        // The capture synced, and B received the blob bytes intact
+        // (the serving side returns them to its caller; the dialing
+        // bridge persists its own received blobs to its blob dir).
+        let title = core_b.get_capture(saved.id.clone()).unwrap().unwrap().title;
+        assert_eq!(title, "phone note");
+        assert_eq!(received, vec![(hash.clone(), blob.clone())]);
+    }
+
+    #[tokio::test]
+    async fn cancel_against_idle_peer_returns_cancelled_outcome() {
+        let _lan_guard = LAN_LOCK.lock().await;
+        let (core_a, _core_b, secret_a, secret_b, device_b) = pair_handles();
+        let node_b = endpoint_id_from_secret(secret_b.clone()).unwrap();
+        let handle = new_transport_handle(core_a.clone(), secret_a).unwrap();
+
+        // Idle peer: bound endpoint that accepts the QUIC connection
+        // and then never speaks session protocol. Endpoint owned by
+        // the test so it cannot vanish when the idle task ends.
+        let secret_b_key = parse_endpoint_secret(&secret_b).unwrap();
+        let (endpoint_b, _disc_b) = bind_endpoint_lan(&device_b, Some(secret_b_key))
+            .await
+            .unwrap();
+        let idle = tokio::spawn(async move {
+            let incoming = endpoint_b.clone().accept().await.expect("incoming");
+            let _conn = incoming.accept().unwrap().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        });
+
+        let dir = unique_dir("cancel");
+        let dir_str = dir.to_string_lossy().into_owned();
+        let handle2 = Arc::clone(&handle);
+        let syncing =
+            tokio::task::spawn_blocking(move || handle2.sync_peer(node_b, dir_str, vec![]));
+        // Wait until the session is actually in flight, then cancel.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while handle.status().unwrap().phase != "syncing" {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "session never entered syncing phase"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        handle.cancel().unwrap();
+
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(15), syncing)
+            .await
+            .expect("cancelled sync must return promptly")
+            .unwrap()
+            .unwrap();
+        assert!(outcome.cancelled);
+        assert_eq!(handle.status().unwrap().phase, "cancelled");
+        idle.abort();
+        // Drop the multi-thread runtime off the async runtime (Tokio
+        // forbids runtime drop inside an async context).
+        tokio::task::spawn_blocking(move || handle.shutdown())
+            .await
+            .unwrap()
+            .unwrap();
     }
 }

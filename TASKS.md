@@ -108,8 +108,10 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   `Arc<Workspace>`; concurrent-save tested). Transport session on
   `&Workspace` ✅ (lock-per-op; save-during-session test). Endpoint
   secret ✅ (`bind_endpoint_lan` secret param; bridge
-  generate/id-from-secret; bound-id == derived-id test). Remaining:
-  blocking `TransportHandle` façade. Slices in the ADR.
+  generate/id-from-secret; bound-id == derived-id test).
+  `TransportHandle` façade ✅ (blocking sync/cancel/status, blob-dir
+  files, converge+cancel host tests). Remaining: Android service
+  wiring (slice 6) + file-backed blob sender (slice 7). Slices in ADR.
 - [ ] Real phone↔desktop LAN/NAT test as go/no-go gate (ADR-0003 §5) —
   needs Android shell + hardware; same-host test is not sufficient proof.
 - [ ] QR scan screen (camera) + fingerprint comparison + peer management.

@@ -13,6 +13,7 @@ base64.workspace = true
 essencia-core = { path = "../essencia-core", features = ["store", "ffi"] }
 iroh.workspace = true
 essencia-transport = { path = "../essencia-transport", features = ["iroh", "lan-discovery"] }
+tokio.workspace = true
 uniffi = { workspace = true, features = ["cli"] }
 
 [dev-dependencies]
