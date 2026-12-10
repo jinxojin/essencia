@@ -3,11 +3,12 @@
 Kotlin + Compose shell over the shared Rust core (`essencia-core` via
 UniFFI). Status: **scaffold builds** — debug + release APKs assemble with
 `libessencia_core.so` for arm64-v8a + x86_64, lint and JVM unit tests pass.
-The scaffold activity uses an in-memory core (data lost on restart) to
-prove the Rust↔Kotlin path; persistent identity (Keystore-wrapped vault
-keys), on-disk DB, capture entry points, pairing, and sync sessions are
-M1 proper (see `../TASKS.md`). Runtime behavior on a real device/emulator
-has **not** been verified yet — no emulator or device was available.
+The activity persists identity (device secret + vault key AES-GCM-wrapped
+under an Android Keystore key, see `identity/DeviceIdentityStore.kt`) and
+opens the on-disk workspace DB (`filesDir/essencia.db`). Capture entry
+points, pairing, and sync sessions are M1 proper next (see `../TASKS.md`).
+Runtime behavior on a real device/emulator has **not** been verified yet
+— no KVM on this machine and no device attached.
 
 ## Verified toolchain (this machine, 2026-12-10)
 

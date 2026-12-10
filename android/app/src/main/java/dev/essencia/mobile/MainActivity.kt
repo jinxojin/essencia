@@ -28,7 +28,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.identity.StoredIdentity
 import dev.essencia.mobile.theme.EssenciaPalette
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -61,11 +64,10 @@ class MainActivity : ComponentActivity() {
 }
 
 /**
- * Scaffold screen proving the Rust core end-to-end from Kotlin:
- * generates an in-memory identity/vault, opens an in-memory workspace,
- * saves notes, and lists them back. **Data is lost on restart** — the
- * real shell persists identity in Keystore-wrapped storage and the DB
- * on disk (M1 proper; see android/README.md).
+ * First-run workspace screen: loads the Keystore-wrapped device
+ * identity + vault key (creating them on first launch), opens the
+ * on-disk workspace DB in `essencia-core`, and lists/saves notes.
+ * Pairing and sync sessions are the next M1 steps (see TASKS.md).
  *
  * The Capture button is the screen's single Execute action (Essential
  * Yellow, per the compose-design skill §3); all other colors/spacing
@@ -74,7 +76,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun EssenciaScaffoldScreen() {
     val colors = EssenciaTheme.colors
+    val context = LocalContext.current
     var handle by remember { mutableStateOf<CoreHandle?>(null) }
+    var deviceId by remember { mutableStateOf<String?>(null) }
     var notes by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf("") }
@@ -82,12 +86,25 @@ private fun EssenciaScaffoldScreen() {
 
     LaunchedEffect(Unit) {
         try {
-            val opened = withContext(Dispatchers.IO) {
-                val identity = generateDeviceIdentity()
-                CoreHandle.openInMemory(identity.deviceId, generateVaultKey())
+            val result = withContext(Dispatchers.IO) {
+                val store = DeviceIdentityStore(context)
+                val identity = store.load() ?: run {
+                    val generated = generateDeviceIdentity()
+                    val fresh = StoredIdentity(
+                        deviceId = generated.deviceId,
+                        secretKeyBase64 = generated.secretKeyBase64,
+                        vaultKeyBase64 = generateVaultKey(),
+                    )
+                    store.save(fresh)
+                    fresh
+                }
+                val dbPath = java.io.File(context.filesDir, "essencia.db").absolutePath
+                val opened = CoreHandle.open(dbPath, identity.deviceId, identity.vaultKeyBase64)
+                opened to identity.deviceId
             }
-            handle = opened
-            notes = withContext(Dispatchers.IO) { opened.listCaptures(50u) }
+            handle = result.first
+            deviceId = result.second
+            notes = withContext(Dispatchers.IO) { result.first.listCaptures(50u) }
         } catch (e: Exception) {
             error = e.message ?: "core failed to open"
         }
@@ -101,10 +118,18 @@ private fun EssenciaScaffoldScreen() {
         Text("Essencia", fontSize = EssenciaTypeSizes.xl, color = colors.textDisplay)
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
-            "Scaffold build — in-memory core. Notes vanish on restart.",
+            "On-device workspace",
             fontSize = EssenciaTypeSizes.small,
             color = colors.textSecondary,
         )
+        deviceId?.let { id ->
+            Text(
+                "DEVICE $id",
+                fontSize = EssenciaTypeSizes.caption,
+                color = colors.textMuted,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
         OutlinedTextField(

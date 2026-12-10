@@ -64,12 +64,16 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [x] `cargo-ndk` + `uniffi-bindgen` Gradle tasks wiring `essencia-core`
   (generated bindings/jniLibs git-ignored, regenerated per build).
 - [ ] Single-activity Compose shell mirroring the desktop's monochrome design
-  tokens and six-tab settings drill-down. (Scaffold activity exists:
-  in-memory core proof-of-path only — persistent identity/DB next.)
+  tokens and six-tab settings drill-down. (First-run activity exists with
+  Keystore-wrapped persistent identity + on-disk DB; settings drill-down
+  and capture surfaces next.)
 - [ ] Capture entry points: Quick Settings `TileService`, share sheet,
   `AccessibilityService.takeScreenshot()` (Android 11+), in-app compose.
 - [ ] Foreground voice recorder (WAV) → event enqueue; no upload without a
   visible session.
+- [x] Persistent identity: device secret + vault key AES-GCM-wrapped under
+  Android Keystore key (`DeviceIdentityStore`), on-disk `essencia.db`;
+  JVM-tested cipher round-trip/tamper/wrong-key.
 - [x] Privacy hardening (scaffold): `allowBackup=false`,
   `fullBackupContent` + `dataExtractionRules` exclude everything, no
   analytics SDKs. (Re-verify once real DB/keys exist in M1 proper.)
