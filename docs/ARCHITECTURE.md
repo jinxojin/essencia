@@ -1,0 +1,106 @@
+# ARCHITECTURE.md — Essencia Mobile + shared core
+
+## Crate and component graph
+
+```
+┌──────────────────────┐        ┌───────────────────────────┐
+│ Essencia Desktop     │        │ Essencia Mobile           │
+│ Rust + Iced 0.14     │        │ Kotlin + Compose          │
+│ ~/Projects/open-      │        │ android/                  │
+│ essential             │        │                           │
+└──────────┬───────────┘        └─────────────┬─────────────┘
+           │ path/git dep                     │ UniFFI (cargo-ndk .so)
+           └───────────► essencia-core ◄──────┘
+                            │
+                    ┌───────┴────────┐
+                    │ migrations/*.sql│  (shared text, both engines)
+                    └────────────────┘
+
+essencia-core (this repo, M0)
+  domain ──▶ hlc ──▶ crypto ──▶ sync ──▶ store
+                                     └─▶ ffi
+```
+
+`essencia-transport` (M2) will sit *beside* the core, not inside it:
+`sync` produces/consumes `EventBatch`, the transport ships opaque bytes over
+`iroh` (LAN/QUIC) or HTTPS to a self-hosted Essentia node.
+
+## Layer rules inside `essencia-core`
+
+| Module | May import | Must never |
+|---|---|---|
+| `ids` | std, uuid, serde | anything else |
+| `hlc` | std, serde | crypto, store |
+| `domain` | ids, hlc | crypto, store, network |
+| `crypto` | ids | domain, store, network |
+| `sync` | domain, crypto, hlc, ids | store, network |
+| `store` | domain, sync, rusqlite | ffi, network |
+| `ffi` | crypto, ids, pairing, (later store/sync) | rusqlite types leaking out |
+
+The FFI module is a *leaf*: it is allowed to call downward, nothing calls into
+it.
+
+## Storage
+
+The desktop owns a SQLx pool; the core owns a `rusqlite` connection. They share
+one schema textually:
+
+* `migrations/0001..0004` — byte-for-byte copies of the desktop files
+  (`0001_initial`, `0002_timestamps`, `0003_capture_media_and_ai`,
+  `0004_capture_tags`). Re-copy, never edit.
+* `migrations/0005_sync_columns.sql` — the additive sync migration: `hlc`,
+  `origin_device`, `deleted` on captures/tasks/events/collections, plus
+  `sync_events`, `paired_devices`, `vault_meta`.
+
+`PRAGMA user_version` records the applied migration. WAL and
+`foreign_keys = ON` are set on every open.
+
+**Why two engines:** `sqlx` gives the desktop compile-checked async queries but
+drags a Tokio runtime into every Android call. `rusqlite` is synchronous, has no
+runtime, and its bundled SQLite (with FTS5) builds for every Android ABI without
+pulling Tokio. Keeping *schema* shared and *engine* local preserves both
+properties (ADR-0001).
+
+## Sync pipeline (as implemented in M0)
+
+```
+mutation → HlcClock::tick()                    (hlc.rs)
+         → SyncStamp{hlc, device, deleted}     (domain.rs)
+         → local row upsert + tags rewrite     (store.rs)
+         → serde payload → SealedEnvelope      (sync.rs, crypto.rs)
+         → INSERT INTO sync_events             (store.rs)
+```
+
+Receive path:
+
+```
+peer batch → dedupe by event_id (UNIQUE)
+           → open envelope with vault key + AAD(device,event)
+           → compare SyncStamp vs local (should_apply)
+           → apply row or drop
+           → HlcClock::observe(event.hlc)
+```
+
+The vault key never leaves the device except inside a QR code. A transport peer
+sees only `(event_id, kind, id, op, hlc, device, nonce, ciphertext)`.
+
+## Android shell (M1, not yet built here)
+
+* Single `MainActivity`, Compose; no fragments, no XML layouts beyond the manifest.
+* Five capture entry points, all producing the same `NewCapture` intent:
+  Quick Settings `TileService`, `ACTION_SEND` share target, whole-screen
+  `AccessibilityService.takeScreenshot()` (Android 11+), the Essential Key, and
+  an in-app compose screen.
+* Capture writes only to the local DB and enqueues an event; sync runs in a
+  user-visible foreground session (or on demand) and is cancellable.
+* `AccessibilityService` (`canRequestFilterKeyEvents="true"`) runs a key state
+  machine (single/double/triple/long) with debounce. Shizuku is an *optional*
+  one-tap escape hatch for the single-press conflict on Nothing OS, with a
+  restore button that is always equally reachable.
+
+## Platform / license constraints
+
+* GPL-3.0-or-later for the core, the shells, and the transports; no permissive
+  relicensing of upstream code because nothing is forked (see product doc).
+* No telemetry, no analytics, no crash SDK, `allowBackup=false`.
+* Nothing MCP integration is not the phone's job — that lives on the desktop.

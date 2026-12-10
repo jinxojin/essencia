@@ -1,0 +1,10 @@
+/target
+**/*.rs.bk
+.idea/
+.gradle/
+build/
+local.properties
+*.iml
+.DS_Store
+android/app/src/main/jniLibs/
+android/app/src/main/java/uniffi/

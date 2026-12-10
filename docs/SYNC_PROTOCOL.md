@@ -1,0 +1,145 @@
+# SYNC_PROTOCOL.md — v1 (implemented in `essencia-core` M0)
+
+Status: frozen for M0. Anything that changes here changes a wire format; bump
+the version, not the fields.
+
+## 1. Identity
+
+| Value | Size | Wire form | Where it lives |
+|---|---|---|---|
+| Device id | 8 random bytes | 16 lowercase hex chars | `vault_meta.device_id` |
+| X25519 device key | 32 bytes | url-safe unpadded base64 | platform secure storage |
+| Vault key | 32 random bytes | url-safe unpadded base64 | platform secure storage + QR |
+| Entity id | UUIDv7 | canonical UUID text | primary keys |
+| Content hash | BLAKE3 | 64 hex chars | `image_asset`, media blobs |
+
+Device ids are random, not derived from the key, so a key rotation does not
+renumber rows.
+
+## 2. Pairing (one QR scan)
+
+Payload: `ESSA1:` + url-safe unpadded base64 of this JSON:
+
+```json
+{
+  "v": 1,
+  "label": "Pixel 8",
+  "device_id": "9f2c4a1b7d0e5368",
+  "x25519_public": "…32 bytes b64…",
+  "vault_key": "…32 bytes b64…",
+  "node_id": "…iroh EndpointId or null…",
+  "server_url": "https://essentia.home.arpa or null",
+  "created_at": 1799999999
+}
+```
+
+The QR is the trust channel: it carries the vault key out of band, so no
+key-exchange round trip and no certificate authority are needed.
+
+Both screens display a **fingerprint** = first 8 hex chars of
+`BLAKE3("essencia/pairing/v1" ‖ device_id ‖ vault_key ‖ x25519_public)`,
+rendered `abcd-ef01`. The user compares them before accepting. A substituted
+payload yields a different fingerprint.
+
+Resulting state on the scanning device: vault key stored in secure storage,
+peer row in `paired_devices`, `HlcClock` accepts the peer's stamps.
+
+## 3. Event log
+
+One row per local mutation, append-only, never updated:
+
+```
+sync_events(seq PK, event_id UNIQUE, entity_kind, entity_id, op, hlc,
+            device_id, payload_json, created_at)
+```
+
+`payload_json` is a `SealedEnvelope`:
+
+```json
+{ "v": 1, "nonce": "…12 bytes b64…", "ciphertext": "…b64…" }
+```
+
+* Cipher: ChaCha20-Poly1305, key = vault key.
+* AAD: `"essencia/v1/{device_id}/{event_id}"` — binds ciphertext to one author
+  and one event, so a peer cannot replay a valid blob under a different id.
+* Plaintext: the serialized domain record (compact JSON in v1; a binary codec is
+  a v2 concern).
+
+Entity kinds: `capture`, `task`, `event`, `collection`.
+Ops: `upsert`, `delete` (tombstone; the record still carries `deleted=true`).
+Tags travel inside the capture record, so a tag edit is a capture upsert.
+
+## 4. Ordering and conflicts
+
+Every record carries `SyncStamp { hlc, device, deleted }`.
+
+* `Hlc` = `(wall_ms: u64, counter: u32)`, encoded as `%016x%08x` so text order
+  equals numeric order.
+* Local emit: `max(now, last)`, counter++ on equal or backwards wall clock.
+* On receive: `clock.observe(remote)` guarantees the next local event sorts
+  after everything observed, even with a skewed peer clock.
+* Conflict rule: **last writer wins** on `(hlc, device_id)`; ties break on the
+  lexicographically greater device id so both peers reach the same verdict with
+  no extra round trip.
+* Deletes are tombstones. They never disappear from the log, and a newer edit
+  after a delete resurrects the row by design (LWW on the whole record).
+
+`should_apply(local, incoming)` in `sync.rs` is the single implementation of
+this rule; the desktop must call the same function rather than re-deriving it.
+
+## 5. Batches and cursors
+
+```
+EventBatch { from: device_id, events: [SyncEvent] }   // ascending HLC
+```
+
+* Sender page: `events_since(after_seq, limit=256)`.
+* Receiver ACKs the highest `event_id` applied; `event_id` uniqueness makes
+  replays harmless.
+* Resume cursor is per peer, stored in `vault_meta` as `sync.cursor.<device>`.
+
+### Engine contract (`src/engine.rs`)
+
+`SyncEngine::apply` is a pure function of (event, local stamp, store) and runs
+in this order, which is what makes hand-delivered batches a valid test:
+
+1. unknown `event_id` only — a known id returns `Duplicate` before anything else;
+2. open the payload — a wrong vault fails and writes nothing;
+3. compare `(hlc, device)` against the local row; stale events are still logged;
+4. write the record with the **header** stamp, discarding any stamp the payload
+   claims for itself;
+5. observe the remote HLC and persist the clock to `vault_meta.hlc.last`.
+
+Local writes go through `save_capture` / `delete_capture` / `save_task` /
+`save_space_event` / `save_collection`, which tick the clock, write the row, and
+append the log entry in one step — a UI can never write a row without an event.
+
+## 6. Transports (M2)
+
+All transports are byte pipes with the same contract: deliver
+`EventBatch` JSON frames, at-least-once, in order per sender; the log dedupes.
+
+1. **Direct LAN / internet — `iroh` v1.6 + `iroh-blobs` 0.105.**
+   mDNS discovery on the local network, QUIC hole-punching otherwise, node id
+   exchanged at pairing. Blobs are addressed by BLAKE3 and verified after
+   transfer, so a hostile relay can withhold but never corrupt.
+2. **Self-hosted "Essentia node" (not built).** A minimal `axum` daemon that
+   stores opaque event batches and blobs per vault id, authenticated with the
+   vault-derived bearer token, deployable next to MinIO/Garage or exposing
+   WebDAV. The node never has the vault key; it can only count and forward.
+3. **Inbox semantics.** Desktop asleep → phone pushes batches to the node (or
+   holds them); desktop drains on next launch. No push notifications, no FCM,
+   no Google dependency.
+
+## 7. Media
+
+Large payloads (audio WAV, screenshots) are **not** inlined in events:
+
+1. Hash the file: `blake3`.
+2. Upload as a content-addressed blob (`iroh-blobs` or node HTTP PUT).
+3. Emit the capture event referencing `image_asset = <hash>` / `audio_path`
+   last-writer-wins metadata only.
+4. Receiver fetches by hash, verifies, then rewrites the local path.
+
+Deleting a capture never deletes a blob still referenced by another capture;
+garbage collection is a periodic, user-visible "reclaim space" action.
