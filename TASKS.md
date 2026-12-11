@@ -77,15 +77,21 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [ ] Foreground voice recorder (WAV) → event enqueue; no upload without a
   visible session.
 - [ ] On-device capture processing (ADR-0008): `essencia-inference`
-  crate (llama.cpp GGUF text/vision + whisper.cpp speech, spike-gated;
-  slice 1 pending), Lite (= desktop Lite: Qwen3.5-0.8B + mmproj +
+  crate (llama.cpp GGUF text/vision + whisper.cpp speech). Slice 1
+  spike ✅ 2026-12-11: both engines proven on host (tiny GGUF
+  generation+bench, tiny whisper JFK transcript) and Android arm64
+  cross-compile (llama via `cargo ndk -P 31`, whisper via wrapper
+  toolchain); combined static link impossible (duplicate ggml) →
+  llama in bridge `.so` + whisper facade cdylib (ADR-0008 Spike
+  outcome). Lite (= desktop Lite: Qwen3.5-0.8B + mmproj +
   Whisper base-q5_1) / Standard (Qwen3.5-2B + mmproj + Whisper small-q5_1)
   downloadable checksum-verified packs + custom GGUF/whisper import
   ✅ (slice 2: catalog/downloader/registry/Models screen, JVM-tested),
   manual per-capture Process applying results via the AI field group
   (`enrich_capture_ai` FFI) — pipeline/prompting/modes ported from
   desktop into `essencia-inference` + Process button working via the
-  deterministic fallback (◐ slice 3, native runtimes pending spike).
+  deterministic fallback (◐ slice 3: bridge wiring of NativeBackend
+  + whisper facade; CPU-feature gate; device bench vs Vulkan).
   Parity study: `docs/AI_PROCESSING.md`. Slices in the ADR.
 - [x] Persistent identity: device secret + vault key AES-GCM-wrapped under
   Android Keystore key (`DeviceIdentityStore`), on-disk `essencia.db`;

@@ -14,10 +14,27 @@ essencia-core = { path = "../essencia-core", default-features = false }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true
+# ADR-0008 slice-1 spike (2026-12-11): native runtimes behind features.
+# llama-cpp-2 0.1.161 (MIT OR Apache-2.0) bundles a pinned llama.cpp and
+# has explicit Android cargo-ndk support in its build script (NDK CMake
+# toolchain, ANDROID_STL selection, log/android libs); we disable its
+# OpenMP default (X0D4N reference also builds without OpenMP) and link
+# libc++ statically on Android (android-static-stdcxx) so the bridge
+# .so needs no libc++_shared.so at runtime. whisper-rs 0.16.0
+# (Unlicense) / whisper-rs-sys 0.15.0 build pinned whisper.cpp via
+# CMake; Android cross-compile is driven by CMAKE_* env passthrough
+# (see docs/decisions/0008 spike notes). Both stay OFF by default so
+# desktop adoption and the pure pipeline tests never link ML code.
+# NOTE: enabling BOTH features compiles (check/clippy) but cannot LINK
+# one binary — each sys crate bundles its own ggml copy (duplicate
+# ggml_* symbols; ADR-0008 Spike outcome). Deployment builds one
+# engine per binary: llama in the bridge .so, whisper as a separate
+# facade cdylib.
+llama-cpp-2 = { version = "0.1.161", optional = true, default-features = false, features = ["common", "android-static-stdcxx"] }
+whisper-rs = { version = "0.16.0", optional = true }
 
 [features]
 default = []
-# Native runtimes (llama.cpp / whisper.cpp bindings) land behind these
-# features after the ADR-0008 slice-1 cross-compile spike. Until then
-# the crate is pure prompt/pipeline logic + the deterministic fallback.
-native = []
+native = ["native-llama", "native-whisper"]
+native-llama = ["dep:llama-cpp-2"]
+native-whisper = ["dep:whisper-rs"]

@@ -1,7 +1,8 @@
 # ADR-0008: On-device capture processing — model packs, custom import, manual trigger
 
-- **Status:** Accepted design direction; native-runtime spike is a gate
-  (slice 1 below) before any processing UI ships
+- **Status:** Accepted; slice-1 native spike ✅ done 2026-12-11 (see
+  Spike outcome) — per-engine runtimes proven on host and Android
+  arm64; combined deployment is two shared libraries (below)
 - **Date:** 2026-12-11
 - **Scope:** Essencia Mobile processing captures on-device (text
   summary/tags, voice transcription, image captioning), the two
@@ -168,12 +169,65 @@ Deliberately not adopted: auto-processing on capture (manual here),
 its richer notes schema/embeddings (desktop schema is our contract),
 exact-catalog-only import (ours accepts any valid GGUF/whisper file).
 
+## Spike outcome (2026-12-11, slice 1 ✅)
+
+Pins: `llama-cpp-2`/`llama-cpp-sys-2` 0.1.161 (MIT OR Apache-2.0;
+`default-features = false`, features `common` + `android-static-stdcxx`
+— no OpenMP), `whisper-rs` 0.16.0 / `whisper-rs-sys` 0.15.0 (Unlicense).
+Both behind Cargo features in `essencia-inference`
+(`native-llama`/`native-whisper`/`native`); default builds link no ML
+code. Notices in `THIRD_PARTY_NOTICES.md`.
+
+- **Host llama ✅:** tiny GGUF (stories15M) loads and generates
+  (`native_llama::generate_measured`); bench harness measures
+  prefill/decode/TTFT/RSS per thread count (host: 1T 3154/533 tok/s,
+  2T 6308/914, 4T 10250/1280 — tiny model, numbers only meaningful
+  relatively). The correctness probe needs an *instruction* model; a
+  base model honestly yields no winner (`choose_config` → `None`).
+  Finding: llama.cpp 0.1.x's `LlamaBatch::add_sequence` always starts
+  at position 0 — generation steps must use `add(token, pos, …)` with
+  `pos = prompt_len + i`, or decode fails on KV-cache continuity.
+- **Host whisper ✅:** tiny model transcribes the JFK sample exactly
+  (`native_whisper::transcribe_wav_file` over the pure `wav` reader).
+- **Android arm64 llama ✅:** `cargo ndk -t arm64-v8a -P 31 build
+  -p essencia-inference --features native-llama`. `-P 31` is required:
+  cargo-ndk's default platform 21 makes the `cc` crate inject
+  `--target=aarch64-linux-android21`, under which current llama.cpp
+  fails (`posix_madvise` needs API ≥ 23; our minSdk is 31 anyway).
+  Gradle's cargo-ndk tasks must gain `-P 31` when the bridge wires the
+  feature (slice 3). `GGML_CPU_ARM_ARCH` env is honored by the sys
+  build (`armv8.2-a+dotprod+fp16` opt-in; needs the runtime CPU gate
+  before enabling — slice 3).
+- **Android arm64 whisper ✅ (with wrapper):** whisper-rs-sys has no
+  Android handling; it forwards `CMAKE_*` env only, and the NDK legacy
+  toolchain defaults `ANDROID_ABI` to armeabi-v7a. Fix without
+  patching upstream: `crates/essencia-inference/whisper-android.toolchain.cmake`
+  presets `ANDROID_ABI=arm64-v8a` + `ANDROID_PLATFORM=android-31` and
+  includes the NDK toolchain; pass via `CMAKE_TOOLCHAIN_FILE`.
+- **Combined static link ❌ (key finding):** building both features
+  into one binary fails with duplicate `ggml_*` symbols — each sys
+  crate bundles its own ggml copy. `-fvisibility=hidden` (the X0D4N
+  trick) does **not** help a static link (lld still errors); it only
+  scopes symbols inside a shared library. **Deployment decision:**
+  llama links statically into the bridge `.so` (hidden visibility);
+  whisper ships as a separate small cdylib facade (extern "C"
+  transcribe entry) loaded `RTLD_LOCAL` by the bridge — mirroring the
+  reference's two-library layout. The facade crate + dlopen wiring is
+  slice 3/4 work, not spike scope.
+- **GPU/NPU:** not in this spike build (CPU features only).
+  `llama-cpp-2` has `vulkan`/`opencl` features (Android Vulkan needs
+  `VULKAN_INCLUDE_DIR` + `glslc` + SPIRV headers per its build script)
+  and `supports_gpu_offload()` gates the bench's GPU candidate;
+  on-device A/B measurement stays slice 3 on the maintainer's phone.
+  Phone-specific alternative runtimes (LiteRT-LM, ExecuTorch, MLC)
+  were evaluated 2026-12-11 and rejected for now: per-SoC `.litertlm`/
+  `.pte` artifacts break desktop-GGUF parity and arbitrary-GGUF
+  custom import (see §3/§4); revisit only as an *additional* pack
+  format under its own ADR.
+
 ## Follow-up implementation slices
 
-1. **Spike:** `essencia-inference` skeleton; `llama-cpp-2` +
-   `whisper-rs` cross-compile for arm64 under cargo-ndk; host test
-   loads a tiny GGUF and a tiny whisper model and produces output.
-   CI disk check. Stop-and-revise this ADR if the spike fails.
+1. **Spike — ✅ done 2026-12-11** (see Spike outcome above).
 2. **Catalog + download + import (Kotlin) — ✅ done 2026-12-11:**
    Lite/Standard catalog (above) with licenses/hashes,
    `ModelDownloader` (streamed HTTPS → `.part` → SHA-256+size verify
@@ -185,8 +239,8 @@ exact-catalog-only import (ours accepts any valid GGUF/whisper file).
    SHA-256 vectors, registry serialization. Runtime download on
    device unverified headlessly (first exercise on the maintainer's
    phone); processing itself still awaits slice 1/3.
-3. **Text path — ◐ behavior ported 2026-12-11, native runtime
-   pending:** studied desktop `integrations/ai` + `services/ai` +
+3. **Text path — ◐ behavior ported 2026-12-11; native engine proven
+   in slice 1, bridge wiring next:** studied desktop `integrations/ai` + `services/ai` +
    `services/datetime` (see `docs/AI_PROCESSING.md`) and ported the
    pipeline into the new pure crate `essencia-inference`: SYSTEM_PROMPT
    (model-name clause adapted), extraction parsing (think/fence/brace
@@ -198,9 +252,17 @@ exact-catalog-only import (ours accepts any valid GGUF/whisper file).
    `process_and_apply_capture` applies user fields via save + AI
    fields via enrich + extracted tasks + blob discard deletion, and
    the note list has a Process button. With `UnavailableBackend`
-   this honestly yields `ai_status = "fallback"` output today;
-   model-backed extraction arrives with slice 1's native runtimes.
-4. **Speech path:** WAV reader/resampler in `essencia-inference`;
+   this honestly yields `ai_status = "fallback"` output today.
+   Slice-1 added `native_llama::generate_measured` +
+   `NativeBackend` (text) behind `native-llama`; remaining slice-3
+   work: bridge feature + Gradle `-P 31`, model-path plumbing from
+   the registry, CPU-feature gate before enabling
+   `GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16`, on-device bench
+   (incl. Vulkan candidate) feeding `choose_config`.
+4. **Speech path — ◐ engine proven:** WAV reader/resampler ✅
+   (`essencia-inference::wav`, slice 1) and whisper transcription ✅
+   on host (tiny model, JFK sample); remaining: whisper facade
+   cdylib (separate `.so`, `RTLD_LOCAL` — see Spike outcome),
    transcribe → `transcript` field; optional chained text pass.
 5. **Vision path:** llama.cpp multimodal spike (mmproj handling);
    image → `image_caption`. Falls back to documented best-effort if

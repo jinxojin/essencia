@@ -18,11 +18,11 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 ## 2. Surfaces & layout (`components/Surfaces.kt`)
 
 - **`EssenciaCard`** — Flat `surface` fill, `RoundedCornerShape(8.dp)`,
-  `1.dp` `borderSubtle` hairline, `EssenciaSpacing.lg` (`16.dp`) padding,
+  `1.dp` `dividerSubtle` hairline, `EssenciaSpacing.md` (`16.dp`) padding,
   zero shadow/tonal elevation.
 - **`EssenciaSectionLabel`** — Uppercase `1–3` plain words (`"SYNC"`,
   `"PAIRING"`, `"STORAGE"`), `MonoFont`, `11.sp`, `textMuted`, wide tracking.
-- **`EssenciaDivider`** — `1.dp` `HorizontalDivider` using `borderSubtle`.
+- **`EssenciaDivider`** — `1.dp` `HorizontalDivider` using `dividerSubtle`.
 - **`EssenciaEmptyState(title, body, action?)`** — Full-width centered column
   with `EssenciaSpacing.xl` vertical / `EssenciaSpacing.lg` horizontal padding
   and optional single action button. Never use left-aligned ad-hoc placeholder
@@ -36,7 +36,7 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   minimum `48.dp` touch target, `EssenciaSpacing.lg` horizontal padding:
   - `Execute` — Essential Yellow fill + `#111111` ink (**max 1 per screen/sheet**).
   - `Primary` — Monochrome high-contrast fill (`accentPrimary` / `textInverse`).
-  - `Secondary` — `surfaceSubtle` fill + `1.dp` `borderStrong` hairline.
+  - `Secondary` — `surfaceRaised` fill + `1.dp` `dividerStrong` hairline.
   - `Ghost` — Transparent fill + subtle press state, used for soft actions
     including "Move to Trash".
   - `Destructive` — Signal Red outline or fill ONLY for permanent delete /
@@ -45,13 +45,13 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   `48.dp × 48.dp` touch target rendering a bundled monochrome vector drawable
   (`24.dp` icon, `1.75.dp` rounded stroke).
 - **`EssenciaPill(label, selected, onClick)`** — `CircleShape` filter/tag chip
-  (`surfaceSubtle` unselected, high-contrast selected), wrapped with `FlowRow`
+  (`surfaceRaised` unselected, high-contrast selected), wrapped with `FlowRow`
   or horizontal scroll with clean bottom breathing room.
 - **`EssenciaSwitch(checked, onCheckedChange, contentDescription)`** — Flat
   monochrome track + crisp thumb, `48.dp` touch target, zero Material ripple
   bleed.
 - **`EssenciaTextField(value, onValueChange, placeholder, ...)`** — `6.dp`
-  radius, `surface` fill, `1.dp` `borderSubtle` (`borderStrong` on focus),
+  radius, `surface` fill, `1.dp` `dividerSubtle` (`focusRing` on focus),
   no Material filled-underline box.
 
 ## 4. Feedback & sync (`components/Feedback.kt`)

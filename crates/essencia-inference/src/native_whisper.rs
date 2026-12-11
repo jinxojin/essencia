@@ -1,0 +1,113 @@
+//! whisper.cpp speech engine (ADR-0008 slice 1 spike; feature
+//! `native-whisper`).
+//!
+//! Original Rust over the `whisper-rs` bindings: load a `.bin` model,
+//! run greedy decoding over 16 kHz mono samples, join segment text.
+//! CPU-only in this build (no Vulkan/CUDA/Metal features); GPU speech
+//! is revisited only if calibration ever justifies it — whisper is
+//! rarely the bottleneck next to LLM prefill.
+
+use std::path::Path;
+
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+
+use crate::extraction::InferenceError;
+
+fn unavailable(message: String) -> InferenceError {
+    InferenceError::Unavailable(message)
+}
+
+/// Transcribes 16 kHz mono f32 samples with the model at `model_path`.
+/// Returns the joined segment text (may be empty for silence — callers
+/// treat blank as no-speech, matching desktop parity).
+pub fn transcribe_samples(
+    model_path: &str,
+    samples: &[f32],
+    threads: u32,
+) -> Result<String, InferenceError> {
+    if !Path::new(model_path).is_file() {
+        return Err(unavailable(format!(
+            "speech model file not found: {model_path}"
+        )));
+    }
+    if samples.is_empty() {
+        return Err(InferenceError::Io(
+            "no audio samples to transcribe".to_owned(),
+        ));
+    }
+    let ctx_params = WhisperContextParameters {
+        use_gpu: false,
+        flash_attn: false,
+        ..Default::default()
+    };
+    let ctx = WhisperContext::new_with_params(model_path, ctx_params)
+        .map_err(|err| unavailable(format!("failed to load speech model: {err}")))?;
+
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    params.set_n_threads(i32::try_from(threads.clamp(1, 16)).unwrap_or(4));
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_timestamps(false);
+    params.set_no_context(true);
+
+    let mut state = ctx
+        .create_state()
+        .map_err(|err| unavailable(format!("whisper state failed: {err}")))?;
+    state
+        .full(params, samples)
+        .map_err(|err| unavailable(format!("whisper transcription failed: {err}")))?;
+
+    let mut text = String::new();
+    for segment in state.as_iter() {
+        let piece = segment.to_string();
+        let piece = piece.trim();
+        if !piece.is_empty() {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(piece);
+        }
+    }
+    Ok(text.trim().to_owned())
+}
+
+/// Transcribes a WAV audio file (see [`crate::wav`]) end to end.
+pub fn transcribe_wav_file(
+    model_path: &str,
+    wav_path: &str,
+    threads: u32,
+) -> Result<String, InferenceError> {
+    let samples = crate::wav::read_wav_16k_mono(wav_path)?;
+    transcribe_samples(model_path, &samples, threads)
+}
+
+#[cfg(test)]
+mod spike_tests {
+    use super::*;
+
+    /// Slice-1 host proof: loads a tiny whisper model and transcribes.
+    /// With ESSENCIA_SPIKE_WAV set it transcribes that speech file;
+    /// otherwise it runs 2 s of silence (proves load + full run; a
+    /// silence transcript may legitimately be empty).
+    /// Run with: ESSENCIA_SPIKE_WHISPER=/path/to/ggml-tiny.bin \
+    ///   cargo test -p essencia-inference --features native-whisper \
+    ///   spike_tiny_whisper -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires a whisper model via ESSENCIA_SPIKE_WHISPER"]
+    fn spike_tiny_whisper_transcribes() {
+        let model = std::env::var("ESSENCIA_SPIKE_WHISPER")
+            .expect("set ESSENCIA_SPIKE_WHISPER to a whisper .bin path");
+        let text = if let Ok(wav) = std::env::var("ESSENCIA_SPIKE_WAV") {
+            transcribe_wav_file(&model, &wav, 4).expect("transcription")
+        } else {
+            let silence = vec![0.0f32; 16_000 * 2];
+            transcribe_samples(&model, &silence, 4).expect("transcription")
+        };
+        eprintln!("transcript: {text:?}");
+        // With a speech WAV the tiny model must produce words; with
+        // silence, completing the run at all is the spike proof.
+        if std::env::var_os("ESSENCIA_SPIKE_WAV").is_some() {
+            assert!(!text.is_empty(), "speech WAV produced no transcript");
+        }
+    }
+}

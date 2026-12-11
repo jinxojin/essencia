@@ -1,0 +1,109 @@
+package dev.essencia.mobile.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.theme.EssenciaRadius
+import dev.essencia.mobile.theme.EssenciaSpacing
+import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.EssenciaTypeSizes
+
+/**
+ * Flat card surface (docs/COMPONENTS.md §2): `surface` fill, 1.dp
+ * `dividerSubtle` hairline, card radius (8.dp), zero shadow/elevation.
+ */
+@Composable
+fun EssenciaCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    val shape = RoundedCornerShape(EssenciaRadius.medium)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.surface, shape)
+            .border(1.dp, colors.dividerSubtle, shape)
+            .padding(EssenciaSpacing.md),
+        content = content,
+    )
+}
+
+/**
+ * Uppercase mono section label ("CAPTURE", "NOTES", "PACKS") —
+ * 1–3 plain words, never internal jargon. Callers pass already
+ * uppercase text; it is rendered verbatim.
+ */
+@Composable
+fun EssenciaSectionLabel(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = EssenciaTheme.colors
+    Text(
+        text = text,
+        modifier = modifier,
+        color = colors.textMuted,
+        fontSize = EssenciaTypeSizes.caption,
+        fontFamily = FontFamily.Monospace,
+        style = TextStyle(letterSpacing = EssenciaTypeSizes.caption * 0.1f),
+    )
+}
+
+/** 1.dp hairline divider in `dividerSubtle`. */
+@Composable
+fun EssenciaDivider(modifier: Modifier = Modifier) {
+    HorizontalDivider(
+        modifier = modifier,
+        thickness = 1.dp,
+        color = EssenciaTheme.colors.dividerSubtle,
+    )
+}
+
+/**
+ * Centered empty state for list screens (docs/COMPONENTS.md §2):
+ * title + explanatory body, vertically stacked. Optional action is
+ * the caller's responsibility (rendered inside by the screen).
+ */
+@Composable
+fun EssenciaEmptyState(
+    title: String,
+    body: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = EssenciaTheme.colors
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = EssenciaSpacing.lg, vertical = EssenciaSpacing.xl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = title,
+            color = colors.textPrimary,
+            fontSize = EssenciaTypeSizes.body,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            text = body,
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.small,
+            textAlign = TextAlign.Center,
+        )
+    }
+}

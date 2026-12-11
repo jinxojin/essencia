@@ -19,12 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -36,10 +31,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.capture.sharedTextBody
+import dev.essencia.mobile.components.EssenciaBanner
+import dev.essencia.mobile.components.EssenciaBannerTone
+import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaEmptyState
+import dev.essencia.mobile.components.EssenciaSectionLabel
+import dev.essencia.mobile.components.EssenciaStatusChip
+import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.models.ModelsScreen
 import dev.essencia.mobile.capture.sharedTextTitle
 import dev.essencia.mobile.identity.DeviceIdentityStore
@@ -48,7 +53,6 @@ import dev.essencia.mobile.pairing.PairingScreen
 import dev.essencia.mobile.sync.SyncService
 import dev.essencia.mobile.sync.SyncStateHolder
 import dev.essencia.mobile.theme.EssenciaPalette
-import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -332,28 +336,29 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
                 fontSize = EssenciaTypeSizes.caption,
                 color = colors.textMuted,
                 fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
-        OutlinedTextField(
+        EssenciaSectionLabel("CAPTURE")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaTextField(
             value = draft,
             onValueChange = { draft = it },
-            label = { Text("Note") },
+            label = "Note",
+            placeholder = "Write a note…",
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(EssenciaRadius.small),
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         Row {
-            Button(
+            // The screen's single Execute (Essential Yellow) action.
+            EssenciaButton(
+                label = "Capture",
+                variant = EssenciaButtonVariant.Execute,
                 enabled = handle != null && draft.isNotBlank(),
-                shape = RoundedCornerShape(EssenciaRadius.small),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.essentialYellow,
-                    contentColor = colors.essentialYellowInk,
-                ),
                 onClick = {
-                    val current = handle ?: return@Button
+                    val current = handle ?: return@EssenciaButton
                     val text = draft
                     draft = ""
                     scope.launch {
@@ -367,12 +372,40 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
                         }
                     }
                 },
-            ) { Text("Capture") }
-            TextButton(
-                enabled = handle != null && notes.isNotEmpty(),
-                colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+            )
+            EssenciaButton(
+                label = "Sync now",
+                variant = EssenciaButtonVariant.Primary,
+                enabled = handle != null && transport != null,
                 onClick = {
-                    val current = handle ?: return@TextButton
+                    if (needsNotifPermission) {
+                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        startSyncWithFirstPaired()
+                    }
+                },
+            )
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        Row {
+            EssenciaButton(
+                label = "Pair device",
+                variant = EssenciaButtonVariant.Secondary,
+                enabled = handle != null && transport != null,
+                onClick = { showPairing = true },
+            )
+            EssenciaButton(
+                label = "Models",
+                variant = EssenciaButtonVariant.Ghost,
+                onClick = { showModels = true },
+            )
+            // Soft delete (tombstone, recoverable) — Ghost, never red.
+            EssenciaButton(
+                label = "Delete newest",
+                variant = EssenciaButtonVariant.Ghost,
+                enabled = handle != null && notes.isNotEmpty(),
+                onClick = {
+                    val current = handle ?: return@EssenciaButton
                     scope.launch {
                         try {
                             val newest = notes.first()
@@ -383,115 +416,90 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
                         }
                     }
                 },
-            ) { Text("Delete newest") }
-            TextButton(
-                enabled = handle != null && transport != null,
-                colors = ButtonDefaults.textButtonColors(contentColor = colors.textPrimary),
-                onClick = {
-                    if (needsNotifPermission) {
-                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        startSyncWithFirstPaired()
-                    }
-                },
-            ) { Text("Sync now") }
+            )
         }
-        TextButton(
-            enabled = handle != null && transport != null,
-            colors = ButtonDefaults.textButtonColors(contentColor = colors.textPrimary),
-            onClick = { showPairing = true },
-        ) { Text("Pair device") }
-        TextButton(
-            colors = ButtonDefaults.textButtonColors(contentColor = colors.textPrimary),
-            onClick = { showModels = true },
-        ) { Text("Models") }
 
         if (error != null) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            Text(
-                error ?: "",
-                color = colors.error,
-                fontSize = EssenciaTypeSizes.small,
-                fontFamily = FontFamily.Monospace,
+            EssenciaBanner(
+                message = error ?: "",
+                tone = EssenciaBannerTone.Error,
             )
         }
         notice?.let { msg ->
             Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            Text(
-                msg,
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-                fontFamily = FontFamily.Monospace,
-            )
+            EssenciaBanner(message = msg)
         }
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        LazyColumn {
-            items(notes) { note ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colors.surface, RoundedCornerShape(EssenciaRadius.medium))
-                        .padding(EssenciaSpacing.smd),
-                ) {
-                    Text(note.title, color = colors.textPrimary, fontSize = EssenciaTypeSizes.body)
-                    if (note.body.isNotBlank()) {
-                        Text(note.body, color = colors.textSecondary, fontSize = EssenciaTypeSizes.small)
-                    }
-                    if (note.summary.isNotBlank() && note.summary != note.title) {
-                        Text(note.summary, color = colors.textSecondary, fontSize = EssenciaTypeSizes.small)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            note.hlc,
-                            color = colors.textMuted,
-                            fontSize = EssenciaTypeSizes.caption,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                        if (note.aiStatus != "idle") {
+        EssenciaSectionLabel("NOTES")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        if (notes.isEmpty()) {
+            EssenciaEmptyState(
+                title = "No notes yet",
+                body = "Capture a note above. It is saved on this phone first.",
+            )
+        } else {
+            LazyColumn {
+                items(notes) { note ->
+                    EssenciaCard {
+                        Text(note.title, color = colors.textPrimary, fontSize = EssenciaTypeSizes.body)
+                        if (note.body.isNotBlank()) {
+                            Text(note.body, color = colors.textSecondary, fontSize = EssenciaTypeSizes.small)
+                        }
+                        if (note.summary.isNotBlank() && note.summary != note.title) {
+                            Text(note.summary, color = colors.textSecondary, fontSize = EssenciaTypeSizes.small)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                "AI ${note.aiStatus}",
+                                note.hlc,
                                 color = colors.textMuted,
                                 fontSize = EssenciaTypeSizes.caption,
                                 fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.padding(start = EssenciaSpacing.sm),
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                            )
+                            if (note.aiStatus != "idle") {
+                                EssenciaStatusChip(
+                                    label = "AI ${note.aiStatus.uppercase()}",
+                                    modifier = Modifier.padding(start = EssenciaSpacing.sm),
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            EssenciaButton(
+                                label = "Process",
+                                variant = EssenciaButtonVariant.Ghost,
+                                enabled = transport != null,
+                                onClick = {
+                                    val currentTransport = transport ?: return@EssenciaButton
+                                    val currentHandle = handle ?: return@EssenciaButton
+                                    scope.launch {
+                                        try {
+                                            val blobDir = java.io.File(
+                                                context.filesDir,
+                                                "blobs",
+                                            ).absolutePath
+                                            val outcome = withContext(Dispatchers.IO) {
+                                                currentTransport.processAndApplyCapture(
+                                                    note.id,
+                                                    blobDir,
+                                                )
+                                            }
+                                            notes = withContext(Dispatchers.IO) {
+                                                currentHandle.listCaptures(50u)
+                                            }
+                                            notice = "Processed (${outcome.mode}, " +
+                                                "${outcome.aiStatus}, " +
+                                                "${outcome.tasksCreated} task(s) created)."
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "processing failed"
+                                        }
+                                    }
+                                },
                             )
                         }
-                        TextButton(
-                            enabled = transport != null,
-                            colors = ButtonDefaults.textButtonColors(
-                                contentColor = colors.textPrimary,
-                            ),
-                            onClick = {
-                                val currentTransport = transport ?: return@TextButton
-                                val currentHandle = handle ?: return@TextButton
-                                scope.launch {
-                                    try {
-                                        val blobDir = java.io.File(
-                                            context.filesDir,
-                                            "blobs",
-                                        ).absolutePath
-                                        val outcome = withContext(Dispatchers.IO) {
-                                            currentTransport.processAndApplyCapture(
-                                                note.id,
-                                                blobDir,
-                                            )
-                                        }
-                                        notes = withContext(Dispatchers.IO) {
-                                            currentHandle.listCaptures(50u)
-                                        }
-                                        notice = "Processed (${outcome.mode}, " +
-                                            "${outcome.aiStatus}, " +
-                                            "${outcome.tasksCreated} task(s) created)."
-                                    } catch (e: Exception) {
-                                        error = e.message ?: "processing failed"
-                                    }
-                                }
-                            },
-                        ) { Text("Process") }
                     }
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             }
         }
     }

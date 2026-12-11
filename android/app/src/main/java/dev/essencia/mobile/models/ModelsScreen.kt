@@ -12,11 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,7 +24,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import dev.essencia.mobile.theme.EssenciaRadius
+import dev.essencia.mobile.components.EssenciaBanner
+import dev.essencia.mobile.components.EssenciaBannerTone
+import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaSectionLabel
+import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -188,7 +191,11 @@ fun ModelsScreen(onBack: () -> Unit) {
         // Read refreshTick so install/delete changes recompose this screen.
         @Suppress("UNUSED_EXPRESSION")
         refreshTick
-        TextButton(onClick = onBack) { Text("Back") }
+        EssenciaButton(
+            label = "Back",
+            variant = EssenciaButtonVariant.Ghost,
+            onClick = onBack,
+        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         Text("Models", fontSize = EssenciaTypeSizes.xl, color = colors.textDisplay)
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
@@ -200,6 +207,8 @@ fun ModelsScreen(onBack: () -> Unit) {
             color = colors.textSecondary,
         )
 
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        EssenciaSectionLabel("ENGINE CHECK")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         // Calibration status (ADR-0008 §6): written by the post-download
         // engine check once the native runtime lands.
@@ -226,13 +235,14 @@ fun ModelsScreen(onBack: () -> Unit) {
 
         message?.let { msg ->
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Text(
-                msg,
-                fontSize = EssenciaTypeSizes.small,
-                color = if (messageIsError) colors.error else colors.textSecondary,
-                fontFamily = FontFamily.Monospace,
+            EssenciaBanner(
+                message = msg,
+                tone = if (messageIsError) EssenciaBannerTone.Error else EssenciaBannerTone.Neutral,
             )
         }
+
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        EssenciaSectionLabel("PACKS")
 
         for (eachPack in ModelCatalog.PACKS) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
@@ -248,37 +258,30 @@ fun ModelsScreen(onBack: () -> Unit) {
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = if (eachPack.id == selectedPackId) {
-                            colors.textPrimary
-                        } else {
-                            colors.textMuted
+                if (eachPack.id == selectedPackId) {
+                    EssenciaStatusChip("SELECTED PACK")
+                } else {
+                    EssenciaButton(
+                        label = "Use this pack",
+                        variant = EssenciaButtonVariant.Secondary,
+                        onClick = {
+                            registry.selectedPackId = eachPack.id
+                            selectedPackId = eachPack.id
+                            refreshTick++
                         },
-                    ),
-                    onClick = {
-                        registry.selectedPackId = eachPack.id
-                        selectedPackId = eachPack.id
-                        refreshTick++
-                    },
-                ) {
-                    Text(if (eachPack.id == selectedPackId) "Selected pack" else "Use this pack")
+                    )
                 }
-                TextButton(
+                EssenciaButton(
+                    label = "Download missing",
+                    variant = EssenciaButtonVariant.Ghost,
                     enabled = downloadingId == null,
-                    colors = ButtonDefaults.textButtonColors(contentColor = colors.textPrimary),
                     onClick = { startPackDownload(eachPack) },
-                ) { Text("Download missing") }
+                )
             }
             eachPack.models.forEach { model ->
                 val installed = isInstalled(model)
                 val isDownloading = downloadingId == model.id
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(colors.surface, RoundedCornerShape(EssenciaRadius.medium))
-                        .padding(EssenciaSpacing.smd),
-                ) {
+                EssenciaCard {
                     Text(
                         model.displayName,
                         fontSize = EssenciaTypeSizes.body,
@@ -298,12 +301,11 @@ fun ModelsScreen(onBack: () -> Unit) {
                                 color = colors.textSecondary,
                                 fontFamily = FontFamily.Monospace,
                             )
-                            TextButton(
-                                colors = ButtonDefaults.textButtonColors(
-                                    contentColor = colors.error,
-                                ),
+                            EssenciaButton(
+                                label = "Cancel download",
+                                variant = EssenciaButtonVariant.Ghost,
                                 onClick = { cancelFlag.set(true) },
-                            ) { Text("Cancel download") }
+                            )
                         }
                         installed -> {
                             Text(
@@ -312,10 +314,9 @@ fun ModelsScreen(onBack: () -> Unit) {
                                 color = colors.textSecondary,
                                 fontFamily = FontFamily.Monospace,
                             )
-                            TextButton(
-                                colors = ButtonDefaults.textButtonColors(
-                                    contentColor = colors.error,
-                                ),
+                            EssenciaButton(
+                                label = "Delete",
+                                variant = EssenciaButtonVariant.Destructive,
                                 onClick = {
                                     scope.launch {
                                         withContext(Dispatchers.IO) {
@@ -324,16 +325,15 @@ fun ModelsScreen(onBack: () -> Unit) {
                                         refreshTick++
                                     }
                                 },
-                            ) { Text("Delete") }
+                            )
                         }
                         else -> {
-                            TextButton(
+                            EssenciaButton(
+                                label = "Download",
+                                variant = EssenciaButtonVariant.Primary,
                                 enabled = downloadingId == null,
-                                colors = ButtonDefaults.textButtonColors(
-                                    contentColor = colors.textPrimary,
-                                ),
                                 onClick = { startDownload(model) },
-                            ) { Text("Download") }
+                            )
                         }
                     }
                 }
@@ -342,7 +342,7 @@ fun ModelsScreen(onBack: () -> Unit) {
         }
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-        Text("Custom models", fontSize = EssenciaTypeSizes.body, color = colors.textPrimary)
+        EssenciaSectionLabel("CUSTOM MODELS")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
             "Import your own GGUF (text/vision) or whisper.cpp .bin (speech) files.",
@@ -350,10 +350,11 @@ fun ModelsScreen(onBack: () -> Unit) {
             color = colors.textMuted,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        TextButton(
-            colors = ButtonDefaults.textButtonColors(contentColor = colors.textPrimary),
+        EssenciaButton(
+            label = "Import model file",
+            variant = EssenciaButtonVariant.Secondary,
             onClick = { importLauncher.launch(arrayOf("*/*")) },
-        ) { Text("Import model file") }
+        )
 
         if (customs.isEmpty()) {
             Text(
@@ -363,12 +364,7 @@ fun ModelsScreen(onBack: () -> Unit) {
             )
         }
         customs.forEach { custom ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.surface, RoundedCornerShape(EssenciaRadius.medium))
-                    .padding(EssenciaSpacing.smd),
-            ) {
+            EssenciaCard {
                 Text(
                     custom.displayName,
                     fontSize = EssenciaTypeSizes.body,
@@ -382,10 +378,9 @@ fun ModelsScreen(onBack: () -> Unit) {
                 )
                 Row {
                     if (ModelImport.kindSupportsTask(custom.kind, ModelTask.TEXT)) {
-                        TextButton(
-                            colors = ButtonDefaults.textButtonColors(
-                                contentColor = colors.textPrimary,
-                            ),
+                        EssenciaButton(
+                            label = "Use for text",
+                            variant = EssenciaButtonVariant.Ghost,
                             onClick = {
                                 registry.setTaskOverride(
                                     ModelTask.TEXT,
@@ -393,13 +388,12 @@ fun ModelsScreen(onBack: () -> Unit) {
                                 )
                                 refreshTick++
                             },
-                        ) { Text("Use for text") }
+                        )
                     }
                     if (ModelImport.kindSupportsTask(custom.kind, ModelTask.SPEECH)) {
-                        TextButton(
-                            colors = ButtonDefaults.textButtonColors(
-                                contentColor = colors.textPrimary,
-                            ),
+                        EssenciaButton(
+                            label = "Use for speech",
+                            variant = EssenciaButtonVariant.Ghost,
                             onClick = {
                                 registry.setTaskOverride(
                                     ModelTask.SPEECH,
@@ -407,13 +401,12 @@ fun ModelsScreen(onBack: () -> Unit) {
                                 )
                                 refreshTick++
                             },
-                        ) { Text("Use for speech") }
+                        )
                     }
                     if (ModelImport.kindSupportsTask(custom.kind, ModelTask.VISION)) {
-                        TextButton(
-                            colors = ButtonDefaults.textButtonColors(
-                                contentColor = colors.textPrimary,
-                            ),
+                        EssenciaButton(
+                            label = "Use for vision",
+                            variant = EssenciaButtonVariant.Ghost,
                             onClick = {
                                 registry.setTaskOverride(
                                     ModelTask.VISION,
@@ -421,10 +414,11 @@ fun ModelsScreen(onBack: () -> Unit) {
                                 )
                                 refreshTick++
                             },
-                        ) { Text("Use for vision") }
+                        )
                     }
-                    TextButton(
-                        colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+                    EssenciaButton(
+                        label = "Delete",
+                        variant = EssenciaButtonVariant.Destructive,
                         onClick = {
                             scope.launch {
                                 withContext(Dispatchers.IO) {
@@ -435,7 +429,7 @@ fun ModelsScreen(onBack: () -> Unit) {
                                 refreshTick++
                             }
                         },
-                    ) { Text("Delete") }
+                    )
                 }
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))

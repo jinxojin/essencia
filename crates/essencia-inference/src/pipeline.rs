@@ -144,9 +144,10 @@ pub trait InferenceBackend {
     fn transcribe(&mut self, wav_path: &str) -> Result<String, InferenceError>;
 }
 
-/// Honest placeholder until the native-runtime spike lands (see
-/// ADR-0008): every call is unavailable, so processing deterministically
-/// uses the fallback (real titles/due extraction, never fake AI output).
+/// Honest placeholder for when no native engine is compiled or no
+/// model is selected (see ADR-0008): every call is unavailable, so
+/// processing deterministically uses the fallback (real titles/due
+/// extraction, never fake AI output).
 #[derive(Debug, Default)]
 pub struct UnavailableBackend;
 
