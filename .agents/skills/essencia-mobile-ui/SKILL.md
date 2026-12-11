@@ -68,8 +68,8 @@ These are already coded in both repos; never re-litigate them per screen:
    between groups. Whitespace is a Nothing-style tool, not waste.
 3. **Thumb zone.** Primary navigation lives in the bottom bar (our 4
    destinations — For You / Library / Search / Setup, icon + label each,
-   equal-width quarters covering the full screen width; ADR-0013).
-   Frequent actions sit low or next to
+   equal-width quarters inside a floating rounded dock inset by the
+   content margins; ADR-0013/0014). Frequent actions sit low or next to
    their input. Destructive actions sit out of the casual-tap path and are
    visually isolated. Top of screen is for reading (title, status), not for
    the main CTA.
@@ -129,11 +129,29 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   bundled vector icons + labels; selected = monochrome inversion pill —
   `textPrimary` fill stretching its full segment, `background`-colored
   icon/label — per `components/BottomBar.kt`). 4 destinations, all one tap
-  away, labels always visible. Layout law (ADR-0013): the bar sits *outside*
-  the side-padded content column so it spans the full screen width
-  edge-to-edge, each tab owns an equal weighted quarter, the pill sits flush
-  under the divider (no top padding strip), and scrolling content ends
-  flush at the divider (no black band above the bar).
+  away, labels always visible. Layout law (ADR-0014, superseding ADR-0013's
+  flush-bar section): the bar is a floating stadium dock — detached from
+  all screen edges by token margins (sides aligned with the content
+  margins), `surfaceRaised` fill + `1.dp` hairline border, zero shadow —
+  with each tab owning an equal weighted quarter and a fully rounded
+  selected pill. Placement law (ADR-0015, superseding ADR-0014): the dock
+  is a true overlay pinned to the bottom on top of the scrolling content —
+  transparent outside the stadium, so content shows behind/around it (no
+  background band blocking content) — and it deliberately does NOT rise
+  when the keyboard is shown: IME padding goes on the content column only
+  (fields stay above the IME), the dock stays put and is covered while
+  typing. Every scroll surface carries 80dp bottom clearance
+  (`xxxl + xl` tokens) so last items scroll clear above the dock. Tab
+  selection is tap or drag-scrub: press anywhere on the dock and slide —
+  finger position across the equal quarters selects live, in addition to
+  per-tab taps (§1.3 thumb-zone target). **Search exception (ADR-0016):**
+  while search is active on the Search tab, the dock transforms into the
+  search input (back arrow + shared query field + clear-X) and the
+  scaffold gives it `imePadding` in that mode only, so it rises above the
+  keyboard; activation is tap-to-Search or a drag that *ends* on Search
+  (never scrub-through — transforming mid-drag would kill the gesture),
+  and leaving the tab / back-arrow / system Back restores the pinned tab
+  dock. Every other tab and field keeps the pinned, IME-ignoring dock.
 - **For You (feed + compose).** One job: get the thought in. Note field →
   `Execute` Capture beside it (yellow only when text exists; disabled ghost
   otherwise) → voice row (secondary `Record voice` + honest "saved on this
@@ -152,16 +170,24 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
 - **Library.** Filter pills with live counts (All / NOTE / IMAGE / VOICE…)
   over a 2-column staggered masonry of desktop cards (same anatomy as
   For You recent). Tap a card → inspector sheet.
-- **Search.** Autofocused field (title/body/summary/transcript/tags match);
-  recent captures when empty, result rows when querying; tap → inspector.
-- **Setup (grouped list).** Section label (1–3 uppercase words) + grouped
-  cards (APPEARANCE, CAPTURE, LOCAL AI, SYNC, STORAGE, ABOUT): row =
-  label/value left, action right/below, ≥48dp rows, live state only
-  (paired devices, bench summary, byte sizes in tabular mono). Trash,
-  Models, and Pairing are sub-screens opened from here. Destructive/unpair
+- **Search.** No in-content field — the dock's search-input mode holds the
+  one shared query field (ADR-0016; scaffold-owned, live filtering over
+  title/body/summary/transcript/tags); recent captures when the query is
+  empty, result rows when querying; tap → inspector.
+- **Setup (grouped menu → drill-down, desktop settings anatomy).** Root =
+  one panel headed by a `SETTINGS` section label, with hairline-divided
+  tappable rows (semibold title + muted subtitle + trailing chevron,
+  ≥48dp): Appearance / Local AI / Capture / Storage / Sync / About.
+  Selecting a row swaps to a back header (arrow + “Settings” + mono
+  uppercase group label; Android system-back returns to the root too) above
+  that group's card(s) — one job per page, no long all-groups scroll. Rows
+  inside a detail page keep the label/value-left, action-right/below shape
+  with live state only (paired devices, bench summary, byte sizes in
+  tabular mono). Trash, Models, and Pairing stay scaffold-level sub-screens
+  opened from the Storage / Local AI / Sync detail pages. Destructive/unpair
   actions isolated at the group's end or in a confirm sheet. Theme follows
   the system by default (persisted System/Light/Dark + Extra Dark choice in
-  APPEARANCE).
+  the Appearance detail).
 - **Models (download manager).** Engine-check card first (status mono line +
   one action), then per-pack sections: header (name, total size, SELECTED
   PACK chip), per-file rows (name, task · size · license mono caption,

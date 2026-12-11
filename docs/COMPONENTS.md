@@ -31,16 +31,39 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   text.
 - **`EssenciaModalSheet`** — `surfaceRaised` background, top `8.dp` corners,
   `1.dp` top hairline, zero blur/drop shadow, respects IME insets.
-- **`EssenciaBottomBar(destination, onSelect)`** — Flat bottom navigation on
-  `surfaceRaised` with a `dividerSubtle` top hairline, for the four
-  `EssenciaDestination` tabs (For You / Library / Search / Setup; ADR-0013).
-  The scaffold places the bar *outside* the side-padded content column, so
-  it spans the full screen width edge-to-edge; each tab is a
-  `Modifier.weight(1f)` icon + label `Column` (equal quarters, ≥48dp target,
-  `Role.Tab` + selected semantics) sitting flush under the divider (no top
-  padding strip; small bottom padding only). The selected tab inverts
-  monochrome — `textPrimary` fill stretching its full segment, with
-  `background`-colored icon/label — never an accent color.
+- **`EssenciaBottomBar(destination, onSelect, modifier, searchActive, searchQuery, onSearchQueryChange, onCloseSearch, onActivateSearch, searchFocusRequester, searchFieldCanFocus)`** — Floating bottom
+  navigation for the four `EssenciaDestination` tabs (For You / Library /
+  Search / Setup; ADR-0013, layout per ADR-0014): a stadium-shaped
+  `CircleShape` dock on `surfaceRaised` with a `1.dp` `dividerSubtle`
+  hairline border (no shadow), detached from the screen edges by token
+  margins (`md` sides aligned with the content margins, `sm` top/bottom).
+  Each tab is a `Modifier.weight(1f)` icon + label `Column` (equal quarters
+  of the dock, ≥48dp target, `Role.Tab` + selected semantics); the selected
+  tab inverts monochrome — `textPrimary` `CircleShape` fill stretching its
+  full segment, with `background`-colored icon/label — never an accent
+  color. Selection works by tap or by pressing and dragging across the
+  dock — finger X position scrubs across the equal quarters, selecting
+  live (`detectHorizontalDragGestures` keyed on `Unit` + updated state so
+  the gesture survives mid-drag selection changes). The scaffold overlays
+  the dock pinned to the bottom on top of the
+  content (transparent outside the stadium, so content scrolls behind it;
+  scroll surfaces carry 80dp bottom clearance — ADR-0015). In tab mode the dock
+  deliberately ignores IME insets: it does not rise when the keyboard is
+  shown (the IME covers it while typing; fields stay visible via the
+  content column's `imePadding`).
+  **Search-input mode (ADR-0016):** while `searchActive` is true the same
+  stadium dock replaces the tab row with back-arrow (`onCloseSearch`) +
+  the shared `searchQuery` field (`EssenciaTextField`, `singleLine`) +
+  clear-X (`ic_close`, only while the query is non-empty), and the
+  scaffold adds `imePadding()` to the dock modifier in this mode only, so
+  the dock rises with the keyboard and sits directly above it. Activation
+  is tap on Search or a drag that *ends* on Search (never scrub-through);
+  concluding (leave tab / back arrow / system Back) restores tab mode and
+  clears the query — submitting does not conclude. The scaffold owns the
+  query + `FocusRequester` (the dock never requests focus itself;
+  `searchFieldCanFocus=false` exists only for deterministic Paparazzi
+  goldens). `SearchScreen` takes the query as a parameter and renders no
+  field of its own.
 
 ## 3. Controls (`components/Controls.kt`)
 
@@ -64,7 +87,12 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   bleed.
 - **`EssenciaTextField(value, onValueChange, placeholder, ...)`** — `6.dp`
   radius, `surface` fill, `1.dp` `dividerSubtle` (`focusRing` on focus),
-  no Material filled-underline box.
+  no Material filled-underline box. Optional `containerColor` /
+  `focusedBorderColor` / `unfocusedBorderColor` overrides (default: the
+  tokens above) let a field blend borderless into a container that
+  provides its own chrome — used by the search dock input, which passes
+  the dock's `surfaceRaised` for all three (no focus-ring outline).
+  Single-line fields ellipsize the placeholder (never wrap-grow).
 
 ## 4. Feedback & sync (`components/Feedback.kt`)
 

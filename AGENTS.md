@@ -145,10 +145,14 @@ android/app/src/main/java/dev/essencia/mobile/
                              scaffold-owned CaptureProcessor (ADR-0010/0011)
   library/                   LibraryScreen (filter pills + 2-col masonry
                              DesktopCaptureCard) + CaptureInspectorSheet
-  search/                    SearchScreen (autofocus field + result rows)
-  setup/                     SetupScreen: Appearance / Capture / Local AI /
-                             Sync / Storage / About (Trash, Models and
-                             Pairing are sub-screens reached from here)
+  search/                    SearchScreen (result rows for the scaffold-owned
+                             query; the field itself is the bottom dock's
+                             search-input mode, ADR-0016)
+  setup/                     SetupScreen: grouped menu (Appearance / Local AI /
+                             Capture / Storage / Sync / About) with per-group
+                             drill-down detail pages, desktop settings anatomy
+                             (ADR-0014); Trash, Models and Pairing are
+                             sub-screens reached from here
   assistant/                 VoiceInteractionService trio (ADR-0012)
   trash/                     Trash screen (restore/purge)
   sync/                      foreground SyncService + state holder

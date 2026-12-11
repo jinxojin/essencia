@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -276,7 +277,14 @@ fun ForYouScreen(
             }
         }
     }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        // Bottom clearance for the floating dock overlay (ADR-0015):
+        // last items scroll clear above it instead of hiding behind it.
+        contentPadding = PaddingValues(
+            bottom = EssenciaSpacing.xxxl + EssenciaSpacing.xl,
+        ),
+    ) {
         item {
         Column {
         EssenciaSectionLabel("CAPTURE")

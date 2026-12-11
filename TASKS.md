@@ -71,8 +71,13 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   **Superseded 2026-12-11 by the desktop-IA adoption (ADR-0013):** tabs are
   now For You / Library / Search / Setup (Setup sections Appearance /
   Capture / Local AI / Sync / Storage / About), with Trash, Models, and
-  Pairing as Setup sub-screens; the bottom bar spans the full screen width
-  with equal-quarter tabs flush under its divider.)
+  Pairing as Setup sub-screens; the bottom bar is a floating rounded dock
+  with equal-quarter tabs, overlaid pinned on the content and ignoring
+  the keyboard (ADR-0015, superseding ADR-0014's in-flow/rise layout) —
+  except while search is active on the Search tab, where the dock becomes
+  the search input and rises with the keyboard (ADR-0016);
+  Setup itself is a grouped menu with per-group drill-down
+  detail pages.)
 - [x] Capture entry points: share sheet (`ACTION_SEND` text/plain →
   note, singleTop + intent state) and Quick Settings `TileService`
   (opens compose; PendingIntent collapse on API 34+, legacy branch

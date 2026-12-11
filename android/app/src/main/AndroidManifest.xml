@@ -37,10 +37,15 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Essencia">
 
+        <!-- adjustResize (ADR-0016): the default unspecified mode pans the
+             window up to reveal a bottom-focused field (the search dock
+             input), pushing the scaffold header off-screen. Resize keeps
+             layout in place; imePadding insets do the positioning. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTop">
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

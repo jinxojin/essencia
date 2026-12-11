@@ -97,13 +97,21 @@ guidance into the token system above; this document remains canonical for
 tokens and visual rules). Load both skills before designing or reviewing
 any screen.
 
-**Bottom navigation (ADR-0013).** Four destinations mirroring the desktop
-IA — For You / Library / Search / Setup — in a flat bar on `surfaceRaised`
-with a `1.dp` top hairline. The bar sits outside the side-padded content
-column and spans the full screen width edge-to-edge; each tab owns an
-equal weighted quarter (≥48dp target, icon + label always visible) and
-the selected tab inverts monochrome (`textPrimary` fill, `background`
-icon/label) flush under the divider — no top padding strip above the
-pill and no background band between scrolling content and the bar. Theme
-follows the system by default; the persisted choice lives in
-Setup > Appearance (System / Light / Dark, plus Extra Dark).
+**Bottom navigation (ADR-0013; floating layout ADR-0014).** Four
+destinations mirroring the desktop IA — For You / Library / Search /
+Setup — in a floating stadium-shaped dock on `surfaceRaised` with a
+`1.dp` hairline border and no shadow, detached from the screen edges by
+token margins (`md` sides aligned with the content margins). Each tab
+owns an equal weighted quarter of the dock (≥48dp target, icon + label
+always visible) and the selected tab inverts monochrome (`textPrimary`
+pill fill, `background` icon/label). The dock is a pinned overlay on top
+of the scrolling content (transparent outside the stadium) and deliberately
+does not rise for the keyboard — IME padding applies to content only, so
+fields stay above the IME while tabs stay put (ADR-0015). Sole exception
+(ADR-0016): while search is active on the Search tab, the dock transforms
+into the search input (back arrow + the one shared query field + clear),
+the scaffold gives it `imePadding` in that mode only, and it rises to sit
+directly above the keyboard; leaving the tab or dismissing search
+(back arrow / system Back) restores the pinned tab dock in place. Theme follows the system
+by default; the persisted choice lives in Setup > Appearance (System /
+Light / Dark, plus Extra Dark).

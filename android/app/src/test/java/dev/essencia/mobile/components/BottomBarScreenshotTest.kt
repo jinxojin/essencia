@@ -56,6 +56,30 @@ class BottomBarScreenshotTest {
     }
 
     @Test
+    fun searchInputDock() {
+        paparazzi.snapshot {
+            EssenciaTheme(EssenciaPalette.Dark) {
+                Box(modifier = Modifier.width(360.dp)) {
+                    EssenciaBottomBar(
+                        destination = EssenciaDestination.Search,
+                        onSelect = {},
+                        searchActive = true,
+                        searchQuery = "route",
+                        onSearchQueryChange = {},
+                        onCloseSearch = {},
+                        // Deterministic render: Paparazzi focus for text
+                        // fields is nondeterministic (and requesting focus
+                        // crashes the host input pipeline), so the golden
+                        // captures layout/affordances with the field
+                        // unfocused. Focused appearance is device-verified.
+                        searchFieldCanFocus = false,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
     fun progressBar() {
         paparazzi.snapshot {
             EssenciaTheme(EssenciaPalette.Dark) {

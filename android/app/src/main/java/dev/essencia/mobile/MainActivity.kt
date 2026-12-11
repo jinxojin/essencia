@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.core.content.IntentCompat
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
@@ -114,9 +115,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Edge-to-edge + explicit insets (essencia-mobile-ui §1.8): the
-        // scaffold pads for system bars, and imePadding keeps the compose
-        // field, its action, and the list visible above the keyboard
-        // instead of the keyboard covering the bottom bar.
+        // scaffold pads for system bars. IME padding is applied to the
+        // content column only (fields/lists stay above the keyboard);
+        // the floating bottom dock overlays the scaffold pinned to the
+        // bottom and deliberately does not rise with the keyboard.
         enableEdgeToEdge()
         val themePrefs = getSharedPreferences("essencia_theme", MODE_PRIVATE)
         themeModeState.value = themePrefs.getString("theme_mode", "system") ?: "system"
@@ -155,7 +157,6 @@ class MainActivity : ComponentActivity() {
                         .fillMaxSize()
                         .background(colors.background)
                         .windowInsetsPadding(WindowInsets.systemBars)
-                        .imePadding()
                         .clipToBounds(),
                 ) {
                     EssenciaScaffoldScreen(
@@ -265,6 +266,31 @@ private fun EssenciaScaffoldScreen(
     var endpointSecretBase64 by remember { mutableStateOf<String?>(null) }
     var showPairing by remember { mutableStateOf(false) }
     var destination by remember { mutableStateOf(EssenciaDestination.ForYou) }
+    // Search state is scaffold-owned (ADR-0016): the query feeds both the
+    // dock's search-input mode and SearchScreen's results — one field,
+    // one state. `searchActive` is true only while that dock input is
+    // shown; it activates on tap/drag-end onto Search and concludes when
+    // the user leaves the Search tab or dismisses search (dock back
+    // arrow / system back), never merely on query submit.
+    var searchQuery by remember { mutableStateOf("") }
+    var searchActive by remember { mutableStateOf(false) }
+    val concludeSearch: () -> Unit = {
+        searchActive = false
+        searchQuery = ""
+    }
+    // Focus lives with the scaffold (real window): when search activates,
+    // the dock input composes and this requests focus after apply. The
+    // dock itself never requests focus (keeps host renders input-free).
+    val searchFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(searchActive && destination == EssenciaDestination.Search) {
+        if (searchActive && destination == EssenciaDestination.Search) {
+            try {
+                searchFocusRequester.requestFocus()
+            } catch (_: Exception) {
+                // Field not attached yet this frame; tapping it focuses.
+            }
+        }
+    }
     var trashCount by remember { mutableStateOf(0) }
     var showModels by remember { mutableStateOf(false) }
     var showTrash by remember { mutableStateOf(false) }
@@ -477,12 +503,16 @@ private fun EssenciaScaffoldScreen(
         return
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Content column carries the side margins; the bottom bar below
-        // stays outside it so it spans the full screen width edge-to-edge.
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Content carries the side margins + IME padding (fields stay
+        // above the keyboard). The floating dock overlays this box pinned
+        // to the bottom on top of the content (see EssenciaBottomBar) —
+        // except in Search-input mode (ADR-0016), where the dock itself
+        // carries imePadding and rises with the keyboard.
         Column(
             modifier = Modifier
-                .weight(1f)
+                .fillMaxSize()
+                .imePadding()
                 .padding(
                     start = EssenciaSpacing.md,
                     end = EssenciaSpacing.md,
@@ -535,9 +565,15 @@ private fun EssenciaScaffoldScreen(
                 )
             }
             EssenciaDestination.Search -> {
+                // System back dismisses search first (tabs restored,
+                // query cleared) instead of exiting the app (ADR-0016);
+                // while the keyboard is up the IME consumes the first
+                // back press itself, so this catches the next one.
+                BackHandler(enabled = searchActive) { concludeSearch() }
                 dev.essencia.mobile.search.SearchScreen(
                     notes = notes,
                     onOpenNote = { inspectorId = it.id },
+                    query = searchQuery,
                 )
             }
             EssenciaDestination.Setup -> {
@@ -587,7 +623,36 @@ private fun EssenciaScaffoldScreen(
         }
         EssenciaBottomBar(
             destination = destination,
-            onSelect = { destination = it },
+            onSelect = { tab ->
+                destination = tab
+                // Leaving the Search tab concludes search (ADR-0016):
+                // the dock-input mode ends and the query resets, matching
+                // the previous per-visit reset when SearchScreen left
+                // composition. Arriving on Search does not activate the
+                // input by itself — activation is tap/drag-end driven
+                // (see onActivateSearch) so drag-scrubbing through the
+                // Search quarter never transforms the dock mid-gesture.
+                if (tab != EssenciaDestination.Search) concludeSearch()
+            },
+            // Search-input mode only (ADR-0016): the dock carries
+            // imePadding and rises with the keyboard; in tab mode the
+            // modifier has no IME padding at all — pinned at the bottom
+            // and covered while typing, unchanged from ADR-0015.
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .then(
+                    if (searchActive && destination == EssenciaDestination.Search) {
+                        Modifier.imePadding()
+                    } else {
+                        Modifier
+                    },
+                ),
+            searchActive = searchActive && destination == EssenciaDestination.Search,
+            searchQuery = searchQuery,
+            onSearchQueryChange = { searchQuery = it },
+            onCloseSearch = concludeSearch,
+            onActivateSearch = { searchActive = true },
+            searchFocusRequester = searchFocusRequester,
         )
     }
 }

@@ -4,28 +4,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaSectionLabel
-import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.library.captureKindTitle
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -47,18 +40,19 @@ fun captureMatchesQuery(note: CaptureFfi, query: String): Boolean {
 }
 
 /**
- * Search tab (desktop `Search` view): focused field up top, results
- * as compact rows; tapping a row opens the inspector sheet.
+ * Search tab (desktop `Search` view): result rows under the shared
+ * [query]; tapping a row opens the inspector sheet. The query field
+ * itself lives in the bottom dock's search-input mode (ADR-0016) —
+ * the scaffold owns [query] and passes it here, so there is exactly
+ * one search field/state, never a second independent one in content.
  */
 @Composable
 fun SearchScreen(
     notes: List<CaptureFfi>,
     onOpenNote: (CaptureFfi) -> Unit,
+    query: String,
 ) {
     val colors = EssenciaTheme.colors
-    var query by remember { mutableStateOf("") }
-    val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
     val results = remember(query, notes) {
         if (query.isBlank()) {
@@ -70,16 +64,6 @@ fun SearchScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         EssenciaSectionLabel("SEARCH")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaTextField(
-            value = query,
-            onValueChange = { query = it },
-            label = "Search",
-            placeholder = "Search title, summary, transcript, tags…",
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(focusRequester),
-        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         when {
             query.isBlank() -> {
@@ -116,7 +100,14 @@ private fun SearchResultList(
     modifier: Modifier = Modifier,
 ) {
     val colors = EssenciaTheme.colors
-    LazyColumn(modifier = modifier) {
+    LazyColumn(
+        modifier = modifier,
+        // Bottom clearance for the floating dock overlay (ADR-0015).
+        contentPadding = PaddingValues(
+            bottom = dev.essencia.mobile.theme.EssenciaSpacing.xxxl +
+                dev.essencia.mobile.theme.EssenciaSpacing.xl,
+        ),
+    ) {
         items(results, key = { it.id }) { note ->
             EssenciaCard(modifier = Modifier.clickable { onOpenNote(note) }) {
                 Text(

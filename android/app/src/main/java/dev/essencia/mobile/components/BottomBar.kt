@@ -1,29 +1,40 @@
 package dev.essencia.mobile.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -37,29 +48,118 @@ enum class EssenciaDestination(val label: String, val iconRes: Int) {
     Setup("Setup", dev.essencia.mobile.R.drawable.ic_settings),
 }
 
-/** Flat bottom navigation: hairline top edge, token surfaces only. */
+/** Floating bottom navigation: a stadium-shaped dock on `surfaceRaised`
+ *  with a `1.dp` hairline border, detached from the screen edges by token
+ *  margins (sides aligned with the content margins). No shadow — depth is
+ *  the surface tier + border only. The scaffold overlays this dock on the
+ *  content (transparent outside the dock, so scrolling content shows
+ *  behind/around it) pinned to the bottom: it deliberately ignores IME
+ *  insets and does not rise when the keyboard comes up. Selection works by
+ *  tap or by pressing and dragging across the dock — finger position
+ *  scrubs across the equal quarters, selecting live.
+ *
+ *  Search exception (ADR-0016): while [searchActive] is true (the user
+ *  has entered the Search tab — by tap, or by a drag that *ends* on the
+ *  Search quarter, never by scrubbing through it), the same stadium dock
+ *  transforms into the search input and the tab row is replaced by
+ *  back-arrow + the shared [searchQuery] field + clear affordance; the
+ *  scaffold adds `imePadding` to this dock's modifier in that mode only,
+ *  so it rises with the keyboard and sits directly above it. Everywhere
+ *  else (all other tabs, all other text entry) the dock stays pinned and
+ *  ignores the IME, exactly as before. The scaffold owns the query: this
+ *  composable only renders/edits it via [onSearchQueryChange];
+ *  [onCloseSearch] concludes search (the scaffold restores the tab row
+ *  and clears the query). */
 @Composable
 fun EssenciaBottomBar(
     destination: EssenciaDestination,
     onSelect: (EssenciaDestination) -> Unit,
+    modifier: Modifier = Modifier,
+    searchActive: Boolean = false,
+    searchQuery: String = "",
+    onSearchQueryChange: (String) -> Unit = {},
+    onCloseSearch: () -> Unit = {},
+    onActivateSearch: () -> Unit = {},
+    // The scaffold owns the requester and requests focus when search
+    // activates (real window only); this dock never requests focus
+    // itself, so host screenshot renders stay input-pipeline-free.
+    searchFocusRequester: FocusRequester = remember { FocusRequester() },
+    // Screenshot tests unfocus the field (Paparazzi grants text-field
+    // focus nondeterministically, and requesting it crashes the host
+    // input pipeline — see BottomBarScreenshotTest). Always true on
+    // device.
+    searchFieldCanFocus: Boolean = true,
 ) {
     val colors = EssenciaTheme.colors
+    // Drag-to-select reads the latest values without restarting the gesture
+    // detector when the selection changes mid-drag.
+    val currentDestination by rememberUpdatedState(destination)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentOnActivateSearch by rememberUpdatedState(onActivateSearch)
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .background(colors.surfaceRaised),
+            // Floating margins: background shows on all sides of the dock.
+            .padding(
+                start = EssenciaSpacing.md,
+                end = EssenciaSpacing.md,
+                top = EssenciaSpacing.sm,
+                bottom = EssenciaSpacing.sm,
+            )
+            .clip(CircleShape)
+            .background(colors.surfaceRaised, CircleShape)
+            .border(1.dp, colors.dividerSubtle, CircleShape),
     ) {
-        EssenciaDivider()
+        if (searchActive) {
+            SearchDockInput(
+                query = searchQuery,
+                onQueryChange = onSearchQueryChange,
+                onClose = onCloseSearch,
+                focusRequester = searchFocusRequester,
+                canFocus = searchFieldCanFocus,
+            )
+            return@Column
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                // No top padding: the selected pill sits flush under the
-                // divider instead of showing a dark strip above it.
                 .padding(
-                    start = EssenciaSpacing.sm,
-                    end = EssenciaSpacing.sm,
-                    bottom = EssenciaSpacing.xs,
-                ),
+                    horizontal = EssenciaSpacing.sm,
+                    vertical = EssenciaSpacing.sm,
+                )
+                // Drag-to-select (in addition to tapping a tab): pressing
+                // anywhere on the dock and sliding selects whichever
+                // quarter the finger is over, live as it crosses quarters.
+                // Taps below touch slop still reach each tab's clickable.
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        // A drag only activates search-input mode when it
+                        // *ends* on the Search quarter (ADR-0016). Scrubbing
+                        // through Search on the way elsewhere selects it
+                        // transiently like any tab, but must not transform
+                        // the dock mid-gesture (that would kill the drag).
+                        onDragEnd = {
+                            if (currentDestination == EssenciaDestination.Search) {
+                                currentOnActivateSearch()
+                            }
+                        },
+                    ) { change, _ ->
+                        if (size.width > 0) {
+                            val index = (
+                                change.position.x / size.width.toFloat() *
+                                    EssenciaDestination.entries.size
+                                ).toInt().coerceIn(
+                                0,
+                                EssenciaDestination.entries.lastIndex,
+                            )
+                            val tab = EssenciaDestination.entries[index]
+                            if (tab != currentDestination) {
+                                currentOnSelect(tab)
+                            }
+                            change.consume()
+                        }
+                    }
+                },
         ) {
             for (tab in EssenciaDestination.entries) {
                 val selected = tab == destination
@@ -69,14 +169,22 @@ fun EssenciaBottomBar(
                         // full bar width instead of clustering in the middle.
                         .weight(1f)
                         .heightIn(min = 48.dp)
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(EssenciaRadius.medium))
+                        .clip(CircleShape)
                         .background(
                             // Monochrome inversion marks the active tab
                             // (tokens: active controls invert, never accent).
                             if (selected) colors.textPrimary else Color.Transparent,
-                            androidx.compose.foundation.shape.RoundedCornerShape(EssenciaRadius.medium),
+                            CircleShape,
                         )
-                        .clickable { onSelect(tab) }
+                        .clickable {
+                            onSelect(tab)
+                            // Tap-to-Search activates the dock search input
+                            // (ADR-0016); re-tapping Search while it is the
+                            // current tab re-activates it after a close.
+                            if (tab == EssenciaDestination.Search) {
+                                onActivateSearch()
+                            }
+                        }
                         .semantics {
                             role = Role.Tab
                             this.selected = selected
@@ -97,6 +205,96 @@ fun EssenciaBottomBar(
                         fontSize = EssenciaTypeSizes.caption,
                     )
                 }
+            }
+        }
+    }
+}
+
+/** Search-input mode of the dock (ADR-0016): the same stadium chrome,
+ *  with the tab row replaced by a close affordance, the shared query
+ *  field ([EssenciaTextField] — the one search field, bound to the
+ *  scaffold-owned query), and a clear affordance while the query is
+ *  non-empty. The back arrow concludes search ([onClose]); clearing
+ *  the text does not. */
+@Composable
+private fun SearchDockInput(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onClose: () -> Unit,
+    focusRequester: FocusRequester,
+    canFocus: Boolean,
+) {
+    val colors = EssenciaTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = EssenciaSpacing.sm,
+                vertical = EssenciaSpacing.sm,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable { onClose() }
+                .semantics { contentDescription = "Close search" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(dev.essencia.mobile.R.drawable.ic_arrow_back),
+                contentDescription = null,
+                tint = colors.textMuted,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        EssenciaTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            placeholder = "Search title, summary, tags…",
+            singleLine = true,
+            // Blend into the dock: same fill as the tab bar surface and
+            // borderless — no focus-ring outline around the search input;
+            // the dock's own hairline is the only chrome.
+            containerColor = colors.surfaceRaised,
+            focusedBorderColor = colors.surfaceRaised,
+            unfocusedBorderColor = colors.surfaceRaised,
+            modifier = Modifier
+                .weight(1f)
+                // Fixed height: the placeholder's line height otherwise
+                // measures a few dp taller than typed text, shifting the
+                // dock between empty and typed states.
+                .height(56.dp)
+                .focusRequester(focusRequester)
+                .focusProperties { this.canFocus = canFocus }
+                .semantics { contentDescription = "Search captures" },
+        )
+        // The 48.dp slot is always reserved (icon + tap only while the
+        // query is non-empty) so the weighted field never resizes — and
+        // its text/placeholder never shifts — as typing starts/clears.
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .then(
+                    if (query.isNotEmpty()) {
+                        Modifier
+                            .clickable { onQueryChange("") }
+                            .semantics { contentDescription = "Clear search" }
+                    } else {
+                        Modifier
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (query.isNotEmpty()) {
+                Icon(
+                    painter = painterResource(dev.essencia.mobile.R.drawable.ic_close),
+                    contentDescription = null,
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(24.dp),
+                )
             }
         }
     }

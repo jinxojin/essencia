@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -183,7 +184,12 @@ fun EssenciaPill(
     }
 }
 
-/** Token-styled text field: 6.dp radius, surface fill, hairline border. */
+/** Token-styled text field: 6.dp radius, surface fill, hairline border.
+ *  The optional color overrides exist for fields that live inside a
+ *  container providing its own chrome (e.g. the search dock input,
+ *  ADR-0016): pass the container's fill for [containerColor] and the
+ *  same fill for both border colors to blend borderless into it. Null
+ *  keeps the standard token colors above. */
 @Composable
 fun EssenciaTextField(
     value: String,
@@ -193,6 +199,9 @@ fun EssenciaTextField(
     label: String? = null,
     enabled: Boolean = true,
     singleLine: Boolean = false,
+    containerColor: Color? = null,
+    focusedBorderColor: Color? = null,
+    unfocusedBorderColor: Color? = null,
 ) {
     val colors = EssenciaTheme.colors
     OutlinedTextField(
@@ -202,15 +211,25 @@ fun EssenciaTextField(
         enabled = enabled,
         singleLine = singleLine,
         shape = RoundedCornerShape(EssenciaRadius.small),
-        placeholder = { Text(placeholder, color = colors.textMuted) },
+        // Single-line fields ellipsize the placeholder instead of wrapping
+        // it: wrapping would grow the field (and any dock/bar hosting it)
+        // by a line when the input is empty vs. typed into.
+        placeholder = {
+            Text(
+                placeholder,
+                color = colors.textMuted,
+                maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         label = label?.let { { Text(it) } },
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = colors.surface,
-            unfocusedContainerColor = colors.surface,
-            disabledContainerColor = colors.surfaceRaised,
-            focusedBorderColor = colors.focusRing,
-            unfocusedBorderColor = colors.dividerSubtle,
-            disabledBorderColor = colors.dividerSubtle,
+            focusedContainerColor = containerColor ?: colors.surface,
+            unfocusedContainerColor = containerColor ?: colors.surface,
+            disabledContainerColor = containerColor ?: colors.surfaceRaised,
+            focusedBorderColor = focusedBorderColor ?: colors.focusRing,
+            unfocusedBorderColor = unfocusedBorderColor ?: colors.dividerSubtle,
+            disabledBorderColor = unfocusedBorderColor ?: colors.dividerSubtle,
             cursorColor = colors.textPrimary,
             focusedTextColor = colors.textPrimary,
             unfocusedTextColor = colors.textPrimary,

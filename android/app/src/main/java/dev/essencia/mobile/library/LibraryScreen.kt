@@ -78,7 +78,10 @@ fun LibraryScreen(
             LazyVerticalStaggeredGrid(
                 columns = StaggeredGridCells.Fixed(2),
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = EssenciaSpacing.md),
+                // Bottom clearance for the floating dock overlay (ADR-0015).
+                contentPadding = PaddingValues(
+                    bottom = EssenciaSpacing.xxxl + EssenciaSpacing.xl,
+                ),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
                 verticalItemSpacing = EssenciaSpacing.sm,
             ) {
