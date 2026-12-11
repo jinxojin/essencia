@@ -41,6 +41,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.MainActivity
+import dev.essencia.mobile.library.DesktopCaptureCard
 import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.sharedTextBody
 import dev.essencia.mobile.capture.sharedTextTitle
@@ -275,7 +276,9 @@ fun ForYouScreen(
             }
         }
     }
-    Column(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item {
+        Column {
         EssenciaSectionLabel("CAPTURE")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaTextField(
@@ -362,17 +365,23 @@ fun ForYouScreen(
             }
         }
 
+        }
+        }
+        item {
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         EssenciaSectionLabel("RECENT CAPTURES")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        }
         if (notes.isEmpty()) {
-            EssenciaEmptyState(
-                title = "No captures yet",
-                body = "Capture a note above. It is saved on this phone first.",
-            )
+            item {
+                EssenciaEmptyState(
+                    title = "No captures yet",
+                    body = "Capture a note above. It is saved on this phone first.",
+                )
+            }
         } else {
-            notes.take(5).forEach { note ->
-                dev.essencia.mobile.library.DesktopCaptureCard(
+            items(notes.take(5), key = { it.id }) { note ->
+                DesktopCaptureCard(
                     note = note,
                     processing = processor.processingNoteId == note.id,
                     imageFile = note.imageAsset?.let {

@@ -480,7 +480,12 @@ private fun EssenciaScaffoldScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(EssenciaSpacing.lg),
+            .padding(
+                start = EssenciaSpacing.md,
+                end = EssenciaSpacing.md,
+                top = EssenciaSpacing.md,
+                bottom = EssenciaSpacing.xs,
+            ),
     ) {
         Text(
             "Essencia",
