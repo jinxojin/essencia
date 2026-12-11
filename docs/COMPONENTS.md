@@ -126,11 +126,11 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   `progressBarRangeInfo` semantics. Pair with a literal %/byte readout;
   never drive it with invented numbers.
 - **Voice memo player (`library/VoiceMemoPlayer.kt`)** — Desktop
-  `voice_memo_player` in the inspector: yellow-dot transport at the
-  left corner (40dp `essentialYellow` circle, ink outline/glyph —
-  the seek handle's language; `ic_play`/`ic_pause`, 48dp target)
-  + mono `MM:SS / MM:SS` readout, full-width seek bar in desktop
-  geometry (yellow passed rail + round yellow handle, ink outline;
-  tap/drag seeks, EOF pauses at the end). No duration/status cue
-  line (ADR-0025). Rendered only when a file resolves locally
+  `voice_memo_player` in the inspector, below SUMMARY (ADR-0026):
+  grey (`textMuted`) play/pause icon button (`ic_play`/`ic_pause`,
+  48dp) flush at the left corner + mono `MM:SS / MM:SS` readout at
+  the right corner, full-width seek bar in desktop geometry
+  (yellow passed rail + round yellow handle, ink outline; tap/drag
+  seeks, EOF pauses at the end). No duration/status cue line
+  (ADR-0025). Rendered only when a file resolves locally
   (`audio_path`, else the `audio_asset` blob).

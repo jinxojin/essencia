@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -88,9 +89,8 @@ internal fun resolvePlayableAudio(
 
 /**
  * Inline voice memo player (desktop `voice_memo_player`, mobile form):
- * Row 1 = yellow-dot play/pause button at the left corner (yellow
- * circle with ink outline + ink glyph, matching the seek handle)
- * + spacer + mono muted `MM:SS / MM:SS` readout;
+ * Row 1 = grey play/pause icon button at the left corner + spacer
+ * + mono muted `MM:SS / MM:SS` readout at the right corner;
  * Row 2 = full-width seek bar (desktop `audio_seek_style` geometry:
  * 4dp pill rail, Essential Yellow passed portion, round yellow
  * handle with an `essentialYellowInk` outline). M3 1.3's stock slider
@@ -166,12 +166,14 @@ internal fun VoiceMemoPlayer(
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
+            // Center-aligned: glyph and readout share one visual center line.
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            // Yellow-dot transport at the left corner: a yellow
-            // circle with ink outline (the seek handle's language,
-            // enlarged) carrying the ink play/pause glyph.
+            // Grey icon transport at the left-most corner, flush
+            // with the seek rail's start (the -5dp offset cancels
+            // both glyphs' shared 5dp path inset, mirroring the
+            // readout hugging the right corner); 48dp touch target.
             Box(
                 modifier = Modifier
                     .size(48.dp)
@@ -183,27 +185,20 @@ internal fun VoiceMemoPlayer(
                     .clickable { togglePlay() },
                 contentAlignment = Alignment.CenterStart,
             ) {
-                Box(
+                Icon(
+                    painter = painterResource(
+                        if (playing) {
+                            dev.essencia.mobile.R.drawable.ic_pause
+                        } else {
+                            dev.essencia.mobile.R.drawable.ic_play
+                        },
+                    ),
+                    contentDescription = null,
+                    tint = colors.textMuted,
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(colors.essentialYellow)
-                        .border(1.dp, colors.essentialYellowInk, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(
-                            if (playing) {
-                                dev.essencia.mobile.R.drawable.ic_pause
-                            } else {
-                                dev.essencia.mobile.R.drawable.ic_play
-                            },
-                        ),
-                        contentDescription = null,
-                        tint = colors.essentialYellowInk,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
+                        .offset(x = (-5).dp)
+                        .size(24.dp),
+                )
             }
             Spacer(modifier = Modifier.weight(1f))
             Text(
@@ -215,14 +210,13 @@ internal fun VoiceMemoPlayer(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .weight(1f, fill = false)
                     .semantics {
                         contentDescription =
                             "Position ${formatAudioClock(positionMs.toLong())} of $totalLabel"
                     },
             )
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         VoiceSeekBar(
             fraction = sliderValue,
             positionLabel = formatAudioClock(positionMs.toLong()),
@@ -237,8 +231,10 @@ internal fun VoiceMemoPlayer(
 /**
  * Desktop-geometry seek rail: 4dp pill track (`dividerStrong` unpassed
  * on the raised sheet, Essential Yellow passed), 14dp round handle
- * with a 1dp `essentialYellowInk` outline. The whole 48dp-high zone
- * is the hit area; taps jump, drags scrub and commit on release.
+ * with a 1dp `essentialYellowInk` outline. The rail sits at the top
+ * of its 48dp-high hit zone (just `xs` below the transport row) so
+ * glyph, readout and rail cluster tightly; taps jump anywhere in
+ * the zone, drags scrub and commit on release.
  */
 @Composable
 private fun VoiceSeekBar(
@@ -255,6 +251,7 @@ private fun VoiceSeekBar(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
+            .padding(top = EssenciaSpacing.xs)
             .semantics {
                 contentDescription = "Seek voice memo, $positionLabel of $totalLabel"
                 progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
@@ -282,39 +279,47 @@ private fun VoiceSeekBar(
                     }
                 }
             },
-        contentAlignment = Alignment.CenterStart,
+        contentAlignment = Alignment.TopStart,
     ) {
-        // Unpassed rail.
+        val thumbDiameter = 14.dp
+        val railWidth = maxWidth
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(4.dp)
-                .clip(CircleShape)
-                .background(colors.dividerStrong),
-        )
-        // Passed portion in Essential Yellow.
-        if (clamped > 0f) {
+                .height(thumbDiameter),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            // Unpassed rail.
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(clamped)
+                    .fillMaxWidth()
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(colors.essentialYellow),
+                    .background(colors.dividerStrong),
+            )
+            // Passed portion in Essential Yellow.
+            if (clamped > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(clamped)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(colors.essentialYellow),
+                )
+            }
+            // Round handle, centered on the fraction (clamped inside).
+            val thumbOffset = (railWidth * clamped - thumbDiameter / 2).coerceIn(
+                0.dp,
+                (railWidth - thumbDiameter).coerceAtLeast(0.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffset)
+                    .size(thumbDiameter)
+                    .clip(CircleShape)
+                    .background(colors.essentialYellow)
+                    .border(1.dp, colors.essentialYellowInk, CircleShape),
             )
         }
-        // Round handle, centered on the fraction (clamped inside).
-        val thumbDiameter = 14.dp
-        val thumbOffset = (maxWidth * clamped - thumbDiameter / 2).coerceIn(
-            0.dp,
-            (maxWidth - thumbDiameter).coerceAtLeast(0.dp),
-        )
-        Box(
-            modifier = Modifier
-                .offset(x = thumbOffset)
-                .size(thumbDiameter)
-                .clip(CircleShape)
-                .background(colors.essentialYellow)
-                .border(1.dp, colors.essentialYellowInk, CircleShape),
-        )
     }
 }

@@ -218,11 +218,14 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   image/voice cue (image tap → full-screen viewer: pinch zoom
   1–5×, drag pan clamped to the image edges, double-tap toggles
   fit/2.5×, back arrow or system Back closes; voice → inline player
-  with yellow-dot transport at the left corner + mono
-  `MM:SS / MM:SS` + desktop-geometry yellow seek bar when a file
-  resolves locally, no cue line, ADR-0022/0025), SUMMARY,
+  below the summary text with grey play/pause icon flush-left + mono
+  `MM:SS / MM:SS` hugging the right corner, clustered tight above
+  the desktop-geometry yellow seek bar when a file resolves
+  locally, no cue line, ADR-0022/0025/0026/0027),
+  summary text (no header, ADR-0027),
   body-or-transcript text (no header),
-  TAGS (wrapping FlowRow), then a right-aligned actions row (Trash, plus
+  tag chips (wrapping FlowRow, no header, ADR-0027), then a
+  right-aligned actions row (Trash, plus
   Process — the sheet's one Execute — only when needed: not yet
   completed or actively processing).
   No section header over the meta/body blocks, no HLC id line,

@@ -33,7 +33,6 @@ import dev.essencia.mobile.components.EssenciaAiBadge
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
-import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -44,8 +43,8 @@ import java.io.File
 
 /**
  * Capture inspector sheet (desktop `inspector.rs`, mobile form):
- * title with the date stamp at its right (no kind header), image/
- * voice cues, SUMMARY, body or
+ * title with the date stamp at its right (no kind header), image,
+ * SUMMARY, voice player (below SUMMARY), body or
  * transcript text, tags, and the Process/Trash actions. No section
  * headers for the meta/body blocks, no HLC id line, and no standing
  * AI-status chip (ADR-0020): unprocessed is evident from the absence
@@ -137,21 +136,19 @@ fun CaptureInspectorSheet(
                         .clickable { showImageViewer = true },
                 )
             }
-            if (note.kind == "voice" && audioFile != null) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                VoiceMemoPlayer(
-                    file = audioFile,
-                    fallbackDurationLabel = note.audioDuration,
-                )
-            }
             if (note.summary.isNotBlank() && note.summary != note.title) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                EssenciaSectionLabel("SUMMARY")
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Text(
                     text = note.summary,
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.body,
+                )
+            }
+            if (note.kind == "voice" && audioFile != null) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                VoiceMemoPlayer(
+                    file = audioFile,
+                    fallbackDurationLabel = note.audioDuration,
                 )
             }
             val transcript = note.transcript?.takeIf { it.isNotBlank() }
@@ -166,8 +163,6 @@ fun CaptureInspectorSheet(
             }
             if (note.tags.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                EssenciaSectionLabel("TAGS")
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
