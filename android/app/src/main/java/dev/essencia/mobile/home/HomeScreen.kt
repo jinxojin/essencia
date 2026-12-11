@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.core.content.ContextCompat
+import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.sharedTextBody
 import dev.essencia.mobile.capture.sharedTextTitle
 import dev.essencia.mobile.components.EssenciaBanner
@@ -103,6 +104,134 @@ fun HomeScreen(
     var recording by remember { mutableStateOf(false) }
     var recordingFile by remember { mutableStateOf<java.io.File?>(null) }
     var recordingElapsedMs by remember { mutableStateOf(0L) }
+    // Shared manual/automatic processing (ADR-0010): loads the
+    // engine, runs the pipeline, unloads — one capture at a time.
+    fun processNote(note: CaptureFfi, onDone: () -> Unit = {}) {
+        val currentTransport = transport ?: return
+        val currentHandle = handle ?: return
+        processingNoteId = note.id
+        scope.launch {
+            try {
+                val blobDir = java.io.File(
+                    context.filesDir,
+                    "blobs",
+                ).absolutePath
+                // Native engines (ADR-0008
+                // slices 3-4): pass the registry's
+                // installed text/speech models only
+                // when this CPU passes the feature
+                // gate; otherwise empty paths ->
+                // honest deterministic fallback.
+                val selection = withContext(Dispatchers.IO) {
+                    val registry = dev.essencia.mobile.models
+                        .ModelRegistry(context)
+                    val resolvedText = registry.resolvedModelPath(
+                        dev.essencia.mobile.models.ModelTask.TEXT,
+                    )
+                    val resolvedSpeech = registry.resolvedModelPath(
+                        dev.essencia.mobile.models.ModelTask.SPEECH,
+                    )
+                    val resolvedVision = registry.resolvedModelPath(
+                        dev.essencia.mobile.models.ModelTask.VISION,
+                    )
+                    val supported = dev.essencia.mobile.models
+                        .NativeCpuGate.deviceSupported()
+                    val gateBlocked = !supported &&
+                        (
+                            resolvedText != null ||
+                                resolvedSpeech != null ||
+                                resolvedVision != null
+                            )
+                    ProcessSelection(
+                        textModelPath = if (
+                            resolvedText != null && supported
+                        ) {
+                            resolvedText
+                        } else {
+                            ""
+                        },
+                        textThreads = if (
+                            resolvedText != null && supported
+                        ) {
+                            registry.benchThreads
+                        } else {
+                            0
+                        },
+                        speechModelPath = if (
+                            resolvedSpeech != null && supported
+                        ) {
+                            resolvedSpeech
+                        } else {
+                            ""
+                        },
+                        visionProjectorPath = if (
+                            resolvedVision != null && supported
+                        ) {
+                            resolvedVision
+                        } else {
+                            ""
+                        },
+                        gateBlocked = gateBlocked,
+                    )
+                }
+                val outcome = withContext(Dispatchers.IO) {
+                    currentTransport.processAndApplyCapture(
+                        note.id,
+                        blobDir,
+                        selection.textModelPath,
+                        selection.textThreads.toUInt(),
+                        selection.speechModelPath,
+                        selection.visionProjectorPath,
+                    )
+                }
+                notes = withContext(Dispatchers.IO) {
+                    currentHandle.listCaptures(50u)
+                }
+                notice = "Processed (${outcome.mode}, " +
+                    "${outcome.aiStatus}, " +
+                    "${outcome.tasksCreated} task(s) created)." +
+                    if (selection.gateBlocked) {
+                        " Fallback used: this device lacks the " +
+                            "ARM features the engine needs."
+                    } else {
+                        ""
+                    }
+            } catch (e: Exception) {
+                error = e.message ?: "processing failed"
+            } finally {
+                if (processingNoteId == note.id) {
+                    processingNoteId = null
+                }
+                AutoProcessQueue.remove(context, note.id)
+                onDone()
+            }
+        }
+    }
+
+    /** Drain the persistent auto-process queue while foreground. */
+    fun drainQueue() {
+        if (processingNoteId != null) return
+        if (!AutoProcessQueue.isEnabled(context)) return
+        val nextId = AutoProcessQueue.peek(context) ?: return
+        val note = notes.firstOrNull { it.id == nextId }
+        if (note == null) {
+            AutoProcessQueue.remove(context, nextId)
+            drainQueue()
+            return
+        }
+        processNote(note) { drainQueue() }
+    }
+
+    fun maybeAutoProcess(captureId: String) {
+        if (!AutoProcessQueue.isEnabled(context)) return
+        AutoProcessQueue.enqueue(context, captureId)
+        drainQueue()
+    }
+
+    // Resume anything queued before the app was last closed; re-keyed on
+    // transport so it also fires once the async workspace open lands.
+    LaunchedEffect(transport) { drainQueue() }
+
     // Share-sheet capture (M1): once the workspace is open, turn any
     // pending ACTION_SEND text into a note, exactly like in-app
     // compose (capture never waits on anything else).
@@ -110,7 +239,7 @@ fun HomeScreen(
         val text = sharedTextState.value ?: return@LaunchedEffect
         val current = handle ?: return@LaunchedEffect
         try {
-            withContext(Dispatchers.IO) {
+            val saved = withContext(Dispatchers.IO) {
                 current.saveNote(
                     title = sharedTextTitle(text),
                     body = sharedTextBody(text),
@@ -119,6 +248,7 @@ fun HomeScreen(
             }
             sharedTextState.value = null
             notes = withContext(Dispatchers.IO) { current.listCaptures(50u) }
+            maybeAutoProcess(saved.id)
             notice = "Shared text saved as a note."
         } catch (e: Exception) {
             sharedTextState.value = null
@@ -165,14 +295,20 @@ fun HomeScreen(
                     )
                 }
                 notes = withContext(Dispatchers.IO) { current.listCaptures(50u) }
-                notice = "Voice note saved (${saved.audioDuration ?: ""}). " +
-                    "Tap Process to transcribe it on-device."
+                notice = if (AutoProcessQueue.isEnabled(context)) {
+                    "Voice note saved (${saved.audioDuration ?: ""}). Processing on-device…"
+                } else {
+                    "Voice note saved (${saved.audioDuration ?: ""}). " +
+                        "Tap Process to transcribe it on-device."
+                }
+                maybeAutoProcess(saved.id)
             } catch (e: Exception) {
                 recording = false
                 error = e.message ?: "could not save voice note"
             }
         }
     }
+
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -221,10 +357,11 @@ fun HomeScreen(
                     draft = ""
                     scope.launch {
                         try {
-                            withContext(Dispatchers.IO) {
+                            val saved = withContext(Dispatchers.IO) {
                                 current.saveNote(title = text.take(60), body = text, createdAt = null)
                             }
                             notes = withContext(Dispatchers.IO) { current.listCaptures(50u) }
+                            maybeAutoProcess(saved.id)
                         } catch (e: Exception) {
                             error = e.message ?: "save failed"
                         }
@@ -311,105 +448,7 @@ fun HomeScreen(
                         processEnabled = transport != null && processingNoteId == null,
                         trashEnabled = handle != null &&
                             processingNoteId != note.id,
-                        onProcess = {
-                                val currentTransport = transport ?: return@NoteCard
-                                val currentHandle = handle ?: return@NoteCard
-                                processingNoteId = note.id
-                                scope.launch {
-                                    try {
-                                        val blobDir = java.io.File(
-                                            context.filesDir,
-                                            "blobs",
-                                        ).absolutePath
-                                        // Native engines (ADR-0008
-                                        // slices 3-4): pass the registry's
-                                        // installed text/speech models only
-                                        // when this CPU passes the feature
-                                        // gate; otherwise empty paths ->
-                                        // honest deterministic fallback.
-                                        val selection = withContext(Dispatchers.IO) {
-                                            val registry = dev.essencia.mobile.models
-                                                .ModelRegistry(context)
-                                            val resolvedText = registry.resolvedModelPath(
-                                                dev.essencia.mobile.models.ModelTask.TEXT,
-                                            )
-                                            val resolvedSpeech = registry.resolvedModelPath(
-                                                dev.essencia.mobile.models.ModelTask.SPEECH,
-                                            )
-                                            val resolvedVision = registry.resolvedModelPath(
-                                                dev.essencia.mobile.models.ModelTask.VISION,
-                                            )
-                                            val supported = dev.essencia.mobile.models
-                                                .NativeCpuGate.deviceSupported()
-                                            val gateBlocked = !supported &&
-                                                (
-                                                    resolvedText != null ||
-                                                        resolvedSpeech != null ||
-                                                        resolvedVision != null
-                                                    )
-                                            ProcessSelection(
-                                                textModelPath = if (
-                                                    resolvedText != null && supported
-                                                ) {
-                                                    resolvedText
-                                                } else {
-                                                    ""
-                                                },
-                                                textThreads = if (
-                                                    resolvedText != null && supported
-                                                ) {
-                                                    registry.benchThreads
-                                                } else {
-                                                    0
-                                                },
-                                                speechModelPath = if (
-                                                    resolvedSpeech != null && supported
-                                                ) {
-                                                    resolvedSpeech
-                                                } else {
-                                                    ""
-                                                },
-                                                visionProjectorPath = if (
-                                                    resolvedVision != null && supported
-                                                ) {
-                                                    resolvedVision
-                                                } else {
-                                                    ""
-                                                },
-                                                gateBlocked = gateBlocked,
-                                            )
-                                        }
-                                        val outcome = withContext(Dispatchers.IO) {
-                                            currentTransport.processAndApplyCapture(
-                                                note.id,
-                                                blobDir,
-                                                selection.textModelPath,
-                                                selection.textThreads.toUInt(),
-                                                selection.speechModelPath,
-                                                selection.visionProjectorPath,
-                                            )
-                                        }
-                                        notes = withContext(Dispatchers.IO) {
-                                            currentHandle.listCaptures(50u)
-                                        }
-                                        notice = "Processed (${outcome.mode}, " +
-                                            "${outcome.aiStatus}, " +
-                                            "${outcome.tasksCreated} task(s) created)." +
-                                            if (selection.gateBlocked) {
-                                                " Fallback used: this device lacks the " +
-                                                    "ARM features the engine needs."
-                                            } else {
-                                                ""
-                                            }
-                                    } catch (e: Exception) {
-                                        error = e.message ?: "processing failed"
-                                    } finally {
-                                        if (processingNoteId == note.id) {
-                                            processingNoteId = null
-                                        }
-                                    }
-                                }
-                        },
+                        onProcess = { processNote(note) { drainQueue() } },
                         onTrash = {
                                 val current = handle ?: return@NoteCard
                                 scope.launch {

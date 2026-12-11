@@ -91,7 +91,11 @@ These are already coded in both repos; never re-litigate them per screen:
    Long operations (model download, Process, engine check, sync) must show
    honest in-flight feedback: real percentage/bytes where known, never fake
    progress; the triggering button must show busy/disabled to prevent
-   double-submit. Errors are copyable banners (existing rule).
+   double-submit. Errors are copyable banners (existing rule). Automatic
+   processing (ADR-0010) enqueues on capture completion and drains
+   sequentially in the foreground — the busy state is the same per-note
+   "Processing…" treatment, and a queued-but-not-started capture must
+   never look finished.
 8. **Keyboard & insets are layout, not afterthoughts.** The scaffold handles
    status/nav insets; any screen with a text field must apply IME padding so
    the field, its submit action, and the list scroll position stay visible
@@ -132,7 +136,10 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   `EssenciaEmptyState`). Note card: title (primary), body/summary
   (secondary), meta row (HLC mono truncated + VOICE/AI chips), actions row
   right-aligned (Process `Ghost`, Trash `Ghost`; Process disabled-with-reason
-  until transport ready). Processing shows per-note busy state.
+  until transport ready). Processing shows per-note busy state. Captures
+  auto-enqueue on save (typed, voice-stop, share import) and drain in
+  the foreground when the Models-screen auto-process switch is on
+  (ADR-0010); engine loads per process and unloads after.
 - **Settings (grouped list).** Section label (1–3 uppercase words) + one card
   per group (SYNC, MODELS, STORAGE, ABOUT): row = label/value left, action
   right/below, ≥48dp rows, live state only (paired devices, bench summary,
@@ -240,6 +247,12 @@ before citing as current:
   summary line, right-aligned actions); Trash tab shows the startup-error
   banner instead of dead text when the workspace failed to open.
   On-device re-verification pending reconnect.
+- **ADR-0010 automatic processing implemented** (2026-12-11): persistent
+  foreground queue (`capture/AutoProcessQueue.kt`, JVM-tested), shared
+  `processNote` for manual+auto, opt-out switch in Models (new
+  `EssenciaSwitch`). Voice manual Process reported working on-device by
+  the maintainer; automatic text/voice runs + warm-engine caching are
+  the follow-ups to verify/measure on device.
 
 ## Sources
 

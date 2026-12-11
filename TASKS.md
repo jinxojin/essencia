@@ -102,9 +102,14 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   builds. Slice 4 ✅ 2026-12-11: `essencia-whisper-ffi`
   facade cdylib + bridge dlopen (`CombinedBackend`), speech-model
   plumbing, Gradle wrapper-toolchain tasks (hidden visibility,
-  packaged `libc++_shared.so`). Remaining: on-device model runs
-  (text + voice) and Vulkan A/B (maintainer phone); voice recorder
-  UI is the separate M1 item above.
+  packaged `libc++_shared.so`). Voice Process verified on-device
+  ✅ 2026-12-11 (maintainer run). Automatic processing ✅ 2026-12-11
+  (ADR-0010): captures auto-enqueue on completion (typed/voice/share),
+  drain sequentially in the foreground from a persistent local queue,
+  engine loads per process and unloads after; Models-screen opt-out
+  switch; manual Process retained. Remaining: on-device text run +
+  Vulkan A/B (maintainer phone); warm-engine session cache deferred;
+  voice recorder UI is the separate M1 item above.
   Parity study: `docs/AI_PROCESSING.md`. Slices in the ADR.
 - [x] Persistent identity: device secret + vault key AES-GCM-wrapped under
   Android Keystore key (`DeviceIdentityStore`), on-disk `essencia.db`;

@@ -30,7 +30,9 @@ import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaProgressBar
+import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.components.EssenciaSectionLabel
+import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -65,6 +67,9 @@ fun ModelsScreen(onBack: () -> Unit, transport: uniffi.essencia_mobile.Transport
     var downloadingId by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableStateOf(0f) }
     var benchRunning by remember { mutableStateOf(false) }
+    var autoProcessEnabled by remember {
+        mutableStateOf(AutoProcessQueue.isEnabled(context))
+    }
     var message by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
     val cancelFlag = remember { AtomicBoolean(false) }
@@ -265,6 +270,36 @@ fun ModelsScreen(onBack: () -> Unit, transport: uniffi.essencia_mobile.Transport
                 fontSize = EssenciaTypeSizes.caption,
                 color = colors.textMuted,
                 fontFamily = FontFamily.Monospace,
+            )
+        }
+
+        // Automatic processing (ADR-0010): on by default; off restores
+        // manual per-capture Process. Persisted in AutoProcessQueue prefs.
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Process captures automatically",
+                    fontSize = EssenciaTypeSizes.body,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    "Right after capture, on this phone, while the app is " +
+                        "open. The engine loads, processes, then unloads.",
+                    fontSize = EssenciaTypeSizes.small,
+                    color = colors.textSecondary,
+                )
+            }
+            EssenciaSwitch(
+                checked = autoProcessEnabled,
+                contentDescription = "Process captures automatically",
+                onCheckedChange = { enabled ->
+                    autoProcessEnabled = enabled
+                    AutoProcessQueue.setEnabled(context, enabled)
+                },
             )
         }
 

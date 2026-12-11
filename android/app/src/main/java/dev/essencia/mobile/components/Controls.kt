@@ -1,13 +1,18 @@
 package dev.essencia.mobile.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -18,11 +23,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -211,6 +218,56 @@ fun EssenciaTextField(
             unfocusedLabelColor = colors.textMuted,
         ),
     )
+}
+
+/**
+ * Flat monochrome switch (docs/COMPONENTS.md §3): inversion track when on,
+ * raised track + hairline when off, 48.dp touch target, no ripple bleed.
+ */
+@Composable
+fun EssenciaSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    contentDescription: String? = null,
+) {
+    val colors = EssenciaTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .size(width = 48.dp, height = 48.dp)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                indication = null,
+                interactionSource = interaction,
+            ) { onCheckedChange(!checked) }
+            .semantics {
+                if (contentDescription != null) {
+                    this.contentDescription = contentDescription
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 44.dp, height = 24.dp)
+                .clip(CircleShape)
+                .background(if (checked) colors.textPrimary else colors.surfaceRaised)
+                .border(1.dp, colors.dividerStrong, CircleShape),
+            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = EssenciaSpacing.xs)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(if (checked) colors.background else colors.textMuted),
+            )
+        }
+    }
 }
 
 /** Row of pill chips; keeps 4.dp-grid breathing room between items. */

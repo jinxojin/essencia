@@ -102,14 +102,16 @@ capabilities — record unknowns as unknown and stop.
 5. **Transports are dumb.** `essencia-transport` moves sealed bytes and
    acknowledges them. A LAN peer, an `iroh` relay, or a self-hosted
    `essencia-node` must never need the vault key.
-6. **Capture is instant — AI is opt-in and manual (ADR-0008).** Capture
-   never waits on AI, sync, or network. On-device inference (text,
-   transcription, vision) is a designed capability *in addition to*
-   desktop AI: it runs only when the user taps Process on a capture,
-   in the foreground, with downloadable checksum-verified model packs
-   or user-imported files — never automatically, never in background.
-   Phone and desktop AI results are interchangeable through the
-   dual-stamp AI field group (ADR-0005).
+6. **Capture is instant — AI runs automatically in the foreground
+   (ADR-0010, superseding ADR-0008's manual-only trigger).** Capture
+   never waits on AI, sync, or network: the save returns first, then the
+   capture is enqueued and processed on-device (text, transcription,
+   vision) while the app is open, with the engine loading per process
+   and unloading right after. A Models-screen switch opts out back to
+   manual per-capture Process (the button stays for reprocessing).
+   Never a background service or wake lock. Phone and desktop AI
+   results are interchangeable through the dual-stamp AI field group
+   (ADR-0005).
 7. **Battery and silence.** No polling loops, no wake locks without an explicit
    user-visible foreground session, no background service the user did not start.
 8. **Privacy hardening is part of the feature.** `android:allowBackup="false"`,
