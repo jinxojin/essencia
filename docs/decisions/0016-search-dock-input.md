@@ -57,7 +57,10 @@
   `onActivateSearch`, `searchFocusRequester`, `searchFieldCanFocus`),
   all defaulted: tab mode is byte-for-byte the ADR-0015 dock and its
   existing goldens are unchanged. A new bundled drawable `ic_close`
-  serves the clear affordance.
+  serves the clear affordance. The clear slot is always reserved
+  (48dp, icon/tap only while non-empty) and the field is fixed at
+  56dp with an ellipsized single-line placeholder, so the dock is
+  pixel-identical between empty and typed states (device-verified).
 - `SearchScreen` becomes query-stateless (query passed in); the scaffold
   in `MainActivity.kt` owns `searchQuery` / `searchActive` and the
   conclude-on-leave logic.

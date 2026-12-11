@@ -69,15 +69,19 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   Capture/Trash/Settings + settings drill-down ✅ 2026-12-11 — sections
   Sync/Models/Storage/Trash/About; desktop six-tab parity still open.
   **Superseded 2026-12-11 by the desktop-IA adoption (ADR-0013):** tabs are
-  now For You / Library / Search / Setup (Setup sections Appearance /
+  now For You / Library / Search / Settings (Settings sections Appearance /
   Capture / Local AI / Sync / Storage / About), with Trash, Models, and
-  Pairing as Setup sub-screens; the bottom bar is a floating rounded dock
+  Pairing as Settings sub-screens; the bottom bar is a floating rounded dock
   with equal-quarter tabs, overlaid pinned on the content and ignoring
   the keyboard (ADR-0015, superseding ADR-0014's in-flow/rise layout) —
   except while search is active on the Search tab, where the dock becomes
   the search input and rises with the keyboard (ADR-0016);
-  Setup itself is a grouped menu with per-group drill-down
-  detail pages.)
+  Settings itself is a grouped menu with per-group drill-down
+  detail pages. For You later became a capture-free home screen
+  (pending hero / events / today's tasks; ADR-0017). The scaffold's
+  Essencia/device-id header and the per-tab title headers were then
+  removed, Setup was renamed Settings, and Library's filter pills shrank
+  to the compact form (ADR-0018).)
 - [x] Capture entry points: share sheet (`ACTION_SEND` text/plain →
   note, singleTop + intent state) and Quick Settings `TileService`
   (opens compose; PendingIntent collapse on API 34+, legacy branch

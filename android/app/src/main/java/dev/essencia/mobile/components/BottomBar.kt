@@ -40,12 +40,12 @@ import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 
 /** Top-level destinations in the bottom bar (desktop IA: For you /
- *  Library / Search / Setup). */
+ *  Library / Search / Settings). */
 enum class EssenciaDestination(val label: String, val iconRes: Int) {
     ForYou("For You", dev.essencia.mobile.R.drawable.ic_foryou),
     Library("Library", dev.essencia.mobile.R.drawable.ic_library),
     Search("Search", dev.essencia.mobile.R.drawable.ic_search),
-    Setup("Setup", dev.essencia.mobile.R.drawable.ic_settings),
+    Settings("Settings", dev.essencia.mobile.R.drawable.ic_settings),
 }
 
 /** Floating bottom navigation: a stadium-shaped dock on `surfaceRaised`

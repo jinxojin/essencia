@@ -60,7 +60,6 @@ import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.capture.CaptureNotification
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaPillRow
-import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.essentialkey.EssentialKeyService
@@ -75,7 +74,7 @@ import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.PairedDeviceFfi
 
 /**
- * Setup tab, desktop settings anatomy: the root is one grouped menu panel
+ * Settings tab, desktop settings anatomy: the root is one grouped menu panel
  * of tappable rows (title + subtitle + chevron, hairline-divided); selecting
  * a row drills into a "Settings" back header plus that group's card(s).
  * All prefs/live state is hoisted above the rendering, so drilling in or
@@ -83,7 +82,7 @@ import uniffi.essencia_core.PairedDeviceFfi
  * core/registry/filesystem — no decorative placeholders.
  */
 @Composable
-fun SetupScreen(
+fun SettingsScreen(
     core: CoreHandle?,
     deviceId: String?,
     transportReady: Boolean,
@@ -198,14 +197,10 @@ fun SetupScreen(
                 .verticalScroll(rememberScrollState()),
         ) {
             if (page == null) {
-                Text(
-                    "Setup",
-                    fontSize = EssenciaTypeSizes.xl,
-                    color = colors.textDisplay,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                // No Setup/SETTINGS title header (ADR-0018): the dock tab
+                // (now "Settings") names the screen; the grouped menu
+                // panel is the first thing on show.
                 EssenciaCard {
-                    EssenciaSectionLabel("SETTINGS")
                     SetupPage.entries.forEachIndexed { index, entry ->
                         if (index > 0) {
                             EssenciaDivider()

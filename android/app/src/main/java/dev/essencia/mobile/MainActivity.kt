@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
@@ -38,12 +39,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.components.EssenciaBanner
@@ -72,6 +74,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CoreHandle
+import uniffi.essencia_core.SpaceEventFfi
+import uniffi.essencia_core.TaskFfi
 import uniffi.essencia_core.generateDeviceIdentity
 import uniffi.essencia_core.generateVaultKey
 import uniffi.essencia_mobile.TransportHandle
@@ -108,7 +112,7 @@ class MainActivity : ComponentActivity() {
     /** Pending shared image URIs (ACTION_SEND / SEND_MULTIPLE, image types). */
     private val pendingImageUris = mutableStateOf<List<Uri>>(emptyList())
 
-    /** Theme preference (Setup > Appearance): system/light/dark + extra dark. */
+    /** Theme preference (Settings > Appearance): system/light/dark + extra dark. */
     private val themeModeState = mutableStateOf("system")
     private val extraDarkState = mutableStateOf(false)
 
@@ -242,9 +246,10 @@ class MainActivity : ComponentActivity() {
  * saves notes, and can start a foreground sync session with the first
  * paired device. QR pairing UI is a later M3 step (see TASKS.md).
  *
- * The Capture button is the screen's single Execute action (Essential
- * Yellow, per the compose-design skill §3); all other colors/spacing
- * come from EssenciaTheme tokens.
+ * There is no in-app capture control anywhere in the shell (ADR-0017):
+ * capturing happens only through the shortcut/hotkey accessibles
+ * (ADR-0012), whose intake the scaffold-owned processor hosts. All
+ * colors/spacing come from EssenciaTheme tokens.
  */
 @Composable
 private fun EssenciaScaffoldScreen(
@@ -296,6 +301,11 @@ private fun EssenciaScaffoldScreen(
     var showTrash by remember { mutableStateOf(false) }
     var inspectorId by remember { mutableStateOf<String?>(null) }
     var notes by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
+    // For You home data (ADR-0017): tasks/events reload whenever the
+    // capture list refreshes (startup, processing, resume), so counts
+    // and lists always derive from the workspace store, never hardcode.
+    var tasks by remember { mutableStateOf<List<TaskFfi>>(emptyList()) }
+    var events by remember { mutableStateOf<List<SpaceEventFfi>>(emptyList()) }
     var startupError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -394,7 +404,50 @@ private fun EssenciaScaffoldScreen(
         getNotes = { notes },
         setNotes = { notes = it },
         onTrashed = { trashCount += 1 },
+        sharedTextState = sharedTextState,
+        captureModeState = captureModeState,
+        pendingImageUrisState = pendingImageUrisState,
     )
+
+    // Reload For You tasks/events whenever captures refresh (startup,
+    // processing — which extracts tasks/events — resume, share intake).
+    LaunchedEffect(notes, handle) {
+        val current = handle ?: return@LaunchedEffect
+        try {
+            val loaded = withContext(Dispatchers.IO) {
+                current.listTasks(100u) to current.listSpaceEvents(100u)
+            }
+            tasks = loaded.first
+            events = loaded.second
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            processor.error = e.message ?: "could not load tasks"
+        }
+    }
+
+    // For You checkbox: complete an open task / reopen a completed one
+    // through the core, keeping the local list in sync.
+    val toggleTask: (TaskFfi) -> Unit = { task ->
+        val current = handle
+        if (current != null) {
+        scope.launch {
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    current.setTaskStatus(
+                        task.id,
+                        if (task.status == "completed") "upcoming" else "completed",
+                    )
+                }
+                tasks = tasks.map { if (it.id == updated.id) updated else it }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                processor.error = e.message ?: "could not update task"
+            }
+        }
+        }
+    }
 
     // Pairing flow (M3): full-screen swap while active.
     if (showPairing) {
@@ -519,23 +572,8 @@ private fun EssenciaScaffoldScreen(
                     top = EssenciaSpacing.md,
                 ),
         ) {
-        Text(
-            "Essencia",
-            fontSize = EssenciaTypeSizes.lg,
-            fontWeight = FontWeight.SemiBold,
-            color = colors.textDisplay,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        deviceId?.let { id ->
-            Text(
-                "DEVICE $id",
-                fontSize = EssenciaTypeSizes.caption,
-                color = colors.textMuted,
-                fontFamily = FontFamily.Monospace,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-            )
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        // No app/device header (ADR-0018): content starts at the top;
+        // banners and recording chrome follow when active.
         processor.error?.let { msg ->
             EssenciaBanner(message = msg, tone = EssenciaBannerTone.Error)
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
@@ -544,17 +582,50 @@ private fun EssenciaScaffoldScreen(
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         }
 
+        // Hotkey voice recording chrome (ADR-0012/0017): recording is
+        // scaffold-owned, so its dot + timer + Stop render on every tab
+        // while active — there is no in-app capture UI to host them.
+        if (processor.recording) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Signal Red dot: reserved for live recording (design §0.2).
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = EssenciaSpacing.sm)
+                        .size(EssenciaSpacing.sm)
+                        .clip(CircleShape)
+                        .background(colors.error),
+                )
+                Text(
+                    text = dev.essencia.mobile.home.formatElapsed(
+                        processor.recordingElapsedMs,
+                    ),
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+                EssenciaButton(
+                    label = "Stop",
+                    modifier = Modifier.padding(start = EssenciaSpacing.sm),
+                    variant = EssenciaButtonVariant.Primary,
+                    onClick = { processor.stopRecording() },
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        }
+
         Box(modifier = Modifier.weight(1f)) {
         when (destination) {
             EssenciaDestination.ForYou -> {
                 dev.essencia.mobile.home.ForYouScreen(
-                    handle = handle,
-                    sharedTextState = sharedTextState,
-                    captureModeState = captureModeState,
-                    pendingImageUrisState = pendingImageUrisState,
-                    notes = notes,
-                    processor = processor,
-                    onOpenNote = { inspectorId = it.id },
+                    tasks = tasks,
+                    events = events,
+                    onToggleTask = toggleTask,
+                    onOpenCapture = { captureId ->
+                        notes.firstOrNull { it.id == captureId }?.let {
+                            inspectorId = it.id
+                        }
+                    },
                 )
             }
             EssenciaDestination.Library -> {
@@ -576,8 +647,8 @@ private fun EssenciaScaffoldScreen(
                     query = searchQuery,
                 )
             }
-            EssenciaDestination.Setup -> {
-                dev.essencia.mobile.setup.SetupScreen(
+            EssenciaDestination.Settings -> {
+                dev.essencia.mobile.setup.SettingsScreen(
                     core = handle,
                     deviceId = deviceId,
                     transportReady = transport != null,

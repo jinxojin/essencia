@@ -42,12 +42,12 @@ class BottomBarScreenshotTest {
     }
 
     @Test
-    fun setupSelected() {
+    fun settingsSelected() {
         paparazzi.snapshot {
             EssenciaTheme(EssenciaPalette.Dark) {
                 Box(modifier = Modifier.width(360.dp)) {
                     EssenciaBottomBar(
-                        destination = EssenciaDestination.Setup,
+                        destination = EssenciaDestination.Settings,
                         onSelect = {},
                     )
                 }

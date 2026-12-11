@@ -63,8 +63,8 @@ fun SearchScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        EssenciaSectionLabel("SEARCH")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        // No SEARCH title header (ADR-0018): the dock tab / search-input
+        // mode already names the screen.
         when {
             query.isBlank() -> {
                 EssenciaSectionLabel("RECENT")

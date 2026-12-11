@@ -1,282 +1,69 @@
 package dev.essencia.mobile.home
 
-import android.Manifest
-import android.net.Uri
-import android.provider.OpenableColumns
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.core.content.ContextCompat
-import dev.essencia.mobile.MainActivity
-import dev.essencia.mobile.library.DesktopCaptureCard
-import dev.essencia.mobile.capture.AutoProcessQueue
-import dev.essencia.mobile.capture.sharedTextBody
-import dev.essencia.mobile.capture.sharedTextTitle
-import dev.essencia.mobile.components.EssenciaBanner
-import dev.essencia.mobile.components.EssenciaBannerTone
-import dev.essencia.mobile.components.EssenciaButton
-import dev.essencia.mobile.components.EssenciaButtonVariant
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaSectionLabel
-import dev.essencia.mobile.components.EssenciaStatusChip
-import dev.essencia.mobile.components.EssenciaTextField
+import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import uniffi.essencia_core.CaptureFfi
-import uniffi.essencia_core.CoreHandle
-import uniffi.essencia_mobile.TransportHandle
+import java.time.LocalDate
+import uniffi.essencia_core.SpaceEventFfi
+import uniffi.essencia_core.TaskFfi
 
-/** Recording timer label, e.g. "1:05" (minutes not wrapped). */
-private fun formatElapsed(ms: Long): String {
-    val totalSeconds = ms / 1000
-    return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
-}
-
-
-/** Display name for a shared image URI, or a generic title. */
-private fun sharedImageTitle(context: android.content.Context, uri: Uri): String {
-    try {
-        context.contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (index >= 0 && cursor.moveToFirst()) {
-                cursor.getString(index)?.takeIf { it.isNotBlank() }?.let { return it }
-            }
-        }
-    } catch (e: Exception) {
-        // Fall through to the generic title below.
-    }
-    return "Shared image"
-}
-
-/** Engine inputs resolved for one Process tap (ADR-0008 slices 3–5). */
 /**
- * For You tab (desktop IA): quick capture (note + voice) and recent
- * captures. Processing machinery lives in the scaffold-owned
- * [CaptureProcessor]; this screen owns draft/recorder/share state.
+ * For You tab (ADR-0017): a welcoming home screen — pending-task hero,
+ * horizontally scrollable events, then today's tasks. Exactly these
+ * three sections, in this order. There is deliberately no in-app
+ * capture here: capturing happens only through the shortcut/hotkey
+ * accessibles (ADR-0012), whose intake lives in the scaffold-owned
+ * [CaptureProcessor]. Tapping a task title with a source capture opens
+ * that capture's inspector; the checkbox completes/reopens the task.
  */
 @Composable
 fun ForYouScreen(
-    handle: CoreHandle?,
-    sharedTextState: MutableState<String?>,
-    captureModeState: MutableState<String?>,
-    pendingImageUrisState: MutableState<List<Uri>>,
-    notes: List<CaptureFfi>,
-    processor: CaptureProcessor,
-    onOpenNote: (CaptureFfi) -> Unit,
+    tasks: List<TaskFfi>,
+    events: List<SpaceEventFfi>,
+    onToggleTask: (TaskFfi) -> Unit,
+    onOpenCapture: (String) -> Unit,
 ) {
-    val colors = EssenciaTheme.colors
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var draft by remember { mutableStateOf("") }
-    // Voice recorder (M1): foreground-only while recording.
-    val voiceRecorder = remember {
-        dev.essencia.mobile.capture.VoiceRecorder(context.applicationContext)
-    }
-    var recording by remember { mutableStateOf(false) }
-    var recordingFile by remember { mutableStateOf<java.io.File?>(null) }
-    var recordingElapsedMs by remember { mutableStateOf(0L) }
+    val today = remember { LocalDate.now() }
+    val pending = remember(tasks) { pendingTasks(tasks) }
+    val todays = remember(tasks, today) { todaysTasks(tasks, today) }
 
-    // Share-sheet capture (M1): once the workspace is open, turn any
-    // pending ACTION_SEND text into a note, exactly like in-app
-    // compose (capture never waits on anything else).
-    LaunchedEffect(handle, sharedTextState.value) {
-        val text = sharedTextState.value ?: return@LaunchedEffect
-        val current = handle ?: return@LaunchedEffect
-        try {
-            val saved = withContext(Dispatchers.IO) {
-                current.saveNote(
-                    title = sharedTextTitle(text),
-                    body = sharedTextBody(text),
-                    createdAt = null,
-                )
-            }
-            sharedTextState.value = null
-            processor.refreshNotes()
-            processor.maybeAutoProcess(saved.id)
-            processor.notice = "Shared text saved as a note."
-        } catch (e: Exception) {
-            sharedTextState.value = null
-            processor.error = e.message ?: "failed to save shared text"
-        }
-    }
-    // Share-sheet images (ADR-0012): stream each URI to a temp file,
-    // save through the workspace core, then auto-process like any
-    // other capture. Runs once per delivered intent batch.
-    LaunchedEffect(pendingImageUrisState.value, handle) {
-        val uris = pendingImageUrisState.value
-        if (uris.isEmpty()) return@LaunchedEffect
-        pendingImageUrisState.value = emptyList()
-        val current = handle ?: return@LaunchedEffect
-        uris.forEach { uri ->
-            try {
-                val saved = withContext(Dispatchers.IO) {
-                    val file = java.io.File(
-                        context.cacheDir,
-                        "shared-${System.currentTimeMillis()}.img",
-                    )
-                    val input = context.contentResolver.openInputStream(uri)
-                        ?: throw IllegalStateException("could not read shared image")
-                    input.use { stream ->
-                        file.outputStream().use { stream.copyTo(it) }
-                    }
-                    current.saveImageCapture(
-                        file.absolutePath,
-                        sharedImageTitle(context, uri),
-                        java.io.File(context.filesDir, "blobs").absolutePath,
-                    )
-                }
-                processor.refreshNotes()
-                processor.notice = "Shared image saved."
-                processor.maybeAutoProcess(saved.id)
-            } catch (e: Exception) {
-                processor.error = e.message ?: "failed to save shared image"
-            }
-        }
-    }
-
-    // Voice recorder (M1): explicit start/stop only, foreground file
-    // output; the saved memo is a Voice capture whose Process action
-    // transcribes through the speech engine (ADR-0008 slice 4).
-    fun startRecording() {
-        if (handle == null) return
-        scope.launch {
-            try {
-                val dir = java.io.File(context.filesDir, "audio")
-                val file = java.io.File(dir, "voice-${System.currentTimeMillis()}.wav")
-                val started = withContext(Dispatchers.IO) { voiceRecorder.start(file) }
-                if (!started) {
-                    processor.error = "Microphone could not start recording."
-                } else {
-                    recordingFile = file
-                    recordingElapsedMs = 0L
-                    recording = true
-                }
-            } catch (e: Exception) {
-                processor.error = e.message ?: "recording failed to start"
-            }
-        }
-    }
-
-    fun stopRecording() {
-        val current = handle ?: return
-        val file = recordingFile ?: return
-        scope.launch {
-            try {
-                val durationMs = withContext(Dispatchers.IO) { voiceRecorder.stop() }
-                recording = false
-                recordingFile = null
-                recordingElapsedMs = 0L
-                val saved = withContext(Dispatchers.IO) {
-                    current.saveVoiceNote(
-                        title = "Voice note",
-                        audioPath = file.absolutePath,
-                        durationMs = durationMs.toULong(),
-                    )
-                }
-                processor.refreshNotes()
-                processor.notice = if (AutoProcessQueue.isEnabled(context)) {
-                    "Voice note saved (${saved.audioDuration ?: ""}). Processing on-device…"
-                } else {
-                    "Voice note saved (${saved.audioDuration ?: ""}). " +
-                        "Tap Process to transcribe it on-device."
-                }
-                processor.maybeAutoProcess(saved.id)
-            } catch (e: Exception) {
-                recording = false
-                processor.error = e.message ?: "could not save voice note"
-            }
-        }
-    }
-
-
-    val micPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            startRecording()
-        } else {
-            processor.error = "Microphone permission denied — voice notes are unavailable."
-        }
-    }
-    val hasMicPermission = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.RECORD_AUDIO,
-    ) == PackageManager.PERMISSION_GRANTED
-
-    // Engine idle unload (ADR-0011): 120 s without typing,
-    // processing, or recording drops the resident models.
-    LaunchedEffect(draft, processor.processingNoteId, recording) {
-        kotlinx.coroutines.delay(120_000)
-        if (processor.processingNoteId == null && !recording) {
-            processor.unloadEngine()
-        }
-    }
-
-    LaunchedEffect(recording) {
-        while (recording) {
-            recordingElapsedMs = voiceRecorder.elapsedMs()
-            kotlinx.coroutines.delay(200)
-        }
-    }
-
-    // Capture-entry modes (ADR-0012): hotkey/notification/assistant
-    // voice requests land here once the workspace is open.
-    LaunchedEffect(captureModeState.value, handle) {
-        val mode = captureModeState.value ?: return@LaunchedEffect
-        captureModeState.value = null
-        if (mode == MainActivity.MODE_VOICE && handle != null) {
-            if (hasMicPermission) {
-                startRecording()
-            } else {
-                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            }
-        }
-    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         // Bottom clearance for the floating dock overlay (ADR-0015):
@@ -286,119 +73,196 @@ fun ForYouScreen(
         ),
     ) {
         item {
-        Column {
-        EssenciaSectionLabel("CAPTURE")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaTextField(
-            value = draft,
-            onValueChange = { draft = it },
-            label = "Note",
-            placeholder = "Write a note…",
-            modifier = Modifier
-                .fillMaxWidth()
-                .onFocusChanged { if (it.isFocused) processor.warmEngine() },
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        Row {
-            // The screen's single Execute (Essential Yellow) action.
-            EssenciaButton(
-                label = "Capture",
-                variant = EssenciaButtonVariant.Execute,
-                enabled = handle != null && draft.isNotBlank(),
-                onClick = {
-                    val current = handle ?: return@EssenciaButton
-                    val text = draft
-                    draft = ""
-                    scope.launch {
-                        try {
-                            val saved = withContext(Dispatchers.IO) {
-                                current.saveNote(title = text.take(60), body = text, createdAt = null)
-                            }
-                            processor.refreshNotes()
-                            processor.maybeAutoProcess(saved.id)
-                        } catch (e: Exception) {
-                            processor.error = e.message ?: "save failed"
-                        }
-                    }
-                },
-            )
-        }
-
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        EssenciaSectionLabel("VOICE")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (recording) {
-                // Signal Red dot: reserved for live recording (design §0.2).
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = EssenciaSpacing.sm)
-                        .size(EssenciaSpacing.sm)
-                        .clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(colors.error),
-                )
-                Text(
-                    text = formatElapsed(recordingElapsedMs),
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.body,
-                    fontFamily = FontFamily.Monospace,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
-                EssenciaButton(
-                    label = "Stop",
-                    modifier = Modifier.padding(start = EssenciaSpacing.sm),
-                    variant = EssenciaButtonVariant.Primary,
-                    onClick = { stopRecording() },
-                )
-            } else {
-                EssenciaButton(
-                    label = "Record voice",
-                    variant = EssenciaButtonVariant.Secondary,
-                    enabled = handle != null,
-                    onClick = {
-                        processor.warmEngine()
-                        if (hasMicPermission) {
-                            startRecording()
-                        } else {
-                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    },
-                )
-                Text(
-                    "Saved on this phone; nothing uploads.",
-                    color = colors.textMuted,
-                    fontSize = EssenciaTypeSizes.small,
-                    modifier = Modifier.padding(start = EssenciaSpacing.md),
-                )
-            }
-        }
-
-        }
+            PendingTasksHero(pending = pending, overdue = overdueTaskCount(tasks))
         }
         item {
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        EssenciaSectionLabel("RECENT CAPTURES")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            EssenciaSectionLabel("EVENTS")
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         }
-        if (notes.isEmpty()) {
+        if (events.isEmpty()) {
             item {
                 EssenciaEmptyState(
-                    title = "No captures yet",
-                    body = "Capture a note above. It is saved on this phone first.",
+                    title = "No events yet",
+                    body = "Events captured from your notes will line up here.",
                 )
             }
         } else {
-            items(notes.take(5), key = { it.id }) { note ->
-                DesktopCaptureCard(
-                    note = note,
-                    processing = processor.processingNoteId == note.id,
-                    imageFile = note.imageAsset?.let {
-                        java.io.File(context.filesDir, "blobs/$it")
-                    },
-                    onClick = { onOpenNote(note) },
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm)) {
+                    items(events, key = { it.id }) { event ->
+                        Box(modifier = Modifier.width(224.dp)) {
+                            EssenciaCard {
+                                Text(
+                                    text = event.timeLabel.ifBlank { "Event" },
+                                    color = EssenciaTheme.colors.textMuted,
+                                    fontSize = EssenciaTypeSizes.caption,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                                Text(
+                                    text = event.title.ifBlank { "(untitled)" },
+                                    color = EssenciaTheme.colors.textPrimary,
+                                    fontSize = EssenciaTypeSizes.body,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (event.location.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                                    Text(
+                                        text = event.location,
+                                        color = EssenciaTheme.colors.textMuted,
+                                        fontSize = EssenciaTypeSizes.small,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+        item {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            EssenciaSectionLabel("TODAY'S TASKS")
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        }
+        if (todays.isEmpty()) {
+            item {
+                EssenciaEmptyState(
+                    title = "Nothing due today",
+                    body = "Tasks due today will appear here.",
+                )
+            }
+        } else {
+            item {
+                EssenciaCard {
+                    todays.forEachIndexed { index, task ->
+                        if (index > 0) {
+                            EssenciaDivider()
+                        }
+                        TodayTaskRow(
+                            task = task,
+                            onToggle = { onToggleTask(task) },
+                            onOpen = {
+                                task.captureId?.let(onOpenCapture)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Section 1: the pending-task count, prominent first (ADR-0017). */
+@Composable
+private fun PendingTasksHero(pending: List<TaskFfi>, overdue: Int) {
+    val colors = EssenciaTheme.colors
+    val count = pending.size
+    EssenciaCard {
+        EssenciaSectionLabel("PENDING TASKS")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = count.toString(),
+                color = colors.textDisplay,
+                fontSize = EssenciaTypeSizes.display,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+            Spacer(modifier = Modifier.width(EssenciaSpacing.md))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (count == 1) "pending task" else "pending tasks",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.lg,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (overdue > 0) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    Text(
+                        text = "$overdue overdue",
+                        color = colors.error,
+                        fontSize = EssenciaTypeSizes.small,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else if (count == 0) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    Text(
+                        text = "Nothing open right now.",
+                        color = colors.textMuted,
+                        fontSize = EssenciaTypeSizes.small,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One of today's open tasks: a 48dp checkbox toggle (completing removes
+ * the row and drops the pending count), the title (taps through to the
+ * source capture when the task has one), and the due label — error ink
+ * when overdue, muted otherwise, mirroring the desktop checklist.
+ */
+@Composable
+private fun TodayTaskRow(task: TaskFfi, onToggle: () -> Unit, onOpen: () -> Unit) {
+    val colors = EssenciaTheme.colors
+    val overdue = task.status == "overdue"
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable { onToggle() }
+                .semantics {
+                    contentDescription = "Complete task: ${task.title}"
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(EssenciaRadius.small))
+                    .border(1.dp, colors.dividerStrong, RoundedCornerShape(EssenciaRadius.small)),
+            )
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(enabled = task.captureId != null) { onOpen() }
+                .padding(vertical = EssenciaSpacing.sm),
+        ) {
+            Text(
+                text = task.title.ifBlank { "(untitled task)" },
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+        Text(
+            text = task.dueLabel,
+            color = if (overdue) colors.error else colors.textMuted,
+            fontSize = EssenciaTypeSizes.caption,
+            fontFamily = FontFamily.Monospace,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

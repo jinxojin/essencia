@@ -99,7 +99,7 @@ any screen.
 
 **Bottom navigation (ADR-0013; floating layout ADR-0014).** Four
 destinations mirroring the desktop IA — For You / Library / Search /
-Setup — in a floating stadium-shaped dock on `surfaceRaised` with a
+Settings — in a floating stadium-shaped dock on `surfaceRaised` with a
 `1.dp` hairline border and no shadow, detached from the screen edges by
 token margins (`md` sides aligned with the content margins). Each tab
 owns an equal weighted quarter of the dock (≥48dp target, icon + label
@@ -113,5 +113,5 @@ into the search input (back arrow + the one shared query field + clear),
 the scaffold gives it `imePadding` in that mode only, and it rises to sit
 directly above the keyboard; leaving the tab or dismissing search
 (back arrow / system Back) restores the pinned tab dock in place. Theme follows the system
-by default; the persisted choice lives in Setup > Appearance (System /
+by default; the persisted choice lives in Settings > Appearance (System /
 Light / Dark, plus Extra Dark).

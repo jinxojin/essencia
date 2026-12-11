@@ -67,7 +67,7 @@ These are already coded in both repos; never re-litigate them per screen:
    weight, surface tier, and *uneven* spacing: tight inside a group, wide
    between groups. Whitespace is a Nothing-style tool, not waste.
 3. **Thumb zone.** Primary navigation lives in the bottom bar (our 4
-   destinations — For You / Library / Search / Setup, icon + label each,
+   destinations — For You / Library / Search / Settings, icon + label each,
    equal-width quarters inside a floating rounded dock inset by the
    content margins; ADR-0013/0014). Frequent actions sit low or next to
    their input. Destructive actions sit out of the casual-tap path and are
@@ -124,8 +124,10 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
 `components/` primitives (`EssenciaCard`, `EssenciaButton`, `EssenciaBanner`,
 `EssenciaStatusChip`, `EssenciaEmptyState`, `EssenciaModalSheet`).
 
-- **App scaffold.** Identity header (Essencia + device id, mono) → active
-  destination content → bottom bar (For You / Library / Search / Setup,
+- **App scaffold.** No app/device header and no per-tab title headers
+  (ADR-0018) — the dock tab names the screen; content starts at the top
+  (banners/recording chrome appear when active) → bottom bar (For You /
+  Library / Search / Settings,
   bundled vector icons + labels; selected = monochrome inversion pill —
   `textPrimary` fill stretching its full segment, `background`-colored
   icon/label — per `components/BottomBar.kt`). 4 destinations, all one tap
@@ -152,30 +154,28 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   (never scrub-through — transforming mid-drag would kill the gesture),
   and leaving the tab / back-arrow / system Back restores the pinned tab
   dock. Every other tab and field keeps the pinned, IME-ignoring dock.
-- **For You (feed + compose).** One job: get the thought in. Note field →
-  `Execute` Capture beside it (yellow only when text exists; disabled ghost
-  otherwise) → voice row (secondary `Record voice` + honest "saved on this
-  phone" caption; recording state = red dot + tabular timer + Stop) →
-  RECENT CAPTURES (`LazyColumn` of desktop-style cards, empty = centered
-  `EssenciaEmptyState`). Desktop card anatomy: mono meta row (kind · date
-  from the HLC timestamp) → 140dp image frame (screenshots) or voice cue →
-  semibold title → summary preview → AI badge (e.g. PROCESSING); card
-  actions (Process, Trash) live in the inspector sheet, not on the card.
-  Processing shows per-note busy state. Captures auto-enqueue on save
-  (typed, voice-stop, share import) and drain in the foreground when the
-  Setup > Local AI auto-process switch is on (ADR-0010); engines pre-warm
-  on engagement and unload after 120 s idle or tab exit (ADR-0011).
-  Processing state is scaffold-owned (`home/CaptureProcessor.kt`) so tab
-  switches never cancel it.
-- **Library.** Filter pills with live counts (All / NOTE / IMAGE / VOICE…)
-  over a 2-column staggered masonry of desktop cards (same anatomy as
-  For You recent). Tap a card → inspector sheet.
+- **For You (home).** One job: the welcoming summary — exactly three
+  sections in order and nothing else (ADR-0017): pending-tasks hero
+  (live open count; overdue line when any) → EVENTS (`LazyRow` cards:
+  time label · title · location) → TODAY'S TASKS (open tasks due today:
+  checkbox toggle + title → source-capture inspector + due label).
+  There is NO in-app capture on this tab — capturing is only via the
+  ADR-0012 shortcut/hotkey accessibles and share intents, whose intake
+  and recorder are scaffold-owned (`home/CaptureProcessor.kt`); while
+  recording, the scaffold shows global dot + timer + Stop chrome on
+  every tab. Derivation rules (pending/today) mirror desktop in
+  `home/ForYouData.kt`. Auto-processing (ADR-0010) still drains in the
+  foreground; engine pre-warm/unload (ADR-0011) keys on processing/
+  recording activity, not tab composition.
+- **Library.** Compact filter pills with live counts (All / NOTE / IMAGE /
+  VOICE…; `compact` pill form — 36dp visual in a 48dp hit area) over a
+  2-column staggered masonry of desktop cards. Tap a card → inspector sheet.
 - **Search.** No in-content field — the dock's search-input mode holds the
   one shared query field (ADR-0016; scaffold-owned, live filtering over
   title/body/summary/transcript/tags); recent captures when the query is
   empty, result rows when querying; tap → inspector.
-- **Setup (grouped menu → drill-down, desktop settings anatomy).** Root =
-  one panel headed by a `SETTINGS` section label, with hairline-divided
+- **Settings (grouped menu → drill-down, desktop settings anatomy).** Root =
+  one panel with hairline-divided
   tappable rows (semibold title + muted subtitle + trailing chevron,
   ≥48dp): Appearance / Local AI / Capture / Storage / Sync / About.
   Selecting a row swaps to a back header (arrow + “Settings” + mono

@@ -149,7 +149,11 @@ fun EssenciaButton(
     }
 }
 
-/** Selectable pill chip (pack picker, filters). Min 48.dp tall. */
+/** Selectable pill chip (pack picker, filters). Min 48.dp tall by
+ *  default. [compact] renders the slimmer filter-pill form (36.dp visual
+ *  height, tighter padding, small text) used by the Library filter row
+ *  (ADR-0018): the visual pill centers inside a transparent 48.dp hit
+ *  area, so the touch-target floor still holds. */
 @Composable
 fun EssenciaPill(
     label: String,
@@ -157,30 +161,52 @@ fun EssenciaPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    compact: Boolean = false,
 ) {
     val colors = EssenciaTheme.colors
-    Surface(
-        shape = CircleShape,
-        color = if (selected) colors.textDisplay else colors.surfaceRaised,
-        modifier = modifier
-            .clip(CircleShape)
-            .heightIn(min = 48.dp)
-            .semantics { role = Role.Button }
-            .clickable(enabled = enabled, onClick = onClick),
-    ) {
+    val content: @Composable () -> Unit = {
         Box(
             modifier = Modifier.padding(
-                horizontal = EssenciaSpacing.lg,
-                vertical = EssenciaSpacing.md,
+                horizontal = if (compact) EssenciaSpacing.md else EssenciaSpacing.lg,
+                vertical = if (compact) EssenciaSpacing.sm else EssenciaSpacing.md,
             ),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = label,
                 color = if (selected) colors.background else colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
+                fontSize = if (compact) EssenciaTypeSizes.small else EssenciaTypeSizes.body,
+                maxLines = 1,
             )
         }
+    }
+    if (compact) {
+        Box(
+            modifier = modifier
+                .heightIn(min = 48.dp)
+                .clip(CircleShape)
+                .semantics { role = Role.Button }
+                .clickable(enabled = enabled, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (selected) colors.textDisplay else colors.surfaceRaised,
+                modifier = Modifier.heightIn(min = 36.dp),
+                content = content,
+            )
+        }
+    } else {
+        Surface(
+            shape = CircleShape,
+            color = if (selected) colors.textDisplay else colors.surfaceRaised,
+            modifier = modifier
+                .clip(CircleShape)
+                .heightIn(min = 48.dp)
+                .semantics { role = Role.Button }
+                .clickable(enabled = enabled, onClick = onClick),
+            content = content,
+        )
     }
 }
 

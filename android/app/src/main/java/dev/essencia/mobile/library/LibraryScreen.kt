@@ -21,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaPill
-import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.home.CaptureProcessor
 import dev.essencia.mobile.theme.EssenciaSpacing
 import uniffi.essencia_core.CaptureFfi
@@ -49,8 +48,8 @@ fun LibraryScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        EssenciaSectionLabel("LIBRARY")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        // No LIBRARY title header (ADR-0018): the dock tab names the
+        // screen; the filter row is the first thing on show.
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
@@ -59,12 +58,14 @@ fun LibraryScreen(
                 label = "All (${notes.size})",
                 selected = filter == null,
                 onClick = { filter = null },
+                compact = true,
             )
             counts.entries.sortedBy { it.key }.forEach { (kind, count) ->
                 EssenciaPill(
                     label = "${captureKindTitle(kind)} ($count)",
                     selected = filter == kind,
                     onClick = { filter = kind },
+                    compact = true,
                 )
             }
         }

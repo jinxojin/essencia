@@ -12,7 +12,7 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   `LocalEssenciaColors` for `Light`, `Dark`, and `ExtraDark` (OLED `#000000`);
   spacing/radii/type sizes are read from the `EssenciaSpacing` /
   `EssenciaRadius` / `EssenciaTypeSizes` objects in `Tokens.kt`. The scaffold
-  resolves the palette from the persisted Setup > Appearance choice
+  resolves the palette from the persisted Settings > Appearance choice
   (System by default, following `isSystemInDarkTheme()`).
 - **`Tokens.kt`** — Single Kotlin home for all hex values, verified by unit
   test against desktop `../open-essential/design/TOKENS.toml`.
@@ -33,7 +33,7 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   `1.dp` top hairline, zero blur/drop shadow, respects IME insets.
 - **`EssenciaBottomBar(destination, onSelect, modifier, searchActive, searchQuery, onSearchQueryChange, onCloseSearch, onActivateSearch, searchFocusRequester, searchFieldCanFocus)`** — Floating bottom
   navigation for the four `EssenciaDestination` tabs (For You / Library /
-  Search / Setup; ADR-0013, layout per ADR-0014): a stadium-shaped
+  Search / Settings; ADR-0013, layout per ADR-0014): a stadium-shaped
   `CircleShape` dock on `surfaceRaised` with a `1.dp` `dividerSubtle`
   hairline border (no shadow), detached from the screen edges by token
   margins (`md` sides aligned with the content margins, `sm` top/bottom).
@@ -53,8 +53,10 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   content column's `imePadding`).
   **Search-input mode (ADR-0016):** while `searchActive` is true the same
   stadium dock replaces the tab row with back-arrow (`onCloseSearch`) +
-  the shared `searchQuery` field (`EssenciaTextField`, `singleLine`) +
-  clear-X (`ic_close`, only while the query is non-empty), and the
+  the shared `searchQuery` field (`EssenciaTextField`, `singleLine`,
+  fixed `56.dp` height) + clear-X (`ic_close`, icon/tap only while the
+  query is non-empty — its 48dp slot is always reserved so the field
+  never resizes/shifts between empty and typed states), and the
   scaffold adds `imePadding()` to the dock modifier in this mode only, so
   the dock rises with the keyboard and sits directly above it. Activation
   is tap on Search or a drag that *ends* on Search (never scrub-through);
@@ -79,9 +81,12 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 - **`EssenciaIconButton(iconRes, contentDescription, onClick, tint?)`** —
   `48.dp × 48.dp` touch target rendering a bundled monochrome vector drawable
   (`24.dp` icon, `1.75.dp` rounded stroke).
-- **`EssenciaPill(label, selected, onClick)`** — `CircleShape` filter/tag chip
-  (`surfaceRaised` unselected, high-contrast selected), wrapped with `FlowRow`
-  or horizontal scroll with clean bottom breathing room.
+- **`EssenciaPill(label, selected, onClick, compact = false)`** — `CircleShape`
+  filter/tag chip (`surfaceRaised` unselected, high-contrast selected; min
+  48.dp tall), wrapped with `FlowRow` or horizontal scroll with clean bottom
+  breathing room. `compact` renders the slimmer filter form (36.dp visual
+  pill centered in a transparent 48.dp hit area, tighter padding, small
+  text) — used by the Library filter row (ADR-0018).
 - **`EssenciaSwitch(checked, onCheckedChange, contentDescription)`** — Flat
   monochrome track + crisp thumb, `48.dp` touch target, zero Material ripple
   bleed.

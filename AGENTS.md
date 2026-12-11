@@ -108,8 +108,8 @@ capabilities — record unknowns as unknown and stop.
    capture is enqueued and processed on-device (text, transcription,
    vision) while the app is open. Engines pre-warm on capture
    engagement and stay resident across processes (single-entry cache,
-   ADR-0011), unloading after 120 s idle or when the For You
-   (capture) tab leaves. A Models-screen switch opts out back to
+   ADR-0011), unloading after 120 s without processing/recording
+   activity. A Models-screen switch opts out back to
    manual per-capture Process (the button stays for reprocessing).
    Never a background service or wake lock. Phone and desktop AI
    results are interchangeable through the dual-stamp AI field group
@@ -141,14 +141,16 @@ android/app/src/main/java/dev/essencia/mobile/
   identity/                  Keystore-wrapped device identity/vault cipher
   models/                    model packs, downloader, registry, CpuFeatureGate
   pairing/                   QR show/scan/fingerprint confirm (ADR-0007)
-  home/                      ForYouScreen (quick capture + voice + recent) +
-                             scaffold-owned CaptureProcessor (ADR-0010/0011)
+  home/                      ForYouScreen home tab (pending hero + events row
+                             + today's tasks, ADR-0017; no in-app capture) +
+                             ForYouData derivations + scaffold-owned
+                             CaptureProcessor (intake/recorder/processing)
   library/                   LibraryScreen (filter pills + 2-col masonry
                              DesktopCaptureCard) + CaptureInspectorSheet
   search/                    SearchScreen (result rows for the scaffold-owned
                              query; the field itself is the bottom dock's
                              search-input mode, ADR-0016)
-  setup/                     SetupScreen: grouped menu (Appearance / Local AI /
+  setup/                     SettingsScreen: grouped menu (Appearance / Local AI /
                              Capture / Storage / Sync / About) with per-group
                              drill-down detail pages, desktop settings anatomy
                              (ADR-0014); Trash, Models and Pairing are

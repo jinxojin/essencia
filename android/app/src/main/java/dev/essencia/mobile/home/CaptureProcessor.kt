@@ -1,20 +1,35 @@
 package dev.essencia.mobile.home
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.essencia.mobile.MainActivity
 import dev.essencia.mobile.capture.AutoProcessQueue
+import dev.essencia.mobile.capture.VoiceRecorder
+import dev.essencia.mobile.capture.sharedTextBody
+import dev.essencia.mobile.capture.sharedTextTitle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -22,6 +37,33 @@ import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_mobile.TransportHandle
+
+/** Recording timer label, e.g. "1:05" (minutes not wrapped). */
+fun formatElapsed(ms: Long): String {
+    val totalSeconds = ms / 1000
+    return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
+}
+
+/** Display name for a shared image URI, or a generic title. */
+private fun sharedImageTitle(context: Context, uri: Uri): String {
+    try {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index >= 0 && cursor.moveToFirst()) {
+                cursor.getString(index)?.takeIf { it.isNotBlank() }?.let { return it }
+            }
+        }
+    } catch (e: Exception) {
+        // Fall through to the generic title below.
+    }
+    return "Shared image"
+}
 
 /** Engine inputs resolved for one Process tap (ADR-0008 slices 3–5). */
 data class ProcessSelection(
@@ -53,6 +95,86 @@ class CaptureProcessor(
     var notice by mutableStateOf<String?>(null)
     var error by mutableStateOf<String?>(null)
     var notesLoaded by mutableStateOf(false)
+
+    // Voice capture (ADR-0012 hotkeys + assistant): recorder state is
+    // scaffold-owned since the For You rework (ADR-0017) removed the
+    // in-app capture UI — hotkey voice requests land here directly and
+    // the scaffold renders recording chrome (dot + timer + Stop).
+    var recording by mutableStateOf(false)
+    var recordingElapsedMs by mutableStateOf(0L)
+    private var recordingFile: java.io.File? = null
+    private val voiceRecorder = VoiceRecorder(context)
+
+    /** Set by the composing owner to launch the mic permission request. */
+    var micPermissionRequest: () -> Unit = {}
+
+    fun recorderElapsedMs(): Long = voiceRecorder.elapsedMs()
+
+    /** Entry point for hotkey/assistant voice requests (ADR-0012). */
+    fun requestVoiceCapture() {
+        if (getHandle() == null) return
+        warmEngine()
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            startRecording()
+        } else {
+            micPermissionRequest()
+        }
+    }
+
+    fun startRecording() {
+        if (getHandle() == null) return
+        scope.launch {
+            try {
+                val dir = java.io.File(context.filesDir, "audio")
+                val file = java.io.File(dir, "voice-${System.currentTimeMillis()}.wav")
+                val started = withContext(Dispatchers.IO) { voiceRecorder.start(file) }
+                if (!started) {
+                    error = "Microphone could not start recording."
+                } else {
+                    recordingFile = file
+                    recordingElapsedMs = 0L
+                    recording = true
+                }
+            } catch (e: Exception) {
+                error = e.message ?: "recording failed to start"
+            }
+        }
+    }
+
+    fun stopRecording() {
+        val current = getHandle() ?: return
+        val file = recordingFile ?: return
+        scope.launch {
+            try {
+                val durationMs = withContext(Dispatchers.IO) { voiceRecorder.stop() }
+                recording = false
+                recordingFile = null
+                recordingElapsedMs = 0L
+                val saved = withContext(Dispatchers.IO) {
+                    current.saveVoiceNote(
+                        title = "Voice note",
+                        audioPath = file.absolutePath,
+                        durationMs = durationMs.toULong(),
+                    )
+                }
+                refreshNotes()
+                notice = if (AutoProcessQueue.isEnabled(context)) {
+                    "Voice note saved (${saved.audioDuration ?: ""}). Processing on-device…"
+                } else {
+                    "Voice note saved (${saved.audioDuration ?: ""}). " +
+                        "Tap Process to transcribe it on-device."
+                }
+                maybeAutoProcess(saved.id)
+            } catch (e: Exception) {
+                recording = false
+                error = e.message ?: "could not save voice note"
+            }
+        }
+    }
 
     suspend fun refreshNotes() {
         val current = getHandle() ?: return
@@ -245,15 +367,24 @@ fun rememberCaptureProcessor(
     getNotes: () -> List<CaptureFfi>,
     setNotes: (List<CaptureFfi>) -> Unit,
     onTrashed: () -> Unit = {},
+    sharedTextState: MutableState<String?>,
+    captureModeState: MutableState<String?>,
+    pendingImageUrisState: MutableState<List<Uri>>,
 ): CaptureProcessor {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
+    // rememberUpdatedState, not bare parameter capture: lambdas created
+    // inside remember{} would otherwise freeze the first-composition
+    // (null) handle/transport forever — manual Process and hotkey voice
+    // silently no-oped on device (found during ADR-0017 verification).
+    val currentHandle by rememberUpdatedState(handle)
+    val currentTransport by rememberUpdatedState(transport)
     val processor = remember {
         CaptureProcessor(
             scope = scope,
             context = context,
-            getHandle = { handle },
-            getTransport = { transport },
+            getHandle = { currentHandle },
+            getTransport = { currentTransport },
             getNotes = getNotes,
             setNotes = setNotes,
             onTrashed = onTrashed,
@@ -262,6 +393,113 @@ fun rememberCaptureProcessor(
 
     LaunchedEffect(transport) {
         processor.warmEngine()
+    }
+
+    // Mic permission for hotkey voice capture (ADR-0012): prime at the
+    // moment of need; denial surfaces honestly and capture stays usable
+    // through every other path.
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            processor.startRecording()
+        } else {
+            processor.error = "Microphone permission denied — voice notes are unavailable."
+        }
+    }
+    SideEffect {
+        processor.micPermissionRequest = {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // Share-sheet capture (M1): once the workspace is open, turn any
+    // pending ACTION_SEND text into a note (capture never waits).
+    LaunchedEffect(handle, sharedTextState.value) {
+        val text = sharedTextState.value ?: return@LaunchedEffect
+        val current = handle ?: return@LaunchedEffect
+        try {
+            val saved = withContext(Dispatchers.IO) {
+                current.saveNote(
+                    title = sharedTextTitle(text),
+                    body = sharedTextBody(text),
+                    createdAt = null,
+                )
+            }
+            sharedTextState.value = null
+            processor.refreshNotes()
+            processor.maybeAutoProcess(saved.id)
+            processor.notice = "Shared text saved as a note."
+        } catch (e: CancellationException) {
+            // Effect relaunched (state write above cancels this job);
+            // cancellation is not an intake failure.
+            throw e
+        } catch (e: Exception) {
+            sharedTextState.value = null
+            processor.error = e.message ?: "failed to save shared text"
+        }
+    }
+
+    // Share-sheet images (ADR-0012): stream each URI to a temp file,
+    // save through the workspace core, then auto-process like any
+    // other capture. Runs once per delivered intent batch.
+    LaunchedEffect(pendingImageUrisState.value, handle) {
+        val uris = pendingImageUrisState.value
+        if (uris.isEmpty()) return@LaunchedEffect
+        pendingImageUrisState.value = emptyList()
+        val current = handle ?: return@LaunchedEffect
+        uris.forEach { uri ->
+            try {
+                val saved = withContext(Dispatchers.IO) {
+                    val file = java.io.File(
+                        context.cacheDir,
+                        "shared-${System.currentTimeMillis()}.img",
+                    )
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("could not read shared image")
+                    input.use { stream ->
+                        file.outputStream().use { stream.copyTo(it) }
+                    }
+                    current.saveImageCapture(
+                        file.absolutePath,
+                        sharedImageTitle(context, uri),
+                        java.io.File(context.filesDir, "blobs").absolutePath,
+                    )
+                }
+                processor.refreshNotes()
+                processor.notice = "Shared image saved."
+                processor.maybeAutoProcess(saved.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                processor.error = e.message ?: "failed to save shared image"
+            }
+        }
+    }
+
+    // Capture-entry modes (ADR-0012): hotkey/notification/assistant
+    // voice requests land here once the workspace is open, on any tab.
+    LaunchedEffect(captureModeState.value, handle) {
+        val mode = captureModeState.value ?: return@LaunchedEffect
+        captureModeState.value = null
+        if (mode == MainActivity.MODE_VOICE && handle != null) {
+            processor.requestVoiceCapture()
+        }
+    }
+
+    // Recording timer + engine idle unload (ADR-0011): 120 s without
+    // processing or recording drops the resident models.
+    LaunchedEffect(processor.recording) {
+        while (processor.recording) {
+            processor.recordingElapsedMs = processor.recorderElapsedMs()
+            kotlinx.coroutines.delay(200)
+        }
+    }
+    LaunchedEffect(processor.processingNoteId, processor.recording) {
+        kotlinx.coroutines.delay(120_000)
+        if (processor.processingNoteId == null && !processor.recording) {
+            processor.unloadEngine()
+        }
     }
 
     // Refresh + drain when another component enqueues (screenshot
