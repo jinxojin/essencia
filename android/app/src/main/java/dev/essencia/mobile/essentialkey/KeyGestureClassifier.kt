@@ -37,6 +37,24 @@ class KeyGestureClassifier(
      * volume-down always passes null (single press = volume).
      */
     private val singleActionProvider: () -> GestureAction? = { null },
+    /**
+     * Resolves the hold action at hold-deadline time (ADR-0037), or
+     * null for "none" (swallow silently). Default keeps the classic
+     * long-press → voice mapping.
+     */
+    private val holdActionProvider: () -> GestureAction? = { GestureAction.VOICE },
+    /**
+     * Resolves a multi-press count (≥2) at decision time (ADR-0037),
+     * or null for "none". Default keeps double → screenshot,
+     * triple-or-more → compose.
+     */
+    private val multiPressActionProvider: (pressCount: Int) -> GestureAction? = { count ->
+        when {
+            count >= 3 -> GestureAction.COMPOSE
+            count == 2 -> GestureAction.SCREENSHOT
+            else -> null
+        }
+    },
 ) {
 
     companion object {
@@ -80,29 +98,31 @@ class KeyGestureClassifier(
     }
 
     /**
-     * Hold deadline reached while still down: fires VOICE once.
-     * Caller schedules this [HOLD_MS] after each DOWN and cancels on UP.
+     * Hold deadline reached while still down: fires the hold action
+     * once (null = configured "none", gesture swallowed). Caller
+     * schedules this [HOLD_MS] after each DOWN and cancels on UP.
      */
     fun onHoldTimeout(nowMs: Long): GestureAction? {
         if (!isDown || holdFired || nowMs - downAtMs < HOLD_MS) return null
         holdFired = true
         pressCount = 0
         candidateCount = 0
-        return GestureAction.VOICE
+        return holdActionProvider()
     }
 
     /**
      * Double-press window expired after the last UP: resolves the
-     * pending count (screenshot/compose), or nothing for a single.
+     * pending count via the multi-press provider (≥2) or the single
+     * provider (1), each possibly null for "none"/ignored.
      * Caller schedules this [DOUBLE_PRESS_MS] after each UP and
      * cancels on the next DOWN.
      */
     fun onDecisionTimeout(): GestureAction? {
         if (isDown || pressCount == 0) return null
-        val action = when {
-            pressCount >= 3 -> GestureAction.COMPOSE
-            pressCount == 2 -> GestureAction.SCREENSHOT
-            else -> singleActionProvider()
+        val action = if (pressCount >= 2) {
+            multiPressActionProvider(pressCount)
+        } else {
+            singleActionProvider()
         }
         pressCount = 0
         candidateCount = 0

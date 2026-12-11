@@ -116,6 +116,53 @@ class KeyGestureClassifierTest {
     }
 
     @Test
+    fun customHoldProviderOverridesVoiceAndNoneSwallows() {
+        val screenshotHold = KeyGestureClassifier(
+            KeySource.ESSENTIAL,
+            holdActionProvider = { GestureAction.SCREENSHOT },
+        )
+        screenshotHold.onDown(0, 0)
+        assertEquals(GestureAction.SCREENSHOT, screenshotHold.onHoldTimeout(600))
+
+        val noneHold = KeyGestureClassifier(
+            KeySource.ESSENTIAL,
+            holdActionProvider = { null },
+        )
+        noneHold.onDown(0, 0)
+        assertNull(noneHold.onHoldTimeout(600)) // configured "none"
+        assertTrue(noneHold.onUp())
+        assertNull(noneHold.onDecisionTimeout()) // hold consumed the gesture
+    }
+
+    @Test
+    fun customMultiPressProviderRemapsCounts() {
+        val c = KeyGestureClassifier(
+            KeySource.ESSENTIAL,
+            multiPressActionProvider = { count ->
+                if (count >= 3) GestureAction.VOICE else GestureAction.COMPOSE
+            },
+        )
+        press(c, 0, 100)
+        press(c, 300, 400)
+        assertEquals(GestureAction.COMPOSE, c.onDecisionTimeout())
+        press(c, 1000, 1100)
+        press(c, 1300, 1400)
+        press(c, 1600, 1700)
+        assertEquals(GestureAction.VOICE, c.onDecisionTimeout())
+    }
+
+    @Test
+    fun customMultiPressProviderNoneSwallowsDouble() {
+        val c = KeyGestureClassifier(
+            KeySource.ESSENTIAL,
+            multiPressActionProvider = { null },
+        )
+        press(c, 0, 100)
+        press(c, 300, 400)
+        assertNull(c.onDecisionTimeout())
+    }
+
+    @Test
     fun decisionWhileNextPressDownWaits() {
         val c = KeyGestureClassifier(KeySource.ESSENTIAL)
         press(c, 0, 100)

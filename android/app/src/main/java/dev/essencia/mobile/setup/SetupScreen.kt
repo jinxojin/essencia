@@ -69,6 +69,7 @@ import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
+import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.capture.CaptureNotification
 import dev.essencia.mobile.capture.EngineAlwaysOn
 import dev.essencia.mobile.models.ModelRegistry
@@ -135,6 +136,37 @@ fun SettingsScreen(
     }
     var assistAction by remember {
         mutableStateOf(CaptureAccessibles.assistAction(context))
+    }
+    // Configurable Essential Key gestures (ADR-0037): stored action
+    // per press pattern, edited via the picker sheet below.
+    var essentialActions by remember {
+        mutableStateOf(
+            listOf(
+                CaptureAccessibles.GESTURE_SINGLE,
+                CaptureAccessibles.GESTURE_HOLD,
+                CaptureAccessibles.GESTURE_DOUBLE,
+                CaptureAccessibles.GESTURE_TRIPLE,
+            ).associateWith { gesture ->
+                CaptureAccessibles.essentialGestureAction(context, gesture)
+            },
+        )
+    }
+    var essentialPickerGesture by remember { mutableStateOf<String?>(null) }
+
+    fun essentialActionLabel(action: String): String = when (action) {
+        CaptureAccessibles.ACTION_VOICE -> "Voice memo"
+        CaptureAccessibles.ACTION_SCREENSHOT -> "Screenshot"
+        CaptureAccessibles.ACTION_COMPOSE -> "Open note"
+        CaptureAccessibles.ACTION_ASSISTANT -> "Assistant action"
+        else -> "None"
+    }
+
+    fun essentialGestureLabel(gesture: String): String = when (gesture) {
+        CaptureAccessibles.GESTURE_SINGLE -> "Single press"
+        CaptureAccessibles.GESTURE_HOLD -> "Press and hold"
+        CaptureAccessibles.GESTURE_DOUBLE -> "Double press"
+        CaptureAccessibles.GESTURE_TRIPLE -> "Triple press"
+        else -> gesture
     }
     var captureNotif by remember {
         mutableStateOf(CaptureAccessibles.notificationEnabled(context))
@@ -462,13 +494,11 @@ fun SettingsScreen(
                                 Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                                 Text(
                                     if (accessibilityOn && singlePressFreed) {
-                                        "On, single press freed below. Double-press " +
-                                            "captures the screen, triple-press opens a " +
-                                            "note, long-press starts voice."
+                                        "On, single press freed below. What each press " +
+                                            "does is configurable in Essential Key presses."
                                     } else if (accessibilityOn) {
-                                        "On. Double-press captures the screen, triple-press " +
-                                            "opens a note, long-press starts voice. Single " +
-                                            "press stays with Essential Space until freed below."
+                                        "On. Single press stays with Essential Space until " +
+                                            "freed below; all press actions are configurable."
                                     } else {
                                         "Off. Enable Essencia in Android Accessibility " +
                                             "settings for Essential Key and volume shortcuts. " +
@@ -597,6 +627,82 @@ fun SettingsScreen(
                                         "adb shell pm disable-user --user 0 " +
                                         "com.nothing.ntessentialrecorder\n" +
                                         "Restore: adb shell pm enable <package>",
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                            EssenciaCard(padding = EssenciaSpacing.lg) {
+                                SettingsCardTitle("Essential Key presses")
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                                SettingsCardDescription(
+                                    "What each Essential Key press does. Changes apply right away.",
+                                )
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                // Single press only reaches Essencia once
+                                // Essential Space is freed (card above);
+                                // on non-Nothing devices nothing blocks it.
+                                val singleFreed = nothingPackages.isEmpty() || singlePressFreed
+                                EssentialGestureRow(
+                                    label = "Single press",
+                                    valueLabel = essentialActionLabel(
+                                        essentialActions.getValue(
+                                            CaptureAccessibles.GESTURE_SINGLE,
+                                        ),
+                                    ),
+                                    enabled = singleFreed,
+                                    onClick = {
+                                        essentialPickerGesture =
+                                            CaptureAccessibles.GESTURE_SINGLE
+                                    },
+                                )
+                                if (!singleFreed) {
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                                    Text(
+                                        "Stays with Essential Space until freed above.",
+                                        color = colors.textMuted,
+                                        fontSize = EssenciaTypeSizes.caption,
+                                    )
+                                }
+                                EssenciaDivider()
+                                EssentialGestureRow(
+                                    label = "Press and hold",
+                                    valueLabel = essentialActionLabel(
+                                        essentialActions.getValue(
+                                            CaptureAccessibles.GESTURE_HOLD,
+                                        ),
+                                    ),
+                                    enabled = true,
+                                    onClick = {
+                                        essentialPickerGesture =
+                                            CaptureAccessibles.GESTURE_HOLD
+                                    },
+                                )
+                                EssenciaDivider()
+                                EssentialGestureRow(
+                                    label = "Double press",
+                                    valueLabel = essentialActionLabel(
+                                        essentialActions.getValue(
+                                            CaptureAccessibles.GESTURE_DOUBLE,
+                                        ),
+                                    ),
+                                    enabled = true,
+                                    onClick = {
+                                        essentialPickerGesture =
+                                            CaptureAccessibles.GESTURE_DOUBLE
+                                    },
+                                )
+                                EssenciaDivider()
+                                EssentialGestureRow(
+                                    label = "Triple press",
+                                    valueLabel = essentialActionLabel(
+                                        essentialActions.getValue(
+                                            CaptureAccessibles.GESTURE_TRIPLE,
+                                        ),
+                                    ),
+                                    enabled = true,
+                                    onClick = {
+                                        essentialPickerGesture =
+                                            CaptureAccessibles.GESTURE_TRIPLE
+                                    },
                                 )
                             }
                             Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
@@ -854,6 +960,81 @@ fun SettingsScreen(
             )
         }
     }
+
+    // Essential Key action picker (ADR-0037): one sheet per gesture,
+    // check mark on the current action. Single press additionally
+    // offers "Follow assistant action" (the pre-configuration default).
+    essentialPickerGesture?.let { gesture ->
+        val options = if (gesture == CaptureAccessibles.GESTURE_SINGLE) {
+            listOf(
+                CaptureAccessibles.ACTION_ASSISTANT,
+                CaptureAccessibles.ACTION_VOICE,
+                CaptureAccessibles.ACTION_SCREENSHOT,
+                CaptureAccessibles.ACTION_COMPOSE,
+                CaptureAccessibles.ACTION_NONE,
+            )
+        } else {
+            listOf(
+                CaptureAccessibles.ACTION_VOICE,
+                CaptureAccessibles.ACTION_SCREENSHOT,
+                CaptureAccessibles.ACTION_COMPOSE,
+                CaptureAccessibles.ACTION_NONE,
+            )
+        }
+        EssenciaModalSheet(onDismiss = { essentialPickerGesture = null }) {
+            Text(
+                essentialGestureLabel(gesture),
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            options.forEach { action ->
+                val selected = essentialActions[gesture] == action
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable {
+                            CaptureAccessibles.setEssentialGestureAction(
+                                context,
+                                gesture,
+                                action,
+                            )
+                            essentialActions = essentialActions + (gesture to action)
+                            essentialPickerGesture = null
+                        }
+                        .semantics {
+                            contentDescription = essentialActionLabel(action)
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        essentialActionLabel(action),
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                        fontWeight = if (selected) {
+                            FontWeight.SemiBold
+                        } else {
+                            FontWeight.Normal
+                        },
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (selected) {
+                        Icon(
+                            painter = painterResource(
+                                dev.essencia.mobile.R.drawable.ic_check,
+                            ),
+                            contentDescription = null,
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 private enum class SetupPage(
@@ -988,6 +1169,51 @@ private fun SettingsCardDescription(text: String) {
         color = EssenciaTheme.colors.textSecondary,
         fontSize = EssenciaTypeSizes.small,
     )
+}
+
+/** Essential Key gesture row (ADR-0037): gesture label left, current
+ *  action as a tabular-mono value with chevron trailing; whole row
+ *  opens the action picker sheet. Disabled rows (single press while
+ *  Essential Space still owns it) mute and do not respond. */
+@Composable
+private fun EssentialGestureRow(
+    label: String,
+    valueLabel: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = label },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = if (enabled) colors.textPrimary else colors.textMuted,
+            fontSize = EssenciaTypeSizes.body,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = valueLabel,
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.small,
+            fontFamily = FontFamily.Monospace,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+        )
+        Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
+        Icon(
+            painter = painterResource(dev.essencia.mobile.R.drawable.ic_chevron_right),
+            contentDescription = null,
+            tint = colors.textMuted,
+            modifier = Modifier.size(24.dp),
+        )
+    }
 }
 
 /** Switch section: title + switch on the first line, description full

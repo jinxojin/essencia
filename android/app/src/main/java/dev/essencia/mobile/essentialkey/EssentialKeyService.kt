@@ -24,9 +24,11 @@ import java.io.FileOutputStream
 /**
  * Essential Key / volume hotkey listener (ADR-0012). Filtered hardware
  * key events only — window content is never retrieved (see
- * res/xml/key_service.xml). Gestures resolve in [KeyGestureClassifier]:
- * double-press → screenshot, triple-press → compose, long-press →
- * voice. Screenshot captures save silently through the workspace core
+ * res/xml/key_service.xml). Gestures resolve in [KeyGestureClassifier];
+ * Essential Key actions are user-configurable per press pattern
+ * (ADR-0037, defaults: double → screenshot, triple → compose,
+ * long-press → voice, single → assistant action once freed).
+ * Screenshot captures save silently through the workspace core
  * and join the automatic processing queue; compose/voice open the app
  * at that mode. The service instance is exposed (same-process) so the
  * capture notification and assistant session can request screenshots.
@@ -50,19 +52,48 @@ class EssentialKeyService : AccessibilityService() {
         KeySource.ESSENTIAL,
         singleActionProvider = {
             // Single press belongs to the system until the user frees
-            // it (Settings > CAPTURE wizard); only then does it follow
-            // the configured assistant action.
+            // it (Settings > CAPTURE wizard); only then does the
+            // configured single-press action apply (ADR-0037).
             if (isSinglePressFreed()) {
-                when (CaptureAccessibles.assistAction(this)) {
-                    CaptureAccessibles.ASSIST_SCREENSHOT -> GestureAction.SCREENSHOT
-                    CaptureAccessibles.ASSIST_NOTE -> GestureAction.COMPOSE
-                    else -> GestureAction.VOICE
-                }
+                essentialActionFor(CaptureAccessibles.GESTURE_SINGLE)
             } else {
                 null
             }
         },
+        holdActionProvider = {
+            essentialActionFor(CaptureAccessibles.GESTURE_HOLD)
+        },
+        multiPressActionProvider = { count ->
+            essentialActionFor(
+                if (count >= 3) {
+                    CaptureAccessibles.GESTURE_TRIPLE
+                } else {
+                    CaptureAccessibles.GESTURE_DOUBLE
+                },
+            )
+        },
     )
+
+    /**
+     * Maps a stored gesture action (ADR-0037) to a capture action.
+     * "Assistant action" defers to the assistant-action pref (the
+     * pre-configuration single-press behavior); "none" and unknown
+     * values resolve to null (gesture swallowed silently).
+     */
+    private fun essentialActionFor(gesture: String): GestureAction? =
+        when (CaptureAccessibles.essentialGestureAction(this, gesture)) {
+            CaptureAccessibles.ACTION_VOICE -> GestureAction.VOICE
+            CaptureAccessibles.ACTION_SCREENSHOT -> GestureAction.SCREENSHOT
+            CaptureAccessibles.ACTION_COMPOSE -> GestureAction.COMPOSE
+            CaptureAccessibles.ACTION_ASSISTANT -> when (
+                CaptureAccessibles.assistAction(this)
+            ) {
+                CaptureAccessibles.ASSIST_SCREENSHOT -> GestureAction.SCREENSHOT
+                CaptureAccessibles.ASSIST_NOTE -> GestureAction.COMPOSE
+                else -> GestureAction.VOICE
+            }
+            else -> null
+        }
 
     /**
      * True when neither Nothing handler package blocks the key:

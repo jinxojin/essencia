@@ -219,7 +219,11 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   switches: "Process captures automatically", "Warm engine on
   capture" (gesture-decision pre-warm, default on, ADR-0033), and
   "Keep AI engine always on" (disables the 120 s idle unload while
-  the process lives, default off, ADR-0034).
+  the process lives, default off, ADR-0034). The Capture detail
+  carries an "Essential Key presses" card (ADR-0037): single / press
+  and hold / double / triple each assignable (Voice memo /
+  Screenshot / Open note / None, single also "Assistant action");
+  single row disabled until Essential Space is freed.
   Destructive/unpair actions isolated at the group's end or in a confirm
   sheet. Theme follows the system by default (persisted
   System/Light/Dark + Extra Dark choice in the Appearance detail).
