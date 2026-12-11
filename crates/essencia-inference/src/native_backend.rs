@@ -17,6 +17,9 @@ use crate::prompt::ExtractionRequest;
 #[derive(Debug, Clone)]
 pub struct NativeBackend {
     pub text_model: Option<String>,
+    /// Multimodal projector (mmproj GGUF) paired with `text_model`
+    /// for vision attempts; `None` keeps vision honestly rejected.
+    pub vision_projector: Option<String>,
     pub speech_model: Option<String>,
     pub threads: u32,
     pub gpu_layers: i32,
@@ -28,6 +31,7 @@ impl Default for NativeBackend {
     fn default() -> Self {
         Self {
             text_model: None,
+            vision_projector: None,
             speech_model: None,
             threads: 4,
             gpu_layers: 0,
@@ -49,9 +53,41 @@ impl NativeBackend {
 
 impl InferenceBackend for NativeBackend {
     fn extract(&mut self, request: &ExtractionRequest) -> Result<String, InferenceError> {
+        #[cfg(feature = "native-llama")]
+        if let Some(image_path) = request.image_path.as_deref() {
+            let Some(projector) = self.vision_projector.as_deref() else {
+                // No projector selected: reject so the pipeline ladder
+                // degrades to its text-only attempt (ADR-0008 slice 5).
+                return Err(InferenceError::Rejected(
+                    "no vision projector selected".to_owned(),
+                ));
+            };
+            let Some(model) = self.text_model.as_deref() else {
+                return Err(InferenceError::Unavailable(
+                    "no text model selected".to_owned(),
+                ));
+            };
+            let prompt =
+                crate::prompt::build_chat_prompt(&request.system_prompt, &request.user_text, true);
+            let config = crate::native_llama::LlamaConfig {
+                n_ctx: self.n_ctx,
+                threads: self.threads,
+                gpu_layers: self.gpu_layers,
+                max_tokens: self.max_tokens,
+            };
+            return crate::native_llama::generate_with_image(
+                model,
+                projector,
+                image_path,
+                &prompt,
+                &config,
+                request.temperature,
+            );
+        }
+        #[cfg(not(feature = "native-llama"))]
         if request.image_path.is_some() {
             return Err(InferenceError::Rejected(
-                "vision (mtmd) engine not enabled in this build yet".to_owned(),
+                "vision (mtmd) engine not compiled into this build".to_owned(),
             ));
         }
         #[cfg(feature = "native-llama")]

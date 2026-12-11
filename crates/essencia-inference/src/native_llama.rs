@@ -1,12 +1,13 @@
-//! llama.cpp text engine (ADR-0008 slice 1 spike; feature
+//! llama.cpp text + vision engine (ADR-0008 slices 1/5; feature
 //! `native-llama`).
 //!
 //! Original Rust over the `llama-cpp-2` bindings: load a GGUF, tokenize
 //! a fully rendered prompt, prefill, then greedily/temperature-sample
 //! up to a token cap. The model is loaded per call for now (mmap makes
-//! this cheap); a cached engine is slice-3 work. Vision/mtmd is
-//! slice 5 — this module is text-only and callers must not pass image
-//! content here.
+//! this cheap); a cached engine is later work. Vision goes through
+//! llama.cpp's mtmd (`generate_with_image`): the `<__media__>`
+//! placeholder in the ChatML prompt is replaced by image embeddings
+//! from the mmproj projector.
 
 use std::num::NonZeroU32;
 use std::path::Path;
@@ -17,6 +18,7 @@ use llama_cpp_2::context::params::LlamaContextParams;
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::params::LlamaModelParams;
+use llama_cpp_2::mtmd::{MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText};
 use llama_cpp_2::sampling::LlamaSampler;
 
 use crate::bench::{BackendBench, BackendKind};
@@ -192,6 +194,183 @@ pub fn generate_measured(
     })
 }
 
+/// Image token budget guard (reference policy, ADR-0008 slice 5):
+/// cap the long side at 1280 px and total pixels at 1280² before the
+/// image reaches the vision tower. Returns borrowed data unchanged
+/// when within budget.
+pub const MAX_IMAGE_SIDE: u32 = 1280;
+pub const MAX_IMAGE_PIXELS: u64 = 1280 * 1280;
+
+/// Nearest-neighbor downscale of packed RGB24 pixels to fit the
+/// vision budget. Pure; unit-tested.
+pub fn downscale_rgb_limit(
+    nx: u32,
+    ny: u32,
+    rgb: &[u8],
+    max_side: u32,
+    max_pixels: u64,
+) -> (u32, u32, Vec<u8>) {
+    let pixels = u64::from(nx) * u64::from(ny);
+    if nx == 0 || ny == 0 || rgb.len() < (pixels as usize) * 3 {
+        return (nx, ny, rgb.to_vec());
+    }
+    if nx.max(ny) <= max_side && pixels <= max_pixels {
+        return (nx, ny, rgb.to_vec());
+    }
+    let scale_side = f64::from(max_side) / f64::from(nx.max(ny));
+    let scale_pixels = (max_pixels as f64 / pixels as f64).sqrt();
+    let scale = scale_side.min(scale_pixels).min(1.0);
+    let new_nx = ((f64::from(nx) * scale) as u32).max(1);
+    let new_ny = ((f64::from(ny) * scale) as u32).max(1);
+    let mut out = Vec::with_capacity((new_nx * new_ny * 3) as usize);
+    for y in 0..new_ny {
+        let src_y = (u64::from(y) * u64::from(ny) / u64::from(new_ny)) as usize;
+        for x in 0..new_nx {
+            let src_x = (u64::from(x) * u64::from(nx) / u64::from(new_nx)) as usize;
+            let src = (src_y * nx as usize + src_x) * 3;
+            out.extend_from_slice(&rgb[src..src + 3]);
+        }
+    }
+    (new_nx, new_ny, out)
+}
+
+fn rejected(message: String) -> InferenceError {
+    InferenceError::Rejected(message)
+}
+
+/// Generates completion text for a prompt containing the
+/// `<__media__>` placeholder, with `image_path` encoded through the
+/// mmproj projector at `mmproj_path` (ADR-0008 slice 5). Failures in
+/// the vision-specific stages (projector load, image decode,
+/// tokenize, eval) map to `Rejected` so the pipeline's ladder can
+/// degrade to its text-only attempt; text-model load failures stay
+/// `Unavailable`.
+pub fn generate_with_image(
+    model_path: &str,
+    mmproj_path: &str,
+    image_path: &str,
+    prompt: &str,
+    config: &LlamaConfig,
+    temperature: f32,
+) -> Result<String, InferenceError> {
+    if !Path::new(model_path).is_file() {
+        return Err(unavailable(format!(
+            "text model file not found: {model_path}"
+        )));
+    }
+    if !Path::new(mmproj_path).is_file() {
+        return Err(rejected(format!(
+            "vision projector file not found: {mmproj_path}"
+        )));
+    }
+    if !Path::new(image_path).is_file() {
+        return Err(rejected(format!("image file not found: {image_path}")));
+    }
+    let backend = backend()?;
+
+    let mut model_params = LlamaModelParams::default();
+    if config.gpu_layers > 0 {
+        model_params =
+            model_params.with_n_gpu_layers(u32::try_from(config.gpu_layers).unwrap_or(u32::MAX));
+    }
+    let model = load_model(backend, model_path, &model_params)?;
+    let vocab = model.vocab();
+
+    let threads = i32::try_from(config.threads.clamp(1, 16)).unwrap_or(4);
+    let ctx_params = LlamaContextParams::default()
+        .with_n_ctx(NonZeroU32::new(config.n_ctx.max(64)))
+        .with_n_threads(threads)
+        .with_n_threads_batch(threads);
+    let mut ctx = model
+        .new_context(backend, ctx_params)
+        .map_err(|err| unavailable(format!("llama.cpp context failed: {err}")))?;
+
+    let mtmd_params = MtmdContextParams {
+        use_gpu: config.gpu_layers > 0,
+        n_threads: threads,
+        ..Default::default()
+    };
+    let mut mtmd_ctx = MtmdContext::init_from_file(mmproj_path, &model, &mtmd_params)
+        .map_err(|err| rejected(format!("vision projector failed to load: {err}")))?;
+    if !mtmd_ctx.support_vision() {
+        return Err(rejected(
+            "this projector/model does not support vision input".to_owned(),
+        ));
+    }
+
+    let bitmap = MtmdBitmap::from_file(&mtmd_ctx, image_path, false)
+        .map_err(|err| rejected(format!("image could not be decoded: {err}")))?;
+    // Apply the pixel budget before encoding (see downscale docs).
+    let bitmap_owned;
+    let bitmap = if bitmap.nx().max(bitmap.ny()) > MAX_IMAGE_SIDE
+        || u64::from(bitmap.nx()) * u64::from(bitmap.ny()) > MAX_IMAGE_PIXELS
+    {
+        let (nx, ny, rgb) = downscale_rgb_limit(
+            bitmap.nx(),
+            bitmap.ny(),
+            bitmap.data(),
+            MAX_IMAGE_SIDE,
+            MAX_IMAGE_PIXELS,
+        );
+        bitmap_owned = MtmdBitmap::from_image_data(nx, ny, &rgb)
+            .map_err(|err| rejected(format!("image resize failed: {err}")))?;
+        &bitmap_owned
+    } else {
+        &bitmap
+    };
+
+    let chunks = mtmd_ctx
+        .tokenize(
+            MtmdInputText {
+                text: prompt.to_owned(),
+                add_special: false,
+                parse_special: true,
+            },
+            &[bitmap],
+        )
+        .map_err(|err| rejected(format!("vision tokenize failed: {err}")))?;
+    let prompt_tokens = chunks.total_tokens();
+    let budget = (config.n_ctx as usize).saturating_sub(prompt_tokens);
+    if budget == 0 {
+        return Err(rejected(format!(
+            "prompt + image ({prompt_tokens} tokens) does not fit the {}-token context",
+            config.n_ctx
+        )));
+    }
+    let max_new = (config.max_tokens as usize).min(budget);
+
+    let n_batch = i32::try_from(ctx.n_batch()).unwrap_or(512);
+    let n_past = chunks
+        .eval_chunks(&mut mtmd_ctx, &mut ctx, 0, 0, n_batch, true)
+        .map_err(|err| rejected(format!("vision encode/prefill failed: {err}")))?;
+
+    let mut sampler = if temperature <= 0.01 {
+        LlamaSampler::greedy()
+    } else {
+        LlamaSampler::chain(
+            [LlamaSampler::temp(temperature), LlamaSampler::dist(42)],
+            false,
+        )
+    };
+    let mut output: Vec<llama_cpp_2::token::LlamaToken> = Vec::new();
+    for _ in 0..max_new {
+        let token = sampler.sample(&ctx, -1);
+        sampler.accept(token);
+        if vocab.is_eog(token) {
+            break;
+        }
+        output.push(token);
+        let pos = n_past + i32::try_from(output.len() - 1).unwrap_or(i32::MAX);
+        let mut next = LlamaBatch::new(1, 1);
+        next.add(token, pos, &[0], true)
+            .map_err(|err| rejected(format!("llama.cpp batch failed: {err}")))?;
+        ctx.decode(&mut next)
+            .map_err(|err| rejected(format!("llama.cpp decode failed: {err}")))?;
+    }
+    let bytes = vocab.detokenize(&output, true, false);
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 fn load_model(
     backend: &LlamaBackend,
     model_path: &str,
@@ -285,6 +464,48 @@ fn peak_rss_kib() -> Option<u64> {
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn downscale_noop_within_budget() {
+        let data = vec![7u8; 4 * 3 * 3];
+        let (nx, ny, out) = downscale_rgb_limit(4, 3, &data, 1280, 1280 * 1280);
+        assert_eq!((nx, ny), (4, 3));
+        assert_eq!(out, data);
+    }
+
+    #[test]
+    fn downscale_caps_long_side() {
+        let (nx, ny) = (2560, 1440);
+        let data = vec![128u8; (nx * ny * 3) as usize];
+        let (out_x, out_y, out) = downscale_rgb_limit(nx, ny, &data, 1280, u64::MAX);
+        assert_eq!(out_x, 1280);
+        assert_eq!(out_y, 720);
+        assert_eq!(out.len(), (out_x * out_y * 3) as usize);
+    }
+
+    #[test]
+    fn downscale_caps_total_pixels() {
+        // Square image over the pixel cap but under the side cap is
+        // impossible (side cap squared == pixel cap); use a custom
+        // smaller pixel budget to exercise that branch.
+        let data = vec![9u8; 100 * 100 * 3];
+        let (nx, ny, _) = downscale_rgb_limit(100, 100, &data, 10_000, 2500);
+        assert_eq!(nx * ny, 2500);
+    }
+
+    #[test]
+    fn downscale_picks_nearest_pixels() {
+        // 2x1: red, green -> 1x1 keeps the first pixel.
+        let data = vec![255, 0, 0, 0, 255, 0];
+        let (nx, ny, out) = downscale_rgb_limit(2, 1, &data, 1, u64::MAX);
+        assert_eq!((nx, ny), (1, 1));
+        assert_eq!(out, vec![255, 0, 0]);
+    }
+}
+
+#[cfg(test)]
 mod spike_tests {
     use super::*;
 
@@ -308,6 +529,34 @@ mod spike_tests {
             stats.generated_tokens, stats.prefill_ms, stats.decode_ms, stats.text
         );
         assert!(!stats.text.trim().is_empty(), "model produced no text");
+    }
+
+    /// Slice-5 host proof: loads a multimodal GGUF + projector and
+    /// describes the test image. Run with ESSENCIA_SPIKE_GGUF,
+    /// ESSENCIA_SPIKE_MMPROJ and ESSENCIA_SPIKE_IMAGE set (see the
+    /// text spike test for the cargo invocation).
+    #[test]
+    #[ignore = "requires GGUF + mmproj + image via ESSENCIA_SPIKE_*"]
+    fn spike_vision_describes_image() {
+        let model = std::env::var("ESSENCIA_SPIKE_GGUF")
+            .expect("set ESSENCIA_SPIKE_GGUF to a multimodal GGUF path");
+        let mmproj = std::env::var("ESSENCIA_SPIKE_MMPROJ")
+            .expect("set ESSENCIA_SPIKE_MMPROJ to the mmproj path");
+        let image = std::env::var("ESSENCIA_SPIKE_IMAGE")
+            .expect("set ESSENCIA_SPIKE_IMAGE to a PNG/JPEG path");
+        let prompt = crate::prompt::build_chat_prompt(
+            "You are a helpful assistant. Answer concisely.",
+            "What is shown in this image? Answer in one short sentence.",
+            true,
+        );
+        let config = LlamaConfig {
+            max_tokens: 128,
+            ..LlamaConfig::default()
+        };
+        let text = generate_with_image(&model, &mmproj, &image, &prompt, &config, 0.0)
+            .expect("vision generation");
+        eprintln!("vision reply: {text:?}");
+        assert!(!text.trim().is_empty(), "model produced no text");
     }
 
     /// Slice-1 calibration proof on the host: benchmarks CPU thread

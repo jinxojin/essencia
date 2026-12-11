@@ -525,6 +525,20 @@ fn stamp_from(hlc: String, origin_device: String, deleted: bool) -> SyncStamp {
     }
 }
 
+/// Desktop `format_duration_ms` parity (app/mod.rs): "MM:SS", or
+/// "H:MM:SS" past an hour.
+fn format_duration_mm_ss(duration_ms: u64) -> String {
+    let total_seconds = duration_ms / 1000;
+    let hours = total_seconds / 3600;
+    let minutes = (total_seconds / 60) % 60;
+    let seconds = total_seconds % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    }
+}
+
 fn clamp_limit(limit: u32) -> usize {
     if limit == 0 {
         50
@@ -666,6 +680,27 @@ impl CoreHandle {
     ) -> Result<CaptureFfi, CoreError> {
         let mut capture = Capture::note(title, body, SyncStamp::legacy());
         capture.created_at = created_at;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// Convenience for the voice fast-path: a new voice memo backed
+    /// by a local WAV file (ADR-0008 speech path). `duration_ms`
+    /// formats to desktop's `MM:SS` label; the transcript arrives
+    /// later through `enrich_capture_ai`.
+    pub fn save_voice_note(
+        &self,
+        title: String,
+        audio_path: String,
+        duration_ms: u64,
+    ) -> Result<CaptureFfi, CoreError> {
+        if audio_path.trim().is_empty() {
+            return Err(failure("audio path required for a voice note"));
+        }
+        let mut capture = Capture::voice(title, audio_path, SyncStamp::legacy());
+        capture.audio_duration = Some(format_duration_mm_ss(duration_ms));
         let mut inner = self.lock()?;
         let CoreInner { db, engine } = &mut *inner;
         engine.save_capture(db, &mut capture)?;
@@ -933,6 +968,35 @@ mod tests {
         let vault = generate_vault_key();
         let handle = CoreHandle::open_in_memory(device.device_id.clone(), vault.clone()).unwrap();
         (handle, device.device_id, vault)
+    }
+
+    #[test]
+    fn handle_saves_voice_note_with_desktop_duration_format() {
+        let (handle, _device_id, _) = handle();
+        let saved = handle
+            .save_voice_note(
+                "Voice note".into(),
+                "/data/audio/voice-1.wav".into(),
+                65_000,
+            )
+            .unwrap();
+        assert_eq!(saved.kind, "voice");
+        assert_eq!(saved.audio_path.as_deref(), Some("/data/audio/voice-1.wav"));
+        assert_eq!(saved.audio_duration.as_deref(), Some("01:05"));
+        assert!(saved.audio_asset.is_none());
+        let listed = handle.list_captures(10).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].kind, "voice");
+        // Hours roll over like desktop format_duration_ms.
+        let long = handle
+            .save_voice_note("Long".into(), "/data/audio/long.wav".into(), 3_909_000)
+            .unwrap();
+        assert_eq!(long.audio_duration.as_deref(), Some("1:05:09"));
+        assert!(
+            handle
+                .save_voice_note("Bad".into(), String::new(), 1000)
+                .is_err()
+        );
     }
 
     #[test]

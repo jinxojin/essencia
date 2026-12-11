@@ -149,6 +149,7 @@ fn outcome_from(stats: SessionStats, cancelled: bool) -> SyncOutcomeFfi {
 /// deterministically; fabricating output is never an option.
 struct CombinedBackend {
     text_model_path: String,
+    vision_projector_path: String,
     speech_model_path: String,
     threads: u32,
 }
@@ -162,6 +163,9 @@ impl essencia_inference::InferenceBackend for CombinedBackend {
         if !self.text_model_path.is_empty() && Path::new(&self.text_model_path).is_file() {
             let mut backend =
                 essencia_inference::NativeBackend::new(Some(self.text_model_path.clone()), None);
+            if !self.vision_projector_path.is_empty() {
+                backend.vision_projector = Some(self.vision_projector_path.clone());
+            }
             if self.threads > 0 {
                 backend.threads = self.threads;
             }
@@ -192,9 +196,11 @@ fn make_backend(
     text_model_path: &str,
     text_threads: u32,
     speech_model_path: &str,
+    vision_projector_path: &str,
 ) -> Box<dyn essencia_inference::InferenceBackend> {
     Box::new(CombinedBackend {
         text_model_path: text_model_path.to_owned(),
+        vision_projector_path: vision_projector_path.to_owned(),
         speech_model_path: speech_model_path.to_owned(),
         threads: text_threads,
     })
@@ -501,7 +507,10 @@ impl TransportHandle {
     /// `text_model_path` (a GGUF file the registry selected), the
     /// llama.cpp engine runs the extraction; a non-empty
     /// `speech_model_path` (whisper `.bin`) is transcribed through
-    /// the separate whisper facade library first (slice 4).
+    /// the separate whisper facade library first (slice 4), and a
+    /// non-empty `vision_projector_path` (mmproj GGUF) enables the
+    /// mtmd vision attempt for image captures (slice 5) — without
+    /// one, vision attempts reject and the ladder degrades to text.
     /// Otherwise — or on any engine failure — the deterministic
     /// fallback backend applies, honest `ai_status = "fallback"`,
     /// never fabricated model output. `text_threads = 0` means the
@@ -514,6 +523,7 @@ impl TransportHandle {
         text_model_path: String,
         text_threads: u32,
         speech_model_path: String,
+        vision_projector_path: String,
     ) -> Result<ProcessOutcomeFfi, CoreError> {
         use essencia_core::domain::{CaptureKind, SyncStamp, Task};
         use essencia_core::ids::EntityId;
@@ -544,8 +554,12 @@ impl TransportHandle {
             image_path,
             audio_path,
         };
-        let mut backend: Box<dyn InferenceBackend> =
-            make_backend(&text_model_path, text_threads, &speech_model_path);
+        let mut backend: Box<dyn InferenceBackend> = make_backend(
+            &text_model_path,
+            text_threads,
+            &speech_model_path,
+            &vision_projector_path,
+        );
         let out = essencia_inference::process_capture(
             &input,
             &mut *backend,
@@ -922,6 +936,7 @@ mod tests {
                 String::new(),
                 0,
                 String::new(),
+                String::new(),
             )
             .unwrap();
         assert_eq!(outcome.mode, "text");
@@ -951,7 +966,7 @@ mod tests {
     fn whisper_facade_transcribes_speech() {
         let model = std::env::var("ESSENCIA_SPIKE_WHISPER").expect("set ESSENCIA_SPIKE_WHISPER");
         let wav = std::env::var("ESSENCIA_SPIKE_WAV").expect("set ESSENCIA_SPIKE_WAV");
-        let mut backend = make_backend("", 0, &model);
+        let mut backend = make_backend("", 0, &model, "");
         let text = backend.transcribe(&wav).expect("facade transcription");
         eprintln!("facade transcript: {text:?}");
         assert!(

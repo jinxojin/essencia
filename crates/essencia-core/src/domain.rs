@@ -214,6 +214,21 @@ impl Capture {
             stamp,
         }
     }
+
+    /// Minimal local-only voice memo (ADR-0008 speech path): WAV file
+    /// on disk at `audio_path` (device-local, stripped from sealed
+    /// payloads), transcript fills in later via the AI field group.
+    pub fn voice(
+        title: impl Into<String>,
+        audio_path: impl Into<String>,
+        stamp: SyncStamp,
+    ) -> Self {
+        Self {
+            kind: CaptureKind::Voice,
+            audio_path: Some(audio_path.into()),
+            ..Self::note(title, String::new(), stamp)
+        }
+    }
 }
 
 /// Task status.

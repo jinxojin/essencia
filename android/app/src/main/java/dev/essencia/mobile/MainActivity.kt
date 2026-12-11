@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
@@ -30,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -67,11 +69,18 @@ import uniffi.essencia_mobile.TransportHandle
 import uniffi.essencia_mobile.generateEndpointSecret
 import uniffi.essencia_mobile.newTransportHandle
 
-/** Engine inputs resolved for one Process tap (ADR-0008 slices 3–4). */
+/** Recording timer label, e.g. "1:05" (minutes not wrapped). */
+private fun formatElapsed(ms: Long): String {
+    val totalSeconds = ms / 1000
+    return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
+}
+
+/** Engine inputs resolved for one Process tap (ADR-0008 slices 3–5). */
 private data class ProcessSelection(
     val textModelPath: String,
     val textThreads: Int,
     val speechModelPath: String,
+    val visionProjectorPath: String,
     val gateBlocked: Boolean,
 )
 
@@ -150,6 +159,13 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf("") }
+    // Voice recorder (M1): foreground-only while recording.
+    val voiceRecorder = remember {
+        dev.essencia.mobile.capture.VoiceRecorder(context.applicationContext)
+    }
+    var recording by remember { mutableStateOf(false) }
+    var recordingFile by remember { mutableStateOf<java.io.File?>(null) }
+    var recordingElapsedMs by remember { mutableStateOf(0L) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
@@ -259,6 +275,76 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
             context,
             Manifest.permission.POST_NOTIFICATIONS,
         ) != PackageManager.PERMISSION_GRANTED
+
+    // Voice recorder (M1): explicit start/stop only, foreground file
+    // output; the saved memo is a Voice capture whose Process action
+    // transcribes through the speech engine (ADR-0008 slice 4).
+    fun startRecording() {
+        if (handle == null) return
+        scope.launch {
+            try {
+                val dir = java.io.File(context.filesDir, "audio")
+                val file = java.io.File(dir, "voice-${System.currentTimeMillis()}.wav")
+                val started = withContext(Dispatchers.IO) { voiceRecorder.start(file) }
+                if (!started) {
+                    error = "Microphone could not start recording."
+                } else {
+                    recordingFile = file
+                    recordingElapsedMs = 0L
+                    recording = true
+                }
+            } catch (e: Exception) {
+                error = e.message ?: "recording failed to start"
+            }
+        }
+    }
+
+    fun stopRecording() {
+        val current = handle ?: return
+        val file = recordingFile ?: return
+        scope.launch {
+            try {
+                val durationMs = withContext(Dispatchers.IO) { voiceRecorder.stop() }
+                recording = false
+                recordingFile = null
+                recordingElapsedMs = 0L
+                val saved = withContext(Dispatchers.IO) {
+                    current.saveVoiceNote(
+                        title = "Voice note",
+                        audioPath = file.absolutePath,
+                        durationMs = durationMs.toULong(),
+                    )
+                }
+                notes = withContext(Dispatchers.IO) { current.listCaptures(50u) }
+                notice = "Voice note saved (${saved.audioDuration ?: ""}). " +
+                    "Tap Process to transcribe it on-device."
+            } catch (e: Exception) {
+                recording = false
+                error = e.message ?: "could not save voice note"
+            }
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            startRecording()
+        } else {
+            error = "Microphone permission denied — voice notes are unavailable."
+        }
+    }
+    val hasMicPermission = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.RECORD_AUDIO,
+    ) == PackageManager.PERMISSION_GRANTED
+
+    LaunchedEffect(recording) {
+        while (recording) {
+            recordingElapsedMs = voiceRecorder.elapsedMs()
+            kotlinx.coroutines.delay(200)
+        }
+    }
 
     // Pairing flow (M3): full-screen swap while active.
     if (showPairing) {
@@ -427,6 +513,53 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
             )
         }
 
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        EssenciaSectionLabel("VOICE")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (recording) {
+                // Signal Red dot: reserved for live recording (design §0.2).
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = EssenciaSpacing.sm)
+                        .size(EssenciaSpacing.sm)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(colors.error),
+                )
+                Text(
+                    text = formatElapsed(recordingElapsedMs),
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+                EssenciaButton(
+                    label = "Stop",
+                    variant = EssenciaButtonVariant.Primary,
+                    onClick = { stopRecording() },
+                )
+            } else {
+                EssenciaButton(
+                    label = "Record voice",
+                    variant = EssenciaButtonVariant.Secondary,
+                    enabled = handle != null,
+                    onClick = {
+                        if (hasMicPermission) {
+                            startRecording()
+                        } else {
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                )
+                Text(
+                    "Saved on this phone; nothing uploads.",
+                    color = colors.textMuted,
+                    fontSize = EssenciaTypeSizes.small,
+                    modifier = Modifier.padding(start = EssenciaSpacing.md),
+                )
+            }
+        }
+
         if (error != null) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             EssenciaBanner(
@@ -466,6 +599,12 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
                                 fontFamily = FontFamily.Monospace,
                                 style = TextStyle(fontFeatureSettings = "tnum"),
                             )
+                            if (note.kind == "voice") {
+                                EssenciaStatusChip(
+                                    label = "VOICE ${note.audioDuration ?: ""}".trim(),
+                                    modifier = Modifier.padding(start = EssenciaSpacing.sm),
+                                )
+                            }
                             if (note.aiStatus != "idle") {
                                 EssenciaStatusChip(
                                     label = "AI ${note.aiStatus.uppercase()}",
@@ -501,10 +640,17 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
                                                 val resolvedSpeech = registry.resolvedModelPath(
                                                     dev.essencia.mobile.models.ModelTask.SPEECH,
                                                 )
+                                                val resolvedVision = registry.resolvedModelPath(
+                                                    dev.essencia.mobile.models.ModelTask.VISION,
+                                                )
                                                 val supported = dev.essencia.mobile.models
                                                     .NativeCpuGate.deviceSupported()
                                                 val gateBlocked = !supported &&
-                                                    (resolvedText != null || resolvedSpeech != null)
+                                                    (
+                                                        resolvedText != null ||
+                                                            resolvedSpeech != null ||
+                                                            resolvedVision != null
+                                                        )
                                                 ProcessSelection(
                                                     textModelPath = if (
                                                         resolvedText != null && supported
@@ -527,6 +673,13 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
                                                     } else {
                                                         ""
                                                     },
+                                                    visionProjectorPath = if (
+                                                        resolvedVision != null && supported
+                                                    ) {
+                                                        resolvedVision
+                                                    } else {
+                                                        ""
+                                                    },
                                                     gateBlocked = gateBlocked,
                                                 )
                                             }
@@ -537,6 +690,7 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
                                                     selection.textModelPath,
                                                     selection.textThreads.toUInt(),
                                                     selection.speechModelPath,
+                                                    selection.visionProjectorPath,
                                                 )
                                             }
                                             notes = withContext(Dispatchers.IO) {

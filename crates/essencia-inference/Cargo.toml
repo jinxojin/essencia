@@ -30,7 +30,7 @@ thiserror.workspace = true
 # ggml_* symbols; ADR-0008 Spike outcome). Deployment builds one
 # engine per binary: llama in the bridge .so, whisper as a separate
 # facade cdylib.
-llama-cpp-2 = { version = "0.1.161", optional = true, default-features = false, features = ["common", "android-static-stdcxx"] }
+llama-cpp-2 = { version = "0.1.161", optional = true, default-features = false, features = ["common", "android-static-stdcxx", "mtmd"] }
 whisper-rs = { version = "0.16.0", optional = true }
 
 [features]
