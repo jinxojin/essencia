@@ -35,7 +35,11 @@ These are already coded in both repos; never re-litigate them per screen:
 - **One yellow, spent once.** Essential Yellow `Execute` = the single primary
   action on a screen (max 1). Everything else is monochrome `Primary`,
   outlined `Secondary`, or transparent `Ghost`. If two actions compete, demote
-  one — competing CTAs are the #1 hierarchy failure.
+  one — competing CTAs are the #1 hierarchy failure. (Yellow also carries
+  non-action AI/activity meaning per desktop styles — the `EssenciaAiBadge`
+  dot/label, the download progress fill, and the voice seek rail/handle,
+  ADR-0022; those are state indicators, not competing actions, and don't
+  count against the one-Execute budget.)
 - **Red is a signal, not a color.** Signal Red only for: live-recording dot,
   error banners, permanent-destructive confirmation. Routine buttons are
   never red; soft-delete ("Move to Trash") is `Ghost`.
@@ -169,11 +173,17 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   recording activity, not tab composition.
 - **Library.** Compact filter pills with live counts (All / NOTE / IMAGE /
   VOICE…; `compact` pill form — 36dp visual in a 48dp hit area) over a
-  2-column staggered masonry of desktop cards. Tap a card → inspector sheet.
+  2-column staggered masonry of desktop cards. Cards carry no kind
+  label and no voice-memo row (form is evident from image/voice/text
+  content; duration/playback live in the inspector, ADR-0024); the
+  meta stamp sits at the right of the title row — capture time
+  (`HH:mm`) within 24h, else date (`d MMM`), ADR-0023. Tap a card →
+  inspector sheet.
 - **Search.** No in-content field — the dock's search-input mode holds the
   one shared query field (ADR-0016; scaffold-owned, live filtering over
   title/body/summary/transcript/tags); recent captures when the query is
-  empty, result rows when querying; tap → inspector.
+  empty, result rows when querying; tap → inspector. Row meta is the
+  same time-within-24h/date stamp, no kind prefix (ADR-0023).
 - **Settings (grouped menu → drill-down, desktop settings anatomy).** Root =
   one panel with hairline-divided
   tappable rows (semibold title + muted subtitle + trailing chevron,
@@ -201,17 +211,22 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   confirm with `Destructive` button pointed at the consequence. Empty =
   `EssenciaEmptyState`.
 - **Detail/inspector.** `CaptureInspectorSheet` (bottom sheet, opened by
-  tapping a card in For You / Library / Search): kind/date meta line,
+  tapping a card in For You / Library / Search): date-only meta line,
+  no kind header (Essential Yellow AI badge appears here only while
+  processing, ADR-0024),
   title, image/voice cue (image tap → full-screen viewer: pinch zoom
   1–5×, drag pan clamped to the image edges, double-tap toggles
-  fit/2.5×, back arrow or system Back closes), SUMMARY,
+  fit/2.5×, back arrow or system Back closes; voice → inline player
+  with grey play/pause icon + mono `MM:SS / MM:SS` + desktop-geometry
+  yellow seek bar when a file resolves locally, ADR-0022/0024), SUMMARY,
   body-or-transcript text (no header),
   TAGS (wrapping FlowRow), then a right-aligned actions row (Trash, plus
-  Process only when needed — not yet completed or actively processing).
+  Process — the sheet's one Execute — only when needed: not yet
+  completed or actively processing).
   No section header over the meta/body blocks, no HLC id line,
   and no standing AI-status chip (ADR-0020) — processing state shows on
-  the card badge and the Process button label. Don't invent a second
-  detail anatomy.
+  the yellow card/inspector badge and the Process button label.
+  Don't invent a second detail anatomy.
 
 ## §3 Anti-patterns (scan every screen; zero hits to ship)
 

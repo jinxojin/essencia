@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,6 +29,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.components.EssenciaAiBadge
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
@@ -42,14 +44,17 @@ import java.io.File
 
 /**
  * Capture inspector sheet (desktop `inspector.rs`, mobile form):
- * kind/date meta line, title, image/voice cues, SUMMARY, body or
+ * date meta line (no kind header), title, image/voice cues, SUMMARY, body or
  * transcript text, tags, and the Process/Trash actions. No section
  * headers for the meta/body blocks, no HLC id line, and no standing
  * AI-status chip (ADR-0020): unprocessed is evident from the absence
- * of summary/tags, processing shows on the card badge and the Process
- * button label, and outcomes are reported by the completion banner.
- * Process is shown only while needed (see [inspectorNeedsProcess]);
- * a completed capture shows Trash alone. Opened from Library,
+ * of summary/tags, while actively processing shows the Essential
+ * Yellow AI badge here and on the card (desktop treatment), Process
+ * is the sheet's single Execute (AI-proceed), and outcomes are
+ * reported by the completion banner. Process is shown only while
+ * needed (see [inspectorNeedsProcess]); a completed capture shows
+ * Trash alone. Voice memos with a locally playable file get the
+ * inline player (see [VoiceMemoPlayer]). Opened from Library,
  * Search, and For You rows.
  */
 
@@ -69,6 +74,7 @@ fun CaptureInspectorSheet(
     processing: Boolean,
     processEnabled: Boolean,
     imageFile: File?,
+    audioFile: File?,
     onProcess: () -> Unit,
     onTrash: (() -> Unit)?,
     onClose: () -> Unit,
@@ -84,15 +90,25 @@ fun CaptureInspectorSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = EssenciaSpacing.lg, vertical = EssenciaSpacing.sm),
         ) {
-            Text(
-                text = "${captureKindTitle(note.kind)} · ${captureMetaDate(note.createdAt, note.hlc)}",
-                color = colors.textMuted,
-                fontSize = EssenciaTypeSizes.caption,
-                fontFamily = FontFamily.Monospace,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = captureMetaDate(note.createdAt, note.hlc),
+                    color = colors.textMuted,
+                    fontSize = EssenciaTypeSizes.caption,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (processing) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    EssenciaAiBadge("AI PROCESSING")
+                }
+            }
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             Text(
                 text = note.title.ifBlank { "(untitled)" },
@@ -115,9 +131,27 @@ fun CaptureInspectorSheet(
             }
             if (note.kind == "voice") {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaStatusChip(
-                    label = "VOICE ${note.audioDuration ?: ""}".trim(),
+                val durationLabel = note.audioDuration ?: "00:00"
+                Text(
+                    text = if (audioFile != null) {
+                        "$durationLabel voice memo · saved locally"
+                    } else {
+                        "$durationLabel voice memo · not on this device"
+                    },
+                    color = colors.textMuted,
+                    fontSize = EssenciaTypeSizes.caption,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                if (audioFile != null) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    VoiceMemoPlayer(
+                        file = audioFile,
+                        fallbackDurationLabel = note.audioDuration,
+                    )
+                }
             }
             if (note.summary.isNotBlank() && note.summary != note.title) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -166,9 +200,12 @@ fun CaptureInspectorSheet(
                     )
                 }
                 if (inspectorNeedsProcess(note.aiStatus, processing)) {
+                    // The sheet's single Execute (AI-proceed): Essential
+                    // Yellow while processable; disabled surface while
+                    // busy or another capture holds the processing slot.
                     EssenciaButton(
                         label = if (processing) "Processing…" else "Process",
-                        variant = EssenciaButtonVariant.Ghost,
+                        variant = EssenciaButtonVariant.Execute,
                         enabled = processEnabled && !processing,
                         onClick = onProcess,
                     )

@@ -19,7 +19,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaSectionLabel
-import dev.essencia.mobile.library.captureKindTitle
+import dev.essencia.mobile.library.captureCardMetaDate
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -51,6 +51,7 @@ fun SearchScreen(
     notes: List<CaptureFfi>,
     onOpenNote: (CaptureFfi) -> Unit,
     query: String,
+    now: java.time.Instant = java.time.Instant.now(),
 ) {
     val colors = EssenciaTheme.colors
 
@@ -75,7 +76,7 @@ fun SearchScreen(
                         body = "Capture something and it will show up here.",
                     )
                 } else {
-                    SearchResultList(results, onOpenNote, Modifier.weight(1f))
+                    SearchResultList(results, onOpenNote, now, Modifier.weight(1f))
                 }
             }
             results.isEmpty() -> {
@@ -87,7 +88,7 @@ fun SearchScreen(
             else -> {
                 EssenciaSectionLabel("RESULTS")
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                SearchResultList(results, onOpenNote, Modifier.weight(1f))
+                SearchResultList(results, onOpenNote, now, Modifier.weight(1f))
             }
         }
     }
@@ -97,6 +98,7 @@ fun SearchScreen(
 private fun SearchResultList(
     results: List<CaptureFfi>,
     onOpenNote: (CaptureFfi) -> Unit,
+    now: java.time.Instant,
     modifier: Modifier = Modifier,
 ) {
     val colors = EssenciaTheme.colors
@@ -118,18 +120,19 @@ private fun SearchResultList(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val preview = note.summary.ifBlank { note.body }
-                if (preview.isNotBlank()) {
-                    Text(
-                        text = preview,
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.small,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                // Always rendered at two reserved lines (blank when
+                // there is no preview) so every result row has the
+                // same height regardless of preview length.
                 Text(
-                    text = "${captureKindTitle(note.kind)} · " +
-                        dev.essencia.mobile.library.captureMetaDate(note.createdAt, note.hlc),
+                    text = preview,
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                    maxLines = 2,
+                    minLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = captureCardMetaDate(note.createdAt, note.hlc, now),
                     color = colors.textMuted,
                     fontSize = EssenciaTypeSizes.caption,
                     fontFamily = FontFamily.Monospace,

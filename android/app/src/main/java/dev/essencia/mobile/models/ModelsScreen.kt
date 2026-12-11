@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import dev.essencia.mobile.components.EssenciaAiBadge
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
@@ -333,6 +334,8 @@ fun ModelsScreen(onBack: () -> Unit, transport: uniffi.essencia_mobile.Transport
                     )
                     when {
                         isDownloading -> {
+                            EssenciaAiBadge("DOWNLOADING")
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                             EssenciaProgressBar(progress = downloadProgress)
                             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                             Text(
@@ -340,6 +343,8 @@ fun ModelsScreen(onBack: () -> Unit, transport: uniffi.essencia_mobile.Transport
                                 fontSize = EssenciaTypeSizes.small,
                                 color = colors.textSecondary,
                                 fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             )
                             EssenciaButton(
                                 label = "Cancel download",

@@ -682,6 +682,11 @@ private fun EssenciaScaffoldScreen(
                 imageFile = inspectorNote.imageAsset?.let {
                     java.io.File(context.filesDir, "blobs/$it")
                 },
+                audioFile = dev.essencia.mobile.library.resolvePlayableAudio(
+                    inspectorNote.audioPath,
+                    inspectorNote.audioAsset,
+                    java.io.File(context.filesDir, "blobs"),
+                ),
                 onProcess = { processor.processNote(inspectorNote) },
                 onTrash = {
                     processor.trashNote(inspectorNote)

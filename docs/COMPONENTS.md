@@ -115,7 +115,22 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 - **`EssenciaFingerprintBadge(fingerprint)`** — Monospace `abcd-ef01` pairing
   verification badge (`fontFeatureSettings = "tnum"`), copyable and high
   contrast for side-by-side desktop↔phone confirmation.
+- **`EssenciaAiBadge(label)`** — Essential Yellow AI-activity pill
+  (desktop `ai_processing_badge`): `essentialYellowSurface` fill,
+  `essentialYellowText` hairline + semibold label, solid
+  `essentialYellow` dot. Transient busy states only ("AI PROCESSING",
+  "DOWNLOADING") — never a standing status chip.
 - **`EssenciaProgressBar(progress)`** — Determinate 2dp hairline progress:
-  `surfaceSubtle` track + monochrome fill at the real fraction, with
+  `surfaceRaised` track + Essential Yellow fill (desktop
+  `download_progress_fill_style`) at the real fraction, with
   `progressBarRangeInfo` semantics. Pair with a literal %/byte readout;
   never drive it with invented numbers.
+- **Voice memo player (`library/VoiceMemoPlayer.kt`)** — Desktop
+  `voice_memo_player` in the inspector: duration cue ("… voice memo ·
+  saved locally"), grey (`textMuted`, matching the readout) play/
+  pause icon button (`ic_play`/`ic_pause`, 48dp) + mono
+  `MM:SS / MM:SS` readout, full-width seek bar in desktop geometry
+  (yellow passed rail + round yellow handle, ink outline; tap/drag
+  seeks, EOF pauses at the end). Rendered only when a file resolves
+  locally (`audio_path`, else the `audio_asset` blob); otherwise the
+  cue reads "not on this device".

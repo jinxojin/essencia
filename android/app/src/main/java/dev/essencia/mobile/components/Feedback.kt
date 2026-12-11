@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.theme.EssenciaRadius
@@ -144,6 +145,44 @@ fun EssenciaStatusChip(
 }
 
 /**
+ * Essential Yellow AI-activity badge (desktop `ai_processing_badge`):
+ * tinted `essentialYellowSurface` fill, `essentialYellowText` hairline and
+ * label, solid `essentialYellow` dot. For transient AI/busy states only
+ * ("AI PROCESSING", "DOWNLOADING") — never a standing status chip.
+ */
+@Composable
+fun EssenciaAiBadge(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = EssenciaTheme.colors
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(colors.essentialYellowSurface, CircleShape)
+            .border(1.dp, colors.essentialYellowText, CircleShape)
+            .padding(horizontal = EssenciaSpacing.smd, vertical = EssenciaSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(colors.essentialYellow),
+        )
+        Spacer(modifier = Modifier.padding(horizontal = EssenciaSpacing.xs))
+        Text(
+            text = label,
+            color = colors.essentialYellowText,
+            fontSize = EssenciaTypeSizes.caption,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
  * Copyable pairing fingerprint badge (docs/COMPONENTS.md §4): tabular-mono
  * code on a subtle pill; tap copies the raw fingerprint for side-by-side
  * desktop↔phone comparison.
@@ -185,8 +224,9 @@ fun EssenciaFingerprintBadge(
 }
 
 /**
- * Honest determinate progress (docs/COMPONENTS.md §4): a 2dp hairline
- * track with a monochrome fill sized by the real fraction. Never used
+ * Honest determinate progress (docs/COMPONENTS.md §4; desktop
+ * `download_progress_fill_style`): a 2dp hairline track with an
+ * Essential Yellow fill sized by the real fraction. Never used
  * with invented numbers — pair it with a literal percentage/byte readout.
  */
 @Composable
@@ -209,7 +249,7 @@ fun EssenciaProgressBar(
             modifier = Modifier
                 .fillMaxWidth(clamped)
                 .fillMaxHeight()
-                .background(colors.textPrimary),
+                .background(colors.essentialYellow),
         )
     }
 }

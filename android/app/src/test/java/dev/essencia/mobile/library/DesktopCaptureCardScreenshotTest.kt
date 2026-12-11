@@ -81,6 +81,9 @@ class DesktopCaptureCardScreenshotTest {
                         processing = false,
                         imageFile = null,
                         onClick = {},
+                        // Pinned inside the 24h window: meta stamp is
+                        // the capture time, deterministically.
+                        now = java.time.Instant.parse("2026-12-11T18:22:00Z"),
                     )
                 }
             }
@@ -108,6 +111,7 @@ class DesktopCaptureCardScreenshotTest {
                         processing = true,
                         imageFile = null,
                         onClick = {},
+                        now = java.time.Instant.parse("2026-12-11T18:22:00Z"),
                     )
                 }
             }
@@ -137,6 +141,9 @@ class DesktopCaptureCardScreenshotTest {
                         processing = false,
                         imageFile = java.io.File("/nonexistent/blob"),
                         onClick = {},
+                        // Pinned beyond the 24h window: meta stamp
+                        // is the date, deterministically.
+                        now = java.time.Instant.parse("2026-12-20T12:22:00Z"),
                     )
                 }
             }

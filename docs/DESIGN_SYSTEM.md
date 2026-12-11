@@ -73,7 +73,7 @@ Every screen must render cleanly in **Light**, **Dark**, and **Extra Dark
 | `textPrimary` | `#1C1C1C` | `#EDEDED` | `#EDEDED` | Primary text; selected-tab inversion fill |
 | `dividerSubtle` | `#E2E2E2` | `#2A2A2A` | `#222222` | `1.dp` card/row hairlines |
 | `dividerStrong` | `#CCCCCC` | `#3D3D3D` | `#333333` | Focused inputs, active dividers, badge borders |
-| `essentialYellow` | `#F5C400` | `#FFD400` | `#FFD400` | Execute CTA fill (max 1/screen) |
+| `essentialYellow` | `#F5C400` | `#FFD400` | `#FFD400` | Execute CTA fill (max 1/screen); AI dot, progress fill, seek rail/handle (ADR-0022) |
 | `essentialYellowInk` | `#111111` | `#111111` | `#111111` | Text/icon on Essential Yellow |
 | `accent` | `#D71921` | `#D71921` | `#D71921` | Signal red: recording dot, hard-delete (text on background uses `accentText`/`error`) |
 

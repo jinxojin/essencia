@@ -6,6 +6,7 @@ import android.graphics.Rect
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,7 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaCard
-import dev.essencia.mobile.components.EssenciaStatusChip
+import dev.essencia.mobile.components.EssenciaAiBadge
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -63,6 +64,29 @@ private val metaFormatterDateOnly: java.time.format.DateTimeFormatter =
         "d MMM",
         java.util.Locale.ENGLISH,
     )
+private val metaFormatterTimeOnly: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern(
+        "HH:mm",
+        java.util.Locale.ENGLISH,
+    )
+
+/** Capture instant: prefers the ISO created_at; falls back to the
+ *  HLC timestamp (first 16 hex chars = epoch ms), since most
+ *  captures carry a null created_at. Null when neither parses. */
+internal fun captureInstant(createdAt: String?, hlc: String = ""): java.time.Instant? {
+    try {
+        if (!createdAt.isNullOrBlank()) {
+            return java.time.OffsetDateTime.parse(createdAt).toInstant()
+        }
+    } catch (e: Exception) {
+        // fall through to HLC timestamp
+    }
+    val epochMs = hlc.take(16).toLongOrNull(16)
+    if (epochMs != null && epochMs > 0) {
+        return java.time.Instant.ofEpochMilli(epochMs)
+    }
+    return null
+}
 
 /** Short mono meta date ("11 DEC 14:32"). Prefers the ISO created_at;
  *  falls back to the HLC timestamp (first 16 hex chars = epoch ms),
@@ -72,30 +96,32 @@ fun captureMetaDate(
     hlc: String = "",
     withTime: Boolean = true,
 ): String {
+    val instant = captureInstant(createdAt, hlc) ?: return ""
     val formatter = if (withTime) metaFormatterWithTime else metaFormatterDateOnly
-    try {
-        if (!createdAt.isNullOrBlank()) {
-            val instant = java.time.OffsetDateTime.parse(createdAt).toInstant()
-            return formatter.format(
-                java.time.LocalDateTime.ofInstant(
-                    instant,
-                    java.time.ZoneId.systemDefault(),
-                ),
-            )
-        }
-    } catch (e: Exception) {
-        // fall through to HLC timestamp
+    return formatter.format(
+        java.time.LocalDateTime.ofInstant(instant, java.time.ZoneId.systemDefault()),
+    )
+}
+
+/**
+ * Card meta stamp (Library + Search): a capture made within the last
+ * 24 hours shows just its capture time ("14:32"); anything older
+ * shows the date ("11 Dec"). [now] is injectable so goldens and
+ * tests pin the window deterministically.
+ */
+fun captureCardMetaDate(
+    createdAt: String?,
+    hlc: String = "",
+    now: java.time.Instant = java.time.Instant.now(),
+): String {
+    val instant = captureInstant(createdAt, hlc) ?: return ""
+    val local = java.time.LocalDateTime.ofInstant(instant, java.time.ZoneId.systemDefault())
+    val age = java.time.Duration.between(instant, now)
+    return if (!age.isNegative && age < java.time.Duration.ofHours(24)) {
+        metaFormatterTimeOnly.format(local)
+    } else {
+        metaFormatterDateOnly.format(local)
     }
-    val epochMs = hlc.take(16).toLongOrNull(16)
-    if (epochMs != null && epochMs > 0) {
-        return formatter.format(
-            java.time.LocalDateTime.ofInstant(
-                java.time.Instant.ofEpochMilli(epochMs),
-                java.time.ZoneId.systemDefault(),
-            ),
-        )
-    }
-    return ""
 }
 
 /**
@@ -115,11 +141,13 @@ fun capturePreview(note: CaptureFfi): String {
 }
 
 /**
- * Desktop capture card (ui/views `capture_card`): mono meta row
- * (kind · date), optional image frame, voice-memo cue panel,
- * semibold title, secondary preview, AI PROCESSING badge while the
- * session processor is working. Whole card is the tap target;
- * actions live in the inspector sheet.
+ * Desktop capture card (ui/views `capture_card`): optional image
+ * frame, then the title row with the mono meta stamp at its right
+ * (capture time within 24h, else date — no kind label and no
+ * voice-memo label; the form is evident from the card itself, and
+ * duration/playback live in the inspector), secondary preview,
+ * AI PROCESSING badge while the session processor is working.
+ * Whole card is the tap target; actions live in the inspector sheet.
  */
 @Composable
 fun DesktopCaptureCard(
@@ -128,35 +156,11 @@ fun DesktopCaptureCard(
     imageFile: File?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    now: java.time.Instant = java.time.Instant.now(),
 ) {
     val colors = EssenciaTheme.colors
     val bitmap = rememberCaptureBitmap(imageFile, variant = "card")
     EssenciaCard(modifier = modifier.clickable(onClick = onClick)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = captureKindTitle(note.kind),
-                modifier = Modifier.weight(1f, fill = false),
-                color = colors.textMuted,
-                fontSize = EssenciaTypeSizes.caption,
-                fontFamily = FontFamily.Monospace,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = captureMetaDate(note.createdAt, note.hlc, withTime = false),
-                color = colors.textMuted,
-                fontSize = EssenciaTypeSizes.caption,
-                fontFamily = FontFamily.Monospace,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-                maxLines = 1,
-            )
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         // The 140.dp frame is reserved from the first frame whenever the
         // capture has an image asset, bitmap loaded or not. Rendering it
         // only once the async decode landed made cards grow ~148.dp
@@ -184,36 +188,30 @@ fun DesktopCaptureCard(
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         }
-        if (note.kind == "voice") {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(EssenciaRadius.small))
-                    .background(colors.surfaceRaised)
-                    .padding(
-                        horizontal = EssenciaSpacing.sm,
-                        vertical = EssenciaSpacing.xs,
-                    ),
-            ) {
-                Text(
-                    text = "${note.audioDuration ?: "0:00"} · voice",
-                    color = colors.textMuted,
-                    fontSize = EssenciaTypeSizes.caption,
-                    fontFamily = FontFamily.Monospace,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+        ) {
+            Text(
+                text = note.title.ifBlank { "(untitled)" },
+                modifier = Modifier.weight(1f),
+                color = colors.textDisplay,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = captureCardMetaDate(note.createdAt, note.hlc, now),
+                modifier = Modifier.padding(top = EssenciaSpacing.xs),
+                color = colors.textMuted,
+                fontSize = EssenciaTypeSizes.caption,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+            )
         }
-        Text(
-            text = note.title.ifBlank { "(untitled)" },
-            color = colors.textDisplay,
-            fontSize = EssenciaTypeSizes.body,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-        )
         val preview = capturePreview(note)
         if (preview.isNotBlank()) {
             Text(
@@ -226,7 +224,7 @@ fun DesktopCaptureCard(
         }
         if (processing) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            EssenciaStatusChip(label = "AI PROCESSING")
+            EssenciaAiBadge(label = "AI PROCESSING")
         }
     }
 }
