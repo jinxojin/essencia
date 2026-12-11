@@ -23,11 +23,11 @@ class ModelCatalogTest {
 
         val standard = ModelCatalog.packById("standard")!!
         assertEquals("Qwen3.5-2B-Q4_K_M.gguf", standard.forTask(ModelTask.TEXT)?.fileName)
-        // Same Whisper model as desktop Lite.
-        assertEquals("ggml-base-q5_1.bin", standard.forTask(ModelTask.SPEECH)?.fileName)
-        assertEquals(
-            lite.forTask(ModelTask.SPEECH)?.sha256,
-            standard.forTask(ModelTask.SPEECH)?.sha256,
+        // Standard steps speech up from base to small (still quantized).
+        assertEquals("ggml-small-q5_1.bin", standard.forTask(ModelTask.SPEECH)?.fileName)
+        assertFalse(
+            lite.forTask(ModelTask.SPEECH)?.sha256 ==
+                standard.forTask(ModelTask.SPEECH)?.sha256,
         )
     }
 
@@ -42,9 +42,9 @@ class ModelCatalogTest {
             assertTrue(model.sizeBytes > 0)
             assertTrue(model.licenseLabel.isNotBlank())
         }
-        // The shared whisper model is listed in both packs (same file,
-        // downloaded once) — by design.
-        assertEquals(2, all.count { it.id == "whisper-base-q5" })
+        // Lite and Standard carry different Whisper models.
+        assertEquals(1, all.count { it.id == "whisper-base-q5" })
+        assertEquals(1, all.count { it.id == "whisper-small-q5" })
     }
 
     @Test
@@ -52,9 +52,9 @@ class ModelCatalogTest {
         for (pack in ModelCatalog.PACKS) {
             assertEquals(pack.models.sumOf { it.sizeBytes }, pack.totalSizeBytes)
         }
-        // Lite ~797 MB, Standard ~2.0 GB at catalog v2 sizes.
+        // Lite ~797 MB, Standard ~2.14 GB at catalog v2 sizes.
         assertTrue(ModelCatalog.packById("lite")!!.totalSizeBytes in 750_000_000..850_000_000)
-        assertTrue(ModelCatalog.packById("standard")!!.totalSizeBytes in 1_900_000_000..2_100_000_000)
+        assertTrue(ModelCatalog.packById("standard")!!.totalSizeBytes in 2_100_000_000..2_200_000_000)
     }
 
     @Test

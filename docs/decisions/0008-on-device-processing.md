@@ -62,7 +62,9 @@ desktop.** Two packs (catalog v2, `ModelCatalog.kt`):
 **Lite** = desktop Lite preset verbatim (Qwen 3.5 0.8B Q4_K_M +
 fp16 mmproj projector + Whisper base Q5_1, ~797 MB), so the same
 artifacts serve both platforms; **Standard** = Qwen 3.5 2B Q4_K_M +
-its fp16 projector + the same Whisper base Q5_1 (~2.0 GB). Exact
+its fp16 projector + Whisper small Q5_1 (~2.14 GB; one step up in
+transcription accuracy over Lite's Whisper base, still quantized).
+Exact
 URLs/sizes/SHA-256/licenses come from each model's Hugging Face API
 record at catalog build time (all Apache-2.0 text/vision, MIT
 whisper; the ambiguous-license Qwen2.5-3B was rejected for this

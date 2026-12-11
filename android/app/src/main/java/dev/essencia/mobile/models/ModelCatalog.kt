@@ -9,7 +9,8 @@ package dev.essencia.mobile.models
  * - **Lite** — desktop Lite: Qwen 3.5 0.8B Q4_K_M + fp16 vision
  *   projector + Whisper base Q5_1 (~797 MB). Runs on modest phones.
  * - **Standard** — Qwen 3.5 2B Q4_K_M + its fp16 vision projector +
- *   the same Whisper base Q5_1 (~2.0 GB). Better text/vision quality.
+ *   Whisper small Q5_1 (~2.1 GB). Better text/vision quality and a
+ *   step up in transcription accuracy over Lite's Whisper base.
  *
  * Metadata (URL, size, SHA-256, license) is taken from each model's
  * official Hugging Face repo API record at catalog build time — never
@@ -46,7 +47,7 @@ data class ModelPack(
 object ModelCatalog {
     const val CATALOG_VERSION = 2
 
-    // Shared by both packs: the desktop Lite preset's Whisper model.
+    // Desktop Lite preset's Whisper model (Lite pack only).
     private val whisperBaseQ5 = CatalogModel(
         id = "whisper-base-q5",
         task = ModelTask.SPEECH,
@@ -58,6 +59,20 @@ object ModelCatalog {
         sizeBytes = 59_707_625,
         licenseLabel = "MIT",
         fileName = "ggml-base-q5_1.bin",
+    )
+
+    // Standard pack step-up: Whisper small Q5_1 (multilingual).
+    private val whisperSmallQ5 = CatalogModel(
+        id = "whisper-small-q5",
+        task = ModelTask.SPEECH,
+        displayName = "Whisper small Q5_1, multilingual (ggml)",
+        downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp" +
+            "/resolve/main/ggml-small-q5_1.bin",
+        sourceUrl = "https://huggingface.co/ggerganov/whisper.cpp",
+        sha256 = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+        sizeBytes = 190_085_487,
+        licenseLabel = "MIT",
+        fileName = "ggml-small-q5_1.bin",
     )
 
     val PACKS: List<ModelPack> = listOf(
@@ -97,8 +112,8 @@ object ModelCatalog {
         ModelPack(
             id = "standard",
             displayName = "Standard",
-            description = "Qwen 3.5 2B Q4_K_M + its vision projector, with the " +
-                "same Whisper base as Lite. Better text and vision quality.",
+            description = "Qwen 3.5 2B Q4_K_M + its vision projector + " +
+                "Whisper small. Better text/vision quality and transcription accuracy.",
             models = listOf(
                 CatalogModel(
                     id = "qwen3.5-2b-q4",
@@ -124,7 +139,7 @@ object ModelCatalog {
                     licenseLabel = "Apache-2.0",
                     fileName = "mmproj-Qwen3.5-2B-F16.gguf",
                 ),
-                whisperBaseQ5,
+                whisperSmallQ5,
             ),
         ),
     )
