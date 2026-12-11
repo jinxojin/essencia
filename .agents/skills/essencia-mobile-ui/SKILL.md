@@ -211,14 +211,16 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   confirm with `Destructive` button pointed at the consequence. Empty =
   `EssenciaEmptyState`.
 - **Detail/inspector.** `CaptureInspectorSheet` (bottom sheet, opened by
-  tapping a card in For You / Library / Search): date-only meta line,
-  no kind header (Essential Yellow AI badge appears here only while
-  processing, ADR-0024),
-  title, image/voice cue (image tap → full-screen viewer: pinch zoom
+  tapping a card in For You / Library / Search): title row with the
+  date stamp at its right, no kind header (Essential Yellow AI badge
+  gets its own row above the title only while processing,
+  ADR-0024/0025),
+  image/voice cue (image tap → full-screen viewer: pinch zoom
   1–5×, drag pan clamped to the image edges, double-tap toggles
   fit/2.5×, back arrow or system Back closes; voice → inline player
-  with grey play/pause icon + mono `MM:SS / MM:SS` + desktop-geometry
-  yellow seek bar when a file resolves locally, ADR-0022/0024), SUMMARY,
+  with yellow-dot transport at the left corner + mono
+  `MM:SS / MM:SS` + desktop-geometry yellow seek bar when a file
+  resolves locally, no cue line, ADR-0022/0025), SUMMARY,
   body-or-transcript text (no header),
   TAGS (wrapping FlowRow), then a right-aligned actions row (Trash, plus
   Process — the sheet's one Execute — only when needed: not yet

@@ -44,7 +44,8 @@ import java.io.File
 
 /**
  * Capture inspector sheet (desktop `inspector.rs`, mobile form):
- * date meta line (no kind header), title, image/voice cues, SUMMARY, body or
+ * title with the date stamp at its right (no kind header), image/
+ * voice cues, SUMMARY, body or
  * transcript text, tags, and the Process/Trash actions. No section
  * headers for the meta/body blocks, no HLC id line, and no standing
  * AI-status chip (ADR-0020): unprocessed is evident from the absence
@@ -90,32 +91,39 @@ fun CaptureInspectorSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = EssenciaSpacing.lg, vertical = EssenciaSpacing.sm),
         ) {
+            if (processing) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    EssenciaAiBadge("AI PROCESSING")
+                }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            }
             Row(
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
+                    text = note.title.ifBlank { "(untitled)" },
+                    modifier = Modifier.weight(1f),
+                    color = colors.textDisplay,
+                    fontSize = EssenciaTypeSizes.md,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
                     text = captureMetaDate(note.createdAt, note.hlc),
+                    modifier = Modifier.padding(top = EssenciaSpacing.xs),
                     color = colors.textMuted,
                     fontSize = EssenciaTypeSizes.caption,
                     fontFamily = FontFamily.Monospace,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
                 )
-                if (processing) {
-                    Spacer(modifier = Modifier.weight(1f))
-                    EssenciaAiBadge("AI PROCESSING")
-                }
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Text(
-                text = note.title.ifBlank { "(untitled)" },
-                color = colors.textDisplay,
-                fontSize = EssenciaTypeSizes.md,
-                fontWeight = FontWeight.SemiBold,
-            )
             if (bitmap != null) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 Image(
@@ -129,29 +137,12 @@ fun CaptureInspectorSheet(
                         .clickable { showImageViewer = true },
                 )
             }
-            if (note.kind == "voice") {
+            if (note.kind == "voice" && audioFile != null) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                val durationLabel = note.audioDuration ?: "00:00"
-                Text(
-                    text = if (audioFile != null) {
-                        "$durationLabel voice memo · saved locally"
-                    } else {
-                        "$durationLabel voice memo · not on this device"
-                    },
-                    color = colors.textMuted,
-                    fontSize = EssenciaTypeSizes.caption,
-                    fontFamily = FontFamily.Monospace,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                VoiceMemoPlayer(
+                    file = audioFile,
+                    fallbackDurationLabel = note.audioDuration,
                 )
-                if (audioFile != null) {
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    VoiceMemoPlayer(
-                        file = audioFile,
-                        fallbackDurationLabel = note.audioDuration,
-                    )
-                }
             }
             if (note.summary.isNotBlank() && note.summary != note.title) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))

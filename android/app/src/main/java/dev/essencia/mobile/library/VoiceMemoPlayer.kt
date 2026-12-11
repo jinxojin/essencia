@@ -88,9 +88,9 @@ internal fun resolvePlayableAudio(
 
 /**
  * Inline voice memo player (desktop `voice_memo_player`, mobile form):
- * Row 1 = grey play/pause icon button + spacer + mono muted
- * `MM:SS / MM:SS` readout (icon tinted `textMuted`, matching the
- * readout grey);
+ * Row 1 = yellow-dot play/pause button at the left corner (yellow
+ * circle with ink outline + ink glyph, matching the seek handle)
+ * + spacer + mono muted `MM:SS / MM:SS` readout;
  * Row 2 = full-width seek bar (desktop `audio_seek_style` geometry:
  * 4dp pill rail, Essential Yellow passed portion, round yellow
  * handle with an `essentialYellowInk` outline). M3 1.3's stock slider
@@ -169,6 +169,9 @@ internal fun VoiceMemoPlayer(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
         ) {
+            // Yellow-dot transport at the left corner: a yellow
+            // circle with ink outline (the seek handle's language,
+            // enlarged) carrying the ink play/pause glyph.
             Box(
                 modifier = Modifier
                     .size(48.dp)
@@ -178,20 +181,29 @@ internal fun VoiceMemoPlayer(
                             if (playing) "Pause voice memo" else "Play voice memo"
                     }
                     .clickable { togglePlay() },
-                contentAlignment = Alignment.Center,
+                contentAlignment = Alignment.CenterStart,
             ) {
-                Icon(
-                    painter = painterResource(
-                        if (playing) {
-                            dev.essencia.mobile.R.drawable.ic_pause
-                        } else {
-                            dev.essencia.mobile.R.drawable.ic_play
-                        },
-                    ),
-                    contentDescription = null,
-                    tint = colors.textMuted,
-                    modifier = Modifier.size(24.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(colors.essentialYellow)
+                        .border(1.dp, colors.essentialYellowInk, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(
+                            if (playing) {
+                                dev.essencia.mobile.R.drawable.ic_pause
+                            } else {
+                                dev.essencia.mobile.R.drawable.ic_play
+                            },
+                        ),
+                        contentDescription = null,
+                        tint = colors.essentialYellowInk,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
             Spacer(modifier = Modifier.weight(1f))
             Text(
