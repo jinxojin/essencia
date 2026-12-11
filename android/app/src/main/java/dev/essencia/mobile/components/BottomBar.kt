@@ -28,18 +28,19 @@ import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 
-/** Top-level destinations in the bottom bar. */
+/** Top-level destinations in the bottom bar (desktop IA: For you /
+ *  Library / Search / Setup). */
 enum class EssenciaDestination(val label: String, val iconRes: Int) {
-    Capture("Capture", dev.essencia.mobile.R.drawable.ic_capture),
-    Trash("Trash", dev.essencia.mobile.R.drawable.ic_trash),
-    Settings("Settings", dev.essencia.mobile.R.drawable.ic_settings),
+    ForYou("For You", dev.essencia.mobile.R.drawable.ic_foryou),
+    Library("Library", dev.essencia.mobile.R.drawable.ic_library),
+    Search("Search", dev.essencia.mobile.R.drawable.ic_search),
+    Setup("Setup", dev.essencia.mobile.R.drawable.ic_settings),
 }
 
 /** Flat bottom navigation: hairline top edge, token surfaces only. */
 @Composable
 fun EssenciaBottomBar(
     destination: EssenciaDestination,
-    trashCount: Int,
     onSelect: (EssenciaDestination) -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -79,11 +80,7 @@ fun EssenciaBottomBar(
                         modifier = Modifier.size(24.dp),
                     )
                     Text(
-                        text = if (tab == EssenciaDestination.Trash && trashCount > 0) {
-                            "Trash ($trashCount)"
-                        } else {
-                            tab.label
-                        },
+                        text = tab.label,
                         color = if (selected) colors.background else colors.textMuted,
                         fontSize = EssenciaTypeSizes.caption,
                     )

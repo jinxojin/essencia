@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Stacked layers (system tints the fill). -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,2.5 L22,7.5 L12,12.5 L2,7.5 Z M2,11.5 L12,16.5 L22,11.5 L22,14 L12,19 L2,14 Z M2,17.5 L12,22.5 L22,17.5 L22,20 L12,25 L2,20 Z" />
+</vector>

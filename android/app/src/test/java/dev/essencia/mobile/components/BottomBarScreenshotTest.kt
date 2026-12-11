@@ -28,13 +28,12 @@ class BottomBarScreenshotTest {
     )
 
     @Test
-    fun captureSelected() {
+    fun forYouSelected() {
         paparazzi.snapshot {
             EssenciaTheme(EssenciaPalette.Dark) {
                 Box(modifier = Modifier.width(360.dp)) {
                     EssenciaBottomBar(
-                        destination = EssenciaDestination.Capture,
-                        trashCount = 0,
+                        destination = EssenciaDestination.ForYou,
                         onSelect = {},
                     )
                 }
@@ -43,13 +42,12 @@ class BottomBarScreenshotTest {
     }
 
     @Test
-    fun trashSelectedWithCount() {
+    fun setupSelected() {
         paparazzi.snapshot {
             EssenciaTheme(EssenciaPalette.Dark) {
                 Box(modifier = Modifier.width(360.dp)) {
                     EssenciaBottomBar(
-                        destination = EssenciaDestination.Trash,
-                        trashCount = 3,
+                        destination = EssenciaDestination.Setup,
                         onSelect = {},
                     )
                 }

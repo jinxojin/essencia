@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -41,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.components.EssenciaBanner
@@ -105,6 +107,10 @@ class MainActivity : ComponentActivity() {
     /** Pending shared image URIs (ACTION_SEND / SEND_MULTIPLE, image types). */
     private val pendingImageUris = mutableStateOf<List<Uri>>(emptyList())
 
+    /** Theme preference (Setup > Appearance): system/light/dark + extra dark. */
+    private val themeModeState = mutableStateOf("system")
+    private val extraDarkState = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Edge-to-edge + explicit insets (essencia-mobile-ui §1.8): the
@@ -112,6 +118,9 @@ class MainActivity : ComponentActivity() {
         // field, its action, and the list visible above the keyboard
         // instead of the keyboard covering the bottom bar.
         enableEdgeToEdge()
+        val themePrefs = getSharedPreferences("essencia_theme", MODE_PRIVATE)
+        themeModeState.value = themePrefs.getString("theme_mode", "system") ?: "system"
+        extraDarkState.value = themePrefs.getBoolean("extra_dark", false)
         sharedTextState.value = extractSharedText(intent)
         captureModeState.value = extractMode(intent)
         pendingImageUris.value = extractImageUris(intent)
@@ -121,7 +130,25 @@ class MainActivity : ComponentActivity() {
             dev.essencia.mobile.capture.CaptureNotification.show(this)
         }
         setContent {
-            EssenciaTheme(EssenciaPalette.Dark) {
+            val systemDark = isSystemInDarkTheme()
+            val palette = when (themeModeState.value) {
+                "light" -> EssenciaPalette.Light
+                "dark" -> if (extraDarkState.value) {
+                    EssenciaPalette.ExtraDark
+                } else {
+                    EssenciaPalette.Dark
+                }
+                else -> if (systemDark) {
+                    if (extraDarkState.value) {
+                        EssenciaPalette.ExtraDark
+                    } else {
+                        EssenciaPalette.Dark
+                    }
+                } else {
+                    EssenciaPalette.Light
+                }
+            }
+            EssenciaTheme(palette) {
                 val colors = EssenciaTheme.colors
                 Box(
                     modifier = Modifier
@@ -131,7 +158,21 @@ class MainActivity : ComponentActivity() {
                         .imePadding()
                         .clipToBounds(),
                 ) {
-                    EssenciaScaffoldScreen(sharedTextState, captureModeState, pendingImageUris)
+                    EssenciaScaffoldScreen(
+                        sharedTextState,
+                        captureModeState,
+                        pendingImageUris,
+                        themeMode = themeModeState.value,
+                        extraDark = extraDarkState.value,
+                        onThemeModeChange = { mode ->
+                            themeModeState.value = mode
+                            themePrefs.edit().putString("theme_mode", mode).commit()
+                        },
+                        onExtraDarkChange = { enabled ->
+                            extraDarkState.value = enabled
+                            themePrefs.edit().putBoolean("extra_dark", enabled).commit()
+                        },
+                    )
                 }
             }
         }
@@ -209,6 +250,10 @@ private fun EssenciaScaffoldScreen(
     sharedTextState: MutableState<String?>,
     captureModeState: MutableState<String?>,
     pendingImageUrisState: MutableState<List<Uri>>,
+    themeMode: String,
+    extraDark: Boolean,
+    onThemeModeChange: (String) -> Unit,
+    onExtraDarkChange: (Boolean) -> Unit,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -219,9 +264,11 @@ private fun EssenciaScaffoldScreen(
     var vaultKeyBase64 by remember { mutableStateOf<String?>(null) }
     var endpointSecretBase64 by remember { mutableStateOf<String?>(null) }
     var showPairing by remember { mutableStateOf(false) }
-    var destination by remember { mutableStateOf(EssenciaDestination.Capture) }
+    var destination by remember { mutableStateOf(EssenciaDestination.ForYou) }
     var trashCount by remember { mutableStateOf(0) }
     var showModels by remember { mutableStateOf(false) }
+    var showTrash by remember { mutableStateOf(false) }
+    var inspectorId by remember { mutableStateOf<String?>(null) }
     var notes by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
     var startupError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -314,6 +361,15 @@ private fun EssenciaScaffoldScreen(
             Manifest.permission.POST_NOTIFICATIONS,
         ) != PackageManager.PERMISSION_GRANTED
 
+    // Scaffold-owned processing (ADR-0010/0011): survives tab switches.
+    val processor = dev.essencia.mobile.home.rememberCaptureProcessor(
+        handle = handle,
+        transport = transport,
+        getNotes = { notes },
+        setNotes = { notes = it },
+        onTrashed = { trashCount += 1 },
+    )
+
     // Pairing flow (M3): full-screen swap while active.
     if (showPairing) {
         val currentHandle = handle
@@ -380,18 +436,59 @@ private fun EssenciaScaffoldScreen(
         return
     }
 
+    if (showTrash) {
+        val current = handle
+        if (current != null) {
+            dev.essencia.mobile.trash.TrashScreen(
+                core = current,
+                onBack = { showTrash = false },
+                onChanged = {
+                    scope.launch {
+                        val refreshed = withContext(Dispatchers.IO) {
+                            current.listCaptures(50u) to
+                                current.listTrashedCaptures(50u).size
+                        }
+                        notes = refreshed.first
+                        trashCount = refreshed.second
+                    }
+                },
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(EssenciaSpacing.lg),
+            ) {
+                EssenciaButton(
+                    label = "Back",
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = { showTrash = false },
+                )
+                EssenciaBanner(
+                    message = startupError ?: "Opening workspace…",
+                    tone = if (startupError != null) {
+                        EssenciaBannerTone.Error
+                    } else {
+                        EssenciaBannerTone.Neutral
+                    },
+                )
+            }
+        }
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(EssenciaSpacing.lg),
     ) {
-        Text("Essencia", fontSize = EssenciaTypeSizes.xl, color = colors.textDisplay)
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
-            "On-device workspace",
-            fontSize = EssenciaTypeSizes.small,
-            color = colors.textSecondary,
+            "Essencia",
+            fontSize = EssenciaTypeSizes.lg,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.textDisplay,
         )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         deviceId?.let { id ->
             Text(
                 "DEVICE $id",
@@ -402,50 +499,42 @@ private fun EssenciaScaffoldScreen(
             )
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        processor.error?.let { msg ->
+            EssenciaBanner(message = msg, tone = EssenciaBannerTone.Error)
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        } ?: processor.notice?.let { msg ->
+            EssenciaBanner(message = msg)
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        }
 
         Box(modifier = Modifier.weight(1f)) {
         when (destination) {
-            EssenciaDestination.Capture -> {
-        dev.essencia.mobile.home.HomeScreen(
-            handle = handle,
-            transport = transport,
-            sharedTextState = sharedTextState,
-            captureModeState = captureModeState,
-            pendingImageUrisState = pendingImageUrisState,
-            initialNotes = notes,
-            startupError = startupError,
-            onTrashDelta = { trashCount += 1 },
-        )
+            EssenciaDestination.ForYou -> {
+                dev.essencia.mobile.home.ForYouScreen(
+                    handle = handle,
+                    sharedTextState = sharedTextState,
+                    captureModeState = captureModeState,
+                    pendingImageUrisState = pendingImageUrisState,
+                    notes = notes,
+                    processor = processor,
+                    onOpenNote = { inspectorId = it.id },
+                )
             }
-            EssenciaDestination.Trash -> {
-                val current = handle
-                if (current != null) {
-                    dev.essencia.mobile.trash.TrashScreen(
-                        core = current,
-                        onChanged = {
-                            scope.launch {
-                                val refreshed = withContext(Dispatchers.IO) {
-                                    current.listCaptures(50u) to
-                                        current.listTrashedCaptures(50u).size
-                                }
-                                notes = refreshed.first
-                                trashCount = refreshed.second
-                            }
-                        },
-                    )
-                } else {
-                    EssenciaBanner(
-                        message = startupError ?: "Opening workspace…",
-                        tone = if (startupError != null) {
-                            EssenciaBannerTone.Error
-                        } else {
-                            EssenciaBannerTone.Neutral
-                        },
-                    )
-                }
+            EssenciaDestination.Library -> {
+                dev.essencia.mobile.library.LibraryScreen(
+                    notes = notes,
+                    processor = processor,
+                    onOpenNote = { inspectorId = it.id },
+                )
             }
-            EssenciaDestination.Settings -> {
-                dev.essencia.mobile.settings.SettingsScreen(
+            EssenciaDestination.Search -> {
+                dev.essencia.mobile.search.SearchScreen(
+                    notes = notes,
+                    onOpenNote = { inspectorId = it.id },
+                )
+            }
+            EssenciaDestination.Setup -> {
+                dev.essencia.mobile.setup.SetupScreen(
                     core = handle,
                     deviceId = deviceId,
                     transportReady = transport != null,
@@ -459,14 +548,37 @@ private fun EssenciaScaffoldScreen(
                     },
                     onOpenPairing = { showPairing = true },
                     onOpenModels = { showModels = true },
-                    onOpenTrash = { destination = EssenciaDestination.Trash },
+                    onOpenTrash = { showTrash = true },
+                    themeMode = themeMode,
+                    extraDark = extraDark,
+                    onThemeModeChange = onThemeModeChange,
+                    onExtraDarkChange = onExtraDarkChange,
                 )
             }
+        }
+        val inspectorNote = inspectorId?.let { id ->
+            notes.firstOrNull { it.id == id }
+        }
+        if (inspectorNote != null) {
+            dev.essencia.mobile.library.CaptureInspectorSheet(
+                note = inspectorNote,
+                processing = processor.processingNoteId == inspectorNote.id,
+                processEnabled = transport != null &&
+                    processor.processingNoteId == null,
+                imageFile = inspectorNote.imageAsset?.let {
+                    java.io.File(context.filesDir, "blobs/$it")
+                },
+                onProcess = { processor.processNote(inspectorNote) },
+                onTrash = {
+                    processor.trashNote(inspectorNote)
+                    inspectorId = null
+                },
+                onClose = { inspectorId = null },
+            )
         }
         }
         EssenciaBottomBar(
             destination = destination,
-            trashCount = trashCount,
             onSelect = { destination = it },
         )
     }

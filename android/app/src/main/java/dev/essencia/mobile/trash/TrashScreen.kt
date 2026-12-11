@@ -45,7 +45,11 @@ import uniffi.essencia_core.CoreHandle
  * (tombstone stub remains for sync convergence, by design).
  */
 @Composable
-fun TrashScreen(core: CoreHandle, onChanged: () -> Unit) {
+fun TrashScreen(
+    core: CoreHandle,
+    onChanged: () -> Unit,
+    onBack: (() -> Unit)? = null,
+) {
     val colors = EssenciaTheme.colors
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
@@ -62,6 +66,14 @@ fun TrashScreen(core: CoreHandle, onChanged: () -> Unit) {
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        if (onBack != null) {
+            EssenciaButton(
+                label = "Back",
+                variant = EssenciaButtonVariant.Ghost,
+                onClick = onBack,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        }
         Text(
             "Trash",
             fontSize = EssenciaTypeSizes.xl,

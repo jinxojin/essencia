@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Magnifier ring and handle (system tints the fill). -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M10.5,3 A7.5,7.5 0 1,1 10.49,3 Z M10.5,5.8 A4.7,4.7 0 1,0 10.51,5.8 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M14.8,14.8 L20.5,20.5 L18.6,22.4 L12.9,16.7 Z" />
+</vector>

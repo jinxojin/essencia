@@ -1,4 +1,4 @@
-package dev.essencia.mobile.settings
+package dev.essencia.mobile.setup
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -67,7 +68,7 @@ import uniffi.essencia_core.PairedDeviceFfi
  * core/registry/filesystem — no decorative placeholders.
  */
 @Composable
-fun SettingsScreen(
+fun SetupScreen(
     core: CoreHandle?,
     deviceId: String?,
     transportReady: Boolean,
@@ -76,6 +77,10 @@ fun SettingsScreen(
     onOpenPairing: () -> Unit,
     onOpenModels: () -> Unit,
     onOpenTrash: () -> Unit,
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
+    extraDark: Boolean,
+    onExtraDarkChange: (Boolean) -> Unit,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -93,6 +98,9 @@ fun SettingsScreen(
     }
     var captureNotif by remember {
         mutableStateOf(CaptureAccessibles.notificationEnabled(context))
+    }
+    var autoProcess by remember {
+        mutableStateOf(dev.essencia.mobile.capture.AutoProcessQueue.isEnabled(context))
     }
     var resumeTick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -167,7 +175,57 @@ fun SettingsScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        Text("Settings", fontSize = EssenciaTypeSizes.xl, color = colors.textDisplay)
+        Text("Setup", fontSize = EssenciaTypeSizes.xl, color = colors.textDisplay)
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        EssenciaSectionLabel("APPEARANCE")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaCard {
+            Text(
+                "Theme",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaPillRow {
+                listOf(
+                    "system" to "System",
+                    "light" to "Light",
+                    "dark" to "Dark",
+                ).forEach { (key, label) ->
+                    EssenciaPill(
+                        label = label,
+                        selected = themeMode == key,
+                        onClick = { onThemeModeChange(key) },
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Extra dark",
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                    )
+                    Text(
+                        "Pure-black OLED variant of Dark.",
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                    )
+                }
+                EssenciaSwitch(
+                    checked = extraDark,
+                    enabled = themeMode == "dark" ||
+                        (themeMode == "system" && isSystemInDarkTheme()),
+                    contentDescription = "Extra dark",
+                    onCheckedChange = onExtraDarkChange,
+                )
+            }
+        }
+
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
         EssenciaSectionLabel("SYNC")
@@ -243,10 +301,14 @@ fun SettingsScreen(
                 fontSize = EssenciaTypeSizes.body,
             )
             Text(
-                if (accessibilityOn) {
+                if (accessibilityOn && singlePressFreed) {
+                    "On, single press freed below. Double-press " +
+                        "captures the screen, triple-press opens a " +
+                        "note, long-press starts voice."
+                } else if (accessibilityOn) {
                     "On. Double-press captures the screen, triple-press " +
                         "opens a note, long-press starts voice. Single " +
-                        "press stays with Essential Space."
+                        "press stays with Essential Space until freed below."
                 } else {
                     "Off. Enable Essencia in Android Accessibility " +
                         "settings for Essential Key and volume shortcuts. " +
@@ -471,9 +533,37 @@ fun SettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-        EssenciaSectionLabel("MODELS")
+        EssenciaSectionLabel("LOCAL AI")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Process captures automatically",
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                    )
+                    Text(
+                        "Runs on this phone right after capture, while " +
+                            "the app is open. Off = manual Process only.",
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                    )
+                }
+                EssenciaSwitch(
+                    checked = autoProcess,
+                    contentDescription = "Process captures automatically",
+                    onCheckedChange = { enabled ->
+                        autoProcess = enabled
+                        dev.essencia.mobile.capture.AutoProcessQueue
+                            .setEnabled(context, enabled)
+                    },
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             Text(
                 registry.benchSummary ?: "Engine check not run yet.",
                 color = colors.textSecondary,
