@@ -77,10 +77,13 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [ ] Foreground voice recorder (WAV) → event enqueue; no upload without a
   visible session.
 - [ ] On-device capture processing (ADR-0008): `essencia-inference`
-  crate (llama.cpp GGUF text/vision + whisper.cpp speech, spike-gated),
-  Fast/Quality downloadable model packs + custom GGUF/whisper import,
+  crate (llama.cpp GGUF text/vision + whisper.cpp speech, spike-gated;
+  slice 1 pending), Lite (= desktop Lite: Qwen3.5-0.8B + mmproj +
+  Whisper base-q5_1) / Standard (Qwen3.5-2B + mmproj + same Whisper)
+  downloadable checksum-verified packs + custom GGUF/whisper import
+  ✅ (slice 2: catalog/downloader/registry/Models screen, JVM-tested),
   manual per-capture Process applying results via the AI field group
-  (`enrich_capture_ai` FFI). Slices in the ADR.
+  (`enrich_capture_ai` FFI, slices 3–5). Slices in the ADR.
 - [x] Persistent identity: device secret + vault key AES-GCM-wrapped under
   Android Keystore key (`DeviceIdentityStore`), on-disk `essencia.db`;
   JVM-tested cipher round-trip/tamper/wrong-key.

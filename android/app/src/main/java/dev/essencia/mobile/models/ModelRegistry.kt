@@ -1,0 +1,100 @@
+package dev.essencia.mobile.models
+
+import android.content.Context
+
+/** A user-imported custom model file (ADR-0008 §4). */
+data class CustomModel(
+    val displayName: String,
+    /** File name under `filesDir/models/custom/` (sanitized at import). */
+    val fileName: String,
+    val kind: CustomModelKind,
+    val sizeBytes: Long,
+)
+
+/**
+ * Model selection registry (ADR-0008 §3/§4): which pack is selected,
+ * per-task overrides (catalog id or `custom:<fileName>`), and the
+ * custom-import list. Plain SharedPreferences — model *files* are not
+ * secrets; the prefs file is still inside the backup-excluded data.
+ */
+class ModelRegistry(context: Context) {
+
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    var selectedPackId: String
+        get() = prefs.getString(KEY_PACK, ModelCatalog.PACKS.first().id) ?: "lite"
+        set(value) {
+            prefs.edit().putString(KEY_PACK, value).commit()
+        }
+
+    fun customs(): List<CustomModel> =
+        deserializeCustoms(prefs.getString(KEY_CUSTOMS, null))
+
+    fun addCustom(model: CustomModel) {
+        val updated = customs().filter { it.fileName != model.fileName } + model
+        prefs.edit().putString(KEY_CUSTOMS, serializeCustoms(updated)).commit()
+    }
+
+    fun removeCustom(fileName: String) {
+        val updated = customs().filter { it.fileName != fileName }
+        prefs.edit().putString(KEY_CUSTOMS, serializeCustoms(updated)).commit()
+        // Clear any task override pointing at the removed file.
+        val editor = prefs.edit()
+        for (key in listOf(KEY_OVERRIDE_TEXT, KEY_OVERRIDE_SPEECH, KEY_OVERRIDE_VISION)) {
+            if (prefs.getString(key, null) == customRef(fileName)) {
+                editor.remove(key)
+            }
+        }
+        editor.commit()
+    }
+
+    /** Per-task override ref: catalog model id, `custom:<fileName>`, or null (use pack). */
+    fun taskOverride(task: ModelTask): String? = prefs.getString(overrideKey(task), null)
+
+    fun setTaskOverride(task: ModelTask, ref: String?) {
+        val editor = prefs.edit()
+        if (ref == null) editor.remove(overrideKey(task)) else editor.putString(overrideKey(task), ref)
+        editor.commit()
+    }
+
+    companion object {
+        const val PREFS_NAME = "essencia_models"
+        private const val KEY_PACK = "pack_id"
+        private const val KEY_CUSTOMS = "customs"
+        private const val KEY_OVERRIDE_TEXT = "override_text"
+        private const val KEY_OVERRIDE_SPEECH = "override_speech"
+        private const val KEY_OVERRIDE_VISION = "override_vision"
+
+        fun customRef(fileName: String): String = "custom:$fileName"
+
+        fun overrideKey(task: ModelTask): String = when (task) {
+            ModelTask.TEXT -> KEY_OVERRIDE_TEXT
+            ModelTask.SPEECH -> KEY_OVERRIDE_SPEECH
+            ModelTask.VISION -> KEY_OVERRIDE_VISION
+        }
+
+        // Line-per-model, unit-separator fields (display names are
+        // sanitized to [A-Za-z0-9._-] at import, so \u0001 cannot occur).
+        private const val SEP = "\u0001"
+        private const val LINE = "\n"
+
+        fun serializeCustoms(models: List<CustomModel>): String = models.joinToString(LINE) { m ->
+            listOf(m.displayName, m.fileName, m.kind.name, m.sizeBytes.toString()).joinToString(SEP)
+        }
+
+        fun deserializeCustoms(serialized: String?): List<CustomModel> {
+            if (serialized.isNullOrBlank()) return emptyList()
+            return serialized.split(LINE).mapNotNull { line ->
+                val parts = line.split(SEP)
+                if (parts.size != 4) return@mapNotNull null
+                val kind = CustomModelKind.entries.firstOrNull { it.name == parts[2] } ?: return@mapNotNull null
+                CustomModel(
+                    displayName = parts[0],
+                    fileName = parts[1],
+                    kind = kind,
+                    sizeBytes = parts[3].toLongOrNull() ?: 0L,
+                )
+            }
+        }
+    }
+}

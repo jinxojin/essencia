@@ -57,17 +57,21 @@ so LLM tags are applied through the normal `save_capture` path
 (engine preserves newer AI fields). Phone AI and desktop AI then
 merge/sync identically — the phone is just another AI-group writer.
 
-**3. Model packs are a catalog, not APK contents.** The shell ships a
-small versioned catalog (Fast / Quality presets per task: name,
-task, source URL, size, SHA-256, license). Choosing a pack downloads
-each file over HTTPS to `filesDir/models/`, streamed to a temp file,
-verified (size + SHA-256) before atomic rename into place; mismatch
-deletes the download and reports honestly. Presets list only
-permissively-licensed models (e.g. Qwen2.5 / SmolLM2 Apache-2.0 for
-text/vision GGUF; whisper.cpp ggml models for speech) — catalog
-entries carry their license, shown in Settings. No model bytes are
-redistributed inside our APK or releases by us; the app fetches them
-from the model's public host at user request.
+**3. Model packs are a catalog, not APK contents — Lite mirrors the
+desktop.** Two packs (catalog v2, `ModelCatalog.kt`):
+**Lite** = desktop Lite preset verbatim (Qwen 3.5 0.8B Q4_K_M +
+fp16 mmproj projector + Whisper base Q5_1, ~797 MB), so the same
+artifacts serve both platforms; **Standard** = Qwen 3.5 2B Q4_K_M +
+its fp16 projector + the same Whisper base Q5_1 (~2.0 GB). Exact
+URLs/sizes/SHA-256/licenses come from each model's Hugging Face API
+record at catalog build time (all Apache-2.0 text/vision, MIT
+whisper; the ambiguous-license Qwen2.5-3B was rejected for this
+reason). Choosing a pack downloads each file over HTTPS to
+`filesDir/models/`, streamed to a temp file, verified (size +
+SHA-256) before atomic rename into place; mismatch deletes the
+download and reports honestly. No model bytes are redistributed
+inside our APK or releases by us; the app fetches them from the
+model's public host at user request.
 
 **4. Custom import is a local file copy with validation.** SAF
 document picker → stream-copy into `filesDir/models/custom/` →
@@ -124,11 +128,17 @@ by `audio_asset` (ADR-0006 slice 7 streaming).
    `whisper-rs` cross-compile for arm64 under cargo-ndk; host test
    loads a tiny GGUF and a tiny whisper model and produces output.
    CI disk check. Stop-and-revise this ADR if the spike fails.
-2. **Catalog + download + import (Kotlin):** pack catalog data with
-   licenses/hashes, HTTPS streamed download + SHA-256 verify into
-   `filesDir/models/`, SAF custom import with magic-byte validation,
-   registry prefs, Settings UI (pack selection per task, storage
-   sizes, delete). JVM tests for catalog/validation logic.
+2. **Catalog + download + import (Kotlin) — ✅ done 2026-12-11:**
+   Lite/Standard catalog (above) with licenses/hashes,
+   `ModelDownloader` (streamed HTTPS → `.part` → SHA-256+size verify
+   → atomic rename; cancellable), SAF custom import with GGUF/ggml
+   magic-byte validation, `ModelRegistry` prefs (pack + per-task
+   overrides + customs), Models screen (pack select/download/delete,
+   progress + cancel, custom import/use-for/delete). JVM tests:
+   catalog integrity vs desktop Lite filenames, magic detection,
+   SHA-256 vectors, registry serialization. Runtime download on
+   device unverified headlessly (first exercise on the maintainer's
+   phone); processing itself still awaits slice 1/3.
 3. **Text path:** FFI `enrich_capture_ai` (+ tags via save path);
    Process action on note captures; prompt → strict JSON parse into
    summary/tags/links with deterministic fallback; result applied

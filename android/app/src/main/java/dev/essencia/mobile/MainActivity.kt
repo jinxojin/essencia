@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontFamily
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.capture.sharedTextBody
+import dev.essencia.mobile.models.ModelsScreen
 import dev.essencia.mobile.capture.sharedTextTitle
 import dev.essencia.mobile.identity.DeviceIdentityStore
 import dev.essencia.mobile.identity.StoredIdentity
@@ -131,6 +132,7 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
     var vaultKeyBase64 by remember { mutableStateOf<String?>(null) }
     var endpointSecretBase64 by remember { mutableStateOf<String?>(null) }
     var showPairing by remember { mutableStateOf(false) }
+    var showModels by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -306,6 +308,11 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
         }
     }
 
+    if (showModels) {
+        ModelsScreen(onBack = { showModels = false })
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -393,6 +400,10 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
             colors = ButtonDefaults.textButtonColors(contentColor = colors.textPrimary),
             onClick = { showPairing = true },
         ) { Text("Pair device") }
+        TextButton(
+            colors = ButtonDefaults.textButtonColors(contentColor = colors.textPrimary),
+            onClick = { showModels = true },
+        ) { Text("Models") }
 
         if (error != null) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
