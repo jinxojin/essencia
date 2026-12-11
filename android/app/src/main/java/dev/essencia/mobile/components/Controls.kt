@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -315,11 +316,13 @@ fun EssenciaSwitch(
     }
 }
 
-/** Row of pill chips; keeps 4.dp-grid breathing room between items. */
+/** Row of pill chips; keeps 4.dp-grid breathing room between items.
+ *  Content runs in [RowScope] so callers can weight pills to equal
+ *  widths (Settings theme modes, ADR-0029). */
 @Composable
 fun EssenciaPillRow(
     modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
+    content: @Composable RowScope.() -> Unit,
 ) {
     Row(
         modifier = modifier,

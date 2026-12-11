@@ -59,7 +59,6 @@ import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaTextField
-import dev.essencia.mobile.models.ModelsScreen
 import dev.essencia.mobile.identity.DeviceIdentityStore
 import dev.essencia.mobile.identity.StoredIdentity
 import dev.essencia.mobile.pairing.PairingScreen
@@ -297,7 +296,6 @@ private fun EssenciaScaffoldScreen(
         }
     }
     var trashCount by remember { mutableStateOf(0) }
-    var showModels by remember { mutableStateOf(false) }
     var showTrash by remember { mutableStateOf(false) }
     var inspectorId by remember { mutableStateOf<String?>(null) }
     var notes by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
@@ -510,11 +508,6 @@ private fun EssenciaScaffoldScreen(
         }
     }
 
-    if (showModels) {
-        ModelsScreen(onBack = { showModels = false }, transport = transport)
-        return
-    }
-
     if (showTrash) {
         val current = handle
         if (current != null) {
@@ -651,7 +644,7 @@ private fun EssenciaScaffoldScreen(
                 dev.essencia.mobile.setup.SettingsScreen(
                     core = handle,
                     deviceId = deviceId,
-                    transportReady = transport != null,
+                    transport = transport,
                     trashCount = trashCount,
                     onSyncNow = {
                         if (needsNotifPermission) {
@@ -661,7 +654,6 @@ private fun EssenciaScaffoldScreen(
                         }
                     },
                     onOpenPairing = { showPairing = true },
-                    onOpenModels = { showModels = true },
                     onOpenTrash = { showTrash = true },
                     themeMode = themeMode,
                     extraDark = extraDark,

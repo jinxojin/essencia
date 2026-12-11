@@ -184,25 +184,45 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   title/body/summary/transcript/tags); recent captures when the query is
   empty, result rows when querying; tap → inspector. Row meta is the
   same time-within-24h/date stamp, no kind prefix (ADR-0023).
-- **Settings (grouped menu → drill-down, desktop settings anatomy).** Root =
-  one panel with hairline-divided
-  tappable rows (semibold title + muted subtitle + trailing chevron,
-  ≥48dp): Appearance / Local AI / Capture / Storage / Sync / About.
-  Selecting a row swaps to a back header (arrow + “Settings” + mono
-  uppercase group label; Android system-back returns to the root too) above
-  that group's card(s) — one job per page, no long all-groups scroll. Rows
-  inside a detail page keep the label/value-left, action-right/below shape
-  with live state only (paired devices, bench summary, byte sizes in
-  tabular mono). Trash, Models, and Pairing stay scaffold-level sub-screens
-  opened from the Storage / Local AI / Sync detail pages. Destructive/unpair
-  actions isolated at the group's end or in a confirm sheet. Theme follows
-  the system by default (persisted System/Light/Dark + Extra Dark choice in
-  the Appearance detail).
-- **Models (download manager).** Engine-check card first (status mono line +
-  one action), then per-pack sections: header (name, total size, SELECTED
-  PACK chip), per-file rows (name, task · size · license mono caption,
-  status: Download / Downloading… N% / Installed + red-outline Delete).
-  One primary download affordance per pack; progress is real bytes.
+- **Settings (grouped menu → drill-down, desktop settings anatomy,
+  visual overhaul ADR-0028).** Root = two grouped panels under mono
+  section labels (`PREFERENCES`: Appearance / Local AI / Capture;
+  `DEVICE & DATA`: Storage / Sync / About); each row is tall (≥64dp)
+  with a 48dp `surfaceRaised` icon tile, `md` semibold title, one-line
+  subtitle, a live trailing current value (theme, Auto/Manual, On/Off,
+  total bytes, paired count, version) and chevron, hairlines inset past
+  the tile. Selecting a row swaps to a back header (arrow in a raised
+  tile + "Settings" `md` semibold + mono uppercase group label stacked
+  under it; Android system-back returns to the root too) above that
+  group's cards — one section per card, `lg` card padding/gaps, one job
+  per page, no long all-groups scroll. Inside detail pages: section
+  titles are `md` semibold, descriptions run full width under the title
+  (never squeezed beside a switch — switch rows are title + switch,
+  description below), actions are full-width buttons, mono readouts
+  (bench, device id, ADB) sit in raised copyable sub-panels, and
+  breakdowns (storage bytes) are label-left / tabular-mono-right rows
+  with hairlines. Live state only (paired devices, bench summary, byte
+  sizes in tabular mono). Trash and Pairing stay scaffold-level
+  sub-screens opened from the Storage / Sync detail pages; Models is
+  embedded inline in the Local AI detail page (ADR-0029). The Local AI
+  root glyph is a brain (`ic_brain`); Appearance theme pills are equal
+  weighted thirds across the card.
+  Destructive/unpair actions isolated at the group's end or in a confirm
+  sheet. Theme follows the system by default (persisted
+  System/Light/Dark + Extra Dark choice in the Appearance detail).
+- **Models (download manager, embedded in Settings > Local AI,
+  ADR-0029).** `ModelsContent` renders inside the detail scroll (no own
+  back/scroll chrome): engine-check card (title + description + mono
+  bench panel + full-width Run), "Active models" card (Text/Speech/
+  Vision left, resolved selection tabular-mono flush right), then one
+  card per pack (name + total size, description, SELECTED PACK chip or
+  full-width Use-this-pack, full-width Download missing — never
+  side-by-side halves, the label wraps; per-model rows inside the card
+  hairline-separated: name, task · size · license mono caption,
+  Download / Downloading… N% with real progress bar / Installed +
+  red-outline Delete), then a Custom models card (full-width Import,
+  wrapping Use-for-* actions). One primary download affordance per
+  pack; progress is real bytes.
 - **Pairing (wizard).** One step per screen: show QR → scan → fingerprint
   confirm (mono, copyable, side-by-side comparable) → result. Back always
   available; errors copyable; never auto-advance past the fingerprint step.

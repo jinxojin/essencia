@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -34,6 +35,7 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
 @Composable
 fun EssenciaCard(
     modifier: Modifier = Modifier,
+    padding: Dp = EssenciaSpacing.md,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -44,7 +46,7 @@ fun EssenciaCard(
             .clip(shape)
             .background(colors.surface, shape)
             .border(1.dp, colors.dividerSubtle, shape)
-            .padding(EssenciaSpacing.md),
+            .padding(padding),
         content = content,
     )
 }

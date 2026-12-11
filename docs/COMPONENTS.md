@@ -20,8 +20,10 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 ## 2. Surfaces & layout (`components/Surfaces.kt`)
 
 - **`EssenciaCard`** — Flat `surface` fill, `RoundedCornerShape(8.dp)`,
-  `1.dp` `dividerSubtle` hairline, `EssenciaSpacing.md` (`16.dp`) padding,
-  zero shadow/tonal elevation.
+  `1.dp` `dividerSubtle` hairline, `EssenciaSpacing.md` (`16.dp`) padding
+  by default (optional `padding` parameter; Settings detail cards pass
+  `lg`/24dp for airier section cards, ADR-0028), zero shadow/tonal
+  elevation.
 - **`EssenciaSectionLabel`** — Uppercase `1–3` plain words (`"SYNC"`,
   `"PAIRING"`, `"STORAGE"`), `MonoFont`, `11.sp`, `textMuted`, wide tracking.
 - **`EssenciaDivider`** — `1.dp` `HorizontalDivider` using `dividerSubtle`.
@@ -88,7 +90,9 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 - **`EssenciaPill(label, selected, onClick, compact = false)`** — `CircleShape`
   filter/tag chip (`surfaceRaised` unselected, high-contrast selected; min
   48.dp tall), wrapped with `FlowRow` or horizontal scroll with clean bottom
-  breathing room. `compact` renders the slimmer filter form (36.dp visual
+  breathing room. `EssenciaPillRow`'s content is `RowScope`-typed, so pills
+  can take `Modifier.weight(1f)` for equal widths (Settings theme modes,
+  ADR-0029). `compact` renders the slimmer filter form (36.dp visual
   pill centered in a transparent 48.dp hit area, tighter padding, small
   text) — used by the Library filter row (ADR-0018).
 - **`EssenciaSwitch(checked, onCheckedChange, contentDescription)`** — Flat

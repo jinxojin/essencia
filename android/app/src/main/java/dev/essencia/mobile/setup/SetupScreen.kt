@@ -13,8 +13,11 @@ import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -41,10 +45,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -60,10 +66,11 @@ import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.capture.CaptureNotification
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaPillRow
+import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.essentialkey.EssentialKeyService
-import dev.essencia.mobile.models.ModelRegistry
+import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -74,9 +81,11 @@ import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.PairedDeviceFfi
 
 /**
- * Settings tab, desktop settings anatomy: the root is one grouped menu panel
- * of tappable rows (title + subtitle + chevron, hairline-divided); selecting
- * a row drills into a "Settings" back header plus that group's card(s).
+ * Settings tab, desktop settings anatomy: the root is two grouped menu
+ * panels (PREFERENCES / DEVICE & DATA) of tall tappable rows (icon tile +
+ * title + subtitle + live current value + chevron, hairlines inset to the
+ * text); selecting a row drills into a "Settings" back header plus that
+ * group's own cards, one card per section with airy spacing (ADR-0028).
  * All prefs/live state is hoisted above the rendering, so drilling in or
  * back out loses nothing. Every row shows real state read from the
  * core/registry/filesystem — no decorative placeholders.
@@ -85,11 +94,10 @@ import uniffi.essencia_core.PairedDeviceFfi
 fun SettingsScreen(
     core: CoreHandle?,
     deviceId: String?,
-    transportReady: Boolean,
+    transport: uniffi.essencia_mobile.TransportHandle?,
     trashCount: Int,
     onSyncNow: () -> Unit,
     onOpenPairing: () -> Unit,
-    onOpenModels: () -> Unit,
     onOpenTrash: () -> Unit,
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
@@ -98,6 +106,7 @@ fun SettingsScreen(
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
+    val transportReady = transport != null
     var peers by remember { mutableStateOf<List<PairedDeviceFfi>>(emptyList()) }
     var storage by remember { mutableStateOf<Triple<Long, Long, Long>?>(null) }
 
@@ -182,8 +191,6 @@ fun SettingsScreen(
         }
     }
 
-    val registry = remember(context) { ModelRegistry(context) }
-
     var page by remember { mutableStateOf<SetupPage?>(null) }
     androidx.activity.compose.BackHandler(enabled = page != null) { page = null }
 
@@ -199,13 +206,59 @@ fun SettingsScreen(
             if (page == null) {
                 // No Setup/SETTINGS title header (ADR-0018): the dock tab
                 // (now "Settings") names the screen; the grouped menu
-                // panel is the first thing on show.
-                EssenciaCard {
-                    SetupPage.entries.forEachIndexed { index, entry ->
-                        if (index > 0) {
-                            EssenciaDivider()
+                // panels are the first thing on show (ADR-0028). Each row
+                // trails its live current value so the root scans without
+                // drilling in.
+                val currentValues = mapOf(
+                    SetupPage.Appearance to when (themeMode) {
+                        "light" -> "Light"
+                        "dark" -> "Dark"
+                        else -> "System"
+                    },
+                    SetupPage.LocalAi to if (autoProcess) "Auto" else "Manual",
+                    SetupPage.Capture to if (accessibilityOn) "On" else "Off",
+                    SetupPage.Storage to (storage?.let {
+                        formatBytes(it.first + it.second + it.third)
+                    } ?: "Measuring"),
+                    SetupPage.Sync to when (peers.size) {
+                        0 -> "Not paired"
+                        1 -> "1 paired"
+                        else -> "${peers.size} paired"
+                    },
+                    SetupPage.About to "0.1.0",
+                )
+                val groups = listOf(
+                    "PREFERENCES" to listOf(
+                        SetupPage.Appearance,
+                        SetupPage.LocalAi,
+                        SetupPage.Capture,
+                    ),
+                    "DEVICE & DATA" to listOf(
+                        SetupPage.Storage,
+                        SetupPage.Sync,
+                        SetupPage.About,
+                    ),
+                )
+                groups.forEachIndexed { groupIndex, (groupLabel, entries) ->
+                    if (groupIndex > 0) {
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                    }
+                    EssenciaSectionLabel(groupLabel)
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    EssenciaCard {
+                        entries.forEachIndexed { index, entry ->
+                            if (index > 0) {
+                                EssenciaDivider(
+                                    modifier = Modifier.padding(
+                                        start = EssenciaSpacing.xxl + EssenciaSpacing.md,
+                                    ),
+                                )
+                            }
+                            SetupMenuRow(
+                                entry = entry,
+                                value = currentValues.getValue(entry),
+                            ) { page = entry }
                         }
-                        SetupMenuRow(entry) { page = entry }
                     }
                 }
             } else {
@@ -213,45 +266,51 @@ fun SettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 56.dp)
                         .clickable { page = null }
                         .semantics { contentDescription = "Back to Settings" },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        painter = painterResource(
-                            dev.essencia.mobile.R.drawable.ic_arrow_back,
-                        ),
-                        contentDescription = null,
-                        tint = colors.textMuted,
-                        modifier = Modifier.size(24.dp),
-                    )
-                    Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                    Text(
-                        "Settings",
-                        color = colors.textPrimary,
-                        fontSize = EssenciaTypeSizes.body,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(EssenciaSpacing.xxl)
+                            .clip(RoundedCornerShape(EssenciaRadius.medium))
+                            .background(colors.surfaceRaised)
+                            .border(1.dp, colors.dividerSubtle, RoundedCornerShape(EssenciaRadius.medium)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                dev.essencia.mobile.R.drawable.ic_arrow_back,
+                            ),
+                            contentDescription = null,
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
                     Spacer(modifier = Modifier.width(EssenciaSpacing.md))
-                    Text(
-                        current.label.uppercase(),
-                        color = colors.textMuted,
-                        fontSize = EssenciaTypeSizes.caption,
-                        fontFamily = FontFamily.Monospace,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        maxLines = 1,
-                    )
+                    Column {
+                        Text(
+                            "Settings",
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.md,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                        EssenciaSectionLabel(current.label.uppercase())
+                    }
                 }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
                 when (current) {
                     SetupPage.Appearance -> {
-                            EssenciaCard {
-                                Text(
-                                    "Theme",
-                                    color = colors.textPrimary,
-                                    fontSize = EssenciaTypeSizes.body,
+                            EssenciaCard(padding = EssenciaSpacing.lg) {
+                                SettingsCardTitle("Theme")
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                                SettingsCardDescription(
+                                    "Choose how Essencia looks. System follows your " +
+                                        "phone's appearance; Light and Dark are fixed.",
                                 )
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                                 EssenciaPillRow {
                                     listOf(
                                         "system" to "System",
@@ -261,88 +320,51 @@ fun SettingsScreen(
                                         EssenciaPill(
                                             label = label,
                                             selected = themeMode == key,
+                                            // Equal thirds across the card (ADR-0029).
+                                            modifier = Modifier.weight(1f),
                                             onClick = { onThemeModeChange(key) },
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            "Extra dark",
-                                            color = colors.textPrimary,
-                                            fontSize = EssenciaTypeSizes.body,
-                                        )
-                                        Text(
-                                            "Pure-black OLED variant of Dark.",
-                                            color = colors.textSecondary,
-                                            fontSize = EssenciaTypeSizes.small,
-                                        )
-                                    }
-                                    EssenciaSwitch(
-                                        checked = extraDark,
-                                        enabled = themeMode == "dark" ||
-                                            (themeMode == "system" && isSystemInDarkTheme()),
-                                        contentDescription = "Extra dark",
-                                        onCheckedChange = onExtraDarkChange,
-                                    )
-                                }
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                                EssenciaDivider()
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                                SettingsSwitchSection(
+                                    title = "Extra dark",
+                                    description = "Pure-black OLED variant of Dark. " +
+                                        "Available with Dark, or System while your phone " +
+                                        "is in Dark mode.",
+                                    checked = extraDark,
+                                    enabled = themeMode == "dark" ||
+                                        (themeMode == "system" && isSystemInDarkTheme()),
+                                    onCheckedChange = onExtraDarkChange,
+                                )
                             }
                     }
                     SetupPage.LocalAi -> {
-                            EssenciaCard {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            "Process captures automatically",
-                                            color = colors.textPrimary,
-                                            fontSize = EssenciaTypeSizes.body,
-                                        )
-                                        Text(
-                                            "Runs on this phone right after capture, while " +
-                                                "the app is open. Off = manual Process only.",
-                                            color = colors.textSecondary,
-                                            fontSize = EssenciaTypeSizes.small,
-                                        )
-                                    }
-                                    EssenciaSwitch(
-                                        checked = autoProcess,
-                                        contentDescription = "Process captures automatically",
-                                        onCheckedChange = { enabled ->
-                                            autoProcess = enabled
-                                            dev.essencia.mobile.capture.AutoProcessQueue
-                                                .setEnabled(context, enabled)
-                                        },
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                                Text(
-                                    registry.benchSummary ?: "Engine check not run yet.",
-                                    color = colors.textSecondary,
-                                    fontSize = EssenciaTypeSizes.small,
-                                    fontFamily = FontFamily.Monospace,
-                                )
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                                EssenciaButton(
-                                    label = "Open models",
-                                    variant = EssenciaButtonVariant.Ghost,
-                                    onClick = onOpenModels,
+                            EssenciaCard(padding = EssenciaSpacing.lg) {
+                                SettingsSwitchSection(
+                                    title = "Process captures automatically",
+                                    description = "Runs on this phone right after capture, " +
+                                        "while the app is open. Off = manual Process only.",
+                                    checked = autoProcess,
+                                    onCheckedChange = { enabled ->
+                                        autoProcess = enabled
+                                        dev.essencia.mobile.capture.AutoProcessQueue
+                                            .setEnabled(context, enabled)
+                                    },
                                 )
                             }
+                            // Model packs, engine check, and custom imports live
+                            // inline here (ADR-0029) — the former standalone
+                            // Models screen's content, cleaned into cards.
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                            dev.essencia.mobile.models.ModelsContent(transport = transport)
                     }
                     SetupPage.Capture -> {
-                            EssenciaCard {
-                                Text(
-                                    "Essential Key & hotkeys",
-                                    color = colors.textPrimary,
-                                    fontSize = EssenciaTypeSizes.body,
-                                )
+                            EssenciaCard(padding = EssenciaSpacing.lg) {
+                                SettingsCardTitle("Essential Key & hotkeys")
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                                 Text(
                                     if (accessibilityOn && singlePressFreed) {
                                         "On, single press freed below. Double-press " +
@@ -360,9 +382,10 @@ fun SettingsScreen(
                                     color = colors.textSecondary,
                                     fontSize = EssenciaTypeSizes.small,
                                 )
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                                 EssenciaButton(
                                     label = "Open accessibility settings",
+                                    modifier = Modifier.fillMaxWidth(),
                                     variant = EssenciaButtonVariant.Secondary,
                                     onClick = {
                                         context.startActivity(
@@ -370,40 +393,25 @@ fun SettingsScreen(
                                         )
                                     },
                                 )
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            "Volume-down shortcut",
-                                            color = colors.textPrimary,
-                                            fontSize = EssenciaTypeSizes.body,
-                                        )
-                                        Text(
-                                            "Double-press captures the screen; long-press " +
-                                                "starts a voice note. Single press still " +
-                                                "adjusts volume.",
-                                            color = colors.textSecondary,
-                                            fontSize = EssenciaTypeSizes.small,
-                                        )
-                                    }
-                                    EssenciaSwitch(
-                                        checked = volumeShortcut,
-                                        contentDescription = "Volume-down shortcut",
-                                        onCheckedChange = { enabled ->
-                                            volumeShortcut = enabled
-                                            CaptureAccessibles.setVolumeShortcut(context, enabled)
-                                        },
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                                Text(
-                                    "Free the single press",
-                                    color = colors.textPrimary,
-                                    fontSize = EssenciaTypeSizes.body,
+                            }
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                            EssenciaCard(padding = EssenciaSpacing.lg) {
+                                SettingsSwitchSection(
+                                    title = "Volume-down shortcut",
+                                    description = "Double-press captures the screen; " +
+                                        "long-press starts a voice note. Single press " +
+                                        "still adjusts volume.",
+                                    checked = volumeShortcut,
+                                    onCheckedChange = { enabled ->
+                                        volumeShortcut = enabled
+                                        CaptureAccessibles.setVolumeShortcut(context, enabled)
+                                    },
                                 )
+                            }
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                            EssenciaCard(padding = EssenciaSpacing.lg) {
+                                SettingsCardTitle("Free the single press")
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                                 Text(
                                     when {
                                         nothingPackages.isEmpty() ->
@@ -418,9 +426,10 @@ fun SettingsScreen(
                                     color = colors.textSecondary,
                                     fontSize = EssenciaTypeSizes.small,
                                 )
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                                 EssenciaButton(
                                     label = "Open Intelligence toolkit",
+                                    modifier = Modifier.fillMaxWidth(),
                                     variant = EssenciaButtonVariant.Secondary,
                                     onClick = {
                                         val toolkit = Intent().apply {
@@ -437,7 +446,9 @@ fun SettingsScreen(
                                         }
                                     },
                                 )
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                                EssenciaDivider()
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                                 nothingPackages.forEach { state ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -474,7 +485,7 @@ fun SettingsScreen(
                                             },
                                         )
                                     }
-                                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                                 }
                                 Text(
                                     "If Disable is greyed out: App info → ⋮ menu → Allow " +
@@ -483,32 +494,26 @@ fun SettingsScreen(
                                     color = colors.textSecondary,
                                     fontSize = EssenciaTypeSizes.small,
                                 )
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                                SelectionContainer {
-                                    Text(
-                                        "Desktop ADB alternative (one-time):\n" +
-                                            "adb shell pm disable-user --user 0 " +
-                                            "com.nothing.ntessentialspace\n" +
-                                            "adb shell pm disable-user --user 0 " +
-                                            "com.nothing.ntessentialrecorder\n" +
-                                            "Restore: adb shell pm enable <package>",
-                                        color = colors.textMuted,
-                                        fontSize = EssenciaTypeSizes.caption,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
-                                }
                                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                                Text(
-                                    "Assistant action",
-                                    color = colors.textPrimary,
-                                    fontSize = EssenciaTypeSizes.body,
+                                SettingsMonoPanel(
+                                    "Desktop ADB alternative (one-time):\n" +
+                                        "adb shell pm disable-user --user 0 " +
+                                        "com.nothing.ntessentialspace\n" +
+                                        "adb shell pm disable-user --user 0 " +
+                                        "com.nothing.ntessentialrecorder\n" +
+                                        "Restore: adb shell pm enable <package>",
                                 )
+                            }
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                            EssenciaCard(padding = EssenciaSpacing.lg) {
+                                SettingsCardTitle("Assistant action")
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                                 Text(
                                     "What the default-assistant gesture (hold power) does.",
                                     color = colors.textSecondary,
                                     fontSize = EssenciaTypeSizes.small,
                                 )
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                                 EssenciaPillRow {
                                     listOf(
                                         CaptureAccessibles.ASSIST_VOICE to "Voice",
@@ -525,9 +530,10 @@ fun SettingsScreen(
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                                 EssenciaButton(
                                     label = "Set as default assistant",
+                                    modifier = Modifier.fillMaxWidth(),
                                     variant = EssenciaButtonVariant.Secondary,
                                     onClick = {
                                         try {
@@ -541,97 +547,104 @@ fun SettingsScreen(
                                         }
                                     },
                                 )
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            "Capture notification",
-                                            color = colors.textPrimary,
-                                            fontSize = EssenciaTypeSizes.body,
-                                        )
-                                        Text(
-                                            "Ongoing note, voice, and screenshot actions in " +
-                                                "your notification shade.",
-                                            color = colors.textSecondary,
-                                            fontSize = EssenciaTypeSizes.small,
-                                        )
-                                    }
-                                    EssenciaSwitch(
-                                        checked = captureNotif,
-                                        contentDescription = "Capture notification",
-                                        onCheckedChange = { enabled ->
-                                            if (enabled && notifPermissionNeeded) {
-                                                notifPermissionLauncher.launch(
-                                                    Manifest.permission.POST_NOTIFICATIONS,
-                                                )
-                                            } else {
-                                                setCaptureNotif(enabled)
-                                            }
-                                        },
-                                    )
-                                }
+                            }
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                            EssenciaCard(padding = EssenciaSpacing.lg) {
+                                SettingsSwitchSection(
+                                    title = "Capture notification",
+                                    description = "Ongoing note, voice, and screenshot " +
+                                        "actions in your notification shade.",
+                                    checked = captureNotif,
+                                    onCheckedChange = { enabled ->
+                                        if (enabled && notifPermissionNeeded) {
+                                            notifPermissionLauncher.launch(
+                                                Manifest.permission.POST_NOTIFICATIONS,
+                                            )
+                                        } else {
+                                            setCaptureNotif(enabled)
+                                        }
+                                    },
+                                )
                             }
                     }
                     SetupPage.Storage -> {
-                            EssenciaCard {
+                            EssenciaCard(padding = EssenciaSpacing.lg) {
+                                SettingsCardTitle("On this device")
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                                 val sizes = storage
-                                Text(
-                                    if (sizes == null) {
-                                        "Measuring…"
+                                if (sizes == null) {
+                                    Text(
+                                        "Measuring…",
+                                        color = colors.textSecondary,
+                                        fontSize = EssenciaTypeSizes.small,
+                                    )
+                                } else {
+                                    SettingsStorageRow("Models", formatBytes(sizes.first))
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                    EssenciaDivider()
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                    SettingsStorageRow("Audio", formatBytes(sizes.second))
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                    EssenciaDivider()
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                    SettingsStorageRow("Database", formatBytes(sizes.third))
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                            EssenciaCard(padding = EssenciaSpacing.lg) {
+                                SettingsCardTitle("Trash")
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                                SettingsCardDescription(
+                                    if (trashCount == 1) {
+                                        "1 deleted capture. Restore it or delete it forever."
                                     } else {
-                                        "Models ${formatBytes(sizes.first)} · Audio " +
-                                            "${formatBytes(sizes.second)} · Database " +
-                                            formatBytes(sizes.third)
+                                        "$trashCount deleted captures. Restore them or delete them forever."
                                     },
-                                    color = colors.textSecondary,
-                                    fontSize = EssenciaTypeSizes.small,
-                                    fontFamily = FontFamily.Monospace,
-                                    style = TextStyle(fontFeatureSettings = "tnum"),
                                 )
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                                 EssenciaButton(
                                     label = if (trashCount == 1) "Open trash (1 item)" else "Open trash ($trashCount items)",
-                                    variant = EssenciaButtonVariant.Ghost,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    variant = EssenciaButtonVariant.Secondary,
                                     onClick = onOpenTrash,
                                 )
                             }
                     }
                     SetupPage.Sync -> {
-                            EssenciaCard {
-                                if (deviceId != null) {
-                                    Text(
-                                        "This device",
-                                        color = colors.textPrimary,
-                                        fontSize = EssenciaTypeSizes.body,
-                                    )
-                                    SelectionContainer {
-                                        Text(
-                                            deviceId,
-                                            color = colors.textMuted,
-                                            fontSize = EssenciaTypeSizes.caption,
-                                            fontFamily = FontFamily.Monospace,
-                                            style = TextStyle(fontFeatureSettings = "tnum"),
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                            if (deviceId != null) {
+                                EssenciaCard(padding = EssenciaSpacing.lg) {
+                                    SettingsCardTitle("This device")
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                    SettingsMonoPanel(deviceId)
                                 }
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                            }
+                            EssenciaCard(padding = EssenciaSpacing.lg) {
+                                SettingsCardTitle("Paired devices")
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                                 if (peers.isEmpty()) {
-                                    Text(
-                                        "No paired devices yet. Pair this phone with your computer " +
-                                            "to sync notes and finished processing.",
-                                        color = colors.textSecondary,
-                                        fontSize = EssenciaTypeSizes.small,
+                                    SettingsCardDescription(
+                                        "No paired devices yet. Pair this phone with " +
+                                            "your computer to sync notes and finished " +
+                                            "processing.",
                                     )
                                 } else {
-                                    for (peer in peers) {
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                    peers.forEachIndexed { index, peer ->
+                                        if (index > 0) {
+                                            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                            EssenciaDivider()
+                                            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                        }
                                         Text(
                                             peer.label.ifBlank { "Paired device" },
                                             color = colors.textPrimary,
                                             fontSize = EssenciaTypeSizes.body,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
+                                        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                                         SelectionContainer {
                                             Text(
                                                 peer.nodeId ?: peer.deviceId,
@@ -641,10 +654,11 @@ fun SettingsScreen(
                                                 style = TextStyle(fontFeatureSettings = "tnum"),
                                             )
                                         }
-                                        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                            }
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                            EssenciaCard(padding = EssenciaSpacing.lg) {
                                 EssenciaButton(
                                     label = "Sync now",
                                     modifier = Modifier.fillMaxWidth(),
@@ -652,6 +666,7 @@ fun SettingsScreen(
                                     enabled = transportReady && peers.any { it.nodeId != null },
                                     onClick = onSyncNow,
                                 )
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                                 EssenciaButton(
                                     label = "Pair device",
                                     modifier = Modifier.fillMaxWidth(),
@@ -662,17 +677,26 @@ fun SettingsScreen(
                             }
                     }
                     SetupPage.About -> {
-                            EssenciaCard {
+                            EssenciaCard(padding = EssenciaSpacing.lg) {
                                 Text(
-                                    "Essencia 0.1.0",
+                                    "Essencia",
                                     color = colors.textPrimary,
-                                    fontSize = EssenciaTypeSizes.body,
+                                    fontSize = EssenciaTypeSizes.lg,
+                                    fontWeight = FontWeight.SemiBold,
                                 )
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                                 Text(
-                                    "Development build. Local-first capture and sync — your notes " +
-                                        "stay on your devices; sync traffic is end-to-end encrypted.",
-                                    color = colors.textSecondary,
+                                    "0.1.0",
+                                    color = colors.textMuted,
                                     fontSize = EssenciaTypeSizes.small,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                SettingsCardDescription(
+                                    "Development build. Local-first capture and sync — " +
+                                        "your notes stay on your devices; sync traffic " +
+                                        "is end-to-end encrypted.",
                                 )
                             }
                     }
@@ -689,63 +713,218 @@ fun SettingsScreen(
     }
 }
 
-private enum class SetupPage(val label: String, val subtitle: String) {
+private enum class SetupPage(
+    val label: String,
+    val subtitle: String,
+    val iconRes: Int,
+) {
     Appearance(
         "Appearance",
-        "System, Light, Dark, and Extra Dark (OLED) theme",
+        "Theme & Extra Dark",
+        dev.essencia.mobile.R.drawable.ic_appearance,
     ),
     LocalAi(
         "Local AI",
-        "Automatic processing, engine check, and model packs",
+        "Processing & model packs",
+        dev.essencia.mobile.R.drawable.ic_brain,
     ),
     Capture(
         "Capture",
-        "Essential Key, volume shortcuts, assistant, and notification",
+        "Essential Key & hotkeys",
+        dev.essencia.mobile.R.drawable.ic_capture,
     ),
     Storage(
         "Storage",
-        "On-device models, audio, database, and trash",
+        "Models, audio & trash",
+        dev.essencia.mobile.R.drawable.ic_storage,
     ),
     Sync(
         "Sync",
-        "Pair this device and manage paired devices",
+        "Pairing & devices",
+        dev.essencia.mobile.R.drawable.ic_sync,
     ),
-    About("About", "Essencia version info"),
+    About(
+        "About",
+        "Version info",
+        dev.essencia.mobile.R.drawable.ic_about,
+    ),
 }
 
-/** Desktop settings menu row: semibold title + muted subtitle, trailing
- *  chevron, ≥48dp target, whole row tappable. */
+/** Settings root row (ADR-0028): 48dp icon tile on `surfaceRaised`, xl
+ *  title + readable subtitle, live current [value] and chevron trailing,
+ *  whole row tappable at a generous ≥64dp height. */
 @Composable
-private fun SetupMenuRow(entry: SetupPage, onClick: () -> Unit) {
+private fun SetupMenuRow(entry: SetupPage, value: String, onClick: () -> Unit) {
     val colors = EssenciaTheme.colors
+    val tileShape = RoundedCornerShape(EssenciaRadius.medium)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 64.dp)
             .clickable(onClick = onClick)
             .semantics { contentDescription = entry.label }
             .padding(vertical = EssenciaSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(
+            modifier = Modifier
+                .size(EssenciaSpacing.xxl)
+                .clip(tileShape)
+                .background(colors.surfaceRaised)
+                .border(1.dp, colors.dividerSubtle, tileShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(entry.iconRes),
+                contentDescription = null,
+                tint = colors.textPrimary,
+                modifier = Modifier.size(24.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(EssenciaSpacing.md))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = entry.label,
                 color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
+                fontSize = EssenciaTypeSizes.md,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
                 text = entry.subtitle,
-                color = colors.textMuted,
-                fontSize = EssenciaTypeSizes.caption,
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
+        Spacer(modifier = Modifier.width(EssenciaSpacing.md))
+        Text(
+            text = value,
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.small,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+        Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
         Icon(
             painter = painterResource(dev.essencia.mobile.R.drawable.ic_chevron_right),
             contentDescription = null,
             tint = colors.textMuted,
             modifier = Modifier.size(24.dp),
+        )
+    }
+}
+
+/** Detail-card section title: large enough to scan on a settings page. */
+@Composable
+private fun SettingsCardTitle(text: String) {
+    Text(
+        text = text,
+        color = EssenciaTheme.colors.textPrimary,
+        fontSize = EssenciaTypeSizes.md,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** Detail-card supporting copy, full width under its title. */
+@Composable
+private fun SettingsCardDescription(text: String) {
+    Text(
+        text = text,
+        color = EssenciaTheme.colors.textSecondary,
+        fontSize = EssenciaTypeSizes.small,
+    )
+}
+
+/** Switch section: title + switch on the first line, description full
+ *  width below — never squeezed beside the switch (ADR-0028). */
+@Composable
+private fun SettingsSwitchSection(
+    title: String,
+    description: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            color = colors.textPrimary,
+            fontSize = EssenciaTypeSizes.md,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(modifier = Modifier.width(EssenciaSpacing.md))
+        EssenciaSwitch(
+            checked = checked,
+            enabled = enabled,
+            contentDescription = title,
+            onCheckedChange = onCheckedChange,
+        )
+    }
+    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+    SettingsCardDescription(description)
+}
+
+/** Copyable mono readout on a raised sub-panel (engine check, device id,
+ *  ADB commands): tabular mono, never plain body text. */
+@Composable
+private fun SettingsMonoPanel(text: String) {
+    val colors = EssenciaTheme.colors
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(EssenciaRadius.small))
+            .background(colors.surfaceRaised)
+            .padding(EssenciaSpacing.md),
+    ) {
+        SelectionContainer {
+            Text(
+                text = text,
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+        }
+    }
+}
+
+/** Storage breakdown row: label left, tabular-mono size flush right. */
+@Composable
+private fun SettingsStorageRow(label: String, size: String) {
+    val colors = EssenciaTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = colors.textPrimary,
+            fontSize = EssenciaTypeSizes.body,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = size,
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.small,
+            fontFamily = FontFamily.Monospace,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1,
         )
     }
 }

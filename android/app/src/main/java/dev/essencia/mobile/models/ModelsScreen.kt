@@ -4,15 +4,17 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,17 +24,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import dev.essencia.mobile.components.EssenciaAiBadge
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaProgressBar
-import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaStatusChip
+import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -44,15 +52,19 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Model packs + custom imports (ADR-0008 slices 2–3): Lite mirrors
- * the desktop Lite preset; Standard upgrades the text/vision
- * models. Downloads are checksum-verified before use. When the
- * native engine is compiled in and a text model is installed, the
- * engine check benchmarks this device and persists the winning
- * configuration (ADR-0008 §6).
+ * Model packs + custom imports (ADR-0008 slices 2–3), embedded in
+ * Settings > Local AI (ADR-0029; extracted from the former standalone
+ * Models screen): Lite mirrors the desktop Lite preset; Standard
+ * upgrades the text/vision models. Downloads are checksum-verified
+ * before use. When the native engine is compiled in and a text model
+ * is installed, the engine check benchmarks this device and persists
+ * the winning configuration (ADR-0008 §6).
+ *
+ * Hosts own scrolling/padding — this content is a plain column of
+ * section cards so it can live inside the Settings detail scroll.
  */
 @Composable
-fun ModelsScreen(onBack: () -> Unit, transport: uniffi.essencia_mobile.TransportHandle? = null) {
+fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -185,92 +197,83 @@ fun ModelsScreen(onBack: () -> Unit, transport: uniffi.essencia_mobile.Transport
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .verticalScroll(rememberScrollState())
-            .padding(EssenciaSpacing.lg),
-    ) {
-        // Read refreshTick so install/delete changes recompose this screen.
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // Read refreshTick so install/delete changes recompose this content.
         @Suppress("UNUSED_EXPRESSION")
         refreshTick
-        EssenciaButton(
-            label = "Back",
-            variant = EssenciaButtonVariant.Ghost,
-            onClick = onBack,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        Text("Models", fontSize = EssenciaTypeSizes.xl, color = colors.textDisplay)
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        Text(
-            "On-device processing models, downloaded only when you ask. " +
-                "Text, transcription, and vision run locally when you tap " +
-                "Process on a capture — nothing is uploaded.",
-            fontSize = EssenciaTypeSizes.small,
-            color = colors.textSecondary,
-        )
 
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        EssenciaSectionLabel("ENGINE CHECK")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        // Calibration status + runner (ADR-0008 §6): benchmarks the
-        // installed text model on this device and persists the winner.
-        val benchSummary = registry.benchSummary
-        Text(
-            benchSummary ?: "Engine check: not run yet. Run it after installing " +
-                "a text model — it picks the fastest correct engine settings " +
-                "for this phone.",
-            fontSize = EssenciaTypeSizes.small,
-            color = colors.textSecondary,
-            fontFamily = FontFamily.Monospace,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaButton(
-            label = if (benchRunning) "Checking…" else "Run engine check",
-            variant = EssenciaButtonVariant.Secondary,
-            enabled = transport != null && !benchRunning &&
-                registry.resolvedModelPath(ModelTask.TEXT) != null,
-            onClick = {
-                val currentTransport = transport ?: return@EssenciaButton
-                val path = registry.resolvedModelPath(ModelTask.TEXT)
-                    ?: return@EssenciaButton
-                benchRunning = true
-                scope.launch {
-                    try {
-                        val outcome = withContext(Dispatchers.IO) {
-                            currentTransport.benchmarkTextModel(path)
-                        }
-                        registry.benchSummary = outcome.summary
-                        registry.benchBackend = outcome.backend.ifEmpty { null }
-                        registry.benchThreads = outcome.threads.toInt()
-                        message = outcome.summary
-                        messageIsError = outcome.backend.isEmpty()
-                    } catch (e: Exception) {
-                        message = e.message ?: "engine check failed"
-                        messageIsError = true
-                    } finally {
-                        benchRunning = false
-                        refreshTick++
-                    }
-                }
-            },
-        )
-
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        val pack = ModelCatalog.packById(selectedPackId) ?: ModelCatalog.PACKS.first()
-        for (task in ModelTask.entries) {
-            val selection = registry.taskOverride(task) ?: pack.forTask(task)?.id ?: "none"
+        // Engine check (ADR-0008 §6): benchmarks the installed text
+        // model on this device and persists the winner.
+        EssenciaCard(padding = EssenciaSpacing.lg) {
+            ModelsCardTitle("Engine check")
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
-                "${task.name} → $selection",
-                fontSize = EssenciaTypeSizes.caption,
-                color = colors.textMuted,
-                fontFamily = FontFamily.Monospace,
+                "Benchmarks the installed text model on this phone and " +
+                    "keeps the fastest correct settings.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            val benchSummary = registry.benchSummary
+            if (benchSummary != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(EssenciaRadius.small))
+                        .background(colors.surfaceRaised)
+                        .padding(EssenciaSpacing.md),
+                ) {
+                    Text(
+                        benchSummary,
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
+            } else {
+                Text(
+                    "Not run yet. Run it after installing a text model.",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            EssenciaButton(
+                label = if (benchRunning) "Checking…" else "Run engine check",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Secondary,
+                enabled = transport != null && !benchRunning &&
+                    registry.resolvedModelPath(ModelTask.TEXT) != null,
+                onClick = {
+                    val currentTransport = transport ?: return@EssenciaButton
+                    val path = registry.resolvedModelPath(ModelTask.TEXT)
+                        ?: return@EssenciaButton
+                    benchRunning = true
+                    scope.launch {
+                        try {
+                            val outcome = withContext(Dispatchers.IO) {
+                                currentTransport.benchmarkTextModel(path)
+                            }
+                            registry.benchSummary = outcome.summary
+                            registry.benchBackend = outcome.backend.ifEmpty { null }
+                            registry.benchThreads = outcome.threads.toInt()
+                            message = outcome.summary
+                            messageIsError = outcome.backend.isEmpty()
+                        } catch (e: Exception) {
+                            message = e.message ?: "engine check failed"
+                            messageIsError = true
+                        } finally {
+                            benchRunning = false
+                            refreshTick++
+                        }
+                    }
+                },
             )
         }
 
         message?.let { msg ->
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
             EssenciaBanner(
                 message = msg,
                 tone = if (messageIsError) EssenciaBannerTone.Error else EssenciaBannerTone.Neutral,
@@ -278,27 +281,97 @@ fun ModelsScreen(onBack: () -> Unit, transport: uniffi.essencia_mobile.Transport
         }
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-        EssenciaSectionLabel("PACKS")
+
+        // Active model per task: label left, resolved selection flush right.
+        val pack = ModelCatalog.packById(selectedPackId) ?: ModelCatalog.PACKS.first()
+        EssenciaCard(padding = EssenciaSpacing.lg) {
+            ModelsCardTitle("Active models")
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            ModelTask.entries.forEachIndexed { index, task ->
+                if (index > 0) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    EssenciaDivider()
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                }
+                val selection = registry.taskOverride(task) ?: pack.forTask(task)?.id ?: "none"
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        when (task) {
+                            ModelTask.TEXT -> "Text"
+                            ModelTask.SPEECH -> "Speech"
+                            ModelTask.VISION -> "Vision"
+                        },
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.weight(0.35f, fill = false),
+                    )
+                    Spacer(modifier = Modifier.width(EssenciaSpacing.md))
+                    Text(
+                        selection,
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Text(
+            "Downloaded only when you ask. Text, transcription, and vision " +
+                "run locally — nothing is uploaded.",
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.small,
+        )
 
         for (eachPack in ModelCatalog.PACKS) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-            Text(
-                "${eachPack.displayName} pack — ${formatModelSize(eachPack.totalSizeBytes)}",
-                fontSize = EssenciaTypeSizes.body,
-                color = colors.textPrimary,
-            )
-            Text(
-                eachPack.description,
-                fontSize = EssenciaTypeSizes.small,
-                color = colors.textMuted,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            EssenciaCard(padding = EssenciaSpacing.lg) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "${eachPack.displayName} pack",
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.md,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        formatModelSize(eachPack.totalSizeBytes),
+                        color = colors.textMuted,
+                        fontSize = EssenciaTypeSizes.caption,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                    )
+                }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Text(
+                    eachPack.description,
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                 if (eachPack.id == selectedPackId) {
                     EssenciaStatusChip("SELECTED PACK")
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 } else {
                     EssenciaButton(
                         label = "Use this pack",
+                        modifier = Modifier.fillMaxWidth(),
                         variant = EssenciaButtonVariant.Secondary,
                         onClick = {
                             registry.selectedPackId = eachPack.id
@@ -306,122 +379,170 @@ fun ModelsScreen(onBack: () -> Unit, transport: uniffi.essencia_mobile.Transport
                             refreshTick++
                         },
                     )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 }
                 // The pack-level fetch is this section's primary action;
                 // per-model downloads below stay Secondary so only one
                 // filled button competes per pack (mobile-ui §1.1).
+                // Full-width stacked (never side-by-side halves: the
+                // label wraps at half card width, device-verified).
                 EssenciaButton(
                     label = "Download missing",
+                    modifier = Modifier.fillMaxWidth(),
                     variant = EssenciaButtonVariant.Primary,
                     enabled = downloadingId == null,
                     onClick = { startPackDownload(eachPack) },
                 )
-            }
-            eachPack.models.forEach { model ->
-                val installed = isInstalled(model)
-                val isDownloading = downloadingId == model.id
-                EssenciaCard {
-                    Text(
-                        model.displayName,
-                        fontSize = EssenciaTypeSizes.body,
-                        color = colors.textPrimary,
-                    )
-                    Text(
-                        "${model.task.name} · ${formatModelSize(model.sizeBytes)} · ${model.licenseLabel}",
-                        fontSize = EssenciaTypeSizes.caption,
-                        color = colors.textMuted,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    when {
-                        isDownloading -> {
-                            EssenciaAiBadge("DOWNLOADING")
-                            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                            EssenciaProgressBar(progress = downloadProgress)
-                            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                            Text(
-                                "Downloading… ${(downloadProgress * 100).toInt()}%",
-                                fontSize = EssenciaTypeSizes.small,
-                                color = colors.textSecondary,
-                                fontFamily = FontFamily.Monospace,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            )
-                            EssenciaButton(
-                                label = "Cancel download",
-                                variant = EssenciaButtonVariant.Ghost,
-                                onClick = { cancelFlag.set(true) },
-                            )
-                        }
-                        installed -> {
-                            Text(
-                                "Installed",
-                                fontSize = EssenciaTypeSizes.small,
-                                color = colors.textSecondary,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                            EssenciaButton(
-                                label = "Delete",
-                                variant = EssenciaButtonVariant.Destructive,
-                                onClick = {
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            File(modelsDir, model.fileName).delete()
-                                        }
-                                        refreshTick++
-                                    }
-                                },
-                            )
-                        }
-                        else -> {
-                            EssenciaButton(
-                                label = "Download",
-                                variant = EssenciaButtonVariant.Secondary,
-                                enabled = downloadingId == null,
-                                onClick = { startDownload(model) },
-                            )
+
+                eachPack.models.forEachIndexed { modelIndex, model ->
+                    val installed = isInstalled(model)
+                    val isDownloading = downloadingId == model.id
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                    EssenciaDivider()
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            model.displayName,
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.body,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                        Text(
+                            "${model.task.name} · ${formatModelSize(model.sizeBytes)} · ${model.licenseLabel}",
+                            color = colors.textMuted,
+                            fontSize = EssenciaTypeSizes.caption,
+                            fontFamily = FontFamily.Monospace,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        when {
+                            isDownloading -> {
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                EssenciaAiBadge("DOWNLOADING")
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                EssenciaProgressBar(progress = downloadProgress)
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        "Downloading… ${(downloadProgress * 100).toInt()}%",
+                                        color = colors.textSecondary,
+                                        fontSize = EssenciaTypeSizes.small,
+                                        fontFamily = FontFamily.Monospace,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    EssenciaButton(
+                                        label = "Cancel download",
+                                        variant = EssenciaButtonVariant.Ghost,
+                                        onClick = { cancelFlag.set(true) },
+                                    )
+                                }
+                            }
+                            installed -> {
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        "Installed",
+                                        color = colors.textSecondary,
+                                        fontSize = EssenciaTypeSizes.small,
+                                        fontFamily = FontFamily.Monospace,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                        maxLines = 1,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    EssenciaButton(
+                                        label = "Delete",
+                                        variant = EssenciaButtonVariant.Destructive,
+                                        onClick = {
+                                            scope.launch {
+                                                withContext(Dispatchers.IO) {
+                                                    File(modelsDir, model.fileName).delete()
+                                                }
+                                                refreshTick++
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                            else -> {
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                EssenciaButton(
+                                    label = "Download",
+                                    modifier = Modifier.fillMaxWidth(),
+                                    variant = EssenciaButtonVariant.Secondary,
+                                    enabled = downloadingId == null,
+                                    onClick = { startDownload(model) },
+                                )
+                            }
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             }
         }
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-        EssenciaSectionLabel("CUSTOM MODELS")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        Text(
-            "Import your own GGUF (text/vision) or whisper.cpp .bin (speech) files.",
-            fontSize = EssenciaTypeSizes.small,
-            color = colors.textMuted,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaButton(
-            label = "Import model file",
-            variant = EssenciaButtonVariant.Secondary,
-            onClick = { importLauncher.launch(arrayOf("*/*")) },
-        )
-
-        if (customs.isEmpty()) {
+        EssenciaCard(padding = EssenciaSpacing.lg) {
+            ModelsCardTitle("Custom models")
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
-                "No custom models imported yet.",
+                "Import your own GGUF (text/vision) or whisper.cpp .bin (speech) files.",
+                color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
-                color = colors.textMuted,
             )
-        }
-        customs.forEach { custom ->
-            EssenciaCard {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            EssenciaButton(
+                label = "Import model file",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = { importLauncher.launch(arrayOf("*/*")) },
+            )
+            if (customs.isEmpty()) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Text(
+                    "No custom models imported yet.",
+                    color = colors.textMuted,
+                    fontSize = EssenciaTypeSizes.small,
+                )
+            }
+            customs.forEachIndexed { index, custom ->
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                EssenciaDivider()
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
                 Text(
                     custom.displayName,
-                    fontSize = EssenciaTypeSizes.body,
                     color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Text(
                     "${custom.kind.name} · ${formatModelSize(custom.sizeBytes)}",
-                    fontSize = EssenciaTypeSizes.caption,
                     color = colors.textMuted,
+                    fontSize = EssenciaTypeSizes.caption,
                     fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Row {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                ) {
                     if (ModelImport.kindSupportsTask(custom.kind, ModelTask.TEXT)) {
                         EssenciaButton(
                             label = "Use for text",
@@ -477,9 +598,21 @@ fun ModelsScreen(onBack: () -> Unit, transport: uniffi.essencia_mobile.Transport
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         }
     }
+}
+
+/** Section title inside a models card, matching Settings detail cards. */
+@Composable
+private fun ModelsCardTitle(text: String) {
+    Text(
+        text = text,
+        color = EssenciaTheme.colors.textPrimary,
+        fontSize = EssenciaTypeSizes.md,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 private fun queryDisplayName(context: android.content.Context, uri: android.net.Uri): String? {
