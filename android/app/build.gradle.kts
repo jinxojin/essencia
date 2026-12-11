@@ -89,6 +89,8 @@ fun cargoEnvironment(): Map<String, String> = mapOf(
         ?: "${System.getProperty("user.home")}/Android/Sdk"),
     "ANDROID_NDK_HOME" to (System.getenv("ANDROID_NDK_HOME")
         ?: "${System.getProperty("user.home")}/Android/Sdk/ndk/28.2.13676358"),
+    "ANDROID_NDK" to (System.getenv("ANDROID_NDK_HOME")
+        ?: "${System.getProperty("user.home")}/Android/Sdk/ndk/28.2.13676358"),
     // ADR-0008 slice 3: build ggml-cpu with ARMv8.2 dot-product + FP16
     // kernels. The shell gates engine use on the runtime CPU-feature
     // check (NativeCpuGate), so older CPUs keep the fallback instead
@@ -154,6 +156,58 @@ val cargoNdkRelease by tasks.registering(Exec::class) {
     outputs.upToDateWhen { false }
 }
 
+// Whisper facade (ADR-0008 slice 4): separate cdylib, dlopened by
+// the bridge (two ggml copies cannot link into one binary). Its
+// build script has no Android handling, so drive it with the
+// wrapper toolchain (presets ANDROID_ABI/PLATFORM) and hidden
+// visibility so its ggml_* symbols stay scoped to its own .so.
+// These env vars are scoped to these tasks only — the llama build
+// forwards CMAKE_* too and must not see the wrapper.
+fun whisperEnvironment(): Map<String, String> = cargoEnvironment() + mapOf(
+    "CMAKE_TOOLCHAIN_FILE" to File(
+        repoRoot,
+        "crates/essencia-inference/whisper-android.toolchain.cmake",
+    ).absolutePath,
+    "CMAKE_CXX_VISIBILITY_PRESET" to "hidden",
+    "CMAKE_C_VISIBILITY_PRESET" to "hidden",
+)
+
+val cargoNdkWhisperDebug by tasks.registering(Exec::class) {
+    group = "essencia"
+    description = "Build essencia-whisper-ffi (debug) for Android ABIs via cargo-ndk."
+    workingDir(repoRoot)
+    environment(whisperEnvironment())
+    commandLine(
+        listOf("cargo", "ndk") + essenciaAbis.flatMap { listOf("-t", it) } +
+            listOf(
+                "-P", "31",
+                "-o", jniLibsDir.absolutePath,
+                "--link-libcxx-shared",
+                "build", "-p", "essencia-whisper-ffi",
+            ),
+    )
+    doLast { removeDepCdylibs() }
+    outputs.upToDateWhen { false }
+}
+
+val cargoNdkWhisperRelease by tasks.registering(Exec::class) {
+    group = "essencia"
+    description = "Build essencia-whisper-ffi (release) for Android ABIs via cargo-ndk."
+    workingDir(repoRoot)
+    environment(whisperEnvironment())
+    commandLine(
+        listOf("cargo", "ndk") + essenciaAbis.flatMap { listOf("-t", it) } +
+            listOf(
+                "-P", "31",
+                "-o", jniLibsDir.absolutePath,
+                "--link-libcxx-shared",
+                "build", "--release", "-p", "essencia-whisper-ffi",
+            ),
+    )
+    doLast { removeDepCdylibs() }
+    outputs.upToDateWhen { false }
+}
+
 val cargoBuildHost by tasks.registering(Exec::class) {
     group = "essencia"
     description = "Build the host bridge cdylib that uniffi-bindgen reads."
@@ -182,9 +236,9 @@ val generateUniFfiBindings by tasks.registering(Exec::class) {
 // AGP registers variant tasks lazily, so hook by name as they materialize.
 tasks.configureEach {
     if (name == "preDebugBuild") {
-        dependsOn(cargoNdkDebug, generateUniFfiBindings)
+        dependsOn(cargoNdkDebug, cargoNdkWhisperDebug, generateUniFfiBindings)
     }
     if (name == "preReleaseBuild") {
-        dependsOn(cargoNdkRelease, generateUniFfiBindings)
+        dependsOn(cargoNdkRelease, cargoNdkWhisperRelease, generateUniFfiBindings)
     }
 }

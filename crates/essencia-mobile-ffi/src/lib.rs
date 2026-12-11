@@ -141,25 +141,151 @@ fn outcome_from(stats: SessionStats, cancelled: bool) -> SyncOutcomeFfi {
     }
 }
 
-/// Backend selection for `process_and_apply_capture` (ADR-0008
-/// slice 3): the native llama engine when this build has it and the
-/// shell selected an existing GGUF file, else the honest
-/// deterministic-fallback backend. Engine errors never reach here —
-/// the pipeline degrades to fallback on its own.
-fn make_backend(
-    _text_model_path: &str,
-    _text_threads: u32,
-) -> Box<dyn essencia_inference::InferenceBackend> {
-    #[cfg(feature = "native")]
-    if !_text_model_path.is_empty() && Path::new(_text_model_path).is_file() {
-        let mut backend =
-            essencia_inference::NativeBackend::new(Some(_text_model_path.to_owned()), None);
-        if _text_threads > 0 {
-            backend.threads = _text_threads;
+/// Combined on-device backend (ADR-0008 slices 3–4): text extraction
+/// runs the linked llama.cpp engine; speech transcription goes to
+/// the separate whisper facade library (dlopened below — two ggml
+/// copies cannot link into one binary). Any missing piece degrades
+/// honestly to `Unavailable`, and the pipeline falls back
+/// deterministically; fabricating output is never an option.
+struct CombinedBackend {
+    text_model_path: String,
+    speech_model_path: String,
+    threads: u32,
+}
+
+impl essencia_inference::InferenceBackend for CombinedBackend {
+    fn extract(
+        &mut self,
+        request: &essencia_inference::ExtractionRequest,
+    ) -> Result<String, essencia_inference::InferenceError> {
+        #[cfg(feature = "native")]
+        if !self.text_model_path.is_empty() && Path::new(&self.text_model_path).is_file() {
+            let mut backend =
+                essencia_inference::NativeBackend::new(Some(self.text_model_path.clone()), None);
+            if self.threads > 0 {
+                backend.threads = self.threads;
+            }
+            return backend.extract(request);
         }
-        return Box::new(backend);
+        #[cfg(not(feature = "native"))]
+        let _ = request;
+        Err(essencia_inference::InferenceError::Unavailable(
+            if self.text_model_path.is_empty() {
+                "no text model selected".to_owned()
+            } else {
+                "native text engine not compiled into this build".to_owned()
+            },
+        ))
     }
-    Box::new(essencia_inference::UnavailableBackend)
+
+    fn transcribe(&mut self, wav_path: &str) -> Result<String, essencia_inference::InferenceError> {
+        if self.speech_model_path.is_empty() {
+            return Err(essencia_inference::InferenceError::Unavailable(
+                "no speech model selected".to_owned(),
+            ));
+        }
+        whisper_facade_transcribe(&self.speech_model_path, wav_path, self.threads)
+    }
+}
+
+fn make_backend(
+    text_model_path: &str,
+    text_threads: u32,
+    speech_model_path: &str,
+) -> Box<dyn essencia_inference::InferenceBackend> {
+    Box::new(CombinedBackend {
+        text_model_path: text_model_path.to_owned(),
+        speech_model_path: speech_model_path.to_owned(),
+        threads: text_threads,
+    })
+}
+
+type WhisperTranscribeFn =
+    unsafe extern "C" fn(*const libc::c_char, *const libc::c_char, u32) -> *mut libc::c_char;
+type WhisperFreeFn = unsafe extern "C" fn(*mut libc::c_char);
+
+struct WhisperFacade {
+    transcribe: WhisperTranscribeFn,
+    free: WhisperFreeFn,
+    // Kept alive for the process lifetime: dlopen handles are never
+    // dlclosed here (the functions above must stay mapped).
+    _handle: *mut libc::c_void,
+}
+
+// The facade function pointers are plain C function pointers; the
+// handle is opaque. Sharing the loaded facade across threads is the
+// facade's own contract (whisper contexts are created per call).
+unsafe impl Send for WhisperFacade {}
+unsafe impl Sync for WhisperFacade {}
+
+fn whisper_facade() -> Result<&'static WhisperFacade, essencia_inference::InferenceError> {
+    use essencia_inference::InferenceError;
+    static FACADE: std::sync::OnceLock<Option<WhisperFacade>> = std::sync::OnceLock::new();
+    let facade = FACADE.get_or_init(|| unsafe {
+        let lib_path = std::env::var("ESSENCIA_WHISPER_LIB")
+            .unwrap_or_else(|_| "libessencia_whisper.so".to_owned());
+        let Ok(c_path) = std::ffi::CString::new(lib_path) else {
+            return None;
+        };
+        let handle = libc::dlopen(c_path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
+        if handle.is_null() {
+            return None;
+        }
+        let symbol = |name: &std::ffi::CStr| {
+            let ptr = libc::dlsym(handle, name.as_ptr());
+            if ptr.is_null() { None } else { Some(ptr) }
+        };
+        let (Some(transcribe_ptr), Some(free_ptr)) = (
+            symbol(c"essencia_whisper_transcribe"),
+            symbol(c"essencia_whisper_free_string"),
+        ) else {
+            return None;
+        };
+        Some(WhisperFacade {
+            transcribe: std::mem::transmute::<*mut libc::c_void, WhisperTranscribeFn>(
+                transcribe_ptr,
+            ),
+            free: std::mem::transmute::<*mut libc::c_void, WhisperFreeFn>(free_ptr),
+            _handle: handle,
+        })
+    });
+    facade.as_ref().ok_or_else(|| {
+        InferenceError::Unavailable(
+            "speech engine library (libessencia_whisper.so) could not be loaded".to_owned(),
+        )
+    })
+}
+
+fn whisper_facade_transcribe(
+    model_path: &str,
+    wav_path: &str,
+    threads: u32,
+) -> Result<String, essencia_inference::InferenceError> {
+    use essencia_inference::InferenceError;
+    let facade = whisper_facade()?;
+    let c_model = std::ffi::CString::new(model_path)
+        .map_err(|_| InferenceError::Unavailable("speech model path invalid".to_owned()))?;
+    let c_wav = std::ffi::CString::new(wav_path)
+        .map_err(|_| InferenceError::Io("audio path invalid".to_owned()))?;
+    // SAFETY: pointers are valid for the call; the returned string is
+    // owned by us and freed through the facade's own free function.
+    let raw = unsafe { (facade.transcribe)(c_model.as_ptr(), c_wav.as_ptr(), threads.max(1)) };
+    if raw.is_null() {
+        return Err(InferenceError::Unavailable(
+            "speech transcription failed (model load or decode)".to_owned(),
+        ));
+    }
+    let text = unsafe { std::ffi::CStr::from_ptr(raw) }
+        .to_str()
+        .map(ToOwned::to_owned)
+        .unwrap_or_default();
+    unsafe { (facade.free)(raw) };
+    if text.trim().is_empty() {
+        return Err(InferenceError::Unavailable(
+            "no speech detected in audio".to_owned(),
+        ));
+    }
+    Ok(text)
 }
 
 /// Blocking transport façade for Kotlin (ADR-0006 §2/§4): owns a Tokio
@@ -373,18 +499,21 @@ impl TransportHandle {
     /// new task records. Discarded image blobs are deleted from
     /// `blob_dir`. With the `native` feature and a non-empty
     /// `text_model_path` (a GGUF file the registry selected), the
-    /// llama.cpp engine runs the extraction; otherwise — or on any
-    /// engine failure — the deterministic fallback backend applies,
-    /// honest `ai_status = "fallback"`, never fabricated model
-    /// output. `text_threads = 0` means the default (4) or the
-    /// calibrated winner the shell persisted. Blocks the calling
-    /// thread for the processing duration; call from IO.
+    /// llama.cpp engine runs the extraction; a non-empty
+    /// `speech_model_path` (whisper `.bin`) is transcribed through
+    /// the separate whisper facade library first (slice 4).
+    /// Otherwise — or on any engine failure — the deterministic
+    /// fallback backend applies, honest `ai_status = "fallback"`,
+    /// never fabricated model output. `text_threads = 0` means the
+    /// default (4) or the calibrated winner the shell persisted.
+    /// Blocks the calling thread; call from IO.
     pub fn process_and_apply_capture(
         &self,
         capture_id: String,
         blob_dir: String,
         text_model_path: String,
         text_threads: u32,
+        speech_model_path: String,
     ) -> Result<ProcessOutcomeFfi, CoreError> {
         use essencia_core::domain::{CaptureKind, SyncStamp, Task};
         use essencia_core::ids::EntityId;
@@ -415,7 +544,8 @@ impl TransportHandle {
             image_path,
             audio_path,
         };
-        let mut backend: Box<dyn InferenceBackend> = make_backend(&text_model_path, text_threads);
+        let mut backend: Box<dyn InferenceBackend> =
+            make_backend(&text_model_path, text_threads, &speech_model_path);
         let out = essencia_inference::process_capture(
             &input,
             &mut *backend,
@@ -791,6 +921,7 @@ mod tests {
                 dir.to_string_lossy().into_owned(),
                 String::new(),
                 0,
+                String::new(),
             )
             .unwrap();
         assert_eq!(outcome.mode, "text");
@@ -806,6 +937,27 @@ mod tests {
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "Buy coffee");
         assert!(tasks[0].due_label.starts_with("Tomorrow"));
+    }
+
+    /// Slice-4 host proof: the bridge dlopens the whisper facade
+    /// cdylib and transcribes speech end to end.
+    /// Run with: ESSENCIA_WHISPER_LIB=$PWD/target/debug/libessencia_whisper.so \
+    ///   ESSENCIA_SPIKE_WHISPER=/path/to/ggml-tiny.bin \
+    ///   ESSENCIA_SPIKE_WAV=/path/to/jfk.wav \
+    ///   cargo test -p essencia-mobile-ffi --lib \
+    ///   whisper_facade_transcribes -- --ignored --nocapture
+    #[test]
+    #[ignore = "requires ESSENCIA_WHISPER_LIB + ESSENCIA_SPIKE_WHISPER + ESSENCIA_SPIKE_WAV"]
+    fn whisper_facade_transcribes_speech() {
+        let model = std::env::var("ESSENCIA_SPIKE_WHISPER").expect("set ESSENCIA_SPIKE_WHISPER");
+        let wav = std::env::var("ESSENCIA_SPIKE_WAV").expect("set ESSENCIA_SPIKE_WAV");
+        let mut backend = make_backend("", 0, &model);
+        let text = backend.transcribe(&wav).expect("facade transcription");
+        eprintln!("facade transcript: {text:?}");
+        assert!(
+            text.contains("fellow Americans"),
+            "unexpected transcript: {text}"
+        );
     }
 
     #[test]

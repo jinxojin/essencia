@@ -57,8 +57,16 @@ deployment is two shared libraries (see ADR-0008 spike outcome).
 
 ## Bridge crate (`crates/essencia-mobile-ffi`, Android only)
 
-No new dependencies: it composes `essencia-core` (`store`+`ffi`) and
+| Crate | Version | License | Notes |
+|---|---|---|---|
+| libc | (Cargo.lock) | MIT OR Apache-2.0 | `dlopen`/`dlsym` for the whisper facade (ADR-0008 slice 4) |
+
+Otherwise it composes `essencia-core` (`store`+`ffi`) and
 `essencia-transport` (`iroh`+`lan-discovery`) above — see ADR-0006.
+The sibling `crates/essencia-whisper-ffi` cdylib adds no dependencies
+beyond the inference table above; it links whisper.cpp's `libc++`
+dynamically on Android, and Gradle packages `libc++_shared.so`
+(via cargo-ndk `--link-libcxx-shared`) alongside it.
 
 ## Android shell dependencies (`android/app/build.gradle.kts`)
 

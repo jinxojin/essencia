@@ -1,0 +1,96 @@
+//! Whisper.cpp facade cdylib (ADR-0008 slice 4).
+//!
+//! whisper.cpp ships as its **own** shared library
+//! (`libessencia_whisper.so`) instead of linking into the bridge —
+//! llama.cpp and whisper.cpp each bundle a separate ggml copy with
+//! identical `ggml_*` symbols, and two copies cannot coexist in one
+//! statically-linked binary (spike finding). The bridge dlopens this
+//! facade at runtime (`RTLD_LOCAL`); this library's ggml symbols stay
+//! scoped to itself (built with hidden visibility), so the two
+//! engines never interpose each other.
+//!
+//! C ABI (plain data only, no Rust types cross the boundary):
+//! - `essencia_whisper_abi_version() -> u32`
+//! - `essencia_whisper_transcribe(model_path, wav_path, threads)`
+//!   returns a malloc-owned C string transcript, or null on any
+//!   failure (bad args, missing model, load/transcribe error).
+//! - `essencia_whisper_free_string(ptr)` frees a returned string.
+
+use std::ffi::{CStr, CString};
+use std::os::raw::c_char;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+/// ABI version of this facade (bump on signature changes).
+#[unsafe(no_mangle)]
+pub extern "C" fn essencia_whisper_abi_version() -> u32 {
+    1
+}
+
+fn c_str_to_string(ptr: *const c_char) -> Option<String> {
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: the bridge passes NUL-terminated strings that outlive
+    // the call; we copy immediately and never retain the pointer.
+    let c_str = unsafe { CStr::from_ptr(ptr) };
+    c_str.to_str().ok().map(ToOwned::to_owned)
+}
+
+/// Transcribes a WAV file with a whisper.cpp model. Returns an owned
+/// C string the caller must free with `essencia_whisper_free_string`,
+/// or null on failure. Never panics across the boundary.
+#[unsafe(no_mangle)]
+pub extern "C" fn essencia_whisper_transcribe(
+    model_path: *const c_char,
+    wav_path: *const c_char,
+    threads: u32,
+) -> *mut c_char {
+    let run = AssertUnwindSafe(|| {
+        let model = c_str_to_string(model_path)?;
+        let wav = c_str_to_string(wav_path)?;
+        if model.is_empty() || wav.is_empty() {
+            return None;
+        }
+        let text =
+            essencia_inference::native_whisper::transcribe_wav_file(&model, &wav, threads).ok()?;
+        CString::new(text).ok()
+    });
+    match catch_unwind(run) {
+        Ok(Some(text)) => text.into_raw(),
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// Frees a string returned by `essencia_whisper_transcribe`.
+/// Null is a no-op.
+///
+/// # Safety
+/// `ptr` must be null or a pointer previously returned by
+/// `essencia_whisper_transcribe` that has not been freed yet.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn essencia_whisper_free_string(ptr: *mut c_char) {
+    if !ptr.is_null() {
+        // SAFETY: ptr came from `essencia_whisper_transcribe`
+        // (`CString::into_raw`); taking ownership back drops it once.
+        unsafe {
+            drop(CString::from_raw(ptr));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CString;
+
+    #[test]
+    fn abi_version_and_null_safety() {
+        assert_eq!(essencia_whisper_abi_version(), 1);
+        let result = essencia_whisper_transcribe(std::ptr::null(), std::ptr::null(), 4);
+        assert!(result.is_null());
+        unsafe { essencia_whisper_free_string(std::ptr::null_mut()) };
+        let empty = CString::new("").unwrap();
+        let result = essencia_whisper_transcribe(empty.as_ptr(), empty.as_ptr(), 4);
+        assert!(result.is_null(), "empty paths must fail cleanly");
+    }
+}

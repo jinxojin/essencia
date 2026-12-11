@@ -67,6 +67,14 @@ import uniffi.essencia_mobile.TransportHandle
 import uniffi.essencia_mobile.generateEndpointSecret
 import uniffi.essencia_mobile.newTransportHandle
 
+/** Engine inputs resolved for one Process tap (ADR-0008 slices 3–4). */
+private data class ProcessSelection(
+    val textModelPath: String,
+    val textThreads: Int,
+    val speechModelPath: String,
+    val gateBlocked: Boolean,
+)
+
 /** Everything the first-launch open produced, kept as UI state. */
 private data class OpenWorkspace(
     val core: CoreHandle,
@@ -478,40 +486,57 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
                                                 context.filesDir,
                                                 "blobs",
                                             ).absolutePath
-                                            // Native text engine (ADR-0008
-                                            // slice 3): pass the registry's
-                                            // installed text model only when
-                                            // this CPU passes the feature
-                                            // gate; otherwise empty path ->
+                                            // Native engines (ADR-0008
+                                            // slices 3-4): pass the registry's
+                                            // installed text/speech models only
+                                            // when this CPU passes the feature
+                                            // gate; otherwise empty paths ->
                                             // honest deterministic fallback.
                                             val selection = withContext(Dispatchers.IO) {
                                                 val registry = dev.essencia.mobile.models
                                                     .ModelRegistry(context)
-                                                val resolved = registry.resolvedModelPath(
+                                                val resolvedText = registry.resolvedModelPath(
                                                     dev.essencia.mobile.models.ModelTask.TEXT,
+                                                )
+                                                val resolvedSpeech = registry.resolvedModelPath(
+                                                    dev.essencia.mobile.models.ModelTask.SPEECH,
                                                 )
                                                 val supported = dev.essencia.mobile.models
                                                     .NativeCpuGate.deviceSupported()
-                                                Triple(
-                                                    if (resolved != null && supported) {
-                                                        resolved
+                                                val gateBlocked = !supported &&
+                                                    (resolvedText != null || resolvedSpeech != null)
+                                                ProcessSelection(
+                                                    textModelPath = if (
+                                                        resolvedText != null && supported
+                                                    ) {
+                                                        resolvedText
                                                     } else {
                                                         ""
                                                     },
-                                                    if (resolved != null && supported) {
+                                                    textThreads = if (
+                                                        resolvedText != null && supported
+                                                    ) {
                                                         registry.benchThreads
                                                     } else {
                                                         0
                                                     },
-                                                    resolved != null && !supported,
+                                                    speechModelPath = if (
+                                                        resolvedSpeech != null && supported
+                                                    ) {
+                                                        resolvedSpeech
+                                                    } else {
+                                                        ""
+                                                    },
+                                                    gateBlocked = gateBlocked,
                                                 )
                                             }
                                             val outcome = withContext(Dispatchers.IO) {
                                                 currentTransport.processAndApplyCapture(
                                                     note.id,
                                                     blobDir,
-                                                    selection.first,
-                                                    selection.second.toUInt(),
+                                                    selection.textModelPath,
+                                                    selection.textThreads.toUInt(),
+                                                    selection.speechModelPath,
                                                 )
                                             }
                                             notes = withContext(Dispatchers.IO) {
@@ -520,7 +545,7 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
                                             notice = "Processed (${outcome.mode}, " +
                                                 "${outcome.aiStatus}, " +
                                                 "${outcome.tasksCreated} task(s) created)." +
-                                                if (selection.third) {
+                                                if (selection.gateBlocked) {
                                                     " Fallback used: this device lacks the " +
                                                         "ARM features the engine needs."
                                                 } else {

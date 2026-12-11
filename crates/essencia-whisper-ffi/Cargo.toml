@@ -1,0 +1,16 @@
+[package]
+name = "essencia-whisper-ffi"
+description = "Whisper.cpp speech facade cdylib (ADR-0008 slice 4): separate .so so its ggml copy never links into the bridge binary"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+name = "essencia_whisper"
+crate-type = ["cdylib"]
+
+[dependencies]
+essencia-inference = { path = "../essencia-inference", features = ["native-whisper"] }

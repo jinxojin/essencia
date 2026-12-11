@@ -869,6 +869,7 @@ dependencies = [
  "essencia-inference",
  "essencia-transport",
  "iroh",
+ "libc",
  "tokio",
  "uniffi",
 ]
@@ -886,6 +887,13 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "essencia-whisper-ffi"
+version = "0.1.0"
+dependencies = [
+ "essencia-inference",
 ]
 
 [[package]]

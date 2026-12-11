@@ -270,11 +270,26 @@ code. Notices in `THIRD_PARTY_NOTICES.md`.
    plumbing, the CPU gate, and the persisted calibration. Next for
    text: on-device run with a real Lite/Standard GGUF (correctness
    probe needs an instruct model), then Vulkan candidate A/B.
-4. **Speech path — ◐ engine proven:** WAV reader/resampler ✅
-   (`essencia-inference::wav`, slice 1) and whisper transcription ✅
-   on host (tiny model, JFK sample); remaining: whisper facade
-   cdylib (separate `.so`, `RTLD_LOCAL` — see Spike outcome),
-   transcribe → `transcript` field; optional chained text pass.
+4. **Speech path — ✅ wired 2026-12-11 (slice 4):** WAV
+   reader/resampler (`essencia-inference::wav`) ✅; new crate
+   `essencia-whisper-ffi` is a standalone cdylib exposing a plain
+   C ABI (`essencia_whisper_transcribe`/`_free_string`/`_abi_version`,
+   panic-caught, null-on-error). The bridge `CombinedBackend`
+   dlopens `libessencia_whisper.so` (`RTLD_LOCAL`, cached
+   `OnceLock`, `ESSENCIA_WHISPER_LIB` override for host tests) and
+   transcribes through it; `process_and_apply_capture` gained a
+   `speech_model_path` parameter (registry SPEECH resolution,
+   same CPU gate as text). Gradle builds the facade per ABI with
+   the wrapper toolchain + hidden visibility + `--link-libcxx-shared`
+   (whisper links `libc++_shared.so`, packaged in the APK; the
+   facade exports only its three C symbols — ggml stays scoped).
+   Verified: host facade transcript exact via bridge dlopen
+   (ignored integration test), arm64+x86_64 APK assembly with both
+   libraries + `libc++_shared.so` packaged, clippy/tests green.
+   Voice *recording* UI remains the separate M1 item; processing
+   consumes `audio_path` captures whenever they exist. Chained
+   text pass already happens inside the pipeline (utterance =
+   transcript when no typed text).
 5. **Vision path:** llama.cpp multimodal spike (mmproj handling);
    image → `image_caption`. Falls back to documented best-effort if
    the spike fails.
