@@ -617,6 +617,46 @@ impl CoreHandle {
         Ok(CaptureFfi::from(&capture))
     }
 
+    /// Applies AI-group fields to a capture (ADR-0005/0008): summary,
+    /// transcript, image caption, ai_status, discarded-image flag.
+    /// `None` fields keep their stored values. The engine stamps a
+    /// fresh `ai_stamp` from this device and seals an AI upsert event;
+    /// user fields (title/body/tags) are untouched — apply those via
+    /// `save_capture`.
+    pub fn enrich_capture_ai(
+        &self,
+        id: String,
+        summary: Option<String>,
+        transcript: Option<String>,
+        image_caption: Option<String>,
+        ai_status: String,
+        ai_discarded_image: bool,
+    ) -> Result<CaptureFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let mut inner = self.lock()?;
+        let mut enrichment = inner
+            .db
+            .capture_raw(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        if let Some(summary) = summary {
+            enrichment.summary = summary;
+        }
+        if let Some(transcript) = transcript {
+            enrichment.transcript = Some(transcript);
+        }
+        if let Some(image_caption) = image_caption {
+            enrichment.image_caption = Some(image_caption);
+        }
+        enrichment.ai_status = ai_status;
+        enrichment.ai_discarded_image = ai_discarded_image;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.enrich_capture(db, &enrichment)?;
+        let stored = db
+            .capture(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        Ok(CaptureFfi::from(&stored))
+    }
+
     /// Convenience for the capture fast-path: a new text note.
     pub fn save_note(
         &self,
@@ -999,6 +1039,46 @@ mod tests {
         // Second removal reports not-paired instead of failing.
         assert!(!handle.remove_paired_device(peer.device_id).unwrap());
         assert!(handle.remove_paired_device("not-hex".into()).is_err());
+    }
+
+    #[test]
+    fn handle_enriches_ai_fields_without_touching_user_fields() {
+        let (handle, device_id, _) = handle();
+        let saved = handle
+            .save_note("Original title".into(), "body".into(), None)
+            .unwrap();
+        let enriched = handle
+            .enrich_capture_ai(
+                saved.id.clone(),
+                Some("A tender summary".into()),
+                Some("transcript text".into()),
+                None,
+                "completed".into(),
+                true,
+            )
+            .unwrap();
+        assert_eq!(enriched.summary, "A tender summary");
+        assert_eq!(enriched.transcript.as_deref(), Some("transcript text"));
+        assert_eq!(enriched.ai_status, "completed");
+        assert!(enriched.ai_discarded_image);
+        assert_eq!(enriched.title, "Original title"); // user field untouched
+        assert_eq!(enriched.body, "body");
+        assert_eq!(enriched.ai_origin_device, device_id);
+        assert_ne!(enriched.ai_hlc, "000000000000000000000000");
+        // Unknown capture is an honest error, not a panic.
+        let missing = crate::ids::EntityId::new().to_string();
+        assert!(
+            handle
+                .enrich_capture_ai(
+                    missing,
+                    Some("x".into()),
+                    None,
+                    None,
+                    "completed".into(),
+                    false
+                )
+                .is_err()
+        );
     }
 
     #[test]

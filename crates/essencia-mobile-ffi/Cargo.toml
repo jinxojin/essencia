@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 base64.workspace = true
 essencia-core = { path = "../essencia-core", features = ["store", "ffi"] }
+essencia-inference = { path = "../essencia-inference" }
 iroh.workspace = true
 essencia-transport = { path = "../essencia-transport", features = ["iroh", "lan-discovery"] }
 tokio.workspace = true

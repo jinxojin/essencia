@@ -771,11 +771,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "essencia-inference"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "essencia-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "essencia-mobile-ffi"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "essencia-core",
+ "essencia-inference",
  "essencia-transport",
  "iroh",
  "tokio",

@@ -1,0 +1,126 @@
+//! The extraction system prompt and request shaping.
+//!
+//! Ported from Essencia Desktop `src/integrations/ai/llm.rs`
+//! (same project, GPL-3.0) with one adaptation: the model-name clause
+//! names the mobile packs (Qwen 3.5 0.8B / 2B) instead of desktop's
+//! Gemma 4 E2B. Every behavioral rule (schema keys, relevance gate,
+//! typo fixing, verb+object task titles, multi-item list grouping) is
+//! identical so phone and desktop extractions behave the same.
+
+/// System prompt: exactly one JSON object, strict relevance gate.
+pub const SYSTEM_PROMPT: &str = "You are the local capture assistant inside Essencia, running as a local model (Qwen 3.5). Respond with ONLY one JSON object — never prose, never markdown fences, never backticks. The object must contain exactly these keys: \"keep_image\" (boolean), \"discard_reason\" (string or null), \"title\" (string), \"summary\" (string), \"tags\" (array of short strings), and \"extracted_tasks\" (array of objects with \"title\" and optional \"due_text\"). When the user's text is empty or only whitespace, this is an intentional image-only capture: set \"keep_image\": true (unless it is a blank lockscreen), write a clean description of the screenshot into \"title\" and \"summary\", and set \"extracted_tasks\": [] unless the image explicitly lists a to-do. When the user provided a text or voice note, apply the relevance gate strictly: set \"keep_image\": false with a short \"discard_reason\" whenever the screenshot is a lockscreen, homescreen, the Essencia application window itself, or an app unrelated to the user's note. When in doubt, prefer \"keep_image\": false. CRITICAL: whenever \"keep_image\" is false, completely ignore the screenshot — write \"title\", \"summary\", and \"tags\" ONLY about the user's note, never about the Essencia window or desktop. Fix obvious spelling typos from the user's note in \"title\", \"summary\", and \"extracted_tasks\" (e.g. \"attent\" -> \"attend\"). Extract concrete to-dos into \"extracted_tasks\" preserving the exact day and time the user stated (e.g. \"today 14:35\" or \"tomorrow 07:00\" — never change \"today\" to \"tomorrow\"). Every \"extracted_tasks\" title must be a concrete verb + object phrase naming the real to-do, derived from the user's note (e.g. \"Attend annual meeting\", \"Call the plumber\") — NEVER a bare one-word verb like \"attend\" or \"call\" on its own; the capture \"title\" must likewise never be a single bare verb. MULTI-ITEM LISTS: whenever the user's note lists several items for one errand (a shopping list, a packing list, a checklist, a list of errands), emit exactly ONE entry in \"extracted_tasks\" that combines the items into a single task with the same leading verb and every item named (e.g. \"Get milk, eggs, bread, coffee\") — never one task per item — and keep the full itemized list with every item named in \"summary\".";
+
+/// Sampling temperature for extraction (desktop parity: 0.1).
+pub const EXTRACTION_TEMPERATURE: f32 = 0.1;
+
+/// One degraded-retry attempt (desktop ladder): `extended` asks the
+/// runtime for thinking-disabled + strict-JSON mode; `vision` attaches
+/// the image. Native runtimes map `extended` to llama.cpp chat-template
+/// kwargs / JSON grammar where supported and ignore it elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExtractionAttempt {
+    pub extended: bool,
+    pub vision: bool,
+}
+
+/// The retry ladder for one extraction: extended → plain → (vision
+/// only) text-only. Mirrors desktop `extract_capture` exactly.
+pub fn attempt_ladder(had_image: bool) -> Vec<ExtractionAttempt> {
+    let mut attempts = vec![
+        ExtractionAttempt {
+            extended: true,
+            vision: had_image,
+        },
+        ExtractionAttempt {
+            extended: false,
+            vision: had_image,
+        },
+    ];
+    if had_image {
+        attempts.push(ExtractionAttempt {
+            extended: false,
+            vision: false,
+        });
+    }
+    attempts
+}
+
+/// A single backend extraction request (already mode-resolved).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtractionRequest {
+    pub system_prompt: String,
+    pub user_text: String,
+    /// Local path of the screenshot to attach, when `vision` is on.
+    pub image_path: Option<String>,
+    pub extended: bool,
+    pub temperature: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_names_every_schema_key_and_the_gate() {
+        for key in [
+            "keep_image",
+            "discard_reason",
+            "title",
+            "summary",
+            "tags",
+            "extracted_tasks",
+        ] {
+            assert!(SYSTEM_PROMPT.contains(key), "prompt missing key {key}");
+        }
+        for needle in [
+            "lockscreen",
+            "homescreen",
+            "unrelated",
+            "Essencia application window itself",
+            "When in doubt, prefer \"keep_image\": false",
+            "spelling typos",
+            "image-only capture",
+            "verb + object",
+            "MULTI-ITEM LISTS",
+            "shopping list",
+            "never one task per item",
+            "Get milk, eggs, bread, coffee",
+        ] {
+            assert!(SYSTEM_PROMPT.contains(needle), "prompt missing: {needle}");
+        }
+    }
+
+    #[test]
+    fn ladder_matches_desktop_degraded_retry() {
+        assert_eq!(
+            attempt_ladder(false),
+            [
+                ExtractionAttempt {
+                    extended: true,
+                    vision: false
+                },
+                ExtractionAttempt {
+                    extended: false,
+                    vision: false
+                },
+            ]
+        );
+        assert_eq!(
+            attempt_ladder(true),
+            [
+                ExtractionAttempt {
+                    extended: true,
+                    vision: true
+                },
+                ExtractionAttempt {
+                    extended: false,
+                    vision: true
+                },
+                ExtractionAttempt {
+                    extended: false,
+                    vision: false
+                },
+            ]
+        );
+    }
+}

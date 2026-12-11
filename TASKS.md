@@ -83,7 +83,10 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   downloadable checksum-verified packs + custom GGUF/whisper import
   ✅ (slice 2: catalog/downloader/registry/Models screen, JVM-tested),
   manual per-capture Process applying results via the AI field group
-  (`enrich_capture_ai` FFI, slices 3–5). Slices in the ADR.
+  (`enrich_capture_ai` FFI) — pipeline/prompting/modes ported from
+  desktop into `essencia-inference` + Process button working via the
+  deterministic fallback (◐ slice 3, native runtimes pending spike).
+  Parity study: `docs/AI_PROCESSING.md`. Slices in the ADR.
 - [x] Persistent identity: device secret + vault key AES-GCM-wrapped under
   Android Keystore key (`DeviceIdentityStore`), on-disk `essencia.db`;
   JVM-tested cipher round-trip/tamper/wrong-key.

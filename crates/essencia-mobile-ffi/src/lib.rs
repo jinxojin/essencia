@@ -82,6 +82,19 @@ pub struct SyncOutcomeFfi {
     pub cancelled: bool,
 }
 
+/// Outcome of one on-device processing run (ADR-0008).
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct ProcessOutcomeFfi {
+    pub capture_id: String,
+    /// Capture mode processed (`text`, `voice`, `image`, combos).
+    pub mode: String,
+    /// `completed` (model) or `fallback` (deterministic/no engine).
+    pub ai_status: String,
+    pub ai_discarded_image: bool,
+    pub tasks_created: i64,
+    pub title: String,
+}
+
 /// Live snapshot while a session runs (polled by the foreground
 /// service only during an active, user-started session — ADR-0006 §4).
 #[derive(Clone, Debug, Default, uniffi::Record)]
@@ -320,6 +333,133 @@ impl TransportHandle {
         result
     }
 
+    /// Processes one capture on-device and applies the result
+    /// (ADR-0008): user fields (title/body/tags/image-asset) through
+    /// the normal save path, AI fields through `enrich_capture`
+    /// (this device becomes the AI-group writer), extracted tasks as
+    /// new task records. Discarded image blobs are deleted from
+    /// `blob_dir`. Until the native-runtime spike lands this runs the
+    /// deterministic fallback backend — honest `ai_status = "fallback"`,
+    /// never fabricated model output. Blocks the calling thread for
+    /// the processing duration; call from IO.
+    pub fn process_and_apply_capture(
+        &self,
+        capture_id: String,
+        blob_dir: String,
+    ) -> Result<ProcessOutcomeFfi, CoreError> {
+        use essencia_core::domain::{CaptureKind, SyncStamp, Task};
+        use essencia_core::ids::EntityId;
+        use essencia_inference::pipeline::UnavailableBackend;
+
+        let entity = EntityId::parse(capture_id)?;
+        let capture = self
+            .workspace
+            .with(|db, _engine| db.capture(&entity))
+            .map_err(|e| failure(&e.to_string()))?
+            .map_err(|e| failure(&e.to_string()))?
+            .ok_or_else(|| failure("capture not found"))?;
+
+        let dir = Path::new(&blob_dir);
+        let image_path = capture.image_asset.as_ref().and_then(|hash| {
+            let path = dir.join(hash);
+            path.is_file().then(|| path.to_string_lossy().into_owned())
+        });
+        let audio_path = capture
+            .audio_path
+            .as_ref()
+            .filter(|path| Path::new(path).is_file())
+            .cloned();
+
+        let input = essencia_inference::CapturePipelineInput {
+            capture_id: entity.to_string(),
+            text: capture.body.clone(),
+            image_path,
+            audio_path,
+        };
+        let mut backend = UnavailableBackend;
+        let out = essencia_inference::process_capture(
+            &input,
+            &mut backend,
+            essencia_inference::datetime::now_local(),
+        );
+
+        // The pipeline only *decides* discard; deleting the blob file
+        // is the apply layer's job (the pure crate never touches disk).
+        if out.ai_discarded_image
+            && let Some(hash) = &capture.image_asset
+        {
+            let _ = std::fs::remove_file(dir.join(hash));
+        }
+
+        // User-group fields through the normal stamped save (the
+        // engine preserves any newer AI fields, ADR-0005).
+        self.workspace
+            .with(|db, engine| -> Result<(), CoreError> {
+                let mut updated = db
+                    .capture(&entity)?
+                    .ok_or_else(|| failure("capture not found"))?;
+                updated.title = out.title.clone();
+                updated.body = out.body.clone();
+                if !out.tags.is_empty() {
+                    updated.tags = out.tags.clone();
+                }
+                if out.ai_discarded_image {
+                    updated.image_asset = None;
+                }
+                engine.save_capture(db, &mut updated)?;
+                Ok(())
+            })
+            .map_err(|e| failure(&e.to_string()))??;
+
+        // AI-group fields through enrich_capture (fresh ai_stamp).
+        self.workspace
+            .with(|db, engine| -> Result<(), CoreError> {
+                let mut enrichment = db
+                    .capture_raw(&entity)?
+                    .ok_or_else(|| failure("capture not found"))?;
+                enrichment.summary = out.summary.clone();
+                enrichment.transcript = out.transcript.clone();
+                if capture.kind == CaptureKind::Screenshot {
+                    enrichment.image_caption = Some(out.summary.clone());
+                }
+                enrichment.ai_status = out.ai_status.clone();
+                enrichment.ai_discarded_image = out.ai_discarded_image;
+                engine.enrich_capture(db, &enrichment)?;
+                Ok(())
+            })
+            .map_err(|e| failure(&e.to_string()))??;
+
+        let mut tasks_created: i64 = 0;
+        for spec in &out.extracted_tasks {
+            self.workspace
+                .with(|db, engine| -> Result<(), CoreError> {
+                    let mut task = Task {
+                        id: EntityId::new(),
+                        source_id: "local".to_owned(),
+                        title: spec.title.clone(),
+                        due_at: spec.due_at.clone(),
+                        due_label: spec.due_label.clone(),
+                        status: spec.status,
+                        capture_id: Some(entity.clone()),
+                        stamp: SyncStamp::legacy(),
+                    };
+                    engine.save_task(db, &mut task)?;
+                    Ok(())
+                })
+                .map_err(|e| failure(&e.to_string()))??;
+            tasks_created += 1;
+        }
+
+        Ok(ProcessOutcomeFfi {
+            capture_id: entity.to_string(),
+            mode: out.mode.as_str().to_owned(),
+            ai_status: out.ai_status,
+            ai_discarded_image: out.ai_discarded_image,
+            tasks_created,
+            title: out.title,
+        })
+    }
+
     /// Requests cancellation of the running session (no-op when idle).
     /// `sync_peer` then returns promptly with `cancelled = true`.
     pub fn cancel(&self) -> Result<(), CoreError> {
@@ -547,6 +687,36 @@ mod tests {
         let title = core_b.get_capture(saved.id.clone()).unwrap().unwrap().title;
         assert_eq!(title, "phone note");
         assert_eq!(received, vec![(hash.clone(), blob.clone())]);
+    }
+
+    #[test]
+    fn process_and_apply_without_engine_uses_deterministic_fallback() {
+        let (core_a, _core_b, secret_a, _secret_b, _device_b) = pair_handles();
+        let saved = core_a
+            .save_note(
+                "Remind me to buy coffee tomorrow 14:00".into(),
+                "Remind me to buy coffee tomorrow 14:00".into(),
+                None,
+            )
+            .unwrap();
+        let handle = new_transport_handle(core_a.clone(), secret_a).unwrap();
+        let dir = unique_dir("process");
+        let outcome = handle
+            .process_and_apply_capture(saved.id.clone(), dir.to_string_lossy().into_owned())
+            .unwrap();
+        assert_eq!(outcome.mode, "text");
+        assert_eq!(outcome.ai_status, "fallback");
+        assert_eq!(outcome.tasks_created, 1);
+        assert_eq!(outcome.title, "Buy coffee");
+
+        let stored = core_a.get_capture(saved.id.clone()).unwrap().unwrap();
+        assert_eq!(stored.title, "Buy coffee");
+        assert_eq!(stored.summary, "Buy coffee");
+        assert_eq!(stored.ai_status, "fallback");
+        let tasks = core_a.list_tasks(10).unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].title, "Buy coffee");
+        assert!(tasks[0].due_label.starts_with("Tomorrow"));
     }
 
     #[tokio::test]

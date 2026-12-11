@@ -141,10 +141,21 @@ by `audio_asset` (ADR-0006 slice 7 streaming).
    SHA-256 vectors, registry serialization. Runtime download on
    device unverified headlessly (first exercise on the maintainer's
    phone); processing itself still awaits slice 1/3.
-3. **Text path:** FFI `enrich_capture_ai` (+ tags via save path);
-   Process action on note captures; prompt → strict JSON parse into
-   summary/tags/links with deterministic fallback; result applied
-   via §2. On-device verification with the maintainer's phone.
+3. **Text path — ◐ behavior ported 2026-12-11, native runtime
+   pending:** studied desktop `integrations/ai` + `services/ai` +
+   `services/datetime` (see `docs/AI_PROCESSING.md`) and ported the
+   pipeline into the new pure crate `essencia-inference`: SYSTEM_PROMPT
+   (model-name clause adapted), extraction parsing (think/fence/brace
+   cleanup), capture modes, attempt ladder, keep_image gate with
+   image-only exemption, voice-no-speech label, verb-only enrichment,
+   list collapsing, due-date resolution (datetime ported verbatim),
+   deterministic fallback — 29 tests incl. ported desktop cases.
+   `enrich_capture_ai` FFI added (tested); bridge
+   `process_and_apply_capture` applies user fields via save + AI
+   fields via enrich + extracted tasks + blob discard deletion, and
+   the note list has a Process button. With `UnavailableBackend`
+   this honestly yields `ai_status = "fallback"` output today;
+   model-backed extraction arrives with slice 1's native runtimes.
 4. **Speech path:** WAV reader/resampler in `essencia-inference`;
    transcribe → `transcript` field; optional chained text pass.
 5. **Vision path:** llama.cpp multimodal spike (mmproj handling);

@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -437,12 +438,58 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
                     if (note.body.isNotBlank()) {
                         Text(note.body, color = colors.textSecondary, fontSize = EssenciaTypeSizes.small)
                     }
-                    Text(
-                        note.hlc,
-                        color = colors.textMuted,
-                        fontSize = EssenciaTypeSizes.caption,
-                        fontFamily = FontFamily.Monospace,
-                    )
+                    if (note.summary.isNotBlank() && note.summary != note.title) {
+                        Text(note.summary, color = colors.textSecondary, fontSize = EssenciaTypeSizes.small)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            note.hlc,
+                            color = colors.textMuted,
+                            fontSize = EssenciaTypeSizes.caption,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        if (note.aiStatus != "idle") {
+                            Text(
+                                "AI ${note.aiStatus}",
+                                color = colors.textMuted,
+                                fontSize = EssenciaTypeSizes.caption,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(start = EssenciaSpacing.sm),
+                            )
+                        }
+                        TextButton(
+                            enabled = transport != null,
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = colors.textPrimary,
+                            ),
+                            onClick = {
+                                val currentTransport = transport ?: return@TextButton
+                                val currentHandle = handle ?: return@TextButton
+                                scope.launch {
+                                    try {
+                                        val blobDir = java.io.File(
+                                            context.filesDir,
+                                            "blobs",
+                                        ).absolutePath
+                                        val outcome = withContext(Dispatchers.IO) {
+                                            currentTransport.processAndApplyCapture(
+                                                note.id,
+                                                blobDir,
+                                            )
+                                        }
+                                        notes = withContext(Dispatchers.IO) {
+                                            currentHandle.listCaptures(50u)
+                                        }
+                                        notice = "Processed (${outcome.mode}, " +
+                                            "${outcome.aiStatus}, " +
+                                            "${outcome.tasksCreated} task(s) created)."
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "processing failed"
+                                    }
+                                }
+                            },
+                        ) { Text("Process") }
+                    }
                 }
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             }
