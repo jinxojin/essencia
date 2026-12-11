@@ -1,6 +1,8 @@
 package dev.essencia.mobile.library
 
 import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +35,8 @@ import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
 import java.io.File
@@ -46,6 +50,20 @@ fun captureKindTitle(kind: String): String = when (kind) {
     else -> "NOTE"
 }
 
+// Hoisted: DateTimeFormatter.ofPattern per card per composition was a
+// measurable allocation during flings; formatters are immutable and
+// thread-safe, so one instance each serves every card.
+private val metaFormatterWithTime: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern(
+        "d MMM HH:mm",
+        java.util.Locale.ENGLISH,
+    )
+private val metaFormatterDateOnly: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern(
+        "d MMM",
+        java.util.Locale.ENGLISH,
+    )
+
 /** Short mono meta date ("11 DEC 14:32"). Prefers the ISO created_at;
  *  falls back to the HLC timestamp (first 16 hex chars = epoch ms),
  *  since most captures carry a null created_at. */
@@ -54,11 +72,7 @@ fun captureMetaDate(
     hlc: String = "",
     withTime: Boolean = true,
 ): String {
-    val formatter = java.time.format.DateTimeFormatter
-        .ofPattern(
-            if (withTime) "d MMM HH:mm" else "d MMM",
-            java.util.Locale.ENGLISH,
-        )
+    val formatter = if (withTime) metaFormatterWithTime else metaFormatterDateOnly
     try {
         if (!createdAt.isNullOrBlank()) {
             val instant = java.time.OffsetDateTime.parse(createdAt).toInstant()
@@ -116,7 +130,7 @@ fun DesktopCaptureCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = EssenciaTheme.colors
-    val bitmap = rememberCaptureBitmap(imageFile)
+    val bitmap = rememberCaptureBitmap(imageFile, cardFrame = true)
     EssenciaCard(modifier = modifier.clickable(onClick = onClick)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -217,26 +231,117 @@ fun DesktopCaptureCard(
     }
 }
 
+/** Bounds concurrent card decodes: a fling composes many cards at
+ *  once, and unbounded parallel full-image decodes stampeded the IO
+ *  pool + allocator (visible as scroll lag even with stable heights). */
+private val cardDecodeSemaphore = Semaphore(3)
+
 /**
  * Sampled bitmap for [file], served synchronously from
  * [CaptureBitmapCache] on a hit. Previously every composition decoded
  * from disk (tab switches and lazy-grid disposal restart
  * `produceState`), so returning to Library re-decoded every screenshot
  * and cards flashed/resized as decodes landed out of order.
+ *
+ * [cardFrame] decodes only the center crop the Library card frame
+ * displays (region decode); the inspector uses the full frame.
  */
 @Composable
-internal fun rememberCaptureBitmap(file: File?): androidx.compose.ui.graphics.ImageBitmap? {
-    val key = file?.let { captureBitmapKey(it) }
-    val cached = remember(key) { file?.let { CaptureBitmapCache.get(it) } }
+internal fun rememberCaptureBitmap(
+    file: File?,
+    cardFrame: Boolean = false,
+): androidx.compose.ui.graphics.ImageBitmap? {
+    val key = file?.let { captureBitmapKey(it, cardFrame) }
+    val cached = remember(key) { file?.let { CaptureBitmapCache.get(it, cardFrame) } }
     if (cached != null) return cached
     val state = produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, key) {
-        val decoded = withContext(Dispatchers.IO) { decodeSampled(file) }
+        val decoded = withContext(Dispatchers.IO) {
+            if (cardFrame) {
+                cardDecodeSemaphore.withPermit { decodeCardCrop(file) }
+            } else {
+                decodeSampled(file)
+            }
+        }
         if (decoded != null && file != null) {
-            CaptureBitmapCache.put(file, decoded)
+            CaptureBitmapCache.put(file, decoded, cardFrame)
         }
         value = decoded
     }
     return state.value
+}
+
+/** Largest power-of-two sample keeping both halved dimensions at or
+ *  above the target (never upscales: sample is at least 1). */
+internal fun sampleSizeFor(width: Int, height: Int, targetW: Int, targetH: Int): Int {
+    var sample = 1
+    while (width / (sample * 2) >= targetW && height / (sample * 2) >= targetH) {
+        sample *= 2
+    }
+    return sample
+}
+
+/**
+ * Bounds `[left, top, right, bottom]` of the largest centered rect
+ * with aspect [aspectW]:[aspectH] fitting a [srcW]×[srcH] source.
+ * Pure integer math (unit-testable; no `android.graphics.Rect`).
+ */
+internal fun centerCropBounds(
+    srcW: Int,
+    srcH: Int,
+    aspectW: Int = 4,
+    aspectH: Int = 3,
+): IntArray {
+    if (srcW <= 0 || srcH <= 0) return intArrayOf(0, 0, 0, 0)
+    val cropW: Int
+    val cropH: Int
+    if (srcW * aspectH > srcH * aspectW) {
+        // Source wider than target aspect: crop the width.
+        cropH = srcH
+        cropW = (srcH * aspectW / aspectH).coerceAtLeast(1)
+    } else {
+        cropW = srcW
+        cropH = (srcW * aspectH / aspectW).coerceAtLeast(1)
+    }
+    val left = (srcW - cropW) / 2
+    val top = (srcH - cropH) / 2
+    return intArrayOf(left, top, left + cropW, top + cropH)
+}
+
+/**
+ * Card-frame decode: only the center region the frame will show,
+ * sampled to ~512px wide. A full-screen screenshot (1080×2392) sampled
+ * whole is 540×1196 — ~6× the pixels of the 540×405 crop the card
+ * displays. Falls back to [decodeSampled] when region decoding is
+ * unavailable for the format/file.
+ */
+internal fun decodeCardCrop(file: File?): androidx.compose.ui.graphics.ImageBitmap? {
+    if (file == null || !file.isFile) return null
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            return decodeSampled(file)
+        }
+        val region = centerCropBounds(bounds.outWidth, bounds.outHeight)
+        val rectW = region[2] - region[0]
+        val rectH = region[3] - region[1]
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSizeFor(rectW, rectH, 512, 384)
+        }
+        val decoder = BitmapRegionDecoder.newInstance(file.absolutePath, false)
+            ?: return decodeSampled(file)
+        try {
+            val bitmap = decoder.decodeRegion(
+                Rect(region[0], region[1], region[2], region[3]),
+                options,
+            )
+            bitmap?.asImageBitmap() ?: decodeSampled(file)
+        } finally {
+            decoder.recycle()
+        }
+    } catch (e: Exception) {
+        decodeSampled(file)
+    }
 }
 
 internal fun decodeSampled(file: File?): androidx.compose.ui.graphics.ImageBitmap? {
@@ -244,13 +349,9 @@ internal fun decodeSampled(file: File?): androidx.compose.ui.graphics.ImageBitma
     return try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= 512 &&
-            bounds.outHeight / (sample * 2) >= 512
-        ) {
-            sample *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, 512, 512)
         }
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
         val bitmap = BitmapFactory.decodeFile(file.absolutePath, options)
         bitmap?.asImageBitmap()
     } catch (e: Exception) {

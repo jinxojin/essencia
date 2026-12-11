@@ -1,6 +1,8 @@
 package dev.essencia.mobile.library
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -80,11 +82,63 @@ class BitmapCacheTest {
             val afterLength = captureBitmapKey(file)
             file.setLastModified(2_000L)
             val afterMtime = captureBitmapKey(file)
-            org.junit.Assert.assertNotEquals(before, afterLength)
-            org.junit.Assert.assertNotEquals(afterLength, afterMtime)
+            assertNotEquals(before, afterLength)
+            assertNotEquals(afterLength, afterMtime)
             assertEquals(afterMtime, captureBitmapKey(file))
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun cardAndFullKeysDifferForSameFile() {
+        val file = File("/nonexistent/blob")
+        assertNotEquals(
+            captureBitmapKey(file, cardFrame = false),
+            captureBitmapKey(file, cardFrame = true),
+        )
+    }
+
+    @Test
+    fun centerCropBoundsPortraitScreenshotCropsHeightCentered() {
+        // 1080x2392 phone screenshot, 4:3 card frame: full width,
+        // 810px tall band centered vertically.
+        assertArrayEquals(
+            intArrayOf(0, 791, 1080, 1601),
+            centerCropBounds(1080, 2392),
+        )
+    }
+
+    @Test
+    fun centerCropBoundsLandscapeCropsWidthCentered() {
+        assertArrayEquals(
+            intArrayOf(333, 0, 1666, 1000),
+            centerCropBounds(1999, 1000),
+        )
+    }
+
+    @Test
+    fun centerCropBoundsExactAspectKeepsWholeFrame() {
+        assertArrayEquals(
+            intArrayOf(0, 0, 800, 600),
+            centerCropBounds(800, 600),
+        )
+    }
+
+    @Test
+    fun centerCropBoundsDegenerateSourceIsEmpty() {
+        assertArrayEquals(intArrayOf(0, 0, 0, 0), centerCropBounds(0, 100))
+    }
+
+    @Test
+    fun sampleSizeForChoosesLargestHalvingAboveTarget() {
+        // Full screenshot into a 512x512 box: 540x1196 (sample 2).
+        assertEquals(2, sampleSizeFor(1080, 2392, 512, 512))
+        // Card crop region 1080x810 into 512x384: also sample 2.
+        assertEquals(2, sampleSizeFor(1080, 810, 512, 384))
+        // Small images are never upscaled.
+        assertEquals(1, sampleSizeFor(400, 300, 512, 512))
+        // Large sources halve repeatedly (4096/8 = 512 still >= target).
+        assertEquals(8, sampleSizeFor(4096, 4096, 512, 512))
     }
 }

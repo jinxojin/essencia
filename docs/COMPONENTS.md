@@ -54,14 +54,18 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   **Search-input mode (ADR-0016):** while `searchActive` is true the same
   stadium dock replaces the tab row with back-arrow (`onCloseSearch`) +
   the shared `searchQuery` field (`EssenciaTextField`, `singleLine`,
-  fixed `56.dp` height) + clear-X (`ic_close`, icon/tap only while the
+  height capped at its natural `56.dp`) + clear-X (`ic_close`, icon/tap only while the
   query is non-empty — its 48dp slot is always reserved so the field
   never resizes/shifts between empty and typed states), and the
   scaffold adds `imePadding()` to the dock modifier in this mode only, so
   the dock rises with the keyboard and sits directly above it. Activation
   is tap on Search or a drag that *ends* on Search (never scrub-through);
   concluding (leave tab / back arrow / system Back) restores tab mode and
-  clears the query — submitting does not conclude. The scaffold owns the
+  clears the query — submitting does not conclude. Both modes occupy
+  identical stadium bounds (ADR-0019: search row padding `xs` + the
+  field's internal 56dp ≈ the tab row's 48dp content + `sm` padding), so
+  the dock does not resize when search activates with the keyboard
+  hidden. The scaffold owns the
   query + `FocusRequester` (the dock never requests focus itself;
   `searchFieldCanFocus=false` exists only for deterministic Paparazzi
   goldens). `SearchScreen` takes the query as a parameter and renders no

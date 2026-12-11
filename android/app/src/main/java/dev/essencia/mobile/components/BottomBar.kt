@@ -230,7 +230,13 @@ private fun SearchDockInput(
             .fillMaxWidth()
             .padding(
                 horizontal = EssenciaSpacing.sm,
-                vertical = EssenciaSpacing.sm,
+                // xs (not the tab row's sm): with the field's internal
+                // 56.dp this makes the search dock's inner height 64.dp,
+                // matching the regular dock's ~64.8.dp (48.dp content +
+                // sm padding) so both stadiums occupy the same bounds
+                // (ADR-0019). Shrinking the field itself to 48.dp clips
+                // its text — Material's decoration lays out for 56.dp.
+                vertical = EssenciaSpacing.xs,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -262,10 +268,13 @@ private fun SearchDockInput(
             unfocusedBorderColor = colors.surfaceRaised,
             modifier = Modifier
                 .weight(1f)
-                // Fixed height: the placeholder's line height otherwise
-                // measures a few dp taller than typed text, shifting the
-                // dock between empty and typed states.
-                .height(56.dp)
+                // Capped at the field's natural 56.dp: the placeholder's
+                // line height otherwise measures a few dp taller than
+                // typed text, shifting the dock between empty and typed
+                // states. (Dock-height parity with the tab dock comes
+                // from the row padding above, not from shrinking this
+                // field — ADR-0019.)
+                .heightIn(max = 56.dp)
                 .focusRequester(focusRequester)
                 .focusProperties { this.canFocus = canFocus }
                 .semantics { contentDescription = "Search captures" },

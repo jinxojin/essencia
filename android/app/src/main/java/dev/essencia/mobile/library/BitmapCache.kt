@@ -41,9 +41,13 @@ internal class ByteLimitedLruCache<V>(
  * Cache key for a capture image blob. Blob files are content-addressed
  * and immutable in practice; length + lastModified are folded in so a
  * replaced file under the same path can never serve a stale bitmap.
+ * [cardFrame] selects the card-crop variant (center-cropped to the
+ * Library frame aspect), which coexists with the full-frame variant
+ * the inspector uses.
  */
-internal fun captureBitmapKey(file: File): String =
-    "${file.absolutePath}|${file.length()}|${file.lastModified()}"
+internal fun captureBitmapKey(file: File, cardFrame: Boolean = false): String =
+    "${file.absolutePath}|${if (cardFrame) "card" else "full"}|" +
+        "${file.length()}|${file.lastModified()}"
 
 /**
  * Process-wide cache of sampled capture bitmaps (budget: 1/8 of max
@@ -59,10 +63,10 @@ internal object CaptureBitmapCache {
         bitmap.asAndroidBitmap().byteCount
     }
 
-    fun get(file: File?): ImageBitmap? =
-        file?.let { cache.get(captureBitmapKey(it)) }
+    fun get(file: File?, cardFrame: Boolean = false): ImageBitmap? =
+        file?.let { cache.get(captureBitmapKey(it, cardFrame)) }
 
-    fun put(file: File, bitmap: ImageBitmap) {
-        cache.put(captureBitmapKey(file), bitmap)
+    fun put(file: File, bitmap: ImageBitmap, cardFrame: Boolean = false) {
+        cache.put(captureBitmapKey(file, cardFrame), bitmap)
     }
 }
