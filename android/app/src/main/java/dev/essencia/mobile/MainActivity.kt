@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,10 +17,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +36,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import android.content.Intent
@@ -55,6 +63,7 @@ import dev.essencia.mobile.pairing.PairingScreen
 import dev.essencia.mobile.sync.SyncService
 import dev.essencia.mobile.sync.SyncStateHolder
 import dev.essencia.mobile.theme.EssenciaPalette
+import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -68,6 +77,65 @@ import uniffi.essencia_core.generateVaultKey
 import uniffi.essencia_mobile.TransportHandle
 import uniffi.essencia_mobile.generateEndpointSecret
 import uniffi.essencia_mobile.newTransportHandle
+
+/** Top-level destinations in the bottom bar. */
+private enum class EssenciaDestination(val label: String, val iconRes: Int) {
+    Capture("Capture", dev.essencia.mobile.R.drawable.ic_capture),
+    Trash("Trash", dev.essencia.mobile.R.drawable.ic_trash),
+    Settings("Settings", dev.essencia.mobile.R.drawable.ic_settings),
+}
+
+/** Flat bottom navigation: hairline top edge, token surfaces only. */
+@Composable
+private fun EssenciaBottomBar(
+    destination: EssenciaDestination,
+    trashCount: Int,
+    onSelect: (EssenciaDestination) -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    Column(modifier = Modifier.background(colors.surfaceRaised)) {
+        dev.essencia.mobile.components.EssenciaDivider()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = EssenciaSpacing.sm, vertical = EssenciaSpacing.xs),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceEvenly,
+        ) {
+            for (tab in EssenciaDestination.entries) {
+                val selected = tab == destination
+                Column(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(EssenciaRadius.medium))
+                        .clickable { onSelect(tab) }
+                        .semantics {
+                            role = Role.Tab
+                            this.selected = selected
+                        }
+                        .padding(horizontal = EssenciaSpacing.md, vertical = EssenciaSpacing.xs),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                ) {
+                    Icon(
+                        painter = androidx.compose.ui.res.painterResource(tab.iconRes),
+                        contentDescription = tab.label,
+                        tint = if (selected) colors.textPrimary else colors.textMuted,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Text(
+                        text = if (tab == EssenciaDestination.Trash && trashCount > 0) {
+                            "Trash ($trashCount)"
+                        } else {
+                            tab.label
+                        },
+                        color = if (selected) colors.textPrimary else colors.textMuted,
+                        fontSize = EssenciaTypeSizes.caption,
+                    )
+                }
+            }
+        }
+    }
+}
 
 /** Recording timer label, e.g. "1:05" (minutes not wrapped). */
 private fun formatElapsed(ms: Long): String {
@@ -154,6 +222,8 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
     var vaultKeyBase64 by remember { mutableStateOf<String?>(null) }
     var endpointSecretBase64 by remember { mutableStateOf<String?>(null) }
     var showPairing by remember { mutableStateOf(false) }
+    var destination by remember { mutableStateOf(EssenciaDestination.Capture) }
+    var trashCount by remember { mutableStateOf(0) }
     var showModels by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -211,6 +281,9 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
             vaultKeyBase64 = result.vaultKeyBase64
             endpointSecretBase64 = result.endpointSecretBase64
             notes = withContext(Dispatchers.IO) { result.core.listCaptures(50u) }
+            trashCount = withContext(Dispatchers.IO) {
+                result.core.listTrashedCaptures(50u).size
+            }
         } catch (e: Exception) {
             error = e.message ?: "core failed to open"
         }
@@ -435,6 +508,9 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
+        Box(modifier = Modifier.weight(1f)) {
+        when (destination) {
+            EssenciaDestination.Capture -> {
         EssenciaSectionLabel("CAPTURE")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaTextField(
@@ -463,50 +539,6 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
                             notes = withContext(Dispatchers.IO) { current.listCaptures(50u) }
                         } catch (e: Exception) {
                             error = e.message ?: "save failed"
-                        }
-                    }
-                },
-            )
-            EssenciaButton(
-                label = "Sync now",
-                variant = EssenciaButtonVariant.Primary,
-                enabled = handle != null && transport != null,
-                onClick = {
-                    if (needsNotifPermission) {
-                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        startSyncWithFirstPaired()
-                    }
-                },
-            )
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        Row {
-            EssenciaButton(
-                label = "Pair device",
-                variant = EssenciaButtonVariant.Secondary,
-                enabled = handle != null && transport != null,
-                onClick = { showPairing = true },
-            )
-            EssenciaButton(
-                label = "Models",
-                variant = EssenciaButtonVariant.Ghost,
-                onClick = { showModels = true },
-            )
-            // Soft delete (tombstone, recoverable) — Ghost, never red.
-            EssenciaButton(
-                label = "Delete newest",
-                variant = EssenciaButtonVariant.Ghost,
-                enabled = handle != null && notes.isNotEmpty(),
-                onClick = {
-                    val current = handle ?: return@EssenciaButton
-                    scope.launch {
-                        try {
-                            val newest = notes.first()
-                            withContext(Dispatchers.IO) { current.deleteCapture(newest.id) }
-                            notes = withContext(Dispatchers.IO) { current.listCaptures(50u) }
-                        } catch (e: Exception) {
-                            error = e.message ?: "delete failed"
                         }
                     }
                 },
@@ -711,11 +743,83 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
                                     }
                                 },
                             )
+                            EssenciaButton(
+                                label = "Trash",
+                                variant = EssenciaButtonVariant.Ghost,
+                                enabled = handle != null,
+                                onClick = {
+                                    val current = handle ?: return@EssenciaButton
+                                    scope.launch {
+                                        try {
+                                            withContext(Dispatchers.IO) {
+                                                current.trashCapture(note.id)
+                                            }
+                                            notes = withContext(Dispatchers.IO) {
+                                                current.listCaptures(50u)
+                                            }
+                                            trashCount += 1
+                                            notice = "Moved to Trash."
+                                        } catch (e: Exception) {
+                                            error = e.message ?: "could not trash note"
+                                        }
+                                    }
+                                },
+                            )
                         }
                     }
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 }
             }
+            }
+            }
+            EssenciaDestination.Trash -> {
+                val current = handle
+                if (current != null) {
+                    dev.essencia.mobile.trash.TrashScreen(
+                        core = current,
+                        onChanged = {
+                            scope.launch {
+                                val refreshed = withContext(Dispatchers.IO) {
+                                    current.listCaptures(50u) to
+                                        current.listTrashedCaptures(50u).size
+                                }
+                                notes = refreshed.first
+                                trashCount = refreshed.second
+                            }
+                        },
+                    )
+                } else {
+                    Text(
+                        "Opening workspace…",
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                    )
+                }
+            }
+            EssenciaDestination.Settings -> {
+                dev.essencia.mobile.settings.SettingsScreen(
+                    core = handle,
+                    deviceId = deviceId,
+                    transportReady = transport != null,
+                    trashCount = trashCount,
+                    onSyncNow = {
+                        if (needsNotifPermission) {
+                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            startSyncWithFirstPaired()
+                        }
+                    },
+                    onOpenPairing = { showPairing = true },
+                    onOpenModels = { showModels = true },
+                    onOpenTrash = { destination = EssenciaDestination.Trash },
+                )
+            }
         }
+        }
+        EssenciaBottomBar(
+            destination = destination,
+            trashCount = trashCount,
+            onSelect = { destination = it },
+        )
     }
 }

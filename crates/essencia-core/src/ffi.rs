@@ -738,6 +738,53 @@ impl CoreHandle {
         Ok(CaptureFfi::from(&capture))
     }
 
+    /// Moves a capture to Trash (USER group): hidden from active
+    /// lists/search, recoverable via `restore_capture`, permanent
+    /// removal via `delete_capture` (tombstone stub remains).
+    /// Trashing an already-trashed capture is a no-op success.
+    pub fn trash_capture(&self, id: String) -> Result<CaptureFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let mut inner = self.lock()?;
+        let mut capture = inner
+            .db
+            .capture(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        if capture.trashed_at.is_some() {
+            return Ok(CaptureFfi::from(&capture));
+        }
+        let CoreInner { db, engine } = &mut *inner;
+        engine.trash_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// Restores a trashed capture to the active list. Restoring an
+    /// active capture is a no-op success.
+    pub fn restore_capture(&self, id: String) -> Result<CaptureFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let mut inner = self.lock()?;
+        let mut capture = inner
+            .db
+            .capture(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        if capture.trashed_at.is_none() {
+            return Ok(CaptureFfi::from(&capture));
+        }
+        let CoreInner { db, engine } = &mut *inner;
+        engine.restore_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// Trashed captures, most recently written first.
+    pub fn list_trashed_captures(&self, limit: u32) -> Result<Vec<CaptureFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_trashed_captures(clamp_limit(limit))?
+            .iter()
+            .map(CaptureFfi::from)
+            .collect())
+    }
+
     /// FTS5 search over active captures (BM25 order).
     pub fn search_captures(&self, query: String, limit: u32) -> Result<Vec<CaptureFfi>, CoreError> {
         let inner = self.lock()?;
@@ -997,6 +1044,37 @@ mod tests {
                 .save_voice_note("Bad".into(), String::new(), 1000)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn handle_trash_restore_and_purge_round_trip() {
+        let (handle, _device_id, _) = handle();
+        let saved = handle
+            .save_note("Draft".into(), "throwaway zebra text".into(), None)
+            .unwrap();
+        let trashed = handle.trash_capture(saved.id.clone()).unwrap();
+        assert!(trashed.trashed_at.is_some());
+        assert!(handle.list_captures(10).unwrap().is_empty());
+        assert!(
+            handle
+                .search_captures("zebra".into(), 10)
+                .unwrap()
+                .is_empty()
+        );
+        let trash_list = handle.list_trashed_captures(10).unwrap();
+        assert_eq!(trash_list.len(), 1);
+        assert_eq!(trash_list[0].id, saved.id);
+        // Idempotent trash/restore.
+        assert!(handle.trash_capture(saved.id.clone()).is_ok());
+        let restored = handle.restore_capture(saved.id.clone()).unwrap();
+        assert!(restored.trashed_at.is_none());
+        assert_eq!(handle.list_captures(10).unwrap().len(), 1);
+        assert!(handle.restore_capture(saved.id.clone()).is_ok());
+        // Purge from trash via tombstone delete.
+        handle.trash_capture(saved.id.clone()).unwrap();
+        let purged = handle.delete_capture(saved.id.clone()).unwrap();
+        assert!(purged.deleted);
+        assert!(handle.list_trashed_captures(10).unwrap().is_empty());
     }
 
     #[test]

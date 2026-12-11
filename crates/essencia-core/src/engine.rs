@@ -185,6 +185,41 @@ impl SyncEngine {
         Ok(event)
     }
 
+    /// Moves a capture to Trash: stamps `trashed_at` with the local
+    /// time (desktop `deleted_at` column semantics), stamps the user
+    /// group, and logs an upsert. Hidden from active lists/search
+    /// until restored or purged via `delete_capture`.
+    pub fn trash_capture(
+        &mut self,
+        db: &mut Database,
+        capture: &mut Capture,
+    ) -> Result<SyncEvent, EngineError> {
+        capture.trashed_at = Some(
+            chrono::Local::now()
+                .naive_local()
+                .format("%Y-%m-%dT%H:%M:%S")
+                .to_string(),
+        );
+        capture.stamp = self.stamp(db, false)?;
+        let event = SyncEvent::capture_upsert(&self.vault, capture)?;
+        db.upsert_capture_logged(capture, &event, None)?;
+        Ok(event)
+    }
+
+    /// Restores a trashed capture: clears `trashed_at`, stamps the
+    /// user group, and logs an upsert.
+    pub fn restore_capture(
+        &mut self,
+        db: &mut Database,
+        capture: &mut Capture,
+    ) -> Result<SyncEvent, EngineError> {
+        capture.trashed_at = None;
+        capture.stamp = self.stamp(db, false)?;
+        let event = SyncEvent::capture_upsert(&self.vault, capture)?;
+        db.upsert_capture_logged(capture, &event, None)?;
+        Ok(event)
+    }
+
     /// Stamps, writes, and logs a task.
     pub fn save_task(
         &mut self,
@@ -525,6 +560,36 @@ mod tests {
                 .deleted,
             "the row is tombstoned, not erased"
         );
+    }
+
+    #[test]
+    fn trash_hides_restore_unhides_and_purge_tombstones() {
+        let mut db = Database::open_in_memory().unwrap();
+        let (mut engine, _) = node(&mut db);
+        let mut capture = Capture::note("paperwork", "file the forms", SyncStamp::legacy());
+        engine.save_capture(&mut db, &mut capture).unwrap();
+
+        let event = engine.trash_capture(&mut db, &mut capture).unwrap();
+        assert_eq!(event.op, Op::Upsert);
+        let stamp = capture.trashed_at.clone().expect("trash stamp set");
+        assert!(stamp.contains('T'), "local ISO stamp: {stamp}");
+        assert!(db.list_captures(10).unwrap().is_empty());
+        assert!(db.search("paperwork", 10).unwrap().is_empty());
+        let trashed = db.list_trashed_captures(10).unwrap();
+        assert_eq!(trashed.len(), 1);
+        assert_eq!(trashed[0].id, capture.id);
+
+        engine.restore_capture(&mut db, &mut capture).unwrap();
+        assert!(capture.trashed_at.is_none());
+        assert_eq!(db.list_captures(10).unwrap().len(), 1);
+        assert!(db.list_trashed_captures(10).unwrap().is_empty());
+
+        // Purge from trash: tombstone stub remains, gone everywhere.
+        engine.trash_capture(&mut db, &mut capture).unwrap();
+        engine.delete_capture(&mut db, &mut capture).unwrap();
+        assert!(db.list_captures(10).unwrap().is_empty());
+        assert!(db.list_trashed_captures(10).unwrap().is_empty());
+        assert!(db.capture_raw(&capture.id).unwrap().is_some());
     }
 
     #[test]

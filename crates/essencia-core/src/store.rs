@@ -341,7 +341,7 @@ impl Database {
                     c.ai_origin_device, c.audio_asset
              FROM captures_fts f
              JOIN captures c ON c.capture_id = f.capture_id
-             WHERE captures_fts MATCH ?1 AND c.deleted = 0
+             WHERE captures_fts MATCH ?1 AND c.deleted = 0 AND c.deleted_at IS NULL
              ORDER BY bm25(captures_fts), c.created_at DESC
              LIMIT ?2",
         )?;
@@ -363,6 +363,25 @@ impl Database {
                     ai_status, ai_discarded_image, hlc, origin_device, deleted,
                     deleted_at, ai_hlc, ai_origin_device, audio_asset
              FROM captures WHERE deleted = 0 AND deleted_at IS NULL
+             ORDER BY rowid DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], row_to_capture)?;
+        let mut captures = rows.collect::<Result<Vec<_>, _>>()?;
+        for capture in &mut captures {
+            self.hydrate(capture)?;
+        }
+        Ok(captures)
+    }
+
+    /// Trashed captures (`deleted_at` set, not tombstoned), most
+    /// recently written first.
+    pub fn list_trashed_captures(&self, limit: usize) -> Result<Vec<Capture>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT capture_id, source_id, kind, title, summary, body, audio_duration,
+                    image_caption, image_asset, created_at, audio_path, transcript,
+                    ai_status, ai_discarded_image, hlc, origin_device, deleted,
+                    deleted_at, ai_hlc, ai_origin_device, audio_asset
+             FROM captures WHERE deleted = 0 AND deleted_at IS NOT NULL
              ORDER BY rowid DESC LIMIT ?1",
         )?;
         let rows = stmt.query_map(params![limit as i64], row_to_capture)?;

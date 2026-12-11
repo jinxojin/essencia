@@ -65,8 +65,9 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   (generated bindings/jniLibs git-ignored, regenerated per build).
 - [ ] Single-activity Compose shell mirroring the desktop's monochrome design
   tokens and six-tab settings drill-down. (First-run activity exists with
-  Keystore-wrapped persistent identity + on-disk DB; settings drill-down
-  and capture surfaces next.)
+  Keystore-wrapped persistent identity + on-disk DB; bottom-bar shell
+  Capture/Trash/Settings + settings drill-down ✅ 2026-12-11 — sections
+  Sync/Models/Storage/Trash/About; desktop six-tab parity still open.)
 - [x] Capture entry points: share sheet (`ACTION_SEND` text/plain →
   note, singleTop + intent state) and Quick Settings `TileService`
   (opens compose; PendingIntent collapse on API 34+, legacy branch
@@ -74,8 +75,11 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   Remaining: `AccessibilityService.takeScreenshot()` (Android 11+)
   and Essential Key remapper (M2). Verified basics on a physical
   device 2026-12-11 (launch, persistence, scanner opens).
-- [ ] Foreground voice recorder (WAV) → event enqueue; no upload without a
-  visible session.
+- [x] Foreground voice recorder (WAV) → event enqueue; no upload without a
+  visible session. ✅ 2026-12-11: `VoiceRecorder` (16 kHz mono PCM16,
+  RECORD_AUDIO gated in UI + recorder, red recording dot + timer),
+  `Capture::voice` + `save_voice_note` FFI (desktop duration format);
+  memos transcribe via the slice-4 speech path when processed.
 - [ ] On-device capture processing (ADR-0008): `essencia-inference`
   crate (llama.cpp GGUF text/vision + whisper.cpp speech). Slice 1
   spike ✅ 2026-12-11: both engines proven on host (tiny GGUF
@@ -106,7 +110,11 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [x] Privacy hardening (scaffold): `allowBackup=false`,
   `fullBackupContent` + `dataExtractionRules` exclude everything, no
   analytics SDKs. (Re-verify once real DB/keys exist in M1 proper.)
-- [ ] Review-before-commit inbox + recoverable 30-day trash.
+- [x] Review-before-commit inbox + recoverable 30-day trash. ✅ 2026-12-11:
+  core trash/restore/list-trashed (USER-group `trashed_at`, search
+  hides trashed), Trash screen with restore + confirmed permanent
+  purge (tombstone stub). Auto-purge after 30 days not yet
+  implemented — trashed items persist until the user acts.
 
 ## M2 — Essential Key remapper — ☐
 - [ ] `AccessibilityService` with `canRequestFilterKeyEvents="true"` and a

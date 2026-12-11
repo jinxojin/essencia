@@ -7,8 +7,13 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +68,48 @@ fun EssenciaSectionLabel(
         fontFamily = FontFamily.Monospace,
         style = TextStyle(letterSpacing = EssenciaTypeSizes.caption * 0.1f),
     )
+}
+
+/**
+ * Flat bottom sheet (docs/COMPONENTS.md §2): `surfaceRaised` fill,
+ * top 8.dp corners, token drag handle, zero shadow/blur. Content
+ * owns its buttons; max one Execute action inside, per design rules.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EssenciaModalSheet(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = modifier,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surfaceRaised,
+        contentColor = colors.textPrimary,
+        shape = RoundedCornerShape(
+            topStart = EssenciaRadius.medium,
+            topEnd = EssenciaRadius.medium,
+        ),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(vertical = EssenciaSpacing.sm)
+                    .size(width = EssenciaSpacing.xxl, height = EssenciaSpacing.xs)
+                    .clip(RoundedCornerShape(EssenciaRadius.pill))
+                    .background(colors.dividerStrong),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = EssenciaSpacing.lg, vertical = EssenciaSpacing.md),
+            content = content,
+        )
+    }
 }
 
 /** 1.dp hairline divider in `dividerSubtle`. */
