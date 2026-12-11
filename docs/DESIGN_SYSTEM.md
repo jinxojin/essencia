@@ -65,25 +65,34 @@ checkable by grep/inspection alone (see
 Every screen must render cleanly in **Light**, **Dark**, and **Extra Dark
 (OLED `#000000`)**. Depth comes from solid surface tiers + `1.dp` hairlines:
 
-| Role | Light | Dark | Extra Dark (OLED) | Use |
+| Role (token field name) | Light | Dark | Extra Dark (OLED) | Use |
 |---|---|---|---|---|
-| `canvas` | `#F5F5F5` | `#0F0F10` | `#000000` | Root scaffold background |
-| `surface` | `#FFFFFF` | `#161618` | `#0A0A0B` | Primary cards, list rows |
-| `surfaceRaised` | `#FAFAFA` | `#1E1E21` | `#121214` | Sheets, modals, raised controls |
-| `surfaceSubtle` | `#EFEFEF` | `#242428` | `#18181B` | Chips, subtle pills, code blocks |
-| `borderSubtle` | `#E4E4E7` | `#27272A` | `#1F1F23` | `1.dp` card/row hairlines |
-| `borderStrong` | `#D4D4D8` | `#3F3F46` | `#323238` | Focused inputs, active dividers |
+| `background` | `#F2F2F2` | `#111111` | `#000000` | Root scaffold background |
+| `surface` | `#FFFFFF` | `#1A1A1A` | `#0E0E0E` | Primary cards, list rows |
+| `surfaceRaised` | `#EAEAEA` | `#242424` | `#171717` | Sheets, modals, raised controls, chips/badges (no separate subtle tier exists in `TOKENS.toml`/`Tokens.kt`) |
+| `textPrimary` | `#1C1C1C` | `#EDEDED` | `#EDEDED` | Primary text; selected-tab inversion fill |
+| `dividerSubtle` | `#E2E2E2` | `#2A2A2A` | `#222222` | `1.dp` card/row hairlines |
+| `dividerStrong` | `#CCCCCC` | `#3D3D3D` | `#333333` | Focused inputs, active dividers, badge borders |
 | `essentialYellow` | `#F5C400` | `#FFD400` | `#FFD400` | Execute CTA fill (max 1/screen) |
 | `essentialYellowInk` | `#111111` | `#111111` | `#111111` | Text/icon on Essential Yellow |
-| `signalRed` | `#D71921` | `#E62B33` | `#E62B33` | Recording dot, error, hard-delete |
+| `accent` | `#D71921` | `#D71921` | `#D71921` | Signal red: recording dot, hard-delete (text on background uses `accentText`/`error`) |
 
 *(Exact complete token table is defined in `../open-essential/design/TOKENS.toml`;
 keep `theme/Tokens.kt` verified against it via unit test.)*
 
 ## 2. Radii & motion
 
-- **Cards / panels / bottom sheets:** `8.dp` (`EssenciaRadius.card`)
-- **Inputs / code blocks:** `6.dp` (`EssenciaRadius.input`)
-- **Pills / buttons / chips:** `CircleShape` (`999.dp`)
+- **Cards / panels / bottom sheets:** `8.dp` (`EssenciaRadius.medium`)
+- **Inputs / code blocks:** `6.dp` (`EssenciaRadius.small`)
+- **Pills / buttons / chips:** `CircleShape` (`EssenciaRadius.pill` = `9999.dp`)
 - **Motion:** Crisp, short ease-out transitions (`120–180ms`); zero bouncy
   overshoot; instant snap when system reduced-motion is enabled.
+
+## 3. Mobile UX patterns
+
+Screen anatomy, hierarchy/density laws, state matrices, keyboard/inset
+handling, and the review-mode audit format live in
+`.agents/skills/essencia-mobile-ui/SKILL.md` (adapted from generic mobile
+guidance into the token system above; this document remains canonical for
+tokens and visual rules). Load both skills before designing or reviewing
+any screen.

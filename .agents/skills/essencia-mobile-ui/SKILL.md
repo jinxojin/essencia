@@ -1,0 +1,260 @@
+---
+name: essencia-mobile-ui
+description: >-
+  Essencia Mobile UX/layout skill — mobile screen patterns, hierarchy, density,
+  states, thumb zone, keyboard/insets, and restraint, adapted to the Nothing-style
+  design coded in desktop design/TOKENS.toml and mobile docs/DESIGN_SYSTEM.md.
+  Use with essencia-compose-design (tokens/mechanical rules) for ANY screen
+  design, layout, redesign, or UI review task in android/. Triggers — mobile ui,
+  redesign this screen, review my UI, layout, hierarchy, empty state, settings
+  screen, capture screen, pairing flow, models screen, trash, list screen,
+  keyboard covers, does this look right, make it feel native/premium.
+---
+
+# Essencia Mobile UI — Nothing-style mobile UX, adapted
+
+This skill is the **layout/UX companion** to `essencia-compose-design`
+(tokens, palettes, mechanical greps — that skill wins on all token questions).
+This one answers: *what goes where on a phone screen, in what order, with what
+feedback, in our visual language.* Load both before designing or reviewing
+any screen. Sources adapted and restated in our own terms (no code copied):
+the `mobile-design` agent skill's review/screen-pattern ideas, and official
+Material Design 3 foundations (see Sources). Where generic mobile advice
+conflicts with Essencia's coded design, **Essencia wins** (§0).
+
+## §0 Nothing-style invariants (from desktop `design/TOKENS.toml` + mobile `docs/DESIGN_SYSTEM.md`)
+
+These are already coded in both repos; never re-litigate them per screen:
+
+- **Monochrome industrial minimalism.** Solid surface tiers
+  (`background → surface → surfaceRaised`; there is no separate subtle tier
+  in the token palettes) + `1.dp` hairlines carry
+  all depth. Zero shadows, zero gradients, zero blur/glass — on mobile this is
+  a *feature*: flatness is the signature, so hierarchy must come from
+  size/weight/spacing/position, never elevation.
+- **One yellow, spent once.** Essential Yellow `Execute` = the single primary
+  action on a screen (max 1). Everything else is monochrome `Primary`,
+  outlined `Secondary`, or transparent `Ghost`. If two actions compete, demote
+  one — competing CTAs are the #1 hierarchy failure.
+- **Red is a signal, not a color.** Signal Red only for: live-recording dot,
+  error banners, permanent-destructive confirmation. Routine buttons are
+  never red; soft-delete ("Move to Trash") is `Ghost`.
+- **Type voice.** Display font (`Doto`) only ≥28sp, max 1/screen. Body/UI font
+  for everything else; **monospace + tabular figures for every number, timer,
+  timestamp, HLC, fingerprint, percentage, byte count.** Per-screen budget:
+  max 2 families, max 3 sizes, max 2 weights.
+- **Dot-matrix is decoration, rationed.** Desktop tokens restrict it to
+  decorative headers and empty-state glyphs — never body copy, controls, or
+  data rows. On mobile it may appear in `EssenciaEmptyState` or a screen
+  header accent only.
+- **Shape language.** Cards/panels/sheets `8.dp` max, inputs `6.dp`,
+  buttons/chips/pills `CircleShape`. One radius family per screen.
+- **Motion.** Mobile: crisp 120–180ms ease-out, no overshoot; instant snap
+  under reduced-motion. (Desktop's underdamped spring presets are desktop's
+  adaptation — do not import bounciness into the phone; the *shared* rule is
+  "short, purposeful, reduced-motion snaps to 0".)
+- **Three palettes always.** Light / Dark / Extra Dark (OLED `#000000`).
+  A screen is not done until all three render correctly.
+
+## §1 Mobile UX laws, adapted
+
+1. **One primary job per screen.** Name it before laying out ("capture a
+   note", "choose a model pack", "confirm this fingerprint"). Rank every
+   element Primary / Secondary / Tertiary. At 0.5 s, exactly one thing should
+   win the eye — the primary job's control or content.
+2. **Hierarchy over uniformity.** AI-default screens space everything evenly
+   and style everything the same; that reads as mush. Differentiate by size,
+   weight, surface tier, and *uneven* spacing: tight inside a group, wide
+   between groups. Whitespace is a Nothing-style tool, not waste.
+3. **Thumb zone.** Primary navigation lives in the bottom bar (our 3
+   destinations, icon + label each). Frequent actions sit low or next to
+   their input. Destructive actions sit out of the casual-tap path and are
+   visually isolated. Top of screen is for reading (title, status), not for
+   the main CTA.
+4. **Touch targets are floors.** ≥48×48dp hit area (visual glyph may be
+   24dp inside it), ≥8dp between adjacent targets. A 48dp button whose label
+   wraps vertically because a sibling ate its row is a layout bug, not a
+   font bug (see Truncation law).
+5. **Density fits the job.** Capture/compose screens are low-density and
+   airy — few elements, generous air. Library/models/settings are
+   medium-density scan surfaces — related rows grouped, consistent rhythm,
+   but still hierarchical spacing. Never densify below 48dp targets.
+6. **Truncation law (learned on-device, 2026-12-11).** Every `Text` inside a
+   `Row` must carry `maxLines = 1` + `TextOverflow.Ellipsis` and a weight
+   (`Modifier.weight(1f, fill = false)`) or a bounded width. Buttons keep
+   intrinsic width; text yields. Meta + actions that cannot coexist at phone
+   width go on **separate rows** (meta row, then right-aligned actions row)
+   rather than fighting in one row. Test every row with the longest real
+   string (24-char HLC, "VOICE 00:27", "AI FALLBACK") at largest font scale.
+7. **Every data screen ships all its states.** Loading, empty, error,
+   disabled, submitting/in-flight, success — not just the happy path.
+   Long operations (model download, Process, engine check, sync) must show
+   honest in-flight feedback: real percentage/bytes where known, never fake
+   progress; the triggering button must show busy/disabled to prevent
+   double-submit. Errors are copyable banners (existing rule).
+8. **Keyboard & insets are layout, not afterthoughts.** The scaffold handles
+   status/nav insets; any screen with a text field must apply IME padding so
+   the field, its submit action, and the list scroll position stay visible
+   with the keyboard open. The primary form action sits adjacent to its
+   field (so it survives the keyboard), not pinned behind it.
+9. **Permissions in context.** Prime → request → handle denied → graceful
+   fallback, at the moment of need (voice recorder pattern). Never request
+   on launch; never dead-end a denied user — capture must still work without
+   the mic/camera.
+10. **Feedback without decoration.** Pressed states via opacity/surface-tier
+    change (no shadow bloom). State changes animate 120–180ms; every enter
+    has an exit; reduced-motion snaps instantly. Notices confirm completion
+    ("Processed (text, fallback, 1 task(s) created).") — honest outcome
+    copy, including mode/status, beats generic "Done".
+11. **Restraint pass.** Nothing on screen that didn't earn its place: no
+    decorative icons in rows that scan as text, no card-per-list-row
+    inflation (a list of captures is rows in one surface or lightly separated
+    cards — pick one rhythm per screen), no dot-matrix in data, no second
+    accent. When in doubt, remove an element, a size, or a spacer.
+
+## §2 Essencia screen patterns
+
+Anatomy top→bottom. Match new screens to the nearest pattern; reuse
+`components/` primitives (`EssenciaCard`, `EssenciaButton`, `EssenciaBanner`,
+`EssenciaStatusChip`, `EssenciaEmptyState`, `EssenciaModalSheet`).
+
+- **App scaffold.** Identity header (Essencia + device id, mono) → active
+  destination content → bottom bar (Capture / Trash / Settings, bundled
+  vector icons + labels; selected = monochrome inversion pill —
+  `textPrimary` fill, `background`-colored icon/label — per
+  `components/BottomBar.kt`). 3 destinations, all one tap away, labels
+  always visible.
+- **Capture (feed + compose).** One job: get the thought in. Note field →
+  `Execute` Capture beside it (yellow only when text exists; disabled ghost
+  otherwise) → voice row (secondary `Record voice` + honest "saved on this
+  phone" caption; recording state = red dot + tabular timer + Stop) →
+  NOTES list (`LazyColumn`, group rhythm, empty = centered
+  `EssenciaEmptyState`). Note card: title (primary), body/summary
+  (secondary), meta row (HLC mono truncated + VOICE/AI chips), actions row
+  right-aligned (Process `Ghost`, Trash `Ghost`; Process disabled-with-reason
+  until transport ready). Processing shows per-note busy state.
+- **Settings (grouped list).** Section label (1–3 uppercase words) + one card
+  per group (SYNC, MODELS, STORAGE, ABOUT): row = label/value left, action
+  right/below, ≥48dp rows, live state only (paired devices, bench summary,
+  byte sizes in tabular mono). Destructive/unpair actions isolated at the
+  group's end or in a confirm sheet.
+- **Models (download manager).** Engine-check card first (status mono line +
+  one action), then per-pack sections: header (name, total size, SELECTED
+  PACK chip), per-file rows (name, task · size · license mono caption,
+  status: Download / Downloading… N% / Installed + red-outline Delete).
+  One primary download affordance per pack; progress is real bytes.
+- **Pairing (wizard).** One step per screen: show QR → scan → fingerprint
+  confirm (mono, copyable, side-by-side comparable) → result. Back always
+  available; errors copyable; never auto-advance past the fingerprint step.
+- **Trash (list + confirm).** Same card anatomy as Capture minus Process:
+  Restore (`Ghost`) inline; "Delete forever" only via `EssenciaModalSheet`
+  confirm with `Destructive` button pointed at the consequence. Empty =
+  `EssenciaEmptyState`.
+- **Detail/inspector (future).** Title/meta top, body sections below hairline
+  dividers, primary action pinned in a bottom action bar above the safe
+  area. Build it from this pattern when capture detail lands — don't invent
+  a second anatomy.
+
+## §3 Anti-patterns (scan every screen; zero hits to ship)
+
+- Evenly spaced, evenly styled everything (no hierarchy).
+- >1 `Execute` yellow, or yellow on a non-primary action.
+- Red on anything routine; red used as decoration.
+- A `Row` where text can crowd out a button (Truncation law violation).
+- Happy-path-only screens; long ops with no busy state or double-submit open.
+- Fake/indeterminate progress where real bytes/% are known; fake sync/AI state.
+- Keyboard covering the field's action or the bottom bar with no IME handling.
+- Tiny tappable text/links under 48dp; adjacent targets <8dp apart.
+- Card-per-row inflation turning a scannable list into a stack of boxes.
+- Dot-matrix or display font in body/data/controls.
+- Raw jargon in headers (ids are mono *meta*, never the headline).
+- Fixed heights that break at largest font scale; long strings untested.
+
+## §4 Review mode
+
+Trigger: "review this screen", "is this UI right?", "fix the design issues".
+Audit the target files against §0–§3 and report, most severe first, one per
+line, no praise inflation:
+
+```
+path:line — severity — problem. fix.
+```
+
+Severity: 🔴 critical (broken/inaccessible/data-loss risk) · 🟠 major
+(guideline violation users will hit) · 🟡 minor (polish). Fix only when
+asked; keep fixes inside project conventions. End by restating the top 1–3
+changes that matter most.
+
+Audit checklist (condensed): targets ≥48dp & ≥8dp apart · thumb-zone
+placement · tokens only (no literals; run the `essencia-compose-design`
+greps) · contrast in all 3 palettes · insets + IME · all states present ·
+truncation law at max string/font scale · one yellow/one job · TalkBack
+labels & focus order · reduced-motion respected · long-content/empty-list
+proof.
+
+## §5 Pre-completion checklist
+
+- [ ] Both skills applied: tokens/mechanical (`essencia-compose-design`
+      greps return 0) and this skill's laws/patterns.
+- [ ] Gradle gate green: `assembleDebug lintDebug testDebugUnitTest` and
+      `:app:verifyPaparazziDebug` (ADR-0009 goldens; re-record deliberately
+      with `:app:recordPaparazziDebug` and eyeball the PNG diffs).
+- [ ] Verified by evidence: screenshots in Dark (and Light/Extra Dark when
+      theme tokens change), keyboard open + closed, empty + filled states,
+      longest real strings, largest font scale spot-check.
+- [ ] Honest state: every number/status on screen is live (bytes, %, bench,
+      sync), errors copyable, no fabricated capability.
+- [ ] Restraint: one job, one yellow, ≤3 type sizes, whitespace intentional.
+
+## §6 Known gaps — 2026-12-11 device-session snapshot
+
+From the on-device session (`docs/DEVICE_TEST_2026-12-11.md`); re-check
+before citing as current:
+
+- `home/HomeScreen.kt` note-card row crowded Trash off-card once the AI chip
+  appeared — **fixed** (separate meta/actions rows, truncation law §1.6).
+- `home/HomeScreen.kt` Process had no in-flight/busy state — **fixed**:
+  per-note `processingNoteId` labels the running note "Processing…",
+  disables all Process buttons (and that note's Trash) until the outcome
+  notice lands.
+- Scaffold/`HomeScreen.kt` applied no `imePadding`/nav-bar inset handling;
+  on device the keyboard covered the bottom bar — **fixed in code**:
+  `enableEdgeToEdge()` + root `windowInsetsPadding(systemBars)` +
+  `imePadding()`. On-device re-verification pending (phone unplugged).
+- `models/ModelsScreen.kt` download state was already compliant on audit
+  (`Downloading… N%` at :333, buttons disabled while `downloadingId != null`,
+  Cancel present) — no change needed; keep as the pattern other long ops copy.
+- Capture notes list now owns remaining height (`LazyColumn` `weight(1f)`)
+  instead of leaving a void below it. `trash/TrashScreen.kt` actions row
+  gained button separation. Both build-verified; device re-check pending.
+- Full-surface pass (2026-12-11, ADR-0009 goldens judging): `Ghost` buttons
+  are truly transparent now (were solid background pills competing with
+  Primary); documented-but-missing `EssenciaFingerprintBadge` implemented
+  and used in Pairing (incl. confirm dialog); new `EssenciaProgressBar`
+  hairline used by Models downloads; Pairing rebuilt on primitives
+  (section labels SHOW CODE/SCAN/PAIRED DEVICES, banner messages, card peer
+  rows, Destructive Unpair); bottom-bar selected tab uses monochrome
+  inversion (golden-verified); Models pack action is the one Primary,
+  per-model downloads demoted to Secondary; Settings sync actions
+  full-width; Trash cards match NoteCard rhythm (bounded title/body,
+  summary line, right-aligned actions); Trash tab shows the startup-error
+  banner instead of dead text when the workspace failed to open.
+  On-device re-verification pending reconnect.
+
+## Sources
+
+Adapted principles (restated; no text/code copied — the external skill
+carries no license file, so treat it as inspiration and verify against
+official docs):
+
+- `mobile-design` agent skill — design-review mode & screen-pattern anatomy:
+  https://github.com/ulugbekeshnazarov409/mobile-design/blob/main/SKILL.md
+- Material Design 3 foundations — structure/hierarchy, usability, layout,
+  grids & spacing, buttons, toolbars/navigation:
+  https://m3.material.io/foundations/designing/structure
+  https://m3.material.io/foundations/usability/overview
+  https://m3.material.io/foundations/layout/layout-overview
+- Essencia's own coded system (canonical where sources disagree):
+  `~/Projects/open-essential/design/TOKENS.toml`,
+  `docs/DESIGN_SYSTEM.md`, `docs/COMPONENTS.md`,
+  `.agents/skills/essencia-compose-design/SKILL.md`

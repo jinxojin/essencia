@@ -29,6 +29,12 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   text.
 - **`EssenciaModalSheet`** — `surfaceRaised` background, top `8.dp` corners,
   `1.dp` top hairline, zero blur/drop shadow, respects IME insets.
+- **`EssenciaBottomBar(destination, trashCount, onSelect)`** — Flat bottom
+  navigation on `surfaceRaised` with a `dividerSubtle` top hairline. Each
+  destination is an icon + label `Column` (≥48dp target, `Role.Tab` +
+  selected semantics); the selected tab inverts monochrome — `textPrimary`
+  fill with `background`-colored icon/label — never an accent color. Trash
+  shows its live count in the label (`Trash (3)`) when > 0.
 
 ## 3. Controls (`components/Controls.kt`)
 
@@ -66,3 +72,7 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 - **`EssenciaFingerprintBadge(fingerprint)`** — Monospace `abcd-ef01` pairing
   verification badge (`fontFeatureSettings = "tnum"`), copyable and high
   contrast for side-by-side desktop↔phone confirmation.
+- **`EssenciaProgressBar(progress)`** — Determinate 2dp hairline progress:
+  `surfaceSubtle` track + monochrome fill at the real fraction, with
+  `progressBarRangeInfo` semantics. Pair with a literal %/byte readout;
+  never drive it with invented numbers.

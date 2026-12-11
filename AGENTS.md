@@ -36,7 +36,10 @@ capabilities — record unknowns as unknown and stop.
 5. **Load the right skill before editing.** Load
    `.agents/skills/essencia-mobile/SKILL.md` for Rust core / FFI / sync /
    transport work, and `.agents/skills/essencia-compose-design/SKILL.md` before
-   writing or editing **any** Jetpack Compose UI.
+   writing or editing **any** Jetpack Compose UI. For screen layout, hierarchy,
+   states, or UI review work, also load
+   `.agents/skills/essencia-mobile-ui/SKILL.md` (Nothing-style mobile UX laws
+   and screen patterns; the compose-design skill still owns tokens).
 
 ## Rules inherited from Essencia Desktop (adapted, not weakened)
 
@@ -170,6 +173,7 @@ When touching `ffi.rs`, UniFFI bindings, or anything under `android/`:
 
 ```sh
 cd android && ./gradlew assembleDebug lintDebug testDebugUnitTest
+cd android && ./gradlew :app:verifyPaparazziDebug   # ADR-0009 screenshot goldens
 ```
 
 When touching Compose UI, also run the mechanical grep check in
