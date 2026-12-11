@@ -96,6 +96,26 @@ class KeyGestureClassifierTest {
     }
 
     @Test
+    fun singlePressUsesProviderWhenFreed() {
+        val c = KeyGestureClassifier(
+            KeySource.ESSENTIAL,
+            singleActionProvider = { GestureAction.COMPOSE },
+        )
+        press(c, 0, 100)
+        assertEquals(GestureAction.COMPOSE, c.onDecisionTimeout())
+    }
+
+    @Test
+    fun singlePressProviderNullStaysIgnored() {
+        val c = KeyGestureClassifier(
+            KeySource.ESSENTIAL,
+            singleActionProvider = { null },
+        )
+        press(c, 0, 100)
+        assertNull(c.onDecisionTimeout())
+    }
+
+    @Test
     fun decisionWhileNextPressDownWaits() {
         val c = KeyGestureClassifier(KeySource.ESSENTIAL)
         press(c, 0, 100)

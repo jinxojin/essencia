@@ -75,3 +75,41 @@ real Process run (text note, then the JFK-attempt voice memo).
 - App data on phone: 1 text note (fallback-processed), 1 voice memo,
   Lite pack installed (~761 MB in `files/models`).
 - `RECORD_AUDIO` granted to the app.
+
+## Wireless session addendum (2026-12-11 afternoon, adb over Wi-Fi)
+
+Reconnected via wireless debugging (192.168.0.164, port rotates).
+Verified on-device:
+- Keyboard/IME: bottom bar sits above keyboard, field + Execute visible.
+- Automatic text processing: capture → Processing… → completed (~15 s, real LLM).
+- Automatic voice: record → stop → auto transcribe+enrich completed.
+- Screenshot backlog (7 captures from hotkey tests) drained with vision
+  titles after requeue; phone queue bug found+fixed (see below).
+- Essential Key gestures (scanCode 250): double→screenshot (count +),
+  triple→compose, long→voice, single→voice once handlers freed.
+- Volume-down double→screenshot (passthrough first press by design).
+- Power-button long-press → VoiceInteractionService session → app+voice.
+- Capture notification posts (ongoing, 3 actions) once permission granted.
+
+Bugs found & fixed this session:
+1. **Queue stall/loss:** drainQueue on cold launch treated queued ids as
+   stale (notes not yet loaded) and deleted the whole queue; background-
+   saved captures (screenshots) never drained. Fixed: notesLoaded guard,
+   queue-version StateFlow trigger, ON_RESUME refresh+drain.
+2. **Package-visibility crash:** getApplicationEnabledSetting for the
+   Nothing handlers threw IllegalArgumentException (not NameNotFound)
+   without <queries> — crashed Settings composition and the a11y service
+   single-press check (bind/unbind cycling). Fixed: <queries> entries +
+   broad catch.
+3. Minor: LazyColumn overdraw under bottom bar while IME open (clipToBounds
+   on scaffold), recording-row Stop spacing, screenshot title cleanup
+   ("System UI screenshot" → "Screenshot").
+
+Device state left behind (all reversible):
+- com.nothing.ntessentialspace/recorder: disabled-user via pm (restore:
+  adb shell pm enable <pkg>); single-press Essential Key = Essencia voice.
+- ASSISTANT role holder: dev.essencia.mobile (change in system Settings).
+- Capture notification enabled in prefs + permission granted via adb.
+- Accessibility: only Essencia service enabled (EssentialKeyTools'
+  service was replaced in the enabled list during testing; re-enable in
+  Settings if wanted). screen_off_timeout raised to 10 min for the session.

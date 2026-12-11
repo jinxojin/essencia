@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -30,6 +31,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -119,6 +123,10 @@ fun HomeScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var notes by remember(initialNotes) { mutableStateOf(initialNotes) }
+    // True once a listCaptures refresh has landed; drainQueue must not
+    // treat queued ids as stale while the workspace is still opening
+    // (that bug silently emptied the queue on cold launch, 2026-12-11).
+    var notesLoaded by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     // In-flight Process run (essencia-mobile-ui §1.7): disables every
@@ -243,6 +251,7 @@ fun HomeScreen(
     /** Drain the persistent auto-process queue while foreground. */
     fun drainQueue() {
         if (processingNoteId != null) return
+        if (handle == null || !notesLoaded) return
         if (!AutoProcessQueue.isEnabled(context)) return
         val nextId = AutoProcessQueue.peek(context) ?: return
         val note = notes.firstOrNull { it.id == nextId }
@@ -297,8 +306,39 @@ fun HomeScreen(
     // transport so it also fires once the async workspace open lands.
     // Warming on the same signal: the workspace opening is engagement.
     LaunchedEffect(transport) {
-        drainQueue()
         warmEngine()
+    }
+
+    // Refresh + drain when another component enqueues (screenshot
+    // service, share intake) and whenever we return to the foreground.
+    val queueVersion by AutoProcessQueue.version.collectAsState()
+    LaunchedEffect(transport, queueVersion) {
+        val current = handle
+        if (current != null) {
+            notes = withContext(Dispatchers.IO) { current.listCaptures(50u) }
+            notesLoaded = true
+        }
+        drainQueue()
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, handle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                scope.launch {
+                    val current = handle
+                    if (current != null) {
+                        notes = withContext(Dispatchers.IO) {
+                            current.listCaptures(50u)
+                        }
+                        notesLoaded = true
+                    }
+                    drainQueue()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Engine idle unload (ADR-0011): 120 s without typing, processing,
@@ -525,6 +565,7 @@ fun HomeScreen(
                 )
                 EssenciaButton(
                     label = "Stop",
+                    modifier = Modifier.padding(start = EssenciaSpacing.sm),
                     variant = EssenciaButtonVariant.Primary,
                     onClick = { stopRecording() },
                 )

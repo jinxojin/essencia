@@ -28,7 +28,16 @@ enum class GestureAction {
  * Volume-down passes the *first* press through (volume still works)
  * and consumes from the second press / hold onward.
  */
-class KeyGestureClassifier(private val source: KeySource) {
+class KeyGestureClassifier(
+    private val source: KeySource,
+    /**
+     * Resolves the single-press action at decision time, or null to
+     * ignore single presses. The service supplies this only when the
+     * system handlers are verifiably freed (ADR-0012 disabler wizard);
+     * volume-down always passes null (single press = volume).
+     */
+    private val singleActionProvider: () -> GestureAction? = { null },
+) {
 
     companion object {
         /** Linux evdev scan code of the Essential Key on current Nothing phones. */
@@ -93,7 +102,7 @@ class KeyGestureClassifier(private val source: KeySource) {
         val action = when {
             pressCount >= 3 -> GestureAction.COMPOSE
             pressCount == 2 -> GestureAction.SCREENSHOT
-            else -> null
+            else -> singleActionProvider()
         }
         pressCount = 0
         candidateCount = 0

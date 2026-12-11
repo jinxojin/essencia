@@ -33,10 +33,50 @@ class EssentialKeyService : AccessibilityService() {
         @Volatile
         var instance: EssentialKeyService? = null
             private set
+
+        /** Nothing OS handlers that own the Essential Key single press. */
+        val NOTHING_HANDLER_PACKAGES = listOf(
+            "com.nothing.ntessentialspace",
+            "com.nothing.ntessentialrecorder",
+        )
     }
 
     private val handler = Handler(Looper.getMainLooper())
-    private val essentialClassifier = KeyGestureClassifier(KeySource.ESSENTIAL)
+    private val essentialClassifier = KeyGestureClassifier(
+        KeySource.ESSENTIAL,
+        singleActionProvider = {
+            // Single press belongs to the system until the user frees
+            // it (Settings > CAPTURE wizard); only then does it follow
+            // the configured assistant action.
+            if (isSinglePressFreed()) {
+                when (CaptureAccessibles.assistAction(this)) {
+                    CaptureAccessibles.ASSIST_SCREENSHOT -> GestureAction.SCREENSHOT
+                    CaptureAccessibles.ASSIST_NOTE -> GestureAction.COMPOSE
+                    else -> GestureAction.VOICE
+                }
+            } else {
+                null
+            }
+        },
+    )
+
+    /**
+     * True when neither Nothing handler package blocks the key:
+     * absent packages don't block, disabled/disabled-user are freed.
+     */
+    private fun isSinglePressFreed(): Boolean =
+        NOTHING_HANDLER_PACKAGES.all { pkg ->
+            try {
+                val state = packageManager.getApplicationEnabledSetting(pkg)
+                state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
+                    state == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+            } catch (e: Exception) {
+                // Absent (non-Nothing device) or hidden by package
+                // visibility: nothing blocks the key, treat as freed.
+                // Never let a status check kill the service.
+                true
+            }
+        }
     private val volumeClassifier = KeyGestureClassifier(KeySource.VOLUME_DOWN)
     private var lastPackage: String? = null
 
@@ -187,7 +227,20 @@ class EssentialKeyService : AccessibilityService() {
     }
 
     private fun saveBitmap(bitmap: Bitmap) {
-        val source = appLabel(lastPackage) ?: "Screenshot"
+        val sourcePackage = lastPackage
+        val sourceLabel = if (
+            sourcePackage == "android" ||
+            sourcePackage?.startsWith("com.android.systemui") == true
+        ) {
+            null
+        } else {
+            appLabel(sourcePackage)
+        }
+        val title = if (sourceLabel != null) {
+            "$sourceLabel screenshot"
+        } else {
+            "Screenshot"
+        }
         Thread {
             try {
                 val file = File(cacheDir, "screenshot-${System.currentTimeMillis()}.jpg")
@@ -202,7 +255,7 @@ class EssentialKeyService : AccessibilityService() {
                 }
                 val saved = core.saveImageCapture(
                     file.absolutePath,
-                    "$source screenshot",
+                    title,
                     File(filesDir, "blobs").absolutePath,
                 )
                 if (AutoProcessQueue.isEnabled(this@EssentialKeyService)) {

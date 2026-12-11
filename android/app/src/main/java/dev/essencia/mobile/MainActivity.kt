@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -127,7 +128,8 @@ class MainActivity : ComponentActivity() {
                         .fillMaxSize()
                         .background(colors.background)
                         .windowInsetsPadding(WindowInsets.systemBars)
-                        .imePadding(),
+                        .imePadding()
+                        .clipToBounds(),
                 ) {
                     EssenciaScaffoldScreen(sharedTextState, captureModeState, pendingImageUris)
                 }

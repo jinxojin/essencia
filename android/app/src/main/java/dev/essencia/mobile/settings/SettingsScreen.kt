@@ -3,6 +3,7 @@ package dev.essencia.mobile.settings
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -107,6 +108,9 @@ fun SettingsScreen(
     val accessibilityOn = remember(resumeTick) {
         isEssentialKeyServiceEnabled(context)
     }
+    val nothingPackages = remember(resumeTick) { nothingPackageStates(context) }
+    val singlePressFreed = nothingPackages.isNotEmpty() &&
+        nothingPackages.all { !it.enabled }
 
     fun setCaptureNotif(enabled: Boolean) {
         captureNotif = enabled
@@ -291,6 +295,105 @@ fun SettingsScreen(
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             Text(
+                "Free the single press",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+            )
+            Text(
+                when {
+                    nothingPackages.isEmpty() ->
+                        "Nothing Essential handlers not found on this device."
+                    singlePressFreed ->
+                        "Freed — single press now follows your Assistant action below."
+                    else ->
+                        "Nothing OS owns the single press (Essential Space). " +
+                            "Free it below so Essencia gets it too; double, " +
+                            "triple, and long press already work."
+                },
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaButton(
+                label = "Open Intelligence toolkit",
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = {
+                    val toolkit = Intent().apply {
+                        component = ComponentName(
+                            "com.nothing.essentialintelligence",
+                            "com.nothing.essentialintelligence.MainActivity",
+                        )
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    try {
+                        context.startActivity(toolkit)
+                    } catch (e: ActivityNotFoundException) {
+                        context.startActivity(Intent(AndroidSettings.ACTION_SETTINGS))
+                    }
+                },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            nothingPackages.forEach { state ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            state.label,
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.body,
+                        )
+                        Text(
+                            if (state.enabled) {
+                                "Enabled (owns single press)"
+                            } else {
+                                "Disabled — freed"
+                            },
+                            color = colors.textMuted,
+                            fontSize = EssenciaTypeSizes.caption,
+                            fontFamily = FontFamily.Monospace,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                    EssenciaButton(
+                        label = "App info",
+                        variant = EssenciaButtonVariant.Ghost,
+                        onClick = {
+                            context.startActivity(
+                                Intent(
+                                    AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    android.net.Uri.parse("package:${state.pkg}"),
+                                ),
+                            )
+                        },
+                    )
+                }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            }
+            Text(
+                "If Disable is greyed out: App info → ⋮ menu → Allow " +
+                    "restricted settings, then Disable. Restore with " +
+                    "Enable on the same page.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            SelectionContainer {
+                Text(
+                    "Desktop ADB alternative (one-time):\n" +
+                        "adb shell pm disable-user --user 0 " +
+                        "com.nothing.ntessentialspace\n" +
+                        "adb shell pm disable-user --user 0 " +
+                        "com.nothing.ntessentialrecorder\n" +
+                        "Restore: adb shell pm enable <package>",
+                    color = colors.textMuted,
+                    fontSize = EssenciaTypeSizes.caption,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Text(
                 "Assistant action",
                 color = colors.textPrimary,
                 fontSize = EssenciaTypeSizes.body,
@@ -449,3 +552,27 @@ private fun isEssentialKeyServiceEnabled(context: Context): Boolean {
             info.resolveInfo.serviceInfo.name == EssentialKeyService::class.java.name
     }
 }
+
+/** Live enabled-state of Nothing's Essential Key handler packages. */
+private data class NothingPackageState(
+    val pkg: String,
+    val label: String,
+    val enabled: Boolean,
+)
+
+private fun nothingPackageStates(context: Context): List<NothingPackageState> =
+    listOf(
+        "com.nothing.ntessentialspace" to "Essential Space",
+        "com.nothing.ntessentialrecorder" to "Essential Recorder",
+    ).mapNotNull { (pkg, label) ->
+        try {
+            val state = context.packageManager.getApplicationEnabledSetting(pkg)
+            val enabled = state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+                state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+            NothingPackageState(pkg, label, enabled)
+        } catch (e: Exception) {
+            // NameNotFoundException, or IllegalArgumentException when
+            // package visibility hides it — treat as not present.
+            null
+        }
+    }
