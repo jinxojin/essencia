@@ -57,8 +57,28 @@ class ModelRegistry(context: Context) {
         editor.commit()
     }
 
+    /** Calibration summary persisted after a bench run (ADR-0008 §6). */
+    var benchSummary: String?
+        get() = prefs.getString(KEY_BENCH_SUMMARY, null)
+        set(value) {
+            val editor = prefs.edit()
+            if (value == null) editor.remove(KEY_BENCH_SUMMARY) else editor.putString(KEY_BENCH_SUMMARY, value)
+            editor.commit()
+        }
+
+    /** Winning backend label from calibration (`cpu`/`gpu`/`npu`), if any. */
+    var benchBackend: String?
+        get() = prefs.getString(KEY_BENCH_BACKEND, null)
+        set(value) {
+            val editor = prefs.edit()
+            if (value == null) editor.remove(KEY_BENCH_BACKEND) else editor.putString(KEY_BENCH_BACKEND, value)
+            editor.commit()
+        }
+
     companion object {
         const val PREFS_NAME = "essencia_models"
+        private const val KEY_BENCH_SUMMARY = "bench_summary"
+        private const val KEY_BENCH_BACKEND = "bench_backend"
         private const val KEY_PACK = "pack_id"
         private const val KEY_CUSTOMS = "customs"
         private const val KEY_OVERRIDE_TEXT = "override_text"

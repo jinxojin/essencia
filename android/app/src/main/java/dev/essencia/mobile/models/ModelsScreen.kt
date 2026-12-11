@@ -200,6 +200,18 @@ fun ModelsScreen(onBack: () -> Unit) {
             color = colors.textSecondary,
         )
 
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        // Calibration status (ADR-0008 §6): written by the post-download
+        // engine check once the native runtime lands.
+        val benchSummary = registry.benchSummary
+        Text(
+            benchSummary ?: "Engine check: not run yet — it runs automatically " +
+                "after a pack download once the inference engine is installed.",
+            fontSize = EssenciaTypeSizes.small,
+            color = colors.textSecondary,
+            fontFamily = FontFamily.Monospace,
+        )
+
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         val pack = ModelCatalog.packById(selectedPackId) ?: ModelCatalog.PACKS.first()
         for (task in ModelTask.entries) {

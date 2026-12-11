@@ -9,10 +9,13 @@
 //! fallback honestly until then — real titles/due extraction, never
 //! fake AI output. `essencia-core` stays pure and unaffected.
 
+pub mod bench;
 pub mod datetime;
 pub mod extraction;
 pub mod pipeline;
 pub mod prompt;
+
+pub use bench::{BackendBench, BackendKind, BenchConfig, choose_config};
 
 pub use extraction::{ExtractedTaskCandidate, InferenceError, LlmExtraction, parse_llm_json};
 pub use pipeline::{

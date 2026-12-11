@@ -108,7 +108,21 @@ copy, not hidden. Nothing processes in background, on a timer, or
 on capture automatically (a future opt-in auto-queue would need its
 own ADR against PRINCIPLES §7).
 
-**6. WAV in, transcript out.** The voice recorder contract is
+**6. Calibration after download ("Check the engine").** When a pack
+finishes downloading (and on demand from Models), the app benchmarks
+every backend the device exposes: load, timed prefill/decode probes,
+peak RSS, and correctness probes (a text answer that must contain
+expected content; a vision probe image whose printed text must be
+read back). Backends that fail correctness are disqualified no
+matter their speed (mobile GPU drivers have shipped silently wrong
+results). The winning `BenchConfig` (backend, threads, GPU layers,
+summary) persists per model file in the registry; processing uses
+it with CPU fallback on any load failure, and re-runs when the
+model or app version changes. The selection policy lives in
+`essencia-inference::bench` (tested headlessly); timed runs land
+with the native spike.
+
+**7. WAV in, transcript out.** The voice recorder contract is
 16 kHz mono PCM16 WAV; the speech processor additionally accepts
 stereo/float WAV by downmixing/resampling internally (no new crate:
 a small reader in `essencia-inference`). Transcripts land via the
