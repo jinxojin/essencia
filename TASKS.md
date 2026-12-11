@@ -79,7 +79,7 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [ ] On-device capture processing (ADR-0008): `essencia-inference`
   crate (llama.cpp GGUF text/vision + whisper.cpp speech, spike-gated;
   slice 1 pending), Lite (= desktop Lite: Qwen3.5-0.8B + mmproj +
-  Whisper base-q5_1) / Standard (Qwen3.5-2B + mmproj + same Whisper)
+  Whisper base-q5_1) / Standard (Qwen3.5-2B + mmproj + Whisper small-q5_1)
   downloadable checksum-verified packs + custom GGUF/whisper import
   ✅ (slice 2: catalog/downloader/registry/Models screen, JVM-tested),
   manual per-capture Process applying results via the AI field group
