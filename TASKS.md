@@ -67,8 +67,13 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   tokens and six-tab settings drill-down. (First-run activity exists with
   Keystore-wrapped persistent identity + on-disk DB; settings drill-down
   and capture surfaces next.)
-- [ ] Capture entry points: Quick Settings `TileService`, share sheet,
-  `AccessibilityService.takeScreenshot()` (Android 11+), in-app compose.
+- [x] Capture entry points: share sheet (`ACTION_SEND` text/plain →
+  note, singleTop + intent state) and Quick Settings `TileService`
+  (opens compose; PendingIntent collapse on API 34+, legacy branch
+  below with scoped lint ignore in `lint.xml`); in-app compose exists.
+  Remaining: `AccessibilityService.takeScreenshot()` (Android 11+)
+  and Essential Key remapper (M2). Verified basics on a physical
+  device 2026-12-11 (launch, persistence, scanner opens).
 - [ ] Foreground voice recorder (WAV) → event enqueue; no upload without a
   visible session.
 - [x] Persistent identity: device secret + vault key AES-GCM-wrapped under

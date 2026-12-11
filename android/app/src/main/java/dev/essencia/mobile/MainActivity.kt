@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +38,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import dev.essencia.mobile.capture.sharedTextBody
+import dev.essencia.mobile.capture.sharedTextTitle
 import dev.essencia.mobile.identity.DeviceIdentityStore
 import dev.essencia.mobile.identity.StoredIdentity
 import dev.essencia.mobile.pairing.PairingScreen
@@ -69,8 +72,15 @@ private data class OpenWorkspace(
 )
 
 class MainActivity : ComponentActivity() {
+
+    /** Pending share-sheet text (ACTION_SEND), consumed by the scaffold
+     *  screen once the workspace is open. Survives onNewIntent because
+     *  launchMode is singleTop. */
+    private val sharedTextState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        sharedTextState.value = extractSharedText(intent)
         setContent {
             EssenciaTheme(EssenciaPalette.Dark) {
                 val colors = EssenciaTheme.colors
@@ -79,10 +89,23 @@ class MainActivity : ComponentActivity() {
                         .fillMaxSize()
                         .background(colors.background),
                 ) {
-                    EssenciaScaffoldScreen()
+                    EssenciaScaffoldScreen(sharedTextState)
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        sharedTextState.value = extractSharedText(intent)
+    }
+
+    private fun extractSharedText(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        return intent.getStringExtra(Intent.EXTRA_TEXT)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
     }
 }
 
@@ -98,7 +121,7 @@ class MainActivity : ComponentActivity() {
  * come from EssenciaTheme tokens.
  */
 @Composable
-private fun EssenciaScaffoldScreen() {
+private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
     var handle by remember { mutableStateOf<CoreHandle?>(null) }
@@ -110,6 +133,7 @@ private fun EssenciaScaffoldScreen() {
     var showPairing by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
@@ -158,6 +182,29 @@ private fun EssenciaScaffoldScreen() {
             notes = withContext(Dispatchers.IO) { result.core.listCaptures(50u) }
         } catch (e: Exception) {
             error = e.message ?: "core failed to open"
+        }
+    }
+
+    // Share-sheet capture (M1): once the workspace is open, turn any
+    // pending ACTION_SEND text into a note, exactly like in-app
+    // compose (capture never waits on anything else).
+    LaunchedEffect(handle, sharedTextState.value) {
+        val text = sharedTextState.value ?: return@LaunchedEffect
+        val current = handle ?: return@LaunchedEffect
+        try {
+            withContext(Dispatchers.IO) {
+                current.saveNote(
+                    title = sharedTextTitle(text),
+                    body = sharedTextBody(text),
+                    createdAt = null,
+                )
+            }
+            sharedTextState.value = null
+            notes = withContext(Dispatchers.IO) { current.listCaptures(50u) }
+            notice = "Shared text saved as a note."
+        } catch (e: Exception) {
+            sharedTextState.value = null
+            error = e.message ?: "failed to save shared text"
         }
     }
 
@@ -352,6 +399,15 @@ private fun EssenciaScaffoldScreen() {
             Text(
                 error ?: "",
                 color = colors.error,
+                fontSize = EssenciaTypeSizes.small,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+        notice?.let { msg ->
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+            Text(
+                msg,
+                color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
                 fontFamily = FontFamily.Monospace,
             )

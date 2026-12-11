@@ -12,10 +12,15 @@ secret AES-GCM-wrapped under an Android Keystore key, see
 (show our `ESSA1:` code / scan theirs via ZXing, fingerprint confirm,
 peer list + unpair — ADR-0007); "Sync now" starts the foreground
 `sync/SyncService` (notification + Cancel + multicast lock) against
-the first paired device. Capture entry points are M1 proper next
-(see `../TASKS.md`).
-Runtime behavior on a real device/emulator has **not** been verified yet
-— no KVM on this machine and no device attached.
+the first paired device. Share-sheet text capture (`ACTION_SEND`) and
+a Quick Settings tile (`capture/EssenciaTileService`, add it from the
+QS tile editor) open straight into compose.
+**Real-device verification (2026-12-11, physical Android phone via the
+GitHub Actions debug APK):** app launches, note capture persists across
+restart (Keystore identity + on-disk DB), QR scanner opens. Sync
+sessions and tile/share are compile/lint/unit-verified and await their
+first on-device exercise (sync needs a paired desktop). No KVM on this
+machine, so no emulator verification.
 
 ## Verified toolchain (this machine, 2026-12-10)
 

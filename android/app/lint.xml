@@ -9,4 +9,13 @@
         <ignore path="src/main/java/uniffi/**" />
     </issue>
 
+    <!-- EssenciaTileService calls the Intent overload of
+         startActivityAndCollapse only on API &lt; 34, where the
+         PendingIntent overload does not exist; on 34+ the guarded
+         branch uses PendingIntent and never reaches it. Lint cannot
+         see the SDK branch. Scope to that one call site's file. -->
+    <issue id="StartActivityAndCollapseDeprecated">
+        <ignore path="src/main/java/dev/essencia/mobile/capture/EssenciaTileService.kt" />
+    </issue>
+
 </issues>
