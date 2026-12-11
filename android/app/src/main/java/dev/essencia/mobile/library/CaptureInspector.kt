@@ -1,6 +1,7 @@
 package dev.essencia.mobile.library
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -14,6 +15,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,10 +42,26 @@ import java.io.File
 
 /**
  * Capture inspector sheet (desktop `inspector.rs`, mobile form):
- * DETAIL meta, image/voice cues, SUMMARY, body/transcript, tags,
- * AI status, and the Process/Trash actions. Opened from Library,
- * Search, and For You recent rows.
+ * kind/date meta line, title, image/voice cues, SUMMARY, body or
+ * transcript text, tags, and the Process/Trash actions. No section
+ * headers for the meta/body blocks, no HLC id line, and no standing
+ * AI-status chip (ADR-0020): unprocessed is evident from the absence
+ * of summary/tags, processing shows on the card badge and the Process
+ * button label, and outcomes are reported by the completion banner.
+ * Process is shown only while needed (see [inspectorNeedsProcess]);
+ * a completed capture shows Trash alone. Opened from Library,
+ * Search, and For You rows.
  */
+
+/**
+ * Process-button visibility (ADR-0020): needed while this capture is
+ * processing (busy label) or has not completed yet (`idle` — never
+ * run, e.g. manual mode; `fallback` — deterministic-only result a
+ * retry with an installed engine can upgrade). A `completed` capture
+ * needs nothing, so the button is hidden rather than decorative.
+ */
+internal fun inspectorNeedsProcess(aiStatus: String, processing: Boolean): Boolean =
+    processing || !aiStatus.equals("completed", ignoreCase = true)
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CaptureInspectorSheet(
@@ -54,6 +75,7 @@ fun CaptureInspectorSheet(
 ) {
     val colors = EssenciaTheme.colors
     val bitmap = rememberCaptureBitmap(imageFile)
+    var showImageViewer by remember { mutableStateOf(false) }
 
     EssenciaModalSheet(onDismiss = onClose) {
         Column(
@@ -62,19 +84,8 @@ fun CaptureInspectorSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = EssenciaSpacing.lg, vertical = EssenciaSpacing.sm),
         ) {
-            EssenciaSectionLabel("DETAIL")
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
                 text = "${captureKindTitle(note.kind)} · ${captureMetaDate(note.createdAt, note.hlc)}",
-                color = colors.textMuted,
-                fontSize = EssenciaTypeSizes.caption,
-                fontFamily = FontFamily.Monospace,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = note.hlc,
                 color = colors.textMuted,
                 fontSize = EssenciaTypeSizes.caption,
                 fontFamily = FontFamily.Monospace,
@@ -93,12 +104,13 @@ fun CaptureInspectorSheet(
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 Image(
                     bitmap = bitmap,
-                    contentDescription = "Capture image",
+                    contentDescription = "Capture image, tap to view full screen",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(200.dp)
-                        .clip(RoundedCornerShape(EssenciaRadius.small)),
+                        .clip(RoundedCornerShape(EssenciaRadius.small))
+                        .clickable { showImageViewer = true },
                 )
             }
             if (note.kind == "voice") {
@@ -121,10 +133,6 @@ fun CaptureInspectorSheet(
             val bodyText = transcript ?: note.body
             if (bodyText.isNotBlank()) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                EssenciaSectionLabel(
-                    if (transcript != null) "TRANSCRIPT" else "BODY",
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Text(
                     text = bodyText,
                     color = colors.textSecondary,
@@ -145,10 +153,6 @@ fun CaptureInspectorSheet(
                 }
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            EssenciaStatusChip(
-                label = "AI ${note.aiStatus.uppercase()}",
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
@@ -161,14 +165,19 @@ fun CaptureInspectorSheet(
                         onClick = onTrash,
                     )
                 }
-                EssenciaButton(
-                    label = if (processing) "Processing…" else "Process",
-                    variant = EssenciaButtonVariant.Ghost,
-                    enabled = processEnabled && !processing,
-                    onClick = onProcess,
-                )
+                if (inspectorNeedsProcess(note.aiStatus, processing)) {
+                    EssenciaButton(
+                        label = if (processing) "Processing…" else "Process",
+                        variant = EssenciaButtonVariant.Ghost,
+                        enabled = processEnabled && !processing,
+                        onClick = onProcess,
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        }
+        if (showImageViewer) {
+            CaptureImageViewer(imageFile) { showImageViewer = false }
         }
     }
 }

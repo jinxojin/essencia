@@ -91,11 +91,15 @@ class BitmapCacheTest {
     }
 
     @Test
-    fun cardAndFullKeysDifferForSameFile() {
+    fun variantsDifferForSameFile() {
         val file = File("/nonexistent/blob")
         assertNotEquals(
-            captureBitmapKey(file, cardFrame = false),
-            captureBitmapKey(file, cardFrame = true),
+            captureBitmapKey(file, "full"),
+            captureBitmapKey(file, "card"),
+        )
+        assertNotEquals(
+            captureBitmapKey(file, "full"),
+            captureBitmapKey(file, "viewer"),
         )
     }
 

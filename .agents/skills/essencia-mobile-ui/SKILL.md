@@ -201,9 +201,16 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   confirm with `Destructive` button pointed at the consequence. Empty =
   `EssenciaEmptyState`.
 - **Detail/inspector.** `CaptureInspectorSheet` (bottom sheet, opened by
-  tapping a card in For You / Library / Search): DETAIL meta (kind, date,
-  AI status), SUMMARY, BODY/TRANSCRIPT, TAGS (wrapping FlowRow), then a
-  right-aligned actions row (Process / Trash). Don't invent a second
+  tapping a card in For You / Library / Search): kind/date meta line,
+  title, image/voice cue (image tap → full-screen viewer: pinch zoom
+  1–5×, drag pan clamped to the image edges, double-tap toggles
+  fit/2.5×, back arrow or system Back closes), SUMMARY,
+  body-or-transcript text (no header),
+  TAGS (wrapping FlowRow), then a right-aligned actions row (Trash, plus
+  Process only when needed — not yet completed or actively processing).
+  No section header over the meta/body blocks, no HLC id line,
+  and no standing AI-status chip (ADR-0020) — processing state shows on
+  the card badge and the Process button label. Don't invent a second
   detail anatomy.
 
 ## §3 Anti-patterns (scan every screen; zero hits to ship)

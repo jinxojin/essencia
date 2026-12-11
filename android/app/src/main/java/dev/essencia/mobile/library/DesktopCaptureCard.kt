@@ -130,7 +130,7 @@ fun DesktopCaptureCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = EssenciaTheme.colors
-    val bitmap = rememberCaptureBitmap(imageFile, cardFrame = true)
+    val bitmap = rememberCaptureBitmap(imageFile, variant = "card")
     EssenciaCard(modifier = modifier.clickable(onClick = onClick)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -243,27 +243,29 @@ private val cardDecodeSemaphore = Semaphore(3)
  * `produceState`), so returning to Library re-decoded every screenshot
  * and cards flashed/resized as decodes landed out of order.
  *
- * [cardFrame] decodes only the center crop the Library card frame
- * displays (region decode); the inspector uses the full frame.
+ * [variant] selects the decode: `"card"` decodes only the center crop
+ * the Library card frame displays (region decode, semaphore-bounded);
+ * `"full"` is the inspector's sampled frame; `"viewer"` decodes at
+ * [targetPx] for legible pinch zoom in the full-screen image viewer.
  */
 @Composable
 internal fun rememberCaptureBitmap(
     file: File?,
-    cardFrame: Boolean = false,
+    variant: String = "full",
+    targetPx: Int = 512,
 ): androidx.compose.ui.graphics.ImageBitmap? {
-    val key = file?.let { captureBitmapKey(it, cardFrame) }
-    val cached = remember(key) { file?.let { CaptureBitmapCache.get(it, cardFrame) } }
+    val key = file?.let { captureBitmapKey(it, variant) }
+    val cached = remember(key) { file?.let { CaptureBitmapCache.get(it, variant) } }
     if (cached != null) return cached
     val state = produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, key) {
         val decoded = withContext(Dispatchers.IO) {
-            if (cardFrame) {
-                cardDecodeSemaphore.withPermit { decodeCardCrop(file) }
-            } else {
-                decodeSampled(file)
+            when (variant) {
+                "card" -> cardDecodeSemaphore.withPermit { decodeCardCrop(file) }
+                else -> decodeSampled(file, targetPx)
             }
         }
         if (decoded != null && file != null) {
-            CaptureBitmapCache.put(file, decoded, cardFrame)
+            CaptureBitmapCache.put(file, decoded, variant)
         }
         value = decoded
     }
@@ -344,13 +346,16 @@ internal fun decodeCardCrop(file: File?): androidx.compose.ui.graphics.ImageBitm
     }
 }
 
-internal fun decodeSampled(file: File?): androidx.compose.ui.graphics.ImageBitmap? {
+internal fun decodeSampled(
+    file: File?,
+    targetPx: Int = 512,
+): androidx.compose.ui.graphics.ImageBitmap? {
     if (file == null || !file.isFile) return null
     return try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         val options = BitmapFactory.Options().apply {
-            inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, 512, 512)
+            inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, targetPx, targetPx)
         }
         val bitmap = BitmapFactory.decodeFile(file.absolutePath, options)
         bitmap?.asImageBitmap()
