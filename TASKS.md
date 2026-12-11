@@ -76,6 +76,11 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   device 2026-12-11 (launch, persistence, scanner opens).
 - [ ] Foreground voice recorder (WAV) → event enqueue; no upload without a
   visible session.
+- [ ] On-device capture processing (ADR-0008): `essencia-inference`
+  crate (llama.cpp GGUF text/vision + whisper.cpp speech, spike-gated),
+  Fast/Quality downloadable model packs + custom GGUF/whisper import,
+  manual per-capture Process applying results via the AI field group
+  (`enrich_capture_ai` FFI). Slices in the ADR.
 - [x] Persistent identity: device secret + vault key AES-GCM-wrapped under
   Android Keystore key (`DeviceIdentityStore`), on-disk `essencia.db`;
   JVM-tested cipher round-trip/tamper/wrong-key.

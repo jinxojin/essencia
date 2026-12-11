@@ -1,0 +1,143 @@
+# ADR-0008: On-device capture processing — model packs, custom import, manual trigger
+
+- **Status:** Accepted design direction; native-runtime spike is a gate
+  (slice 1 below) before any processing UI ships
+- **Date:** 2026-12-11
+- **Scope:** Essencia Mobile processing captures on-device (text
+  summary/tags, voice transcription, image captioning), the two
+  preset model packs (Fast/Quality), custom model import, and the
+  trigger model. Amends PRINCIPLES §12's "phone-side inference is
+  optional seasoning" — it is now a designed capability, still never
+  a prerequisite: capture never waits on it, and the desktop remains
+  the primary AI when paired.
+
+## Context
+
+The reference fork `X0D4N/Open-Essential` demonstrated a Kotlin/Compose
+shell with C++ NDK llama.cpp/whisper.cpp doing on-phone inference —
+and ADR-0001 rejected *forking it* partly because ~928 MB of bundled
+CPU inference is a heavy thing to ship inside the APK. The user now
+explicitly wants the capability with a model-selection UX:
+
+- tasks: text summary+tags, voice transcription, image captioning;
+- two preset packages (**Fast** vs **Quality**), delivered as optional
+  downloads (not baked into the APK);
+- **custom import** of the user's own model files (GGUF for
+  text/vision, whisper.cpp `.bin` for speech);
+- **manual per-capture trigger** only.
+
+Constraints: PRINCIPLES §12 (capture instant, never blocked by AI);
+battery honesty (foreground, user-started, cancellable-ish);
+GPL-3.0 with license-clean model choices; runtime behavior can only
+be verified on a real phone (compile/JVM tests headlessly); the
+existing dual-stamp AI field group (ADR-0005) already defines how AI
+results merge — on-device results must use it, not invent a new path.
+
+## Decision
+
+**1. Inference lives in a new crate, `essencia-inference`, beside the
+core — never inside it.** `essencia-core` stays pure and
+desktop-adoptable (`--no-default-features` builds zero ML code).
+The bridge crate exposes it to Kotlin over UniFFI as plain data
+(strings in/out), same discipline as `CoreHandle`. Runtimes:
+llama.cpp for GGUF text (and vision via its multimodal support) and
+whisper.cpp for speech, through their Rust bindings
+(`llama-cpp-2`, `whisper-rs`) behind Cargo features. **Spike gate:**
+the bindings must cross-compile for `aarch64-linux-android` under
+cargo-ndk and load a tiny test model on host before any UI lands;
+if that fails, this ADR is revised (fallback: Kotlin/NDK CMake
+vendoring à la the reference fork) rather than forcing it.
+
+**2. Results flow through the existing AI field group.** Text/vision/
+speech processors return plain fields; the bridge applies them via a
+new FFI `enrich_capture_ai` wrapping `SyncEngine::enrich_capture`
+(summary, transcript, image_caption, ai_status — AI group,
+`ai_hlc`/`ai_device` = this phone). Tags are USER-group (ADR-0005),
+so LLM tags are applied through the normal `save_capture` path
+(engine preserves newer AI fields). Phone AI and desktop AI then
+merge/sync identically — the phone is just another AI-group writer.
+
+**3. Model packs are a catalog, not APK contents.** The shell ships a
+small versioned catalog (Fast / Quality presets per task: name,
+task, source URL, size, SHA-256, license). Choosing a pack downloads
+each file over HTTPS to `filesDir/models/`, streamed to a temp file,
+verified (size + SHA-256) before atomic rename into place; mismatch
+deletes the download and reports honestly. Presets list only
+permissively-licensed models (e.g. Qwen2.5 / SmolLM2 Apache-2.0 for
+text/vision GGUF; whisper.cpp ggml models for speech) — catalog
+entries carry their license, shown in Settings. No model bytes are
+redistributed inside our APK or releases by us; the app fetches them
+from the model's public host at user request.
+
+**4. Custom import is a local file copy with validation.** SAF
+document picker → stream-copy into `filesDir/models/custom/` →
+validate by magic bytes (`GGUF` header; whisper `ggml` header) and
+non-trivial size → register in the model registry (plain prefs,
+mirroring the identity-store pattern; model *files* are not secret,
+but live outside backup rules either way). A custom GGUF is
+selectable for text/vision tasks, a custom `.bin` for speech;
+mismatched task/format pairings are refused at selection time.
+
+**5. Trigger is manual, per capture, foreground.** Each capture row
+gets a Process action (by kind: note → text, voice → transcribe
+then optionally text-process, image → caption). Processing runs on
+a worker thread with an honest in-list progress state; capture and
+the rest of the UI never block. Cancellation is cooperative at
+chunk boundaries where the runtime allows; a blocking native call
+may run to completion with its result discarded — stated in UI
+copy, not hidden. Nothing processes in background, on a timer, or
+on capture automatically (a future opt-in auto-queue would need its
+own ADR against PRINCIPLES §7).
+
+**6. WAV in, transcript out.** The voice recorder contract is
+16 kHz mono PCM16 WAV; the speech processor additionally accepts
+stereo/float WAV by downmixing/resampling internally (no new crate:
+a small reader in `essencia-inference`). Transcripts land via the
+AI-group path (§2); audio blobs themselves remain files referenced
+by `audio_asset` (ADR-0006 slice 7 streaming).
+
+## Consequences
+
+- **Positive:** full offline AI value with zero APK bloat and no
+  model redistribution; user choice preserved (presets + BYO models);
+  desktop/phone AI results are interchangeable through ADR-0005;
+  core purity and CI disk budget protected by feature gates +
+  arm64-only Android CI.
+- **Negative / accepted:** two heavyweight native runtimes to build,
+  pin, and track (notices + upgrade discipline); first-run downloads
+  are hundreds of MB–GB (user-initiated, Wi-Fi warning copy needed);
+  vision via llama.cpp multimodal is the least mature path and is
+  spike-gated separately — if it fails, vision presets drop out and
+  custom GGUF vision remains best-effort documented; on-device
+  runtime behavior is verifiable only on real hardware (the
+  maintainer's phone becomes the test device for slices 3+).
+- **Rejected:** bundling models in the APK (the ADR-0001 objection —
+  size + redistribution); Kotlin/NDK CMake vendoring as plan A
+  (duplicate build system, JNI by hand — kept as spike fallback);
+  ONNX Runtime (second runtime family, user did not select it);
+  auto/background processing (battery + §12 capture-instant rules);
+  sending captures to any cloud inference (privacy identity).
+
+## Follow-up implementation slices
+
+1. **Spike:** `essencia-inference` skeleton; `llama-cpp-2` +
+   `whisper-rs` cross-compile for arm64 under cargo-ndk; host test
+   loads a tiny GGUF and a tiny whisper model and produces output.
+   CI disk check. Stop-and-revise this ADR if the spike fails.
+2. **Catalog + download + import (Kotlin):** pack catalog data with
+   licenses/hashes, HTTPS streamed download + SHA-256 verify into
+   `filesDir/models/`, SAF custom import with magic-byte validation,
+   registry prefs, Settings UI (pack selection per task, storage
+   sizes, delete). JVM tests for catalog/validation logic.
+3. **Text path:** FFI `enrich_capture_ai` (+ tags via save path);
+   Process action on note captures; prompt → strict JSON parse into
+   summary/tags/links with deterministic fallback; result applied
+   via §2. On-device verification with the maintainer's phone.
+4. **Speech path:** WAV reader/resampler in `essencia-inference`;
+   transcribe → `transcript` field; optional chained text pass.
+5. **Vision path:** llama.cpp multimodal spike (mmproj handling);
+   image → `image_caption`. Falls back to documented best-effort if
+   the spike fails.
+6. **Polish:** per-task model override UI, storage management,
+   low-storage / low-RAM honest errors, model upgrade prompts when
+   the catalog version advances.

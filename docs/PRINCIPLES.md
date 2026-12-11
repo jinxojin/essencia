@@ -142,8 +142,9 @@ restore; non-Nothing devices lose nothing but that remapper).
 The phone's job is instant capture + enqueue; the desktop is the brain
 (heavy AI: vision/text/ASR). Capture never waits on AI, sync, or network.
 Desktop AI failure falls back to deterministic parsing and says so.
-Phone-side lightweight inference, if ever added, is optional seasoning,
-never a prerequisite. Review-before-commit inbox and recoverable
+Phone-side inference (ADR-0008) is manual and user-triggered only —
+seasoning, never a prerequisite; capture never waits on it.
+Review-before-commit inbox and recoverable
 30-day trash mirror desktop semantics (mapping to core tombstones is a
 pre-M1 decision).
 
