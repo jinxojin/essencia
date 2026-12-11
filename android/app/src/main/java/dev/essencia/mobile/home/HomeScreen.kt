@@ -1,6 +1,8 @@
 package dev.essencia.mobile.home
 
 import android.Manifest
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.core.content.ContextCompat
+import dev.essencia.mobile.MainActivity
 import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.sharedTextBody
 import dev.essencia.mobile.capture.sharedTextTitle
@@ -63,6 +66,27 @@ private fun formatElapsed(ms: Long): String {
 }
 
 
+/** Display name for a shared image URI, or a generic title. */
+private fun sharedImageTitle(context: android.content.Context, uri: Uri): String {
+    try {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (index >= 0 && cursor.moveToFirst()) {
+                cursor.getString(index)?.takeIf { it.isNotBlank() }?.let { return it }
+            }
+        }
+    } catch (e: Exception) {
+        // Fall through to the generic title below.
+    }
+    return "Shared image"
+}
+
 /** Engine inputs resolved for one Process tap (ADR-0008 slices 3–5). */
 private data class ProcessSelection(
     val textModelPath: String,
@@ -85,6 +109,8 @@ fun HomeScreen(
     handle: CoreHandle?,
     transport: TransportHandle?,
     sharedTextState: MutableState<String?>,
+    captureModeState: MutableState<String?>,
+    pendingImageUrisState: MutableState<List<Uri>>,
     initialNotes: List<CaptureFfi>,
     startupError: String?,
     onTrashDelta: () -> Unit,
@@ -311,6 +337,41 @@ fun HomeScreen(
             error = e.message ?: "failed to save shared text"
         }
     }
+    // Share-sheet images (ADR-0012): stream each URI to a temp file,
+    // save through the workspace core, then auto-process like any
+    // other capture. Runs once per delivered intent batch.
+    LaunchedEffect(pendingImageUrisState.value, handle) {
+        val uris = pendingImageUrisState.value
+        if (uris.isEmpty()) return@LaunchedEffect
+        pendingImageUrisState.value = emptyList()
+        val current = handle ?: return@LaunchedEffect
+        uris.forEach { uri ->
+            try {
+                val saved = withContext(Dispatchers.IO) {
+                    val file = java.io.File(
+                        context.cacheDir,
+                        "shared-${System.currentTimeMillis()}.img",
+                    )
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("could not read shared image")
+                    input.use { stream ->
+                        file.outputStream().use { stream.copyTo(it) }
+                    }
+                    current.saveImageCapture(
+                        file.absolutePath,
+                        sharedImageTitle(context, uri),
+                        java.io.File(context.filesDir, "blobs").absolutePath,
+                    )
+                }
+                notes = withContext(Dispatchers.IO) { current.listCaptures(50u) }
+                notice = "Shared image saved."
+                maybeAutoProcess(saved.id)
+            } catch (e: Exception) {
+                error = e.message ?: "failed to save shared image"
+            }
+        }
+    }
+
     // Voice recorder (M1): explicit start/stop only, foreground file
     // output; the saved memo is a Voice capture whose Process action
     // transcribes through the speech engine (ADR-0008 slice 4).
@@ -384,6 +445,20 @@ fun HomeScreen(
         while (recording) {
             recordingElapsedMs = voiceRecorder.elapsedMs()
             kotlinx.coroutines.delay(200)
+        }
+    }
+
+    // Capture-entry modes (ADR-0012): hotkey/notification/assistant
+    // voice requests land here once the workspace is open.
+    LaunchedEffect(captureModeState.value, handle) {
+        val mode = captureModeState.value ?: return@LaunchedEffect
+        captureModeState.value = null
+        if (mode == MainActivity.MODE_VOICE && handle != null) {
+            if (hasMicPermission) {
+                startRecording()
+            } else {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
     Column(modifier = Modifier.fillMaxSize()) {

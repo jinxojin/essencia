@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Default digital-assistant wiring (ADR-0012): power-button/hold
+     entry opens the configured capture action; recognition declines
+     honestly (Essencia is not a speech-to-text provider). -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="dev.essencia.mobile.assistant.EssenciaAssistSessionService"
+    android:recognitionService="dev.essencia.mobile.assistant.EssenciaAssistRecognition"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="false" />

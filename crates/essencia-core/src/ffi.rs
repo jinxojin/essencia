@@ -707,6 +707,45 @@ impl CoreHandle {
         Ok(CaptureFfi::from(&capture))
     }
 
+    /// Saves an image file as a screenshot capture (ADR-0012): hashes
+    /// the bytes (BLAKE3 content address), copies them into
+    /// `blob_dir` under the hash when absent, and records the capture
+    /// with `image_asset` pointing at it. The source file is left in
+    /// place (callers own temp-file cleanup).
+    pub fn save_image_capture(
+        &self,
+        image_path: String,
+        title: String,
+        blob_dir: String,
+    ) -> Result<CaptureFfi, CoreError> {
+        if image_path.trim().is_empty() || blob_dir.trim().is_empty() {
+            return Err(failure("image path and blob directory required"));
+        }
+        let bytes =
+            std::fs::read(&image_path).map_err(|e| failure(&format!("image read failed: {e}")))?;
+        if bytes.is_empty() {
+            return Err(failure("image file is empty"));
+        }
+        let hash = crate::crypto::content_hash(&bytes);
+        std::fs::create_dir_all(&blob_dir)
+            .map_err(|e| failure(&format!("blob directory create failed: {e}")))?;
+        let dest = std::path::Path::new(&blob_dir).join(&hash);
+        if !dest.is_file() {
+            std::fs::write(&dest, &bytes)
+                .map_err(|e| failure(&format!("image blob write failed: {e}")))?;
+        }
+        let title = if title.trim().is_empty() {
+            "Image".to_owned()
+        } else {
+            title
+        };
+        let mut capture = Capture::screenshot(title, hash, SyncStamp::legacy());
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
     /// One active capture by id (`None` when absent or tombstoned).
     pub fn get_capture(&self, id: String) -> Result<Option<CaptureFfi>, CoreError> {
         let entity = EntityId::parse(id)?;

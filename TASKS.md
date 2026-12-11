@@ -126,13 +126,21 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   purge (tombstone stub). Auto-purge after 30 days not yet
   implemented — trashed items persist until the user acts.
 
-## M2 — Essential Key remapper — ☐
-- [ ] `AccessibilityService` with `canRequestFilterKeyEvents="true"` and a
-  single/double/triple/long-press state machine with debounce.
-- [ ] Action targets: silent screenshot, voice, text capture, open search.
-- [ ] Optional Shizuku (`dev.rikka.shizuku:api`) one-tap "disable Nothing
-  Essential Space" toggle with an equally reachable restore.
-- [ ] Graceful degradation on non-Nothing devices (tile/share only).
+## M2 — Capture accessibles — ◐ in progress (ADR-0012)
+- [x] `AccessibilityService` (`canRequestFilterKeyEvents`, no window
+  content) + pure gesture classifier (JVM-tested): Essential Key
+  (scanCode 250) double→screenshot, triple→note, long→voice; volume-down
+  double→screenshot, long→voice (single press untouched). ✅ 2026-12-11
+- [x] Screenshot action (`takeScreenshot` → core `save_image_capture`
+  blob → auto-process queue); haptic confirmation.
+- [x] Capture notification (opt-in): Note/Voice/Screenshot actions.
+- [x] Default assistant: VoiceInteractionService trio + ACTION_ASSIST;
+  recognition honestly declines. Settings CAPTURE section hub.
+- [x] Image share-sheet (SEND/SEND_MULTIPLE image/* → screenshot captures).
+- [ ] Single-press remap (system-reserved; needs Shizuku or wireless-adb
+  disable of Nothing Essential Space packages + restore — separate ADR).
+- [ ] On-device verification of a11y flows (enable service, key gestures,
+  assistant selection) — maintainer phone.
 
 ## M3 — Transport & pairing UI — ◐ in progress (ADR-0002, ADR-0003)
 - [x] `essencia-transport` crate: `EventBatch`/`Ack` framing (length-prefixed

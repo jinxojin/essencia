@@ -86,8 +86,8 @@ skip re-hashing on later launches.
 - Kotlin/JNI/CMake vendoring (we build Rust; ADR-0008 spike decides
   binding approach) and its PowerShell-only fetcher (we use pinned
   hashes + our downloader, cross-platform).
-- Auto-processing on capture (this project: manual trigger only —
-  user decision, PRINCIPLES §7/§12).
+- Auto-processing on capture was manual-only here at study time;
+  superseded by ADR-0010 (automatic foreground processing).
 - Its richer notes schema (highlights/details/events/places/
   collections/embeddings search): our schema is the desktop's
   (title/summary/tags/tasks), which is the sync contract.
@@ -95,6 +95,17 @@ skip re-hashing on later launches.
   multilingual models and auto language.
 - Import restricted to exact catalog files: our custom import
   accepts any valid GGUF/whisper file (user's choice, ADR-0008 §4).
+
+## Implemented from this study (2026-12-11, ADR-0012)
+
+Capture accessibles reimplemented natively (patterns only): Essential
+Key/volume-down accessibility hotkeys with screenshot capture, opt-in
+capture notification actions, VoiceInteractionService default-assistant
+trio (recognition honestly declines), and image share-sheet intake.
+Gesture timings (hold 600 ms, double window 350 ms) and the
+scanCode-250 Essential Key identity follow the reference mechanics;
+single-press remapping (Shizuku/package-disable) deliberately not
+adopted. See `docs/decisions/0012-capture-accessibles.md`.
 
 ## License posture
 

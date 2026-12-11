@@ -3,7 +3,9 @@ package dev.essencia.mobile
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.net.Uri
 import android.os.Bundle
+import androidx.core.content.IntentCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
@@ -84,10 +86,23 @@ private data class OpenWorkspace(
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        /** Capture-entry mode extra understood by the scaffold (ADR-0012). */
+        const val EXTRA_MODE = "dev.essencia.mobile.extra.MODE"
+        const val MODE_NOTE = "note"
+        const val MODE_VOICE = "voice"
+    }
+
     /** Pending share-sheet text (ACTION_SEND), consumed by the scaffold
      *  screen once the workspace is open. Survives onNewIntent because
      *  launchMode is singleTop. */
     private val sharedTextState = mutableStateOf<String?>(null)
+
+    /** Pending capture mode from hotkey/notification/assistant entry. */
+    private val captureModeState = mutableStateOf<String?>(null)
+
+    /** Pending shared image URIs (ACTION_SEND / SEND_MULTIPLE, image types). */
+    private val pendingImageUris = mutableStateOf<List<Uri>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,6 +112,13 @@ class MainActivity : ComponentActivity() {
         // instead of the keyboard covering the bottom bar.
         enableEdgeToEdge()
         sharedTextState.value = extractSharedText(intent)
+        captureModeState.value = extractMode(intent)
+        pendingImageUris.value = extractImageUris(intent)
+        if (dev.essencia.mobile.essentialkey.CaptureAccessibles
+                .notificationEnabled(this)
+        ) {
+            dev.essencia.mobile.capture.CaptureNotification.show(this)
+        }
         setContent {
             EssenciaTheme(EssenciaPalette.Dark) {
                 val colors = EssenciaTheme.colors
@@ -107,7 +129,7 @@ class MainActivity : ComponentActivity() {
                         .windowInsetsPadding(WindowInsets.systemBars)
                         .imePadding(),
                 ) {
-                    EssenciaScaffoldScreen(sharedTextState)
+                    EssenciaScaffoldScreen(sharedTextState, captureModeState, pendingImageUris)
                 }
             }
         }
@@ -117,6 +139,8 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         sharedTextState.value = extractSharedText(intent)
+        captureModeState.value = extractMode(intent)
+        pendingImageUris.value = extractImageUris(intent)
     }
 
     private fun extractSharedText(intent: Intent?): String? {
@@ -124,6 +148,46 @@ class MainActivity : ComponentActivity() {
         return intent.getStringExtra(Intent.EXTRA_TEXT)
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
+    }
+
+    /** Capture mode from tile/notification/hotkey extras, or the
+     *  configured assistant action for a bare ACTION_ASSIST (ADR-0012). */
+    private fun extractMode(intent: Intent?): String? {
+        intent?.getStringExtra(EXTRA_MODE)?.let { return it }
+        if (intent?.action != Intent.ACTION_ASSIST) return null
+        return when (dev.essencia.mobile.essentialkey.CaptureAccessibles
+            .assistAction(this)
+        ) {
+            dev.essencia.mobile.essentialkey.CaptureAccessibles.ASSIST_SCREENSHOT -> {
+                val service = dev.essencia.mobile.essentialkey.EssentialKeyService.instance
+                if (service != null) {
+                    service.captureScreen(400)
+                    null
+                } else {
+                    MODE_NOTE
+                }
+            }
+            dev.essencia.mobile.essentialkey.CaptureAccessibles.ASSIST_NOTE -> MODE_NOTE
+            else -> MODE_VOICE
+        }
+    }
+
+    /** Shared image URIs from SEND / SEND_MULTIPLE image intents. */
+    private fun extractImageUris(intent: Intent?): List<Uri> {
+        if (intent == null) return emptyList()
+        val type = intent.type ?: return emptyList()
+        if (!type.startsWith("image/")) return emptyList()
+        return when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(
+                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java),
+            )
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(
+                intent,
+                Intent.EXTRA_STREAM,
+                Uri::class.java,
+            ) ?: emptyList()
+            else -> emptyList()
+        }
     }
 }
 
@@ -139,7 +203,11 @@ class MainActivity : ComponentActivity() {
  * come from EssenciaTheme tokens.
  */
 @Composable
-private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
+private fun EssenciaScaffoldScreen(
+    sharedTextState: MutableState<String?>,
+    captureModeState: MutableState<String?>,
+    pendingImageUrisState: MutableState<List<Uri>>,
+) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
     var handle by remember { mutableStateOf<CoreHandle?>(null) }
@@ -340,6 +408,8 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
             handle = handle,
             transport = transport,
             sharedTextState = sharedTextState,
+            captureModeState = captureModeState,
+            pendingImageUrisState = pendingImageUrisState,
             initialNotes = notes,
             startupError = startupError,
             onTrashDelta = { trashCount += 1 },

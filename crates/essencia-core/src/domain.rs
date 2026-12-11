@@ -229,6 +229,21 @@ impl Capture {
             ..Self::note(title, String::new(), stamp)
         }
     }
+
+    /// Screenshot/image capture: pixels live in the blob store under
+    /// `image_asset` (BLAKE3 content hash, ADR-0012); any caption
+    /// arrives later via the AI field group.
+    pub fn screenshot(
+        title: impl Into<String>,
+        image_asset: impl Into<String>,
+        stamp: SyncStamp,
+    ) -> Self {
+        Self {
+            kind: CaptureKind::Screenshot,
+            image_asset: Some(image_asset.into()),
+            ..Self::note(title, String::new(), stamp)
+        }
+    }
 }
 
 /// Task status.

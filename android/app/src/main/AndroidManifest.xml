@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Microphone only while the user-visible recorder runs (M1 voice notes). -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Haptic confirmation for hotkey captures (ADR-0012). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
@@ -42,6 +44,22 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- Share sheet: images become screenshot captures (ADR-0012). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <!-- Default-assistant activity route (ADR-0012). -->
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <!-- Quick Settings tile → compose screen (M1). Manual add from
@@ -66,5 +84,59 @@
             android:name=".sync.SyncService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Essential Key / volume hotkeys (ADR-0012): filtered key
+             events only, window content never retrieved. -->
+        <service
+            android:name=".essentialkey.EssentialKeyService"
+            android:exported="false"
+            android:label="@string/a11y_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/key_service" />
+        </service>
+
+        <!-- Default digital assistant (ADR-0012): hold-power gesture
+             opens the configured capture action when chosen in
+             system Settings > Default apps > Digital assistant. -->
+        <service
+            android:name=".assistant.EssenciaAssistService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/assist_service" />
+        </service>
+        <service
+            android:name=".assistant.EssenciaAssistSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <service
+            android:name=".assistant.EssenciaAssistRecognition"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+        </service>
+
+        <!-- Capture-notification actions (ADR-0012). -->
+        <receiver
+            android:name=".capture.CaptureActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="dev.essencia.mobile.action.CAPTURE_NOTE" />
+                <action android:name="dev.essencia.mobile.action.CAPTURE_VOICE" />
+                <action android:name="dev.essencia.mobile.action.CAPTURE_SCREENSHOT" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

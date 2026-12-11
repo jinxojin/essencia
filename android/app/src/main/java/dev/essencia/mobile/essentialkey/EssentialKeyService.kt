@@ -1,0 +1,245 @@
+package dev.essencia.mobile.essentialkey
+
+import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.VibratorManager
+import android.view.Display
+import android.view.KeyEvent
+import android.view.accessibility.AccessibilityEvent
+import android.widget.Toast
+import dev.essencia.mobile.MainActivity
+import dev.essencia.mobile.capture.AutoProcessQueue
+import dev.essencia.mobile.sync.SyncStateHolder
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * Essential Key / volume hotkey listener (ADR-0012). Filtered hardware
+ * key events only — window content is never retrieved (see
+ * res/xml/key_service.xml). Gestures resolve in [KeyGestureClassifier]:
+ * double-press → screenshot, triple-press → compose, long-press →
+ * voice. Screenshot captures save silently through the workspace core
+ * and join the automatic processing queue; compose/voice open the app
+ * at that mode. The service instance is exposed (same-process) so the
+ * capture notification and assistant session can request screenshots.
+ */
+class EssentialKeyService : AccessibilityService() {
+
+    companion object {
+        @Volatile
+        var instance: EssentialKeyService? = null
+            private set
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val essentialClassifier = KeyGestureClassifier(KeySource.ESSENTIAL)
+    private val volumeClassifier = KeyGestureClassifier(KeySource.VOLUME_DOWN)
+    private var lastPackage: String? = null
+
+    private val essentialHold = Runnable {
+        essentialClassifier.onHoldTimeout(SystemClock.uptimeMillis())
+            ?.let { perform(it) }
+    }
+    private val volumeHold = Runnable {
+        volumeClassifier.onHoldTimeout(SystemClock.uptimeMillis())
+            ?.let { perform(it) }
+    }
+    private val essentialDecision = Runnable {
+        essentialClassifier.onDecisionTimeout()?.let { perform(it) }
+    }
+    private val volumeDecision = Runnable {
+        volumeClassifier.onDecisionTimeout()?.let { perform(it) }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        if (instance === this) {
+            instance = null
+        }
+        super.onDestroy()
+    }
+
+    override fun onInterrupt() {
+        // Nothing to interrupt: we consume no continuous gestures.
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Package name only (labels screenshots with their source app);
+        // no window content is ever read (canRetrieveWindowContent=false).
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            lastPackage = event.packageName?.toString()
+        }
+    }
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        val source = when {
+            event.scanCode == KeyGestureClassifier.ESSENTIAL_SCAN_CODE ->
+                KeySource.ESSENTIAL
+            event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN &&
+                CaptureAccessibles.volumeShortcut(this) ->
+                KeySource.VOLUME_DOWN
+            else -> return false
+        }
+        val classifier = if (source == KeySource.ESSENTIAL) {
+            essentialClassifier
+        } else {
+            volumeClassifier
+        }
+        val holdRunnable = if (source == KeySource.ESSENTIAL) essentialHold else volumeHold
+        val decisionRunnable =
+            if (source == KeySource.ESSENTIAL) essentialDecision else volumeDecision
+        val now = SystemClock.uptimeMillis()
+        return when (event.action) {
+            KeyEvent.ACTION_DOWN -> {
+                handler.removeCallbacks(decisionRunnable)
+                if (event.repeatCount == 0) {
+                    handler.postDelayed(holdRunnable, KeyGestureClassifier.HOLD_MS)
+                }
+                classifier.onDown(now, event.repeatCount)
+            }
+            KeyEvent.ACTION_UP -> {
+                handler.removeCallbacks(holdRunnable)
+                val consumed = classifier.onUp()
+                handler.postDelayed(
+                    decisionRunnable,
+                    KeyGestureClassifier.DOUBLE_PRESS_MS,
+                )
+                consumed
+            }
+            else -> false
+        }
+    }
+
+    private fun perform(action: GestureAction) {
+        buzz()
+        when (action) {
+            GestureAction.SCREENSHOT -> captureScreen(
+                // Let transient UI (volume panel, key overlay) fade first.
+                KeyGestureClassifier.DOUBLE_PRESS_MS / 2,
+            )
+            GestureAction.COMPOSE -> openMode(MainActivity.MODE_NOTE)
+            GestureAction.VOICE -> openMode(MainActivity.MODE_VOICE)
+        }
+    }
+
+    private fun openMode(mode: String) {
+        val intent = android.content.Intent(this, MainActivity::class.java).apply {
+            addFlags(
+                android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                    android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            )
+            putExtra(MainActivity.EXTRA_MODE, mode)
+        }
+        startActivity(intent)
+    }
+
+    /**
+     * Captures the screen (after [delayMs]) and saves it as a
+     * screenshot capture in the workspace, queued for automatic
+     * processing. Safe to call from the notification/assistant paths
+     * while this service instance is alive.
+     */
+    fun captureScreen(delayMs: Long) {
+        handler.postDelayed({ takeScreenshotNow() }, delayMs)
+    }
+
+    private fun takeScreenshotNow() {
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(result: ScreenshotResult) {
+                        val bitmap = try {
+                            Bitmap.wrapHardwareBuffer(
+                                result.hardwareBuffer,
+                                result.colorSpace,
+                            )
+                        } catch (e: Exception) {
+                            null
+                        } finally {
+                            result.hardwareBuffer.close()
+                        }
+                        if (bitmap == null) {
+                            toast("Screenshot could not be read")
+                            return
+                        }
+                        saveBitmap(bitmap)
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        toast("Screenshot failed")
+                    }
+                },
+            )
+        } catch (e: Exception) {
+            toast("Screenshot is unavailable")
+        }
+    }
+
+    private fun saveBitmap(bitmap: Bitmap) {
+        val source = appLabel(lastPackage) ?: "Screenshot"
+        Thread {
+            try {
+                val file = File(cacheDir, "screenshot-${System.currentTimeMillis()}.jpg")
+                FileOutputStream(file).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                }
+                bitmap.recycle()
+                val core = SyncStateHolder.core
+                if (core == null) {
+                    toast("Essencia workspace is not open yet — open the app once")
+                    return@Thread
+                }
+                val saved = core.saveImageCapture(
+                    file.absolutePath,
+                    "$source screenshot",
+                    File(filesDir, "blobs").absolutePath,
+                )
+                if (AutoProcessQueue.isEnabled(this@EssentialKeyService)) {
+                    AutoProcessQueue.enqueue(this@EssentialKeyService, saved.id)
+                }
+                toast("Screenshot saved")
+            } catch (e: Exception) {
+                toast("Screenshot could not be saved")
+            }
+        }.start()
+    }
+
+    private fun appLabel(packageName: String?): String? {
+        packageName ?: return null
+        return try {
+            val info = packageManager.getApplicationInfo(packageName, 0)
+            packageManager.getApplicationLabel(info).toString()
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun buzz() {
+        try {
+            val vibrator = getSystemService(VibratorManager::class.java)
+                ?.defaultVibrator
+            vibrator?.vibrate(
+                VibrationEffect.createOneShot(40, VibrationEffect.DEFAULT_AMPLITUDE),
+            )
+        } catch (e: Exception) {
+            // Haptics are confirmation garnish; never fail the capture.
+        }
+    }
+
+    private fun toast(message: String) {
+        handler.post {
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+}

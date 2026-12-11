@@ -1,6 +1,19 @@
 package dev.essencia.mobile.settings
 
+import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings as AndroidSettings
+import android.view.accessibility.AccessibilityManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,19 +24,32 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.capture.CaptureNotification
+import dev.essencia.mobile.components.EssenciaPill
+import dev.essencia.mobile.components.EssenciaPillRow
 import dev.essencia.mobile.components.EssenciaSectionLabel
+import dev.essencia.mobile.components.EssenciaSwitch
+import dev.essencia.mobile.essentialkey.CaptureAccessibles
+import dev.essencia.mobile.essentialkey.EssentialKeyService
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -54,6 +80,56 @@ fun SettingsScreen(
     val context = LocalContext.current
     var peers by remember { mutableStateOf<List<PairedDeviceFfi>>(emptyList()) }
     var storage by remember { mutableStateOf<Triple<Long, Long, Long>?>(null) }
+
+    // Capture accessibles (ADR-0012): hotkey/notification/assistant prefs
+    // plus live accessibility-service status, refreshed on resume after
+    // returning from system Accessibility settings.
+    var volumeShortcut by remember {
+        mutableStateOf(CaptureAccessibles.volumeShortcut(context))
+    }
+    var assistAction by remember {
+        mutableStateOf(CaptureAccessibles.assistAction(context))
+    }
+    var captureNotif by remember {
+        mutableStateOf(CaptureAccessibles.notificationEnabled(context))
+    }
+    var resumeTick by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val accessibilityOn = remember(resumeTick) {
+        isEssentialKeyServiceEnabled(context)
+    }
+
+    fun setCaptureNotif(enabled: Boolean) {
+        captureNotif = enabled
+        CaptureAccessibles.setNotificationEnabled(context, enabled)
+        if (enabled) {
+            CaptureNotification.show(context)
+        } else {
+            CaptureNotification.cancel(context)
+        }
+    }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            setCaptureNotif(true)
+        }
+    }
+    val notifPermissionNeeded = Build.VERSION.SDK_INT >= 33 &&
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) != PackageManager.PERMISSION_GRANTED
 
     LaunchedEffect(core) {
         if (core != null) {
@@ -154,6 +230,144 @@ fun SettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        EssenciaSectionLabel("CAPTURE")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaCard {
+            Text(
+                "Essential Key & hotkeys",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+            )
+            Text(
+                if (accessibilityOn) {
+                    "On. Double-press captures the screen, triple-press " +
+                        "opens a note, long-press starts voice. Single " +
+                        "press stays with Essential Space."
+                } else {
+                    "Off. Enable Essencia in Android Accessibility " +
+                        "settings for Essential Key and volume shortcuts. " +
+                        "Single press stays with Essential Space."
+                },
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaButton(
+                label = "Open accessibility settings",
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = {
+                    context.startActivity(
+                        Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS),
+                    )
+                },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Volume-down shortcut",
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                    )
+                    Text(
+                        "Double-press captures the screen; long-press " +
+                            "starts a voice note. Single press still " +
+                            "adjusts volume.",
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                    )
+                }
+                EssenciaSwitch(
+                    checked = volumeShortcut,
+                    contentDescription = "Volume-down shortcut",
+                    onCheckedChange = { enabled ->
+                        volumeShortcut = enabled
+                        CaptureAccessibles.setVolumeShortcut(context, enabled)
+                    },
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Text(
+                "Assistant action",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+            )
+            Text(
+                "What the default-assistant gesture (hold power) does.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaPillRow {
+                listOf(
+                    CaptureAccessibles.ASSIST_VOICE to "Voice",
+                    CaptureAccessibles.ASSIST_NOTE to "Note",
+                    CaptureAccessibles.ASSIST_SCREENSHOT to "Screenshot",
+                ).forEach { (key, label) ->
+                    EssenciaPill(
+                        label = label,
+                        selected = assistAction == key,
+                        onClick = {
+                            assistAction = key
+                            CaptureAccessibles.setAssistAction(context, key)
+                        },
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaButton(
+                label = "Set as default assistant",
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = {
+                    try {
+                        context.startActivity(
+                            Intent(
+                                AndroidSettings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS,
+                            ),
+                        )
+                    } catch (e: ActivityNotFoundException) {
+                        context.startActivity(Intent(AndroidSettings.ACTION_SETTINGS))
+                    }
+                },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Capture notification",
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                    )
+                    Text(
+                        "Ongoing note, voice, and screenshot actions in " +
+                            "your notification shade.",
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                    )
+                }
+                EssenciaSwitch(
+                    checked = captureNotif,
+                    contentDescription = "Capture notification",
+                    onCheckedChange = { enabled ->
+                        if (enabled && notifPermissionNeeded) {
+                            notifPermissionLauncher.launch(
+                                Manifest.permission.POST_NOTIFICATIONS,
+                            )
+                        } else {
+                            setCaptureNotif(enabled)
+                        }
+                    },
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
         EssenciaSectionLabel("MODELS")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaCard {
@@ -222,4 +436,16 @@ private fun formatBytes(bytes: Long): String = when {
     bytes < 1024 * 1024 -> "${bytes / 1024} KB"
     bytes < 1024 * 1024 * 1024 -> "%.1f MB".format(bytes.toDouble() / (1024 * 1024))
     else -> "%.2f GB".format(bytes.toDouble() / (1024 * 1024 * 1024))
+}
+
+/** True when our accessibility service is enabled in system settings. */
+private fun isEssentialKeyServiceEnabled(context: Context): Boolean {
+    val manager = context.getSystemService(AccessibilityManager::class.java)
+        ?: return false
+    return manager.getEnabledAccessibilityServiceList(
+        AccessibilityServiceInfo.FEEDBACK_ALL_MASK,
+    ).any { info ->
+        info.resolveInfo.serviceInfo.packageName == context.packageName &&
+            info.resolveInfo.serviceInfo.name == EssentialKeyService::class.java.name
+    }
 }
