@@ -735,7 +735,7 @@ private enum class SetupPage(
     Storage(
         "Storage",
         "Models, audio & trash",
-        dev.essencia.mobile.R.drawable.ic_storage,
+        dev.essencia.mobile.R.drawable.ic_floppy,
     ),
     Sync(
         "Sync",

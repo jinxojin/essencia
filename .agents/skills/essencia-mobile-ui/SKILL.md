@@ -217,14 +217,17 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
 - **Models (download manager, embedded in Settings > Local AI,
   ADR-0029).** `ModelsContent` renders inside the detail scroll (no own
   back/scroll chrome): engine-check card (title + description + mono
-  bench panel + full-width Run), "Active models" card (Text/Speech/
-  Vision left, resolved selection tabular-mono flush right), then one
-  card per pack (name + total size, description, SELECTED PACK chip or
+  bench panel + full-width Run), "Active models" card (stacked rows:
+  mono TEXT/SPEECH/VISION label over the resolved model's human display
+  name, ADR-0031), then one card per pack, collapsed by default behind
+  a 48dp chevron toggle in the header (name + total size, description,
+  greyed-out disabled full-width "Selected pack" button or enabled
   full-width Use-this-pack, full-width Download missing — never
-  side-by-side halves, the label wraps; per-model rows inside the card
-  hairline-separated: name, task · size · license mono caption,
-  Download / Downloading… N% with real progress bar / Installed +
-  red-outline Delete), then a Custom models card (full-width Import,
+  side-by-side halves, the label wraps; expanding reveals the
+  ingredient per-model rows hairline-separated: name, task · size ·
+  license mono caption, Download / Downloading… N% with real progress
+  bar / Installed + red-outline Delete; starting a pack download
+  auto-expands it), then a Custom models card (full-width Import,
   wrapping Use-for-* actions). One primary download affordance per
   pack; progress is real bytes.
 - **Pairing (wizard).** One step per screen: show QR → scan → fingerprint

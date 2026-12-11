@@ -4,6 +4,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,8 +14,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,12 +27,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaAiBadge
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
@@ -39,7 +47,7 @@ import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaProgressBar
-import dev.essencia.mobile.components.EssenciaStatusChip
+import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -78,6 +86,9 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
     var downloadingId by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableStateOf(0f) }
     var benchRunning by remember { mutableStateOf(false) }
+    // Pack ingredient lists start collapsed (ADR-0031); the chevron
+    // expands a pack to manage its models.
+    var expandedPacks by remember { mutableStateOf<Set<String>>(emptySet()) }
     var message by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
     val cancelFlag = remember { AtomicBoolean(false) }
@@ -139,6 +150,8 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
             messageIsError = false
             return
         }
+        // Expand so the download progress is visible where it happens.
+        expandedPacks = expandedPacks + pack.id
         startDownload(missing)
     }
 
@@ -282,7 +295,10 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
 
-        // Active model per task: label left, resolved selection flush right.
+        // Active model per task (ADR-0031): stacked rows — mono task
+        // label over the resolved model's human display name, full
+        // width. (Side-by-side label/value squeezed long ids into
+        // uneven, truncated columns.)
         val pack = ModelCatalog.packById(selectedPackId) ?: ModelCatalog.PACKS.first()
         EssenciaCard(padding = EssenciaSpacing.lg) {
             ModelsCardTitle("Active models")
@@ -293,36 +309,22 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     EssenciaDivider()
                     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 }
-                val selection = registry.taskOverride(task) ?: pack.forTask(task)?.id ?: "none"
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        when (task) {
-                            ModelTask.TEXT -> "Text"
-                            ModelTask.SPEECH -> "Speech"
-                            ModelTask.VISION -> "Vision"
-                        },
-                        color = colors.textPrimary,
-                        fontSize = EssenciaTypeSizes.body,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        modifier = Modifier.weight(0.35f, fill = false),
-                    )
-                    Spacer(modifier = Modifier.width(EssenciaSpacing.md))
-                    Text(
-                        selection,
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.small,
-                        fontFamily = FontFamily.Monospace,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.End,
-                        modifier = Modifier.weight(1f),
-                    )
+                val overrideRef = registry.taskOverride(task)
+                val resolvedName = when {
+                    overrideRef != null -> customs.firstOrNull {
+                        ModelRegistry.customRef(it.fileName) == overrideRef
+                    }?.displayName ?: overrideRef
+                    else -> pack.forTask(task)?.displayName ?: "None"
                 }
+                EssenciaSectionLabel(task.name)
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Text(
+                    resolvedName,
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
@@ -337,6 +339,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
         for (eachPack in ModelCatalog.PACKS) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
             EssenciaCard(padding = EssenciaSpacing.lg) {
+                val packExpanded = eachPack.id in expandedPacks
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -357,6 +360,41 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                         style = TextStyle(fontFeatureSettings = "tnum"),
                         maxLines = 1,
                     )
+                    // Expand/collapse the ingredient models (ADR-0031):
+                    // packs start collapsed so the card stays small.
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = if (packExpanded) {
+                                    "Hide models in ${eachPack.displayName} pack"
+                                } else {
+                                    "Show models in ${eachPack.displayName} pack"
+                                }
+                            }
+                            .clickable {
+                                expandedPacks = if (packExpanded) {
+                                    expandedPacks - eachPack.id
+                                } else {
+                                    expandedPacks + eachPack.id
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                dev.essencia.mobile.R.drawable.ic_chevron_down,
+                            ),
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .graphicsLayer {
+                                    rotationZ = if (packExpanded) 180f else 0f
+                                },
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Text(
@@ -366,7 +404,16 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                 if (eachPack.id == selectedPackId) {
-                    EssenciaStatusChip("SELECTED PACK")
+                    // Selected state as a greyed-out, unclickable button
+                    // at the same full width as Download missing below
+                    // (ADR-0031; replaces the small SELECTED PACK chip).
+                    EssenciaButton(
+                        label = "Selected pack",
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = EssenciaButtonVariant.Secondary,
+                        enabled = false,
+                        onClick = {},
+                    )
                     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 } else {
                     EssenciaButton(
@@ -394,6 +441,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     onClick = { startPackDownload(eachPack) },
                 )
 
+                if (packExpanded) {
                 eachPack.models.forEachIndexed { modelIndex, model ->
                     val installed = isInstalled(model)
                     val isDownloading = downloadingId == model.id
@@ -487,6 +535,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                             }
                         }
                     }
+                }
                 }
             }
         }
