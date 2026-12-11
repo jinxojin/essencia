@@ -67,7 +67,12 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   tokens and six-tab settings drill-down. (First-run activity exists with
   Keystore-wrapped persistent identity + on-disk DB; bottom-bar shell
   Capture/Trash/Settings + settings drill-down ✅ 2026-12-11 — sections
-  Sync/Models/Storage/Trash/About; desktop six-tab parity still open.)
+  Sync/Models/Storage/Trash/About; desktop six-tab parity still open.
+  **Superseded 2026-12-11 by the desktop-IA adoption (ADR-0013):** tabs are
+  now For You / Library / Search / Setup (Setup sections Appearance /
+  Capture / Local AI / Sync / Storage / About), with Trash, Models, and
+  Pairing as Setup sub-screens; the bottom bar spans the full screen width
+  with equal-quarter tabs flush under its divider.)
 - [x] Capture entry points: share sheet (`ACTION_SEND` text/plain →
   note, singleTop + intent state) and Quick Settings `TileService`
   (opens compose; PendingIntent collapse on API 34+, legacy branch

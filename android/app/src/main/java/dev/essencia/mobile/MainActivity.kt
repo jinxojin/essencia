@@ -477,16 +477,18 @@ private fun EssenciaScaffoldScreen(
         return
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(
-                start = EssenciaSpacing.md,
-                end = EssenciaSpacing.md,
-                top = EssenciaSpacing.md,
-                bottom = EssenciaSpacing.xs,
-            ),
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Content column carries the side margins; the bottom bar below
+        // stays outside it so it spans the full screen width edge-to-edge.
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(
+                    start = EssenciaSpacing.md,
+                    end = EssenciaSpacing.md,
+                    top = EssenciaSpacing.md,
+                ),
+        ) {
         Text(
             "Essencia",
             fontSize = EssenciaTypeSizes.lg,
@@ -580,6 +582,7 @@ private fun EssenciaScaffoldScreen(
                 },
                 onClose = { inspectorId = null },
             )
+        }
         }
         }
         EssenciaBottomBar(

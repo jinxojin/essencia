@@ -108,8 +108,8 @@ capabilities — record unknowns as unknown and stop.
    capture is enqueued and processed on-device (text, transcription,
    vision) while the app is open. Engines pre-warm on capture
    engagement and stay resident across processes (single-entry cache,
-   ADR-0011), unloading after 120 s idle or when the Capture tab
-   leaves. A Models-screen switch opts out back to
+   ADR-0011), unloading after 120 s idle or when the For You
+   (capture) tab leaves. A Models-screen switch opts out back to
    manual per-capture Process (the button stays for reprocessing).
    Never a background service or wake lock. Phone and desktop AI
    results are interchangeable through the dual-stamp AI field group
@@ -141,7 +141,15 @@ android/app/src/main/java/dev/essencia/mobile/
   identity/                  Keystore-wrapped device identity/vault cipher
   models/                    model packs, downloader, registry, CpuFeatureGate
   pairing/                   QR show/scan/fingerprint confirm (ADR-0007)
-  settings/                  Settings drill-down screen
+  home/                      ForYouScreen (quick capture + voice + recent) +
+                             scaffold-owned CaptureProcessor (ADR-0010/0011)
+  library/                   LibraryScreen (filter pills + 2-col masonry
+                             DesktopCaptureCard) + CaptureInspectorSheet
+  search/                    SearchScreen (autofocus field + result rows)
+  setup/                     SetupScreen: Appearance / Capture / Local AI /
+                             Sync / Storage / About (Trash, Models and
+                             Pairing are sub-screens reached from here)
+  assistant/                 VoiceInteractionService trio (ADR-0012)
   trash/                     Trash screen (restore/purge)
   sync/                      foreground SyncService + state holder
   essentialkey/              AccessibilityService state machine + Shizuku gate (M2)

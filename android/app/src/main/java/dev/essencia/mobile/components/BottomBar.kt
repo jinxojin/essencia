@@ -44,18 +44,30 @@ fun EssenciaBottomBar(
     onSelect: (EssenciaDestination) -> Unit,
 ) {
     val colors = EssenciaTheme.colors
-    Column(modifier = Modifier.background(colors.surfaceRaised)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.surfaceRaised),
+    ) {
         EssenciaDivider()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = EssenciaSpacing.sm, vertical = EssenciaSpacing.xs),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+                // No top padding: the selected pill sits flush under the
+                // divider instead of showing a dark strip above it.
+                .padding(
+                    start = EssenciaSpacing.sm,
+                    end = EssenciaSpacing.sm,
+                    bottom = EssenciaSpacing.xs,
+                ),
         ) {
             for (tab in EssenciaDestination.entries) {
                 val selected = tab == destination
                 Column(
                     modifier = Modifier
+                        // Equal quarters: the four tabs together cover the
+                        // full bar width instead of clustering in the middle.
+                        .weight(1f)
                         .heightIn(min = 48.dp)
                         .clip(androidx.compose.foundation.shape.RoundedCornerShape(EssenciaRadius.medium))
                         .background(

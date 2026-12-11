@@ -8,10 +8,12 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 
 ## 1. Theme root (`theme/`)
 
-- **`EssenciaTheme(mode: EssenciaThemeMode, content)`** — Provides
-  `LocalEssenciaColors`, `LocalEssenciaSpacing`, `LocalEssenciaTypography`, and
-  `LocalEssenciaRadius` for `Light`, `Dark`, and `ExtraDark` (OLED `#000000`).
-  Strips default Material elevation overlays and dynamic color schemes.
+- **`EssenciaTheme(palette: EssenciaPalette = Dark, content)`** — Provides
+  `LocalEssenciaColors` for `Light`, `Dark`, and `ExtraDark` (OLED `#000000`);
+  spacing/radii/type sizes are read from the `EssenciaSpacing` /
+  `EssenciaRadius` / `EssenciaTypeSizes` objects in `Tokens.kt`. The scaffold
+  resolves the palette from the persisted Setup > Appearance choice
+  (System by default, following `isSystemInDarkTheme()`).
 - **`Tokens.kt`** — Single Kotlin home for all hex values, verified by unit
   test against desktop `../open-essential/design/TOKENS.toml`.
 
@@ -29,12 +31,16 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   text.
 - **`EssenciaModalSheet`** — `surfaceRaised` background, top `8.dp` corners,
   `1.dp` top hairline, zero blur/drop shadow, respects IME insets.
-- **`EssenciaBottomBar(destination, trashCount, onSelect)`** — Flat bottom
-  navigation on `surfaceRaised` with a `dividerSubtle` top hairline. Each
-  destination is an icon + label `Column` (≥48dp target, `Role.Tab` +
-  selected semantics); the selected tab inverts monochrome — `textPrimary`
-  fill with `background`-colored icon/label — never an accent color. Trash
-  shows its live count in the label (`Trash (3)`) when > 0.
+- **`EssenciaBottomBar(destination, onSelect)`** — Flat bottom navigation on
+  `surfaceRaised` with a `dividerSubtle` top hairline, for the four
+  `EssenciaDestination` tabs (For You / Library / Search / Setup; ADR-0013).
+  The scaffold places the bar *outside* the side-padded content column, so
+  it spans the full screen width edge-to-edge; each tab is a
+  `Modifier.weight(1f)` icon + label `Column` (equal quarters, ≥48dp target,
+  `Role.Tab` + selected semantics) sitting flush under the divider (no top
+  padding strip; small bottom padding only). The selected tab inverts
+  monochrome — `textPrimary` fill stretching its full segment, with
+  `background`-colored icon/label — never an accent color.
 
 ## 3. Controls (`components/Controls.kt`)
 

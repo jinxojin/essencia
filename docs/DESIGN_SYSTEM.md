@@ -96,3 +96,14 @@ handling, and the review-mode audit format live in
 guidance into the token system above; this document remains canonical for
 tokens and visual rules). Load both skills before designing or reviewing
 any screen.
+
+**Bottom navigation (ADR-0013).** Four destinations mirroring the desktop
+IA — For You / Library / Search / Setup — in a flat bar on `surfaceRaised`
+with a `1.dp` top hairline. The bar sits outside the side-padded content
+column and spans the full screen width edge-to-edge; each tab owns an
+equal weighted quarter (≥48dp target, icon + label always visible) and
+the selected tab inverts monochrome (`textPrimary` fill, `background`
+icon/label) flush under the divider — no top padding strip above the
+pill and no background band between scrolling content and the bar. Theme
+follows the system by default; the persisted choice lives in
+Setup > Appearance (System / Light / Dark, plus Extra Dark).

@@ -66,8 +66,10 @@ These are already coded in both repos; never re-litigate them per screen:
    and style everything the same; that reads as mush. Differentiate by size,
    weight, surface tier, and *uneven* spacing: tight inside a group, wide
    between groups. Whitespace is a Nothing-style tool, not waste.
-3. **Thumb zone.** Primary navigation lives in the bottom bar (our 3
-   destinations, icon + label each). Frequent actions sit low or next to
+3. **Thumb zone.** Primary navigation lives in the bottom bar (our 4
+   destinations — For You / Library / Search / Setup, icon + label each,
+   equal-width quarters covering the full screen width; ADR-0013).
+   Frequent actions sit low or next to
    their input. Destructive actions sit out of the casual-tap path and are
    visually isolated. Top of screen is for reading (title, status), not for
    the main CTA.
@@ -123,29 +125,43 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
 `EssenciaStatusChip`, `EssenciaEmptyState`, `EssenciaModalSheet`).
 
 - **App scaffold.** Identity header (Essencia + device id, mono) → active
-  destination content → bottom bar (Capture / Trash / Settings, bundled
-  vector icons + labels; selected = monochrome inversion pill —
-  `textPrimary` fill, `background`-colored icon/label — per
-  `components/BottomBar.kt`). 3 destinations, all one tap away, labels
-  always visible.
-- **Capture (feed + compose).** One job: get the thought in. Note field →
+  destination content → bottom bar (For You / Library / Search / Setup,
+  bundled vector icons + labels; selected = monochrome inversion pill —
+  `textPrimary` fill stretching its full segment, `background`-colored
+  icon/label — per `components/BottomBar.kt`). 4 destinations, all one tap
+  away, labels always visible. Layout law (ADR-0013): the bar sits *outside*
+  the side-padded content column so it spans the full screen width
+  edge-to-edge, each tab owns an equal weighted quarter, the pill sits flush
+  under the divider (no top padding strip), and scrolling content ends
+  flush at the divider (no black band above the bar).
+- **For You (feed + compose).** One job: get the thought in. Note field →
   `Execute` Capture beside it (yellow only when text exists; disabled ghost
   otherwise) → voice row (secondary `Record voice` + honest "saved on this
   phone" caption; recording state = red dot + tabular timer + Stop) →
-  NOTES list (`LazyColumn`, group rhythm, empty = centered
-  `EssenciaEmptyState`). Note card: title (primary), body/summary
-  (secondary), meta row (HLC mono truncated + VOICE/AI chips), actions row
-  right-aligned (Process `Ghost`, Trash `Ghost`; Process disabled-with-reason
-  until transport ready). Processing shows per-note busy state. Captures
-  auto-enqueue on save (typed, voice-stop, share import) and drain in
-  the foreground when the Models-screen auto-process switch is on
-  (ADR-0010); engines pre-warm on engagement and unload after 120 s
-  idle or tab exit (ADR-0011).
-- **Settings (grouped list).** Section label (1–3 uppercase words) + one card
-  per group (SYNC, MODELS, STORAGE, ABOUT): row = label/value left, action
-  right/below, ≥48dp rows, live state only (paired devices, bench summary,
-  byte sizes in tabular mono). Destructive/unpair actions isolated at the
-  group's end or in a confirm sheet.
+  RECENT CAPTURES (`LazyColumn` of desktop-style cards, empty = centered
+  `EssenciaEmptyState`). Desktop card anatomy: mono meta row (kind · date
+  from the HLC timestamp) → 140dp image frame (screenshots) or voice cue →
+  semibold title → summary preview → AI badge (e.g. PROCESSING); card
+  actions (Process, Trash) live in the inspector sheet, not on the card.
+  Processing shows per-note busy state. Captures auto-enqueue on save
+  (typed, voice-stop, share import) and drain in the foreground when the
+  Setup > Local AI auto-process switch is on (ADR-0010); engines pre-warm
+  on engagement and unload after 120 s idle or tab exit (ADR-0011).
+  Processing state is scaffold-owned (`home/CaptureProcessor.kt`) so tab
+  switches never cancel it.
+- **Library.** Filter pills with live counts (All / NOTE / IMAGE / VOICE…)
+  over a 2-column staggered masonry of desktop cards (same anatomy as
+  For You recent). Tap a card → inspector sheet.
+- **Search.** Autofocused field (title/body/summary/transcript/tags match);
+  recent captures when empty, result rows when querying; tap → inspector.
+- **Setup (grouped list).** Section label (1–3 uppercase words) + grouped
+  cards (APPEARANCE, CAPTURE, LOCAL AI, SYNC, STORAGE, ABOUT): row =
+  label/value left, action right/below, ≥48dp rows, live state only
+  (paired devices, bench summary, byte sizes in tabular mono). Trash,
+  Models, and Pairing are sub-screens opened from here. Destructive/unpair
+  actions isolated at the group's end or in a confirm sheet. Theme follows
+  the system by default (persisted System/Light/Dark + Extra Dark choice in
+  APPEARANCE).
 - **Models (download manager).** Engine-check card first (status mono line +
   one action), then per-pack sections: header (name, total size, SELECTED
   PACK chip), per-file rows (name, task · size · license mono caption,
@@ -158,10 +174,11 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   Restore (`Ghost`) inline; "Delete forever" only via `EssenciaModalSheet`
   confirm with `Destructive` button pointed at the consequence. Empty =
   `EssenciaEmptyState`.
-- **Detail/inspector (future).** Title/meta top, body sections below hairline
-  dividers, primary action pinned in a bottom action bar above the safe
-  area. Build it from this pattern when capture detail lands — don't invent
-  a second anatomy.
+- **Detail/inspector.** `CaptureInspectorSheet` (bottom sheet, opened by
+  tapping a card in For You / Library / Search): DETAIL meta (kind, date,
+  AI status), SUMMARY, BODY/TRANSCRIPT, TAGS (wrapping FlowRow), then a
+  right-aligned actions row (Process / Trash). Don't invent a second
+  detail anatomy.
 
 ## §3 Anti-patterns (scan every screen; zero hits to ship)
 
