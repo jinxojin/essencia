@@ -442,6 +442,25 @@ impl CollectionFfi {
     }
 }
 
+/// One rendered backup file: path relative to the backup folder
+/// plus its full text contents (ADR-0036).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct BackupTextFileFfi {
+    pub relative_path: String,
+    pub contents: String,
+}
+
+/// Rendered workspace backup (ADR-0036): the file tree the shell
+/// writes into a timestamped folder, plus the summary counts.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct BackupFilesFfi {
+    pub files: Vec<BackupTextFileFfi>,
+    pub capture_count: u32,
+    pub task_count: u32,
+    pub collection_count: u32,
+    pub event_count: u32,
+}
+
 /// Plain-data calendar-event record.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct SpaceEventFfi {
@@ -908,6 +927,37 @@ impl CoreHandle {
             .iter()
             .map(SpaceEventFfi::from)
             .collect())
+    }
+
+    /// Renders the full workspace backup (ADR-0036): `backup.json`,
+    /// `TASKS.md`, `COLLECTIONS.md`, and one Markdown file per active
+    /// capture, mirroring the desktop exporter's file tree. Pure
+    /// rendering over the store snapshot — the shell owns writing.
+    pub fn render_workspace_backup(&self) -> Result<BackupFilesFfi, CoreError> {
+        const BACKUP_LIMIT: usize = 100_000;
+        let inner = self.lock()?;
+        let backup = crate::backup::WorkspaceBackup {
+            captures: inner.db.list_captures(BACKUP_LIMIT)?,
+            events: inner.db.list_space_events(BACKUP_LIMIT)?,
+            tasks: inner.db.list_tasks(BACKUP_LIMIT)?,
+            collections: inner.db.list_collections(BACKUP_LIMIT)?,
+            trashed_captures: inner.db.list_trashed_captures(BACKUP_LIMIT)?,
+        };
+        let rendered = backup.files().map_err(|e| failure(&e))?;
+        Ok(BackupFilesFfi {
+            files: rendered
+                .files
+                .into_iter()
+                .map(|(relative_path, contents)| BackupTextFileFfi {
+                    relative_path,
+                    contents,
+                })
+                .collect(),
+            capture_count: rendered.capture_count as u32,
+            task_count: rendered.task_count as u32,
+            collection_count: rendered.collection_count as u32,
+            event_count: rendered.event_count as u32,
+        })
     }
 
     /// Serialized next outbound `EventBatch` JSON for `peer_device_id`

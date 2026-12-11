@@ -23,6 +23,7 @@
 //! HTTP to a self-hosted node) live in a separate crate so the core stays
 //! testable without a network.
 
+pub mod backup;
 pub mod crypto;
 pub mod derive;
 pub mod domain;
@@ -39,6 +40,7 @@ pub mod sync;
 #[cfg(feature = "store")]
 pub mod workspace;
 
+pub use backup::{BackupFiles, BackupSnapshot, WorkspaceBackup};
 pub use crypto::{CryptoError, DeviceIdentity, SealedEnvelope, VaultKey, content_hash};
 pub use domain::{
     AiStamp, Capture, CaptureKind, CaptureLink, Collection, CollectionKind, SpaceEvent, SyncStamp,
