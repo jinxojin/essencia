@@ -182,21 +182,25 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
 - **Search.** No in-content field — the dock's search-input mode holds the
   one shared query field (ADR-0016; scaffold-owned, live filtering over
   title/body/summary/transcript/tags); recent captures when the query is
-  empty, result rows when querying; tap → inspector. Row meta is the
-  same time-within-24h/date stamp, no kind prefix (ADR-0023).
+  empty, result rows when querying; tap → inspector. Rows mirror the
+  Library card anatomy (ADR-0030): body SemiBold `textPrimary` title with
+  the time-within-24h/date stamp mono at the title's right, no kind
+  prefix (ADR-0023), preview below at reserved 2 lines for uniform rows.
 - **Settings (grouped menu → drill-down, desktop settings anatomy,
   visual overhaul ADR-0028).** Root = two grouped panels under mono
   section labels (`PREFERENCES`: Appearance / Local AI / Capture;
   `DEVICE & DATA`: Storage / Sync / About); each row is tall (≥64dp)
-  with a 48dp `surfaceRaised` icon tile, `md` semibold title, one-line
-  subtitle, a live trailing current value (theme, Auto/Manual, On/Off,
+  with a 48dp `surfaceRaised` icon tile, body semibold title (same tier
+  as capture card titles, ADR-0030 — Settings keeps its airy spacing but
+  no longer types a tier louder than the app), one-line subtitle, a live
+  trailing current value in tabular mono (theme, Auto/Manual, On/Off,
   total bytes, paired count, version) and chevron, hairlines inset past
   the tile. Selecting a row swaps to a back header (arrow in a raised
-  tile + "Settings" `md` semibold + mono uppercase group label stacked
+  tile + "Settings" body semibold + mono uppercase group label stacked
   under it; Android system-back returns to the root too) above that
   group's cards — one section per card, `lg` card padding/gaps, one job
   per page, no long all-groups scroll. Inside detail pages: section
-  titles are `md` semibold, descriptions run full width under the title
+  titles are body semibold, descriptions run full width under the title
   (never squeezed beside a switch — switch rows are title + switch,
   description below), actions are full-width buttons, mono readouts
   (bench, device id, ADB) sit in raised copyable sub-panels, and

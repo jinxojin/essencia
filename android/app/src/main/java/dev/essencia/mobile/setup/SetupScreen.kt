@@ -293,7 +293,7 @@ fun SettingsScreen(
                         Text(
                             "Settings",
                             color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.md,
+                            fontSize = EssenciaTypeSizes.body,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                         )
@@ -640,7 +640,6 @@ fun SettingsScreen(
                                             peer.label.ifBlank { "Paired device" },
                                             color = colors.textPrimary,
                                             fontSize = EssenciaTypeSizes.body,
-                                            fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -681,7 +680,7 @@ fun SettingsScreen(
                                 Text(
                                     "Essencia",
                                     color = colors.textPrimary,
-                                    fontSize = EssenciaTypeSizes.lg,
+                                    fontSize = EssenciaTypeSizes.md,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
@@ -750,9 +749,9 @@ private enum class SetupPage(
     ),
 }
 
-/** Settings root row (ADR-0028): 48dp icon tile on `surfaceRaised`, xl
- *  title + readable subtitle, live current [value] and chevron trailing,
- *  whole row tappable at a generous ≥64dp height. */
+/** Settings root row (ADR-0028, type tier ADR-0030): 48dp icon tile on
+ *  `surfaceRaised`, body SemiBold title + readable subtitle, live current
+ *  [value] (tabular mono) and chevron trailing, ≥64dp row height. */
 @Composable
 private fun SetupMenuRow(entry: SetupPage, value: String, onClick: () -> Unit) {
     val colors = EssenciaTheme.colors
@@ -786,7 +785,7 @@ private fun SetupMenuRow(entry: SetupPage, value: String, onClick: () -> Unit) {
             Text(
                 text = entry.label,
                 color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.md,
+                fontSize = EssenciaTypeSizes.body,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -806,6 +805,8 @@ private fun SetupMenuRow(entry: SetupPage, value: String, onClick: () -> Unit) {
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
             fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.Monospace,
+            style = TextStyle(fontFeatureSettings = "tnum"),
             maxLines = 1,
         )
         Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
@@ -818,13 +819,15 @@ private fun SetupMenuRow(entry: SetupPage, value: String, onClick: () -> Unit) {
     }
 }
 
-/** Detail-card section title: large enough to scan on a settings page. */
+/** Detail-card section title: body SemiBold, the same tier as capture
+ *  card titles on the other tabs (ADR-0030 — Settings type matched the
+ *  app instead of shouting a tier louder). */
 @Composable
 private fun SettingsCardTitle(text: String) {
     Text(
         text = text,
         color = EssenciaTheme.colors.textPrimary,
-        fontSize = EssenciaTypeSizes.md,
+        fontSize = EssenciaTypeSizes.body,
         fontWeight = FontWeight.SemiBold,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
@@ -859,7 +862,7 @@ private fun SettingsSwitchSection(
         Text(
             text = title,
             color = colors.textPrimary,
-            fontSize = EssenciaTypeSizes.md,
+            fontSize = EssenciaTypeSizes.body,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
             maxLines = 2,
@@ -913,7 +916,6 @@ private fun SettingsStorageRow(label: String, size: String) {
             text = label,
             color = colors.textPrimary,
             fontSize = EssenciaTypeSizes.body,
-            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),

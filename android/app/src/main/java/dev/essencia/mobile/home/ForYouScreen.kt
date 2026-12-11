@@ -115,7 +115,7 @@ fun ForYouScreen(
                                     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                                     Text(
                                         text = event.location,
-                                        color = EssenciaTheme.colors.textMuted,
+                                        color = EssenciaTheme.colors.textSecondary,
                                         fontSize = EssenciaTypeSizes.small,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -181,7 +181,7 @@ private fun PendingTasksHero(pending: List<TaskFfi>, overdue: Int) {
                 Text(
                     text = if (count == 1) "pending task" else "pending tasks",
                     color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.lg,
+                    fontSize = EssenciaTypeSizes.md,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

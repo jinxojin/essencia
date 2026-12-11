@@ -344,7 +344,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     Text(
                         "${eachPack.displayName} pack",
                         color = colors.textPrimary,
-                        fontSize = EssenciaTypeSizes.md,
+                        fontSize = EssenciaTypeSizes.body,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         modifier = Modifier.weight(1f),
@@ -405,7 +405,6 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                             model.displayName,
                             color = colors.textPrimary,
                             fontSize = EssenciaTypeSizes.body,
-                            fontWeight = FontWeight.SemiBold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -524,7 +523,6 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     custom.displayName,
                     color = colors.textPrimary,
                     fontSize = EssenciaTypeSizes.body,
-                    fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -602,13 +600,14 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
     }
 }
 
-/** Section title inside a models card, matching Settings detail cards. */
+/** Section title inside a models card, matching Settings detail cards
+ *  (body SemiBold tier, ADR-0030). */
 @Composable
 private fun ModelsCardTitle(text: String) {
     Text(
         text = text,
         color = EssenciaTheme.colors.textPrimary,
-        fontSize = EssenciaTypeSizes.md,
+        fontSize = EssenciaTypeSizes.body,
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,

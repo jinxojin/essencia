@@ -1,9 +1,12 @@
 package dev.essencia.mobile.search
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -12,9 +15,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaEmptyState
@@ -112,13 +117,33 @@ private fun SearchResultList(
     ) {
         items(results, key = { it.id }) { note ->
             EssenciaCard(modifier = Modifier.clickable { onOpenNote(note) }) {
-                Text(
-                    text = note.title.ifBlank { "(untitled)" },
-                    color = colors.textDisplay,
-                    fontSize = EssenciaTypeSizes.body,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // Same title+stamp anatomy as the Library card (ADR-0030):
+                // body SemiBold title in textPrimary, timestamp mono at
+                // the title's right — one capture-title treatment per app.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                ) {
+                    Text(
+                        text = note.title.ifBlank { "(untitled)" },
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = captureCardMetaDate(note.createdAt, note.hlc, now),
+                        color = colors.textMuted,
+                        fontSize = EssenciaTypeSizes.caption,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        modifier = Modifier.padding(top = EssenciaSpacing.xs),
+                    )
+                }
                 val preview = note.summary.ifBlank { note.body }
                 // Always rendered at two reserved lines (blank when
                 // there is no preview) so every result row has the
@@ -130,14 +155,6 @@ private fun SearchResultList(
                     maxLines = 2,
                     minLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = captureCardMetaDate(note.createdAt, note.hlc, now),
-                    color = colors.textMuted,
-                    fontSize = EssenciaTypeSizes.caption,
-                    fontFamily = FontFamily.Monospace,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                    maxLines = 1,
                 )
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))

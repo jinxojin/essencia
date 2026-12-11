@@ -35,7 +35,9 @@ checkable by grep/inspection alone (see
    max 1 per screen. Never render `Doto` at `16–22.sp`; screen/card/sheet
    titles use `UiFont` SemiBold.
 4. **Per-screen font budget.** Max 2 font families (3 only when a Doto hero
-   metric is present), max 3 sizes, max 2 weights.
+   metric is present), max 3 sizes, max 2 weights. Sole exception: the
+   For You home hero screen (display-size count + its label tier + body +
+   meta tiers, ADR-0030) — no other screen may exceed 3 sizes.
 5. **4.dp spacing grid & 48.dp touch targets.** All gaps/padding come from
    `EssenciaSpacing` (`4, 8, 12, 16, 24, 32, 48.dp`). No odd spacing literals
    (`2.dp`, `6.dp`, `10.dp`, `14.dp`). `1.dp` hairlines and `2.dp` focus rings

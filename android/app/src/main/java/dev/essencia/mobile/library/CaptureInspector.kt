@@ -108,7 +108,7 @@ fun CaptureInspectorSheet(
                 Text(
                     text = note.title.ifBlank { "(untitled)" },
                     modifier = Modifier.weight(1f),
-                    color = colors.textDisplay,
+                    color = colors.textPrimary,
                     fontSize = EssenciaTypeSizes.md,
                     fontWeight = FontWeight.SemiBold,
                 )
