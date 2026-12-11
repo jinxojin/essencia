@@ -376,7 +376,9 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
 
         for (eachPack in ModelCatalog.PACKS) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-            EssenciaCard(padding = EssenciaSpacing.lg) {
+            // Tighter pack box (ADR-0036): md padding, not the lg
+            // detail-card air — collapsed packs should stay small.
+            EssenciaCard(padding = EssenciaSpacing.md) {
                 val packExpanded = eachPack.id in expandedPacks
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -434,7 +436,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 if (eachPack.id == selectedPackId) {
                     // Selected state as a greyed-out, unclickable button,
                     // full-width in the same slot as "Use this pack"
@@ -464,9 +466,9 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                 eachPack.models.forEachIndexed { modelIndex, model ->
                     val installed = isInstalled(model)
                     val isDownloading = downloadingId == model.id
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                     EssenciaDivider()
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
                             model.displayName,

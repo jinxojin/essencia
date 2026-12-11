@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings as AndroidSettings
 import android.view.accessibility.AccessibilityManager
@@ -42,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,11 +61,19 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.components.EssenciaAiBadge
+import dev.essencia.mobile.components.EssenciaBackHeader
+import dev.essencia.mobile.components.EssenciaBanner
+import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.capture.CaptureNotification
+import dev.essencia.mobile.capture.EngineAlwaysOn
+import dev.essencia.mobile.models.ModelRegistry
+import dev.essencia.mobile.models.ModelTask
+import dev.essencia.mobile.models.NativeCpuGate
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaPillRow
 import dev.essencia.mobile.components.EssenciaSectionLabel
@@ -75,7 +85,9 @@ import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.PairedDeviceFfi
@@ -103,6 +115,11 @@ fun SettingsScreen(
     onThemeModeChange: (String) -> Unit,
     extraDark: Boolean,
     onExtraDarkChange: (Boolean) -> Unit,
+    // Drill-down page hoisted to the scaffold (ADR-0035) so returning
+    // from the full-screen Trash/Pairing swaps (and tab switches)
+    // lands back on the detail page the user came from.
+    pageName: String?,
+    onPageChange: (String?) -> Unit,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -128,6 +145,84 @@ fun SettingsScreen(
     var gesturePrewarm by remember {
         mutableStateOf(dev.essencia.mobile.capture.GesturePrewarm.isEnabled(context))
     }
+    var engineAlwaysOn by remember {
+        mutableStateOf(EngineAlwaysOn.isEnabled(context))
+    }
+    val settingsScope = rememberCoroutineScope()
+
+    // Turning "always on" on warms right now (same selection + gate
+    // the processor uses), so the user feels it immediately instead
+    // of at the next app launch. Best-effort, off the main thread.
+    fun warmEngineNow() {
+        val currentTransport = transport ?: return
+        settingsScope.launch {
+            val registry = ModelRegistry(context)
+            if (!NativeCpuGate.deviceSupported()) return@launch
+            val textPath = registry.resolvedModelPath(ModelTask.TEXT) ?: ""
+            val speechPath = registry.resolvedModelPath(ModelTask.SPEECH) ?: ""
+            if (textPath.isEmpty() && speechPath.isEmpty()) return@launch
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    currentTransport.warmProcessingEngine(
+                        textPath, 0u, speechPath, "",
+                    )
+                }
+            }
+        }
+    }
+    // Workspace backup (ADR-0036): SAF tree picker on first use, then
+    // the persisted tree is reused one-tap. Mirrors the desktop flow
+    // (in-progress badge, inert button, mono result, copyable error).
+    var backupExporting by remember { mutableStateOf(false) }
+    var backupResult by remember { mutableStateOf<BackupOutcome?>(null) }
+    var backupError by remember { mutableStateOf<String?>(null) }
+
+    var startBackupExport: (Uri) -> Unit = {}
+
+    val backupTreeLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            } catch (e: Exception) {
+                // One-shot grant still covers this export.
+            }
+            WorkspaceBackup.saveTreeUri(context, uri)
+            startBackupExport(uri)
+        }
+    }
+
+    startBackupExport = { treeUri ->
+        val currentCore = core
+        if (currentCore != null) {
+            backupExporting = true
+            backupError = null
+            settingsScope.launch {
+                try {
+                    val outcome = withContext(Dispatchers.IO) {
+                        WorkspaceBackup.export(context, currentCore, treeUri)
+                    }
+                    backupResult = outcome
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: SecurityException) {
+                    // Persisted grant revoked: forget the folder, re-pick.
+                    WorkspaceBackup.clearTreeUri(context)
+                    backupTreeLauncher.launch(null)
+                } catch (e: Exception) {
+                    backupError = e.message ?: "backup export failed"
+                } finally {
+                    backupExporting = false
+                }
+            }
+        }
+    }
+
     var resumeTick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -194,8 +289,10 @@ fun SettingsScreen(
         }
     }
 
-    var page by remember { mutableStateOf<SetupPage?>(null) }
-    androidx.activity.compose.BackHandler(enabled = page != null) { page = null }
+    val page = pageName?.let { name ->
+        SetupPage.entries.firstOrNull { it.name == name }
+    }
+    androidx.activity.compose.BackHandler(enabled = page != null) { onPageChange(null) }
 
     // Desktop settings anatomy: root = grouped menu rows in one panel;
     // detail = back header + the selected group's card. key(page) resets
@@ -244,7 +341,7 @@ fun SettingsScreen(
                 )
                 groups.forEachIndexed { groupIndex, (groupLabel, entries) ->
                     if (groupIndex > 0) {
-                        Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                     }
                     EssenciaSectionLabel(groupLabel)
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
@@ -260,50 +357,17 @@ fun SettingsScreen(
                             SetupMenuRow(
                                 entry = entry,
                                 value = currentValues.getValue(entry),
-                            ) { page = entry }
+                            ) { onPageChange(entry.name) }
                         }
                     }
                 }
             } else {
                 val current = page!!
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .clickable { page = null }
-                        .semantics { contentDescription = "Back to Settings" },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(EssenciaSpacing.xxl)
-                            .clip(RoundedCornerShape(EssenciaRadius.medium))
-                            .background(colors.surfaceRaised)
-                            .border(1.dp, colors.dividerSubtle, RoundedCornerShape(EssenciaRadius.medium)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(
-                                dev.essencia.mobile.R.drawable.ic_arrow_back,
-                            ),
-                            contentDescription = null,
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(EssenciaSpacing.md))
-                    Column {
-                        Text(
-                            "Settings",
-                            color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.body,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
-                        EssenciaSectionLabel(current.label.uppercase())
-                    }
-                }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                EssenciaBackHeader(
+                    groupLabel = current.label,
+                    onBack = { onPageChange(null) },
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                 when (current) {
                     SetupPage.Appearance -> {
                             EssenciaCard(padding = EssenciaSpacing.lg) {
@@ -329,9 +393,9 @@ fun SettingsScreen(
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                                 EssenciaDivider()
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                                 SettingsSwitchSection(
                                     title = "Extra dark",
                                     description = "Pure-black OLED variant of Dark. " +
@@ -348,8 +412,8 @@ fun SettingsScreen(
                             EssenciaCard(padding = EssenciaSpacing.lg) {
                                 SettingsSwitchSection(
                                     title = "Process captures automatically",
-                                    description = "Runs on this phone right after capture, " +
-                                        "while the app is open. Off = manual Process only.",
+                                    description = "Process on-device right after capture. " +
+                                        "Off = manual only.",
                                     checked = autoProcess,
                                     onCheckedChange = { enabled ->
                                         autoProcess = enabled
@@ -357,21 +421,32 @@ fun SettingsScreen(
                                             .setEnabled(context, enabled)
                                     },
                                 )
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                                 EssenciaDivider()
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                                 SettingsSwitchSection(
                                     title = "Warm engine on capture",
-                                    description = "Starts loading the AI models the moment " +
-                                        "a capture gesture begins (Essential Key, volume " +
-                                        "shortcut), so processing is ready as soon as you " +
-                                        "finish. Holds the models in memory until idle. " +
-                                        "Off = load only once the app is open.",
+                                    description = "Load the AI models when a capture starts, " +
+                                        "so processing is instant. Off = load on app open.",
                                     checked = gesturePrewarm,
                                     onCheckedChange = { enabled ->
                                         gesturePrewarm = enabled
                                         dev.essencia.mobile.capture.GesturePrewarm
                                             .setEnabled(context, enabled)
+                                    },
+                                )
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                                EssenciaDivider()
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                                SettingsSwitchSection(
+                                    title = "Keep AI engine always on",
+                                    description = "Never unload the models while Essencia " +
+                                        "is open. Off = unload after 120s idle.",
+                                    checked = engineAlwaysOn,
+                                    onCheckedChange = { enabled ->
+                                        engineAlwaysOn = enabled
+                                        EngineAlwaysOn.setEnabled(context, enabled)
+                                        if (enabled) warmEngineNow()
                                     },
                                 )
                             }
@@ -612,6 +687,55 @@ fun SettingsScreen(
                             }
                             Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                             EssenciaCard(padding = EssenciaSpacing.lg) {
+                                SettingsCardTitle("Backup")
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                                SettingsCardDescription(
+                                    "Export every capture, task, and collection to a " +
+                                        "folder with Markdown notes and a lossless backup.json.",
+                                )
+                                if (backupExporting) {
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                    EssenciaAiBadge("EXPORTING")
+                                }
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                                EssenciaButton(
+                                    label = if (backupExporting) {
+                                        "Exporting…"
+                                    } else {
+                                        "Export backup"
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    variant = EssenciaButtonVariant.Primary,
+                                    enabled = core != null && !backupExporting,
+                                    onClick = {
+                                        val saved = WorkspaceBackup.savedTreeUri(context)
+                                        if (saved != null) {
+                                            startBackupExport(saved)
+                                        } else {
+                                            backupTreeLauncher.launch(null)
+                                        }
+                                    },
+                                )
+                                backupResult?.let { outcome ->
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                    SettingsMonoPanel(
+                                        "${outcome.folderName}\n" +
+                                            "${outcome.captureCount} captures · " +
+                                            "${outcome.taskCount} tasks · " +
+                                            "${outcome.collectionCount} collections · " +
+                                            "${outcome.eventCount} events",
+                                    )
+                                }
+                                backupError?.let { msg ->
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                    EssenciaBanner(
+                                        message = msg,
+                                        tone = EssenciaBannerTone.Error,
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                            EssenciaCard(padding = EssenciaSpacing.lg) {
                                 SettingsCardTitle("Trash")
                                 Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                                 SettingsCardDescription(
@@ -779,10 +903,12 @@ private fun SetupMenuRow(entry: SetupPage, value: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
+            // No vertical row padding (ADR-0036): the panel's uniform
+            // md card padding is the only inset, so top/bottom panel
+            // spacing matches the left/right. Rows stay ≥56dp.
+            .heightIn(min = 56.dp)
             .clickable(onClick = onClick)
-            .semantics { contentDescription = entry.label }
-            .padding(vertical = EssenciaSpacing.sm),
+            .semantics { contentDescription = entry.label },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

@@ -297,6 +297,10 @@ private fun EssenciaScaffoldScreen(
     }
     var trashCount by remember { mutableStateOf(0) }
     var showTrash by remember { mutableStateOf(false) }
+    // Settings drill-down page (ADR-0035): hoisted here so the Trash /
+    // Pairing full-screen swaps — which unmount SettingsScreen — return
+    // to the detail page the user came from.
+    var settingsPageName by remember { mutableStateOf<String?>(null) }
     var inspectorId by remember { mutableStateOf<String?>(null) }
     var notes by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
     // For You home data (ADR-0017): tasks/events reload whenever the
@@ -447,8 +451,12 @@ private fun EssenciaScaffoldScreen(
         }
     }
 
-    // Pairing flow (M3): full-screen swap while active.
+    // Pairing flow (M3): full-screen swap while active. System Back
+    // returns to Settings (ADR-0035) instead of exiting the app; the
+    // scanner activity and confirm dialog consume Back first while
+    // they are up.
     if (showPairing) {
+        BackHandler { showPairing = false }
         val currentHandle = handle
         val currentSecret = secretKeyBase64
         val currentVault = vaultKeyBase64
@@ -509,6 +517,8 @@ private fun EssenciaScaffoldScreen(
     }
 
     if (showTrash) {
+        // System Back returns to Settings (ADR-0035), not app exit.
+        BackHandler { showTrash = false }
         val current = handle
         if (current != null) {
             dev.essencia.mobile.trash.TrashScreen(
@@ -531,11 +541,11 @@ private fun EssenciaScaffoldScreen(
                     .fillMaxSize()
                     .padding(EssenciaSpacing.lg),
             ) {
-                EssenciaButton(
-                    label = "Back",
-                    variant = EssenciaButtonVariant.Ghost,
-                    onClick = { showTrash = false },
+                dev.essencia.mobile.components.EssenciaBackHeader(
+                    groupLabel = "Storage",
+                    onBack = { showTrash = false },
                 )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
                 EssenciaBanner(
                     message = startupError ?: "Opening workspace…",
                     tone = if (startupError != null) {
@@ -659,6 +669,8 @@ private fun EssenciaScaffoldScreen(
                     extraDark = extraDark,
                     onThemeModeChange = onThemeModeChange,
                     onExtraDarkChange = onExtraDarkChange,
+                    pageName = settingsPageName,
+                    onPageChange = { settingsPageName = it },
                 )
             }
         }

@@ -497,7 +497,11 @@ fun rememberCaptureProcessor(
     }
     LaunchedEffect(processor.processingNoteId, processor.recording) {
         kotlinx.coroutines.delay(120_000)
-        if (processor.processingNoteId == null && !processor.recording) {
+        // "Keep AI engine always on" (ADR-0034) disables the idle
+        // unload entirely while the process lives.
+        if (processor.processingNoteId == null && !processor.recording &&
+            !dev.essencia.mobile.capture.EngineAlwaysOn.isEnabled(context)
+        ) {
             processor.unloadEngine()
         }
     }

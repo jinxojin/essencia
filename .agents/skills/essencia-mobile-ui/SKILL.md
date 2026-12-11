@@ -185,7 +185,8 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   empty, result rows when querying; tap → inspector. Rows mirror the
   Library card anatomy (ADR-0030): body SemiBold `textPrimary` title with
   the time-within-24h/date stamp mono at the title's right, no kind
-  prefix (ADR-0023), preview below at reserved 2 lines for uniform rows.
+  prefix (ADR-0023), preview below hugging content, truncated to
+  exactly one line (ADR-0034/0036).
 - **Settings (grouped menu → drill-down, desktop settings anatomy,
   visual overhaul ADR-0028).** Root = two grouped panels under mono
   section labels (`PREFERENCES`: Appearance / Local AI / Capture;
@@ -205,14 +206,20 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   description below), actions are full-width buttons, mono readouts
   (bench, device id, ADB) sit in raised copyable sub-panels, and
   breakdowns (storage bytes) are label-left / tabular-mono-right rows
-  with hairlines. Live state only (paired devices, bench summary, byte
+  with hairlines; Storage also carries the Backup card (desktop-style
+  workspace export via SAF, ADR-0036). Root menu rows have no vertical
+  padding (56dp min) so the panel's uniform `md` inset matches on all
+  sides, and divider-adjacent spacers are `lg`, not `xl` (ADR-0036
+  tightening). Live state only (paired devices, bench summary, byte
   sizes in tabular mono). Trash and Pairing stay scaffold-level
   sub-screens opened from the Storage / Sync detail pages; Models is
   embedded inline in the Local AI detail page (ADR-0029). The Local AI
   root glyph is a brain (`ic_brain`); Appearance theme pills are equal
-  weighted thirds across the card. The Local AI card carries two
-  switches: "Process captures automatically" and "Warm engine on
-  capture" (gesture-decision pre-warm, default on, ADR-0033).
+  weighted thirds across the card. The Local AI card carries three
+  switches: "Process captures automatically", "Warm engine on
+  capture" (gesture-decision pre-warm, default on, ADR-0033), and
+  "Keep AI engine always on" (disables the 120 s idle unload while
+  the process lives, default off, ADR-0034).
   Destructive/unpair actions isolated at the group's end or in a confirm
   sheet. Theme follows the system by default (persisted
   System/Light/Dark + Extra Dark choice in the Appearance detail).
@@ -235,13 +242,22 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   retry path for a deleted/failed model on the selected pack), then a
   Custom models card (full-width Import, wrapping Use-for-* actions).
   One primary action per pack; progress is real bytes.
-- **Pairing (wizard).** One step per screen: show QR → scan → fingerprint
-  confirm (mono, copyable, side-by-side comparable) → result. Back always
-  available; errors copyable; never auto-advance past the fingerprint step.
-- **Trash (list + confirm).** Same card anatomy as Capture minus Process:
-  Restore (`Ghost`) inline; "Delete forever" only via `EssenciaModalSheet`
-  confirm with `Destructive` button pointed at the consequence. Empty =
-  `EssenciaEmptyState`.
+- **Pairing (wizard; full-screen swap from Settings > Sync,
+  ADR-0035).** Settings back header (`EssenciaBackHeader`, "SYNC") +
+  section cards: SHOW CODE (centered QR + fingerprint badge +
+  compare copy), SCAN (full-width Primary), PAIRED DEVICES (peer
+  cards, Unpair `Destructive`); fingerprint confirm dialog (mono,
+  side-by-side comparable) is the gate — never auto-advance past it;
+  errors copyable banners. System Back returns to Settings > Sync
+  (scanner/dialog consume Back first while up).
+- **Trash (list + confirm; full-screen swap from Settings >
+  Storage, ADR-0035).** Same back header ("STORAGE"); cards mirror
+  Library/Search anatomy (SemiBold title + mono stamp, hug-content
+  preview): Restore (`Secondary`) + "Delete forever" (`Destructive`)
+  right-aligned, delete only via `EssenciaModalSheet` confirm
+  pointed at the consequence; failures surface in an error banner.
+  Empty = `EssenciaEmptyState`. System Back returns to Settings >
+  Storage.
 - **Detail/inspector.** `CaptureInspectorSheet` (bottom sheet, opened by
   tapping a card in For You / Library / Search): title row with the
   date stamp at its right, no kind header (Essential Yellow AI badge

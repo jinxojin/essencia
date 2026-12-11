@@ -29,10 +29,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.ui.text.style.TextOverflow
+import dev.essencia.mobile.components.EssenciaBackHeader
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
@@ -150,65 +152,76 @@ fun PairingScreen(
             .fillMaxSize()
             .background(colors.background)
             .verticalScroll(rememberScrollState())
-            .padding(EssenciaSpacing.lg),
+            .padding(
+                start = EssenciaSpacing.md,
+                end = EssenciaSpacing.md,
+                top = EssenciaSpacing.md,
+                bottom = EssenciaSpacing.xl,
+            ),
     ) {
-        EssenciaButton(
-            label = "Back",
-            variant = EssenciaButtonVariant.Ghost,
-            onClick = onBack,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        Text("Pair device", fontSize = EssenciaTypeSizes.xl, color = colors.textDisplay)
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        // Settings drill-down back header (ADR-0035); system Back is
+        // handled by the scaffold swap in MainActivity.
+        EssenciaBackHeader(groupLabel = "Sync", onBack = onBack)
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
 
         EssenciaSectionLabel("SHOW CODE")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        val bitmap = qrBitmap
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap.asImageBitmap(),
-                contentDescription = "Essencia pairing QR code",
-                modifier = Modifier.size(240.dp),
-            )
-        } else {
-            Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textMuted)
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        fingerprint?.let { fp ->
-            EssenciaFingerprintBadge(fingerprint = fp)
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        EssenciaCard(padding = EssenciaSpacing.lg) {
+            val bitmap = qrBitmap
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "Essencia pairing QR code",
+                        modifier = Modifier.size(240.dp),
+                    )
+                } else {
+                    Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textMuted)
+                }
+            }
+            fingerprint?.let { fp ->
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                EssenciaFingerprintBadge(fingerprint = fp)
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Text(
+                    "Compare this fingerprint with the other device before accepting.",
+                    fontSize = EssenciaTypeSizes.small,
+                    color = colors.textMuted,
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             Text(
-                "Compare this fingerprint with the other device before accepting.",
+                "This code contains your vault key. Only show or scan it with devices you intend to pair.",
                 fontSize = EssenciaTypeSizes.small,
-                color = colors.textMuted,
+                color = colors.textSecondary,
             )
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        Text(
-            "This code contains your vault key. Only show or scan it with devices you intend to pair.",
-            fontSize = EssenciaTypeSizes.small,
-            color = colors.textSecondary,
-        )
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
         EssenciaSectionLabel("SCAN")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        Text(
-            "Or scan the other device's code",
-            fontSize = EssenciaTypeSizes.small,
-            color = colors.textSecondary,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaButton(
-            label = "Scan pairing QR",
-            variant = EssenciaButtonVariant.Primary,
-            onClick = {
-                val options = ScanOptions()
-                    .setPrompt("Scan the other device's Essencia pairing QR")
-                    .setOrientationLocked(true)
-                scanLauncher.launch(options)
-            },
-        )
+        EssenciaCard(padding = EssenciaSpacing.lg) {
+            Text(
+                "Or scan the other device's code",
+                fontSize = EssenciaTypeSizes.small,
+                color = colors.textSecondary,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            EssenciaButton(
+                label = "Scan pairing QR",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Primary,
+                onClick = {
+                    val options = ScanOptions()
+                        .setPrompt("Scan the other device's Essencia pairing QR")
+                        .setOrientationLocked(true)
+                    scanLauncher.launch(options)
+                },
+            )
+        }
 
         message?.let { msg ->
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
@@ -226,11 +239,13 @@ fun PairingScreen(
         EssenciaSectionLabel("PAIRED DEVICES")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         if (peers.isEmpty()) {
-            Text(
-                "No paired devices yet.",
-                fontSize = EssenciaTypeSizes.small,
-                color = colors.textMuted,
-            )
+            EssenciaCard {
+                Text(
+                    "No paired devices yet.",
+                    fontSize = EssenciaTypeSizes.small,
+                    color = colors.textMuted,
+                )
+            }
         }
         peers.forEach { peer ->
             EssenciaCard {
@@ -246,6 +261,7 @@ fun PairingScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                         Text(
                             "DEVICE ${peer.deviceId}",
                             fontSize = EssenciaTypeSizes.caption,
@@ -289,7 +305,14 @@ fun PairingScreen(
         AlertDialog(
             onDismissRequest = { pending = null },
             containerColor = colors.surface,
-            title = { Text("Pair with ${candidate.label}?", color = colors.textDisplay) },
+            title = {
+                Text(
+                    "Pair with ${candidate.label}?",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
             text = {
                 Column {
                     EssenciaFingerprintBadge(fingerprint = candidate.fingerprint)

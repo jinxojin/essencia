@@ -27,6 +27,11 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 - **`EssenciaSectionLabel`** — Uppercase `1–3` plain words (`"SYNC"`,
   `"PAIRING"`, `"STORAGE"`), `MonoFont`, `11.sp`, `textMuted`, wide tracking.
 - **`EssenciaDivider`** — `1.dp` `HorizontalDivider` using `dividerSubtle`.
+- **`EssenciaBackHeader(groupLabel, onBack, title = "Settings")`** — Settings
+  drill-down back header (ADR-0028/0035): back arrow in a raised tile +
+  title (body SemiBold) with the mono uppercase group label under it; whole
+  row tappable (min 56dp). Used by Settings details, Trash, and Pairing;
+  system Back is the caller's `BackHandler`.
 - **`EssenciaEmptyState(title, body, action?)`** — Full-width centered column
   with `EssenciaSpacing.xl` vertical / `EssenciaSpacing.lg` horizontal padding
   and optional single action button. Never use left-aligned ad-hoc placeholder

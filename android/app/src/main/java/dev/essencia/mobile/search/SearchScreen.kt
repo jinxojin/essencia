@@ -145,17 +145,18 @@ private fun SearchResultList(
                     )
                 }
                 val preview = note.summary.ifBlank { note.body }
-                // Always rendered at two reserved lines (blank when
-                // there is no preview) so every result row has the
-                // same height regardless of preview length.
-                Text(
-                    text = preview,
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
-                    maxLines = 2,
-                    minLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // One-line hug-content preview (ADR-0034/0036): shown
+                // only when present, truncated to a single line so
+                // every row is exactly title + one preview line.
+                if (preview.isNotBlank()) {
+                    Text(
+                        text = preview,
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         }

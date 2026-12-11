@@ -2,15 +2,21 @@ package dev.essencia.mobile.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -18,9 +24,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.theme.EssenciaRadius
@@ -111,6 +121,62 @@ fun EssenciaModalSheet(
                 .padding(horizontal = EssenciaSpacing.lg, vertical = EssenciaSpacing.md),
             content = content,
         )
+    }
+}
+
+/**
+ * Drill-down back header (Settings detail anatomy, ADR-0028/0034):
+ * back arrow in a raised tile + title (body SemiBold) with the mono
+ * uppercase group label stacked under it. The whole row is the tap
+ * target (min 56.dp); system Back is handled by the caller's
+ * `BackHandler`, this is the visual affordance.
+ */
+@Composable
+fun EssenciaBackHeader(
+    groupLabel: String,
+    onBack: () -> Unit,
+    title: String = "Settings",
+    modifier: Modifier = Modifier,
+) {
+    val colors = EssenciaTheme.colors
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = EssenciaSpacing.xxxl + EssenciaSpacing.sm)
+            .clickable { onBack() }
+            .semantics { contentDescription = "Back to $title" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(EssenciaSpacing.xxl)
+                .clip(RoundedCornerShape(EssenciaRadius.medium))
+                .background(colors.surfaceRaised)
+                .border(
+                    1.dp,
+                    colors.dividerSubtle,
+                    RoundedCornerShape(EssenciaRadius.medium),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(dev.essencia.mobile.R.drawable.ic_arrow_back),
+                contentDescription = null,
+                tint = colors.textPrimary,
+                modifier = Modifier.size(EssenciaSpacing.xl),
+            )
+        }
+        Spacer(modifier = Modifier.width(EssenciaSpacing.md))
+        Column {
+            Text(
+                title,
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            EssenciaSectionLabel(groupLabel.uppercase())
+        }
     }
 }
 
