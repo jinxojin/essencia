@@ -97,7 +97,9 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   deterministic fallback. Slice 3 ✅ 2026-12-11: bridge `native`
   feature + Gradle `-P 31`/`GGML_CPU_ARM_ARCH`, registry model-path
   plumbing, `benchmark_text_model` FFI + persisted calibration,
-  `NativeCpuGate`. Slice 4 ✅ 2026-12-11: `essencia-whisper-ffi`
+  `NativeCpuGate`. Slice 5 ✅ 2026-12-11: mtmd vision proven on host
+  (Lite 0.8B + mmproj describe test image; hashes verified) + Android
+  builds. Slice 4 ✅ 2026-12-11: `essencia-whisper-ffi`
   facade cdylib + bridge dlopen (`CombinedBackend`), speech-model
   plumbing, Gradle wrapper-toolchain tasks (hidden visibility,
   packaged `libc++_shared.so`). Remaining: on-device model runs

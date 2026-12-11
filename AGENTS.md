@@ -99,9 +99,14 @@ capabilities — record unknowns as unknown and stop.
 5. **Transports are dumb.** `essencia-transport` moves sealed bytes and
    acknowledges them. A LAN peer, an `iroh` relay, or a self-hosted
    `essencia-node` must never need the vault key.
-6. **Capture is instant.** The phone's job is to capture and enqueue, not to
-   infer. Heavy AI (vision/text/ASR) runs on the desktop; capture never waits
-   on AI, sync, or network.
+6. **Capture is instant — AI is opt-in and manual (ADR-0008).** Capture
+   never waits on AI, sync, or network. On-device inference (text,
+   transcription, vision) is a designed capability *in addition to*
+   desktop AI: it runs only when the user taps Process on a capture,
+   in the foreground, with downloadable checksum-verified model packs
+   or user-imported files — never automatically, never in background.
+   Phone and desktop AI results are interchangeable through the
+   dual-stamp AI field group (ADR-0005).
 7. **Battery and silence.** No polling loops, no wake locks without an explicit
    user-visible foreground session, no background service the user did not start.
 8. **Privacy hardening is part of the feature.** `android:allowBackup="false"`,
@@ -111,15 +116,34 @@ capabilities — record unknowns as unknown and stop.
 ## Android shell map (M1)
 
 ```
+crates/
+  essencia-core/             pure domain/HLC/crypto/sync (+store/ffi features)
+  essencia-transport/        sealed-byte transport (iroh + LAN discovery)
+  essencia-inference/        prompt/pipeline/WAV (pure) + native llama/whisper
+                             behind native-llama/native-whisper features
+  essencia-mobile-ffi/       Android bridge cdylib (UniFFI TransportHandle;
+                             `native` feature links llama.cpp text engine)
+  essencia-whisper-ffi/      whisper.cpp facade cdylib, dlopened by the
+                             bridge (separate ggml copy — ADR-0008 slice 4)
 android/app/src/main/java/dev/essencia/mobile/
-  MainActivity.kt            Compose host, single-activity
+  MainActivity.kt            thin Compose host (workspace open + tab shell);
+                             keep screen composables in their packages below
   theme/                     Tokens.kt (synced to desktop TOKENS.toml), EssenciaTheme.kt
   components/                Reusable Essencia Compose primitives (docs/COMPONENTS.md)
-  capture/                   QuickSettings tile, share sheet, screen capture
-  essentialkey/              AccessibilityService state machine + Shizuku gate
-  sync/                      foreground sync session, QR pairing UI
-  core/                      generated UniFFI bindings (do not hand-edit)
+  capture/                   QuickSettings tile, share sheet, VoiceRecorder
+  identity/                  Keystore-wrapped device identity/vault cipher
+  models/                    model packs, downloader, registry, CpuFeatureGate
+  pairing/                   QR show/scan/fingerprint confirm (ADR-0007)
+  settings/                  Settings drill-down screen
+  trash/                     Trash screen (restore/purge)
+  sync/                      foreground SyncService + state holder
+  essentialkey/              AccessibilityService state machine + Shizuku gate (M2)
+  core/ (generated uniffi/)  generated UniFFI bindings (do not hand-edit)
 ```
+
+Soft size guideline: keep `MainActivity.kt` a thin host (aim ≲600 lines);
+extract new screens into their packages (`home/`, `library/`, …) rather
+than growing the host composable.
 
 `AccessibilityService` declares `canRequestFilterKeyEvents="true"` and maps
 single/double/triple/long press to capture actions; single press on Nothing OS
@@ -134,6 +158,8 @@ Run from the repo root before declaring work done:
 cargo fmt --check
 cargo check --workspace
 cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo clippy -p essencia-core --no-default-features --all-targets -- -D warnings
+cargo clippy -p essencia-mobile-ffi --all-targets -- -D warnings
 cargo test --workspace
 cargo test -p essencia-core --no-default-features
 cargo test -p essencia-transport --features iroh

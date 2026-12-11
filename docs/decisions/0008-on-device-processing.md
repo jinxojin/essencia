@@ -290,9 +290,20 @@ code. Notices in `THIRD_PARTY_NOTICES.md`.
    consumes `audio_path` captures whenever they exist. Chained
    text pass already happens inside the pipeline (utterance =
    transcript when no typed text).
-5. **Vision path:** llama.cpp multimodal spike (mmproj handling);
-   image → `image_caption`. Falls back to documented best-effort if
-   the spike fails.
+5. **Vision path — ✅ proven 2026-12-11 (slice 5):** mtmd feature
+   enabled; `generate_with_image` encodes via the mmproj projector
+   at the `<__media__>` placeholder (mtmd itself wraps Qwen3VL
+   embeddings in `<|vision_start|>…<|vision_end|>`, verified in the
+   bundled llama.cpp source — no prompt change needed), pixel-budget
+   downscale (1280 long side / 1280² px), vision-stage failures map
+   to `Rejected` so the ladder degrades to text-only. Host proof:
+   Lite Qwen3.5-0.8B + mmproj (catalog hashes verified) describe the
+   synthetic test image (red circle correct; small-model OCR garbles
+   printed text — quality is model-bound, pipeline is sound).
+   Android arm64+x86_64 mtmd cross-builds green; bridge/Kotlin
+   plumbing (vision_projector_path, VISION registry resolution,
+   CPU gate) done. Remaining vision polish: bench vision probe,
+   screenshot-kind-aware image sizing, on-phone run.
 6. **Polish:** per-task model override UI, storage management,
    low-storage / low-RAM honest errors, model upgrade prompts when
    the catalog version advances.

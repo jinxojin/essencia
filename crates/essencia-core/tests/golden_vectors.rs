@@ -8,7 +8,6 @@
 
 use essencia_core::crypto::VaultKey;
 use essencia_core::domain::{Capture, Collection, SpaceEvent, Task};
-use essencia_core::ids::DeviceId;
 use essencia_core::pairing::PairingPayload;
 use essencia_core::sync::SyncEvent;
 use serde_json::Value;
@@ -91,6 +90,7 @@ fn sealed_vectors_open_exactly_and_tampering_fails() {
 #[test]
 fn matrix_vectors_merge_as_specified() {
     use essencia_core::engine::SyncEngine;
+    use essencia_core::ids::DeviceId;
     use essencia_core::store::Database;
 
     let fx = fixture();

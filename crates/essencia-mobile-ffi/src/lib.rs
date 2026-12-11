@@ -149,6 +149,9 @@ fn outcome_from(stats: SessionStats, cancelled: bool) -> SyncOutcomeFfi {
 /// deterministically; fabricating output is never an option.
 struct CombinedBackend {
     text_model_path: String,
+    // Only read by the native text path; absent in default builds
+    // so the field is never dead code there (audit fix).
+    #[cfg(feature = "native")]
     vision_projector_path: String,
     speech_model_path: String,
     threads: u32,
@@ -198,8 +201,11 @@ fn make_backend(
     speech_model_path: &str,
     vision_projector_path: &str,
 ) -> Box<dyn essencia_inference::InferenceBackend> {
+    #[cfg(not(feature = "native"))]
+    let _ = vision_projector_path;
     Box::new(CombinedBackend {
         text_model_path: text_model_path.to_owned(),
+        #[cfg(feature = "native")]
         vision_projector_path: vision_projector_path.to_owned(),
         speech_model_path: speech_model_path.to_owned(),
         threads: text_threads,
