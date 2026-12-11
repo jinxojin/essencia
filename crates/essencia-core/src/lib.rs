@@ -24,6 +24,7 @@
 //! testable without a network.
 
 pub mod crypto;
+pub mod derive;
 pub mod domain;
 #[cfg(feature = "store")]
 pub mod engine;

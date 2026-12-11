@@ -74,6 +74,11 @@ impl EntityId {
         Uuid::parse_str(&raw).map_err(|_| IdError::MalformedEntityId(raw.clone()))?;
         Ok(Self(raw))
     }
+
+    /// Borrows the canonical lowercase UUID text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 impl Default for EntityId {
