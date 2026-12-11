@@ -47,6 +47,19 @@ the bindings must cross-compile for `aarch64-linux-android` under
 cargo-ndk and load a tiny test model on host before any UI lands;
 if that fails, this ADR is revised (fallback: Kotlin/NDK CMake
 vendoring à la the reference fork) rather than forcing it.
+**Backend strategy (researched 2026-12-11 — PocketPal cross-engine
+lab benchmarks, MLC studies):** CPU (ARMv8.2 dotprod kernels) is the
+universal baseline and is genuinely fast at decode, which is
+memory-bandwidth-bound (PocketPal lab, Snapdragon 8 Elite Gen 5,
+Qwen3-1.7B Q4: CPU 35.6 tok/s decode vs GPU 27.1). GPU (Vulkan/
+OpenCL) mainly wins prefill (~2x there; Mali prefill poor, Adreno
+Vulkan driver overhead ~6ms/dispatch historically). NPU (Hexagon
+via llama.cpp's backend / Qualcomm GenieX / LiteRT accelerators)
+shows ~10x prefill in lab numbers (2514 tok/s prefill) but needs
+per-chip compiled models and is Snapdragon-only in practice. The
+spike therefore measures CPU vs GPU (and Hexagon if the pinned
+llama.cpp exposes it) on the maintainer's real device and selects
+per-device with CPU fallback — no backend is assumed.
 
 **2. Results flow through the existing AI field group.** Text/vision/
 speech processors return plain fields; the bridge applies them via a
