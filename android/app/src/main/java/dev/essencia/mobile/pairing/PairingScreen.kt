@@ -17,10 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,6 +32,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import androidx.compose.ui.text.style.TextOverflow
+import dev.essencia.mobile.components.EssenciaBanner
+import dev.essencia.mobile.components.EssenciaBannerTone
+import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaFingerprintBadge
+import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -147,16 +152,16 @@ fun PairingScreen(
             .verticalScroll(rememberScrollState())
             .padding(EssenciaSpacing.lg),
     ) {
-        TextButton(onClick = onBack) { Text("Back") }
+        EssenciaButton(
+            label = "Back",
+            variant = EssenciaButtonVariant.Ghost,
+            onClick = onBack,
+        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         Text("Pair device", fontSize = EssenciaTypeSizes.xl, color = colors.textDisplay)
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
-        Text(
-            "Show this code on the other device",
-            fontSize = EssenciaTypeSizes.body,
-            color = colors.textPrimary,
-        )
+        EssenciaSectionLabel("SHOW CODE")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         val bitmap = qrBitmap
         if (bitmap != null) {
@@ -170,12 +175,8 @@ fun PairingScreen(
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         fingerprint?.let { fp ->
-            Text(
-                "FINGERPRINT $fp",
-                fontSize = EssenciaTypeSizes.caption,
-                color = colors.textSecondary,
-                fontFamily = FontFamily.Monospace,
-            )
+            EssenciaFingerprintBadge(fingerprint = fp)
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
                 "Compare this fingerprint with the other device before accepting.",
                 fontSize = EssenciaTypeSizes.small,
@@ -190,34 +191,39 @@ fun PairingScreen(
         )
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        EssenciaSectionLabel("SCAN")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         Text(
             "Or scan the other device's code",
-            fontSize = EssenciaTypeSizes.body,
-            color = colors.textPrimary,
+            fontSize = EssenciaTypeSizes.small,
+            color = colors.textSecondary,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        TextButton(
-            colors = ButtonDefaults.textButtonColors(contentColor = colors.textPrimary),
+        EssenciaButton(
+            label = "Scan pairing QR",
+            variant = EssenciaButtonVariant.Primary,
             onClick = {
                 val options = ScanOptions()
                     .setPrompt("Scan the other device's Essencia pairing QR")
                     .setOrientationLocked(true)
                 scanLauncher.launch(options)
             },
-        ) { Text("Scan pairing QR") }
+        )
 
         message?.let { msg ->
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Text(
-                msg,
-                fontSize = EssenciaTypeSizes.small,
-                color = if (messageIsError) colors.error else colors.textSecondary,
-                fontFamily = FontFamily.Monospace,
+            EssenciaBanner(
+                message = msg,
+                tone = if (messageIsError) {
+                    EssenciaBannerTone.Error
+                } else {
+                    EssenciaBannerTone.Neutral
+                },
             )
         }
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-        Text("Paired devices", fontSize = EssenciaTypeSizes.body, color = colors.textPrimary)
+        EssenciaSectionLabel("PAIRED DEVICES")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         if (peers.isEmpty()) {
             Text(
@@ -227,46 +233,52 @@ fun PairingScreen(
             )
         }
         peers.forEach { peer ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(colors.surface, RoundedCornerShape(EssenciaRadius.medium))
-                    .padding(EssenciaSpacing.smd),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(peer.label, fontSize = EssenciaTypeSizes.body, color = colors.textPrimary)
-                    Text(
-                        "DEVICE ${peer.deviceId}",
-                        fontSize = EssenciaTypeSizes.caption,
-                        color = colors.textMuted,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    Text(
-                        peer.nodeId?.let { "NODE ${it.take(12)}…" } ?: "MAILBOX ONLY",
-                        fontSize = EssenciaTypeSizes.caption,
-                        color = colors.textMuted,
-                        fontFamily = FontFamily.Monospace,
+            EssenciaCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            peer.label,
+                            fontSize = EssenciaTypeSizes.body,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            "DEVICE ${peer.deviceId}",
+                            fontSize = EssenciaTypeSizes.caption,
+                            color = colors.textMuted,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                        Text(
+                            peer.nodeId?.let { "NODE ${it.take(12)}…" } ?: "MAILBOX ONLY",
+                            fontSize = EssenciaTypeSizes.caption,
+                            color = colors.textMuted,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    EssenciaButton(
+                        label = "Unpair",
+                        variant = EssenciaButtonVariant.Destructive,
+                        onClick = {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        core.removePairedDevice(peer.deviceId)
+                                    }
+                                    reloadPeers()
+                                    message = "Unpaired ${peer.label}."
+                                    messageIsError = false
+                                } catch (e: Exception) {
+                                    message = e.message ?: "unpair failed"
+                                    messageIsError = true
+                                }
+                            }
+                        },
                     )
                 }
-                TextButton(
-                    colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
-                    onClick = {
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    core.removePairedDevice(peer.deviceId)
-                                }
-                                reloadPeers()
-                                message = "Unpaired ${peer.label}."
-                                messageIsError = false
-                            } catch (e: Exception) {
-                                message = e.message ?: "unpair failed"
-                                messageIsError = true
-                            }
-                        }
-                    },
-                ) { Text("Unpair") }
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         }
@@ -280,12 +292,7 @@ fun PairingScreen(
             title = { Text("Pair with ${candidate.label}?", color = colors.textDisplay) },
             text = {
                 Column {
-                    Text(
-                        "FINGERPRINT ${candidate.fingerprint}",
-                        fontSize = EssenciaTypeSizes.small,
-                        color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
-                    )
+                    EssenciaFingerprintBadge(fingerprint = candidate.fingerprint)
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     Text(
                         "DEVICE ${candidate.deviceId}",
@@ -324,15 +331,17 @@ fun PairingScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pending = null }) { Text("Cancel") }
+                EssenciaButton(
+                    label = "Cancel",
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = { pending = null },
+                )
             },
             confirmButton = {
-                Button(
+                EssenciaButton(
+                    label = "Pair",
+                    variant = EssenciaButtonVariant.Execute,
                     enabled = !blocked,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.essentialYellow,
-                        contentColor = colors.essentialYellowInk,
-                    ),
                     onClick = {
                         val toPair = candidate
                         val adopt = pendingAdoptsVault
@@ -365,7 +374,7 @@ fun PairingScreen(
                             }
                         }
                     },
-                ) { Text("Pair") }
+                )
             },
         )
     }

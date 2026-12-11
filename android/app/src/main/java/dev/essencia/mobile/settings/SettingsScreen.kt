@@ -2,6 +2,7 @@ package dev.essencia.mobile.settings
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -64,10 +65,17 @@ fun SettingsScreen(
             val files = context.filesDir
             fun dirSize(name: String): Long =
                 File(files, name).walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            // The DB runs in WAL mode: count -wal/-shm too, or the
+            // headline number lags reality by megabytes (device test).
+            val databaseSize = listOf(
+                "essencia.db",
+                "essencia.db-wal",
+                "essencia.db-shm",
+            ).sumOf { File(files, it).length() }
             Triple(
                 dirSize("models"),
                 dirSize("audio"),
-                File(files, "essencia.db").length(),
+                databaseSize,
             )
         }
     }
@@ -131,12 +139,14 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             EssenciaButton(
                 label = "Sync now",
+                modifier = Modifier.fillMaxWidth(),
                 variant = EssenciaButtonVariant.Primary,
                 enabled = transportReady && peers.any { it.nodeId != null },
                 onClick = onSyncNow,
             )
             EssenciaButton(
                 label = "Pair device",
+                modifier = Modifier.fillMaxWidth(),
                 variant = EssenciaButtonVariant.Secondary,
                 enabled = transportReady,
                 onClick = onOpenPairing,

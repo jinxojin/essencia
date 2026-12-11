@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -67,10 +68,13 @@ fun EssenciaButton(
                 horizontal = EssenciaSpacing.lg,
                 vertical = EssenciaSpacing.sm,
             ),
+            // Truly transparent (docs/COMPONENTS.md §3): a solid
+            // background-colored fill read as a heavy black pill on
+            // cards and competed with Primary actions (ADR-0009 goldens).
             colors = ButtonDefaults.textButtonColors(
-                containerColor = colors.background,
+                containerColor = Color.Transparent,
                 contentColor = colors.textPrimary,
-                disabledContainerColor = colors.background,
+                disabledContainerColor = Color.Transparent,
                 disabledContentColor = colors.textMuted,
             ),
         ) {

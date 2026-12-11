@@ -20,8 +20,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -129,6 +137,79 @@ fun EssenciaStatusChip(
             fontSize = EssenciaTypeSizes.caption,
             fontFamily = FontFamily.Monospace,
             style = TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Copyable pairing fingerprint badge (docs/COMPONENTS.md §4): tabular-mono
+ * code on a subtle pill; tap copies the raw fingerprint for side-by-side
+ * desktop↔phone comparison.
+ */
+@Composable
+fun EssenciaFingerprintBadge(
+    fingerprint: String,
+    modifier: Modifier = Modifier,
+) {
+    val colors = EssenciaTheme.colors
+    val clipboard = LocalClipboardManager.current
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(colors.surfaceRaised, CircleShape)
+            .border(1.dp, colors.dividerStrong, CircleShape)
+            .clickable { clipboard.setText(AnnotatedString(fingerprint)) }
+            .semantics { contentDescription = "Copy pairing fingerprint" }
+            .padding(horizontal = EssenciaSpacing.md, vertical = EssenciaSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = fingerprint,
+            color = colors.textPrimary,
+            fontSize = EssenciaTypeSizes.caption,
+            fontFamily = FontFamily.Monospace,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+        )
+        Spacer(modifier = Modifier.padding(horizontal = EssenciaSpacing.xs))
+        Text(
+            text = "COPY",
+            color = colors.textMuted,
+            fontSize = EssenciaTypeSizes.caption,
+            fontFamily = FontFamily.Monospace,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
+    }
+}
+
+/**
+ * Honest determinate progress (docs/COMPONENTS.md §4): a 2dp hairline
+ * track with a monochrome fill sized by the real fraction. Never used
+ * with invented numbers — pair it with a literal percentage/byte readout.
+ */
+@Composable
+fun EssenciaProgressBar(
+    progress: Float,
+    modifier: Modifier = Modifier,
+) {
+    val colors = EssenciaTheme.colors
+    val clamped = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(2.dp)
+            .background(colors.surfaceRaised)
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
+            },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(clamped)
+                .fillMaxHeight()
+                .background(colors.textPrimary),
         )
     }
 }

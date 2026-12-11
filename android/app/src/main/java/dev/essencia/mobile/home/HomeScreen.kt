@@ -38,7 +38,6 @@ import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaStatusChip
@@ -92,6 +91,10 @@ fun HomeScreen(
     var notes by remember(initialNotes) { mutableStateOf(initialNotes) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    // In-flight Process run (essencia-mobile-ui §1.7): disables every
+    // Process button and labels the running note until the outcome lands,
+    // so a multi-second engine run is never silent or double-submittable.
+    var processingNoteId by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf("") }
     // Voice recorder (M1): foreground-only while recording.
     val voiceRecorder = remember {
@@ -298,160 +301,133 @@ fun HomeScreen(
                 body = "Capture a note above. It is saved on this phone first.",
             )
         } else {
-            LazyColumn {
+            // Own the remaining height so the list (not a void) fills the
+            // screen and scrolls consistently as notes accumulate.
+            LazyColumn(modifier = Modifier.weight(1f)) {
                 items(notes) { note ->
-                    EssenciaCard {
-                        Text(note.title, color = colors.textPrimary, fontSize = EssenciaTypeSizes.body)
-                        if (note.body.isNotBlank()) {
-                            Text(note.body, color = colors.textSecondary, fontSize = EssenciaTypeSizes.small)
-                        }
-                        if (note.summary.isNotBlank() && note.summary != note.title) {
-                            Text(note.summary, color = colors.textSecondary, fontSize = EssenciaTypeSizes.small)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                note.hlc,
-                                color = colors.textMuted,
-                                fontSize = EssenciaTypeSizes.caption,
-                                fontFamily = FontFamily.Monospace,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
-                            if (note.kind == "voice") {
-                                EssenciaStatusChip(
-                                    label = "VOICE ${note.audioDuration ?: ""}".trim(),
-                                    modifier = Modifier.padding(start = EssenciaSpacing.sm),
-                                )
-                            }
-                            if (note.aiStatus != "idle") {
-                                EssenciaStatusChip(
-                                    label = "AI ${note.aiStatus.uppercase()}",
-                                    modifier = Modifier.padding(start = EssenciaSpacing.sm),
-                                )
-                            }
-                            Spacer(modifier = Modifier.weight(1f))
-                            EssenciaButton(
-                                label = "Process",
-                                variant = EssenciaButtonVariant.Ghost,
-                                enabled = transport != null,
-                                onClick = {
-                                    val currentTransport = transport ?: return@EssenciaButton
-                                    val currentHandle = handle ?: return@EssenciaButton
-                                    scope.launch {
-                                        try {
-                                            val blobDir = java.io.File(
-                                                context.filesDir,
-                                                "blobs",
-                                            ).absolutePath
-                                            // Native engines (ADR-0008
-                                            // slices 3-4): pass the registry's
-                                            // installed text/speech models only
-                                            // when this CPU passes the feature
-                                            // gate; otherwise empty paths ->
-                                            // honest deterministic fallback.
-                                            val selection = withContext(Dispatchers.IO) {
-                                                val registry = dev.essencia.mobile.models
-                                                    .ModelRegistry(context)
-                                                val resolvedText = registry.resolvedModelPath(
-                                                    dev.essencia.mobile.models.ModelTask.TEXT,
-                                                )
-                                                val resolvedSpeech = registry.resolvedModelPath(
-                                                    dev.essencia.mobile.models.ModelTask.SPEECH,
-                                                )
-                                                val resolvedVision = registry.resolvedModelPath(
-                                                    dev.essencia.mobile.models.ModelTask.VISION,
-                                                )
-                                                val supported = dev.essencia.mobile.models
-                                                    .NativeCpuGate.deviceSupported()
-                                                val gateBlocked = !supported &&
-                                                    (
-                                                        resolvedText != null ||
-                                                            resolvedSpeech != null ||
-                                                            resolvedVision != null
-                                                        )
-                                                ProcessSelection(
-                                                    textModelPath = if (
-                                                        resolvedText != null && supported
-                                                    ) {
-                                                        resolvedText
-                                                    } else {
-                                                        ""
-                                                    },
-                                                    textThreads = if (
-                                                        resolvedText != null && supported
-                                                    ) {
-                                                        registry.benchThreads
-                                                    } else {
-                                                        0
-                                                    },
-                                                    speechModelPath = if (
-                                                        resolvedSpeech != null && supported
-                                                    ) {
-                                                        resolvedSpeech
-                                                    } else {
-                                                        ""
-                                                    },
-                                                    visionProjectorPath = if (
-                                                        resolvedVision != null && supported
-                                                    ) {
-                                                        resolvedVision
-                                                    } else {
-                                                        ""
-                                                    },
-                                                    gateBlocked = gateBlocked,
-                                                )
-                                            }
-                                            val outcome = withContext(Dispatchers.IO) {
-                                                currentTransport.processAndApplyCapture(
-                                                    note.id,
-                                                    blobDir,
-                                                    selection.textModelPath,
-                                                    selection.textThreads.toUInt(),
-                                                    selection.speechModelPath,
-                                                    selection.visionProjectorPath,
-                                                )
-                                            }
-                                            notes = withContext(Dispatchers.IO) {
-                                                currentHandle.listCaptures(50u)
-                                            }
-                                            notice = "Processed (${outcome.mode}, " +
-                                                "${outcome.aiStatus}, " +
-                                                "${outcome.tasksCreated} task(s) created)." +
-                                                if (selection.gateBlocked) {
-                                                    " Fallback used: this device lacks the " +
-                                                        "ARM features the engine needs."
+                    NoteCard(
+                        note = note,
+                        processing = processingNoteId == note.id,
+                        processEnabled = transport != null && processingNoteId == null,
+                        trashEnabled = handle != null &&
+                            processingNoteId != note.id,
+                        onProcess = {
+                                val currentTransport = transport ?: return@NoteCard
+                                val currentHandle = handle ?: return@NoteCard
+                                processingNoteId = note.id
+                                scope.launch {
+                                    try {
+                                        val blobDir = java.io.File(
+                                            context.filesDir,
+                                            "blobs",
+                                        ).absolutePath
+                                        // Native engines (ADR-0008
+                                        // slices 3-4): pass the registry's
+                                        // installed text/speech models only
+                                        // when this CPU passes the feature
+                                        // gate; otherwise empty paths ->
+                                        // honest deterministic fallback.
+                                        val selection = withContext(Dispatchers.IO) {
+                                            val registry = dev.essencia.mobile.models
+                                                .ModelRegistry(context)
+                                            val resolvedText = registry.resolvedModelPath(
+                                                dev.essencia.mobile.models.ModelTask.TEXT,
+                                            )
+                                            val resolvedSpeech = registry.resolvedModelPath(
+                                                dev.essencia.mobile.models.ModelTask.SPEECH,
+                                            )
+                                            val resolvedVision = registry.resolvedModelPath(
+                                                dev.essencia.mobile.models.ModelTask.VISION,
+                                            )
+                                            val supported = dev.essencia.mobile.models
+                                                .NativeCpuGate.deviceSupported()
+                                            val gateBlocked = !supported &&
+                                                (
+                                                    resolvedText != null ||
+                                                        resolvedSpeech != null ||
+                                                        resolvedVision != null
+                                                    )
+                                            ProcessSelection(
+                                                textModelPath = if (
+                                                    resolvedText != null && supported
+                                                ) {
+                                                    resolvedText
                                                 } else {
                                                     ""
-                                                }
-                                        } catch (e: Exception) {
-                                            error = e.message ?: "processing failed"
+                                                },
+                                                textThreads = if (
+                                                    resolvedText != null && supported
+                                                ) {
+                                                    registry.benchThreads
+                                                } else {
+                                                    0
+                                                },
+                                                speechModelPath = if (
+                                                    resolvedSpeech != null && supported
+                                                ) {
+                                                    resolvedSpeech
+                                                } else {
+                                                    ""
+                                                },
+                                                visionProjectorPath = if (
+                                                    resolvedVision != null && supported
+                                                ) {
+                                                    resolvedVision
+                                                } else {
+                                                    ""
+                                                },
+                                                gateBlocked = gateBlocked,
+                                            )
+                                        }
+                                        val outcome = withContext(Dispatchers.IO) {
+                                            currentTransport.processAndApplyCapture(
+                                                note.id,
+                                                blobDir,
+                                                selection.textModelPath,
+                                                selection.textThreads.toUInt(),
+                                                selection.speechModelPath,
+                                                selection.visionProjectorPath,
+                                            )
+                                        }
+                                        notes = withContext(Dispatchers.IO) {
+                                            currentHandle.listCaptures(50u)
+                                        }
+                                        notice = "Processed (${outcome.mode}, " +
+                                            "${outcome.aiStatus}, " +
+                                            "${outcome.tasksCreated} task(s) created)." +
+                                            if (selection.gateBlocked) {
+                                                " Fallback used: this device lacks the " +
+                                                    "ARM features the engine needs."
+                                            } else {
+                                                ""
+                                            }
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "processing failed"
+                                    } finally {
+                                        if (processingNoteId == note.id) {
+                                            processingNoteId = null
                                         }
                                     }
-                                },
-                            )
-                            EssenciaButton(
-                                label = "Trash",
-                                variant = EssenciaButtonVariant.Ghost,
-                                enabled = handle != null,
-                                onClick = {
-                                    val current = handle ?: return@EssenciaButton
-                                    scope.launch {
-                                        try {
-                                            withContext(Dispatchers.IO) {
-                                                current.trashCapture(note.id)
-                                            }
-                                            notes = withContext(Dispatchers.IO) {
-                                                current.listCaptures(50u)
-                                            }
-                                            onTrashDelta()
-                                            notice = "Moved to Trash."
-                                        } catch (e: Exception) {
-                                            error = e.message ?: "could not trash note"
+                                }
+                        },
+                        onTrash = {
+                                val current = handle ?: return@NoteCard
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            current.trashCapture(note.id)
                                         }
+                                        notes = withContext(Dispatchers.IO) {
+                                            current.listCaptures(50u)
+                                        }
+                                        onTrashDelta()
+                                        notice = "Moved to Trash."
+                                    } catch (e: Exception) {
+                                        error = e.message ?: "could not trash note"
                                     }
-                                },
-                            )
-                        }
-                    }
+                                }
+                        },
+                    )
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 }
             }

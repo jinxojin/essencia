@@ -29,6 +29,7 @@ import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaProgressBar
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -203,8 +204,8 @@ fun ModelsScreen(onBack: () -> Unit, transport: uniffi.essencia_mobile.Transport
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
             "On-device processing models, downloaded only when you ask. " +
-                "The processing engine itself lands in the next slice — " +
-                "models downloaded here are stored ready to use.",
+                "Text, transcription, and vision run locally when you tap " +
+                "Process on a capture — nothing is uploaded.",
             fontSize = EssenciaTypeSizes.small,
             color = colors.textSecondary,
         )
@@ -305,9 +306,12 @@ fun ModelsScreen(onBack: () -> Unit, transport: uniffi.essencia_mobile.Transport
                         },
                     )
                 }
+                // The pack-level fetch is this section's primary action;
+                // per-model downloads below stay Secondary so only one
+                // filled button competes per pack (mobile-ui §1.1).
                 EssenciaButton(
                     label = "Download missing",
-                    variant = EssenciaButtonVariant.Ghost,
+                    variant = EssenciaButtonVariant.Primary,
                     enabled = downloadingId == null,
                     onClick = { startPackDownload(eachPack) },
                 )
@@ -329,6 +333,8 @@ fun ModelsScreen(onBack: () -> Unit, transport: uniffi.essencia_mobile.Transport
                     )
                     when {
                         isDownloading -> {
+                            EssenciaProgressBar(progress = downloadProgress)
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                             Text(
                                 "Downloading… ${(downloadProgress * 100).toInt()}%",
                                 fontSize = EssenciaTypeSizes.small,
@@ -364,7 +370,7 @@ fun ModelsScreen(onBack: () -> Unit, transport: uniffi.essencia_mobile.Transport
                         else -> {
                             EssenciaButton(
                                 label = "Download",
-                                variant = EssenciaButtonVariant.Primary,
+                                variant = EssenciaButtonVariant.Secondary,
                                 enabled = downloadingId == null,
                                 onClick = { startDownload(model) },
                             )

@@ -6,11 +6,16 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -86,6 +91,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Edge-to-edge + explicit insets (essencia-mobile-ui §1.8): the
+        // scaffold pads for system bars, and imePadding keeps the compose
+        // field, its action, and the list visible above the keyboard
+        // instead of the keyboard covering the bottom bar.
+        enableEdgeToEdge()
         sharedTextState.value = extractSharedText(intent)
         setContent {
             EssenciaTheme(EssenciaPalette.Dark) {
@@ -93,7 +103,9 @@ class MainActivity : ComponentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(colors.background),
+                        .background(colors.background)
+                        .windowInsetsPadding(WindowInsets.systemBars)
+                        .imePadding(),
                 ) {
                     EssenciaScaffoldScreen(sharedTextState)
                 }
@@ -350,10 +362,13 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
                         },
                     )
                 } else {
-                    Text(
-                        "Opening workspace…",
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.small,
+                    EssenciaBanner(
+                        message = startupError ?: "Opening workspace…",
+                        tone = if (startupError != null) {
+                            EssenciaBannerTone.Error
+                        } else {
+                            EssenciaBannerTone.Neutral
+                        },
                     )
                 }
             }

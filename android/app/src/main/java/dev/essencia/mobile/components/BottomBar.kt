@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -56,6 +57,12 @@ fun EssenciaBottomBar(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .clip(androidx.compose.foundation.shape.RoundedCornerShape(EssenciaRadius.medium))
+                        .background(
+                            // Monochrome inversion marks the active tab
+                            // (tokens: active controls invert, never accent).
+                            if (selected) colors.textPrimary else Color.Transparent,
+                            androidx.compose.foundation.shape.RoundedCornerShape(EssenciaRadius.medium),
+                        )
                         .clickable { onSelect(tab) }
                         .semantics {
                             role = Role.Tab
@@ -68,7 +75,7 @@ fun EssenciaBottomBar(
                     Icon(
                         painter = painterResource(tab.iconRes),
                         contentDescription = tab.label,
-                        tint = if (selected) colors.textPrimary else colors.textMuted,
+                        tint = if (selected) colors.background else colors.textMuted,
                         modifier = Modifier.size(24.dp),
                     )
                     Text(
@@ -77,7 +84,7 @@ fun EssenciaBottomBar(
                         } else {
                             tab.label
                         },
-                        color = if (selected) colors.textPrimary else colors.textMuted,
+                        color = if (selected) colors.background else colors.textMuted,
                         fontSize = EssenciaTypeSizes.caption,
                     )
                 }
