@@ -125,6 +125,9 @@ fun SettingsScreen(
     var autoProcess by remember {
         mutableStateOf(dev.essencia.mobile.capture.AutoProcessQueue.isEnabled(context))
     }
+    var gesturePrewarm by remember {
+        mutableStateOf(dev.essencia.mobile.capture.GesturePrewarm.isEnabled(context))
+    }
     var resumeTick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -351,6 +354,23 @@ fun SettingsScreen(
                                     onCheckedChange = { enabled ->
                                         autoProcess = enabled
                                         dev.essencia.mobile.capture.AutoProcessQueue
+                                            .setEnabled(context, enabled)
+                                    },
+                                )
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                                EssenciaDivider()
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                                SettingsSwitchSection(
+                                    title = "Warm engine on capture",
+                                    description = "Starts loading the AI models the moment " +
+                                        "a capture gesture begins (Essential Key, volume " +
+                                        "shortcut), so processing is ready as soon as you " +
+                                        "finish. Holds the models in memory until idle. " +
+                                        "Off = load only once the app is open.",
+                                    checked = gesturePrewarm,
+                                    onCheckedChange = { enabled ->
+                                        gesturePrewarm = enabled
+                                        dev.essencia.mobile.capture.GesturePrewarm
                                             .setEnabled(context, enabled)
                                     },
                                 )

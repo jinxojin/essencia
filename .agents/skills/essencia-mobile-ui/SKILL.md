@@ -210,7 +210,9 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   sub-screens opened from the Storage / Sync detail pages; Models is
   embedded inline in the Local AI detail page (ADR-0029). The Local AI
   root glyph is a brain (`ic_brain`); Appearance theme pills are equal
-  weighted thirds across the card.
+  weighted thirds across the card. The Local AI card carries two
+  switches: "Process captures automatically" and "Warm engine on
+  capture" (gesture-decision pre-warm, default on, ADR-0033).
   Destructive/unpair actions isolated at the group's end or in a confirm
   sheet. Theme follows the system by default (persisted
   System/Light/Dark + Extra Dark choice in the Appearance detail).
@@ -220,16 +222,19 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   bench panel + full-width Run), "Active models" card (stacked rows:
   mono TEXT/SPEECH/VISION label over the resolved model's human display
   name, ADR-0031), then one card per pack, collapsed by default behind
-  a 48dp chevron toggle in the header (name + total size, description,
-  greyed-out disabled full-width "Selected pack" button or enabled
-  full-width Use-this-pack, full-width Download missing — never
-  side-by-side halves, the label wraps; expanding reveals the
-  ingredient per-model rows hairline-separated: name, task · size ·
-  license mono caption, Download / Downloading… N% with real progress
-  bar / Installed + red-outline Delete; starting a pack download
-  auto-expands it), then a Custom models card (full-width Import,
-  wrapping Use-for-* actions). One primary download affordance per
-  pack; progress is real bytes.
+  a 48dp chevron toggle in the header (name + total size; no description
+  text, ADR-0032; greyed-out disabled full-width "Selected pack" button
+  or full-width Primary "Use this pack" — never side-by-side halves,
+  the label wraps; no separate Download-missing button: Use this pack
+  selects the pack and auto-downloads every ingredient model not
+  already detected installed, sequentially, auto-expanding the card
+  to show progress; expanding manually reveals the ingredient
+  per-model rows hairline-separated: name, task · size · license mono
+  caption, Download / Downloading… N% with real progress bar /
+  Installed + red-outline Delete — per-model Download is also the
+  retry path for a deleted/failed model on the selected pack), then a
+  Custom models card (full-width Import, wrapping Use-for-* actions).
+  One primary action per pack; progress is real bytes.
 - **Pairing (wizard).** One step per screen: show QR → scan → fingerprint
   confirm (mono, copyable, side-by-side comparable) → result. Back always
   available; errors copyable; never auto-advance past the fingerprint step.

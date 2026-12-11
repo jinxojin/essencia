@@ -54,6 +54,34 @@ pub fn endpoint_id_from_secret(secret_base64: String) -> Result<String, CoreErro
     Ok(parse_endpoint_secret(&secret_base64)?.public().to_string())
 }
 
+/// Shared body of the ADR-0011 pre-warm: loads the text model (and
+/// the whisper model via the facade) into the process-global resident
+/// caches. Best-effort — empty or missing paths are no-ops and any
+/// failure is ignored here, surfacing honestly at process time.
+fn warm_engine_paths(text_model_path: &str, speech_model_path: &str) {
+    #[cfg(feature = "native")]
+    if !text_model_path.is_empty() && Path::new(text_model_path).is_file() {
+        let _ = essencia_inference::native_llama::warm_text_engine(text_model_path, 0);
+    }
+    #[cfg(not(feature = "native"))]
+    let _ = text_model_path;
+    if !speech_model_path.is_empty() && Path::new(speech_model_path).is_file() {
+        let _ = whisper_facade_warm(speech_model_path);
+    }
+}
+
+/// Pre-warms the resident engines without a `TransportHandle`
+/// (ADR-0033): the accessibility service calls this at gesture
+/// decision time — before the app necessarily opens — so the model
+/// load overlaps the user's capture input. The caches warmed are the
+/// same process-global ones `warm_processing_engine` uses, so a
+/// later warm through the handle is a cache hit. Empty/missing paths
+/// are no-ops; never fails.
+#[uniffi::export]
+pub fn warm_engine_at_paths(text_model_path: String, speech_model_path: String) {
+    warm_engine_paths(&text_model_path, &speech_model_path);
+}
+
 fn parse_endpoint_secret(secret_base64: &str) -> Result<SecretKey, CoreError> {
     let bytes = URL_SAFE_NO_PAD
         .decode(secret_base64.as_bytes())
@@ -553,15 +581,7 @@ impl TransportHandle {
     ) -> Result<(), CoreError> {
         let _ = text_threads;
         let _ = vision_projector_path;
-        #[cfg(feature = "native")]
-        if !text_model_path.is_empty() && Path::new(&text_model_path).is_file() {
-            let _ = essencia_inference::native_llama::warm_text_engine(&text_model_path, 0);
-        }
-        #[cfg(not(feature = "native"))]
-        let _ = &text_model_path;
-        if !speech_model_path.is_empty() && Path::new(&speech_model_path).is_file() {
-            let _ = whisper_facade_warm(&speech_model_path);
-        }
+        warm_engine_paths(&text_model_path, &speech_model_path);
         Ok(())
     }
 
@@ -835,6 +855,19 @@ mod tests {
         assert_eq!(endpoint_id_from_secret(secret).unwrap(), id);
         // 64-char hex EndpointId, stable across derivations.
         assert_eq!(id.len(), 64);
+    }
+
+    /// ADR-0033: the service-side warm entry point must be a safe
+    /// no-op with no models selected (empty paths) or missing files —
+    /// it runs on the gesture path and can never fail capture.
+    #[test]
+    fn warm_engine_at_empty_or_missing_paths_is_a_noop() {
+        warm_engine_at_paths(String::new(), String::new());
+        warm_engine_at_paths(
+            "/nonexistent/model.gguf".to_string(),
+            "/nonexistent/speech.bin".to_string(),
+        );
+        warm_engine_paths("", "");
     }
 
     #[test]

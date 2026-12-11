@@ -13,6 +13,10 @@ import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
 import dev.essencia.mobile.MainActivity
 import dev.essencia.mobile.capture.AutoProcessQueue
+import dev.essencia.mobile.capture.GesturePrewarm
+import dev.essencia.mobile.models.ModelRegistry
+import dev.essencia.mobile.models.ModelTask
+import dev.essencia.mobile.models.NativeCpuGate
 import dev.essencia.mobile.sync.SyncStateHolder
 import java.io.File
 import java.io.FileOutputStream
@@ -162,12 +166,49 @@ class EssentialKeyService : AccessibilityService() {
     private fun perform(action: GestureAction) {
         buzz()
         when (action) {
+            // Screenshot warms inside captureScreen (shared with the
+            // notification/assistant entries); compose/voice warm here,
+            // at gesture decision time, before the app even opens.
             GestureAction.SCREENSHOT -> captureScreen(
                 // Let transient UI (volume panel, key overlay) fade first.
                 KeyGestureClassifier.DOUBLE_PRESS_MS / 2,
             )
-            GestureAction.COMPOSE -> openMode(MainActivity.MODE_NOTE)
-            GestureAction.VOICE -> openMode(MainActivity.MODE_VOICE)
+            GestureAction.COMPOSE -> {
+                warmEngineOnGesture()
+                openMode(MainActivity.MODE_NOTE)
+            }
+            GestureAction.VOICE -> {
+                warmEngineOnGesture()
+                openMode(MainActivity.MODE_VOICE)
+            }
+        }
+    }
+
+    /**
+     * Gesture pre-warm (ADR-0033): starts loading the resident engines
+     * on a background thread at gesture decision time, so the model
+     * load overlaps the capture input (typing, speaking, or the
+     * screenshot settling) instead of starting at process time. The
+     * native caches are process-global, so no workspace/transport is
+     * needed here. Best-effort by design (ADR-0011): toggle off, CPU
+     * gate, no installed models, or any failure is a silent no-op —
+     * the gesture path never waits on this.
+     */
+    private fun warmEngineOnGesture() {
+        try {
+            if (!GesturePrewarm.isEnabled(this)) return
+            if (!NativeCpuGate.deviceSupported()) return
+            val registry = ModelRegistry(this)
+            val textPath = registry.resolvedModelPath(ModelTask.TEXT) ?: ""
+            val speechPath = registry.resolvedModelPath(ModelTask.SPEECH) ?: ""
+            if (textPath.isEmpty() && speechPath.isEmpty()) return
+            Thread {
+                runCatching {
+                    uniffi.essencia_mobile.warmEngineAtPaths(textPath, speechPath)
+                }
+            }.start()
+        } catch (e: Exception) {
+            // Never let pre-warm disturb the gesture itself.
         }
     }
 
@@ -189,6 +230,9 @@ class EssentialKeyService : AccessibilityService() {
      * while this service instance is alive.
      */
     fun captureScreen(delayMs: Long) {
+        // Gesture pre-warm (ADR-0033): also covers the notification /
+        // assistant entries that call this directly, bypassing perform().
+        warmEngineOnGesture()
         handler.postDelayed({ takeScreenshotNow() }, delayMs)
     }
 
