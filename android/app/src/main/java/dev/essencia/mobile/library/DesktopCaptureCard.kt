@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -142,16 +143,31 @@ fun DesktopCaptureCard(
             )
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap,
-                contentDescription = "Capture image",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(140.dp)
-                    .clip(RoundedCornerShape(EssenciaRadius.small)),
-            )
+        // The 140.dp frame is reserved from the first frame whenever the
+        // capture has an image asset, bitmap loaded or not. Rendering it
+        // only once the async decode landed made cards grow ~148.dp
+        // mid-scroll; in the staggered grid that cascaded into lane
+        // reassignments (visible as entries shuffling while scrolling).
+        if (imageFile != null) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = "Capture image",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .clip(RoundedCornerShape(EssenciaRadius.small)),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .clip(RoundedCornerShape(EssenciaRadius.small))
+                        .background(colors.surfaceRaised),
+                )
+            }
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         }
         if (note.kind == "voice") {
@@ -201,10 +217,24 @@ fun DesktopCaptureCard(
     }
 }
 
+/**
+ * Sampled bitmap for [file], served synchronously from
+ * [CaptureBitmapCache] on a hit. Previously every composition decoded
+ * from disk (tab switches and lazy-grid disposal restart
+ * `produceState`), so returning to Library re-decoded every screenshot
+ * and cards flashed/resized as decodes landed out of order.
+ */
 @Composable
-private fun rememberCaptureBitmap(file: File?): androidx.compose.ui.graphics.ImageBitmap? {
-    val state = produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, file) {
-        value = withContext(Dispatchers.IO) { decodeSampled(file) }
+internal fun rememberCaptureBitmap(file: File?): androidx.compose.ui.graphics.ImageBitmap? {
+    val key = file?.let { captureBitmapKey(it) }
+    val cached = remember(key) { file?.let { CaptureBitmapCache.get(it) } }
+    if (cached != null) return cached
+    val state = produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, key) {
+        val decoded = withContext(Dispatchers.IO) { decodeSampled(file) }
+        if (decoded != null && file != null) {
+            CaptureBitmapCache.put(file, decoded)
+        }
+        value = decoded
     }
     return state.value
 }

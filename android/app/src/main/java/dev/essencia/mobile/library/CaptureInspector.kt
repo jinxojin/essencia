@@ -14,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,8 +32,6 @@ import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
 import java.io.File
 
@@ -56,12 +53,7 @@ fun CaptureInspectorSheet(
     onClose: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
-    val bitmap = produceState<androidx.compose.ui.graphics.ImageBitmap?>(
-        null,
-        imageFile,
-    ) {
-        value = withContext(Dispatchers.IO) { decodeSampled(imageFile) }
-    }.value
+    val bitmap = rememberCaptureBitmap(imageFile)
 
     EssenciaModalSheet(onDismiss = onClose) {
         Column(
