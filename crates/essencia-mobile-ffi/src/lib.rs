@@ -215,10 +215,15 @@ fn make_backend(
 type WhisperTranscribeFn =
     unsafe extern "C" fn(*const libc::c_char, *const libc::c_char, u32) -> *mut libc::c_char;
 type WhisperFreeFn = unsafe extern "C" fn(*mut libc::c_char);
+type WhisperWarmFn = unsafe extern "C" fn(*const libc::c_char) -> i32;
+type WhisperUnloadFn = unsafe extern "C" fn();
 
 struct WhisperFacade {
     transcribe: WhisperTranscribeFn,
     free: WhisperFreeFn,
+    // Optional (additive ADR-0011 symbols): absent in older facades.
+    warm: Option<WhisperWarmFn>,
+    unload: Option<WhisperUnloadFn>,
     // Kept alive for the process lifetime: dlopen handles are never
     // dlclosed here (the functions above must stay mapped).
     _handle: *mut libc::c_void,
@@ -253,11 +258,17 @@ fn whisper_facade() -> Result<&'static WhisperFacade, essencia_inference::Infere
         ) else {
             return None;
         };
+        let warm = symbol(c"essencia_whisper_warm")
+            .map(|ptr| std::mem::transmute::<*mut libc::c_void, WhisperWarmFn>(ptr));
+        let unload = symbol(c"essencia_whisper_unload")
+            .map(|ptr| std::mem::transmute::<*mut libc::c_void, WhisperUnloadFn>(ptr));
         Some(WhisperFacade {
             transcribe: std::mem::transmute::<*mut libc::c_void, WhisperTranscribeFn>(
                 transcribe_ptr,
             ),
             free: std::mem::transmute::<*mut libc::c_void, WhisperFreeFn>(free_ptr),
+            warm,
+            unload,
             _handle: handle,
         })
     });
@@ -298,6 +309,30 @@ fn whisper_facade_transcribe(
         ));
     }
     Ok(text)
+}
+
+/// Best-effort speech-model warm via the facade (ADR-0011): false when
+/// the facade is unavailable or predates the warm symbols.
+fn whisper_facade_warm(model_path: &str) -> bool {
+    let Ok(facade) = whisper_facade() else {
+        return false;
+    };
+    let Some(warm) = facade.warm else {
+        return false;
+    };
+    let Ok(c_model) = std::ffi::CString::new(model_path) else {
+        return false;
+    };
+    // SAFETY: pointer valid for the call; facade copies what it needs.
+    unsafe { warm(c_model.as_ptr()) == 1 }
+}
+
+/// Best-effort speech-model unload via the facade (ADR-0011).
+fn whisper_facade_unload() {
+    if let Some(unload) = whisper_facade().ok().and_then(|facade| facade.unload) {
+        // SAFETY: plain C function, no arguments.
+        unsafe { unload() };
+    }
 }
 
 /// Blocking transport façade for Kotlin (ADR-0006 §2/§4): owns a Tokio
@@ -502,6 +537,40 @@ impl TransportHandle {
             Err(_) => "failed",
         });
         result
+    }
+
+    /// Pre-warms the resident engines (ADR-0011): loads the text model
+    /// (and whisper model via the facade) into memory so the next
+    /// process starts at prefill. Best-effort by design — failures here
+    /// surface honestly at process time, so this always returns Ok.
+    /// Empty paths (no model selected / CPU gate) are no-ops.
+    pub fn warm_processing_engine(
+        &self,
+        text_model_path: String,
+        text_threads: u32,
+        speech_model_path: String,
+        vision_projector_path: String,
+    ) -> Result<(), CoreError> {
+        let _ = text_threads;
+        let _ = vision_projector_path;
+        #[cfg(feature = "native")]
+        if !text_model_path.is_empty() && Path::new(&text_model_path).is_file() {
+            let _ = essencia_inference::native_llama::warm_text_engine(&text_model_path, 0);
+        }
+        #[cfg(not(feature = "native"))]
+        let _ = &text_model_path;
+        if !speech_model_path.is_empty() && Path::new(&speech_model_path).is_file() {
+            let _ = whisper_facade_warm(&speech_model_path);
+        }
+        Ok(())
+    }
+
+    /// Drops the resident engines, freeing their memory (ADR-0011):
+    /// the text-model cache and the whisper facade's resident context.
+    pub fn unload_processing_engine(&self) {
+        #[cfg(feature = "native")]
+        essencia_inference::native_llama::unload_text_engine();
+        whisper_facade_unload();
     }
 
     /// Processes one capture on-device and applies the result

@@ -139,7 +139,8 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   until transport ready). Processing shows per-note busy state. Captures
   auto-enqueue on save (typed, voice-stop, share import) and drain in
   the foreground when the Models-screen auto-process switch is on
-  (ADR-0010); engine loads per process and unloads after.
+  (ADR-0010); engines pre-warm on engagement and unload after 120 s
+  idle or tab exit (ADR-0011).
 - **Settings (grouped list).** Section label (1–3 uppercase words) + one card
   per group (SYNC, MODELS, STORAGE, ABOUT): row = label/value left, action
   right/below, ≥48dp rows, live state only (paired devices, bench summary,
@@ -251,8 +252,9 @@ before citing as current:
   foreground queue (`capture/AutoProcessQueue.kt`, JVM-tested), shared
   `processNote` for manual+auto, opt-out switch in Models (new
   `EssenciaSwitch`). Voice manual Process reported working on-device by
-  the maintainer; automatic text/voice runs + warm-engine caching are
-  the follow-ups to verify/measure on device.
+  the maintainer. Pre-warm implemented under ADR-0011 (resident caches,
+  host-spike proven); automatic text/voice runs on device are the
+  follow-up verification.
 
 ## Sources
 

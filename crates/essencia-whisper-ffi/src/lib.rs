@@ -61,6 +61,33 @@ pub extern "C" fn essencia_whisper_transcribe(
     }
 }
 
+/// Pre-warms the resident whisper model (ADR-0011). Returns 1 on
+/// success, 0 on any failure. Additive symbol: bridges that only know
+/// version 1 keep working (they simply never call it).
+#[unsafe(no_mangle)]
+pub extern "C" fn essencia_whisper_warm(model_path: *const c_char) -> i32 {
+    let run = AssertUnwindSafe(|| {
+        let model = c_str_to_string(model_path)?;
+        if model.is_empty() {
+            return None;
+        }
+        essencia_inference::native_whisper::warm_whisper_model(&model).ok()
+    });
+    match catch_unwind(run) {
+        Ok(Some(())) => 1,
+        _ => 0,
+    }
+}
+
+/// Drops the resident whisper model, freeing its memory (ADR-0011).
+#[unsafe(no_mangle)]
+pub extern "C" fn essencia_whisper_unload() {
+    let run = AssertUnwindSafe(|| {
+        essencia_inference::native_whisper::unload_whisper_model();
+    });
+    let _ = catch_unwind(run);
+}
+
 /// Frees a string returned by `essencia_whisper_transcribe`.
 /// Null is a no-op.
 ///

@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -27,6 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -46,6 +48,7 @@ import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -104,6 +107,60 @@ fun HomeScreen(
     var recording by remember { mutableStateOf(false) }
     var recordingFile by remember { mutableStateOf<java.io.File?>(null) }
     var recordingElapsedMs by remember { mutableStateOf(0L) }
+    suspend fun resolveSelection(): ProcessSelection =
+        withContext(Dispatchers.IO) {
+                        val registry = dev.essencia.mobile.models
+                            .ModelRegistry(context)
+                        val resolvedText = registry.resolvedModelPath(
+                            dev.essencia.mobile.models.ModelTask.TEXT,
+                        )
+                        val resolvedSpeech = registry.resolvedModelPath(
+                            dev.essencia.mobile.models.ModelTask.SPEECH,
+                        )
+                        val resolvedVision = registry.resolvedModelPath(
+                            dev.essencia.mobile.models.ModelTask.VISION,
+                        )
+                        val supported = dev.essencia.mobile.models
+                            .NativeCpuGate.deviceSupported()
+                        val gateBlocked = !supported &&
+                            (
+                                resolvedText != null ||
+                                    resolvedSpeech != null ||
+                                    resolvedVision != null
+                                )
+                        ProcessSelection(
+                            textModelPath = if (
+                                resolvedText != null && supported
+                            ) {
+                                resolvedText
+                            } else {
+                                ""
+                            },
+                            textThreads = if (
+                                resolvedText != null && supported
+                            ) {
+                                registry.benchThreads
+                            } else {
+                                0
+                            },
+                            speechModelPath = if (
+                                resolvedSpeech != null && supported
+                            ) {
+                                resolvedSpeech
+                            } else {
+                                ""
+                            },
+                            visionProjectorPath = if (
+                                resolvedVision != null && supported
+                            ) {
+                                resolvedVision
+                            } else {
+                                ""
+                            },
+                            gateBlocked = gateBlocked,
+                        )
+        }
+
     // Shared manual/automatic processing (ADR-0010): loads the
     // engine, runs the pipeline, unloads — one capture at a time.
     fun processNote(note: CaptureFfi, onDone: () -> Unit = {}) {
@@ -122,58 +179,7 @@ fun HomeScreen(
                 // when this CPU passes the feature
                 // gate; otherwise empty paths ->
                 // honest deterministic fallback.
-                val selection = withContext(Dispatchers.IO) {
-                    val registry = dev.essencia.mobile.models
-                        .ModelRegistry(context)
-                    val resolvedText = registry.resolvedModelPath(
-                        dev.essencia.mobile.models.ModelTask.TEXT,
-                    )
-                    val resolvedSpeech = registry.resolvedModelPath(
-                        dev.essencia.mobile.models.ModelTask.SPEECH,
-                    )
-                    val resolvedVision = registry.resolvedModelPath(
-                        dev.essencia.mobile.models.ModelTask.VISION,
-                    )
-                    val supported = dev.essencia.mobile.models
-                        .NativeCpuGate.deviceSupported()
-                    val gateBlocked = !supported &&
-                        (
-                            resolvedText != null ||
-                                resolvedSpeech != null ||
-                                resolvedVision != null
-                            )
-                    ProcessSelection(
-                        textModelPath = if (
-                            resolvedText != null && supported
-                        ) {
-                            resolvedText
-                        } else {
-                            ""
-                        },
-                        textThreads = if (
-                            resolvedText != null && supported
-                        ) {
-                            registry.benchThreads
-                        } else {
-                            0
-                        },
-                        speechModelPath = if (
-                            resolvedSpeech != null && supported
-                        ) {
-                            resolvedSpeech
-                        } else {
-                            ""
-                        },
-                        visionProjectorPath = if (
-                            resolvedVision != null && supported
-                        ) {
-                            resolvedVision
-                        } else {
-                            ""
-                        },
-                        gateBlocked = gateBlocked,
-                    )
-                }
+                val selection = resolveSelection()
                 val outcome = withContext(Dispatchers.IO) {
                     currentTransport.processAndApplyCapture(
                         note.id,
@@ -228,9 +234,59 @@ fun HomeScreen(
         drainQueue()
     }
 
+    // Pre-warm (ADR-0011): resident engines load on engagement so the
+    // next process starts at prefill; unloaded after 120 s idle or when
+    // this tab leaves composition. Best-effort — failures surface at
+    // process time as before.
+    fun warmEngine() {
+        val currentTransport = transport ?: return
+        scope.launch {
+            val selection = resolveSelection()
+            if (selection.textModelPath.isEmpty() &&
+                selection.speechModelPath.isEmpty()
+            ) {
+                return@launch
+            }
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    currentTransport.warmProcessingEngine(
+                        selection.textModelPath,
+                        selection.textThreads.toUInt(),
+                        selection.speechModelPath,
+                        selection.visionProjectorPath,
+                    )
+                }
+            }
+        }
+    }
+
+    fun unloadEngine() {
+        val currentTransport = transport ?: return
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { currentTransport.unloadProcessingEngine() }
+        }
+    }
+
     // Resume anything queued before the app was last closed; re-keyed on
     // transport so it also fires once the async workspace open lands.
-    LaunchedEffect(transport) { drainQueue() }
+    // Warming on the same signal: the workspace opening is engagement.
+    LaunchedEffect(transport) {
+        drainQueue()
+        warmEngine()
+    }
+
+    // Engine idle unload (ADR-0011): 120 s without typing, processing,
+    // or recording drops the resident models to free memory.
+    LaunchedEffect(draft, processingNoteId, recording) {
+        kotlinx.coroutines.delay(120_000)
+        if (processingNoteId == null && !recording) {
+            unloadEngine()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { unloadEngine() }
+    }
 
     // Share-sheet capture (M1): once the workspace is open, turn any
     // pending ACTION_SEND text into a note, exactly like in-app
@@ -342,7 +398,9 @@ fun HomeScreen(
             onValueChange = { draft = it },
             label = "Note",
             placeholder = "Write a note…",
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { if (it.isFocused) warmEngine() },
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         Row {
@@ -401,6 +459,7 @@ fun HomeScreen(
                     variant = EssenciaButtonVariant.Secondary,
                     enabled = handle != null,
                     onClick = {
+                        warmEngine()
                         if (hasMicPermission) {
                             startRecording()
                         } else {

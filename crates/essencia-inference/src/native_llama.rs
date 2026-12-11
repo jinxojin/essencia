@@ -3,15 +3,16 @@
 //!
 //! Original Rust over the `llama-cpp-2` bindings: load a GGUF, tokenize
 //! a fully rendered prompt, prefill, then greedily/temperature-sample
-//! up to a token cap. The model is loaded per call for now (mmap makes
-//! this cheap); a cached engine is later work. Vision goes through
+//! up to a token cap. The loaded model is cached process-wide
+//! (ADR-0011 pre-warm: one resident model, fresh context per
+//! generation) and dropped by [`unload_text_engine`]. Vision goes through
 //! llama.cpp's mtmd (`generate_with_image`): the `<__media__>`
 //! placeholder in the ChatML prompt is replaced by image embeddings
 //! from the mmproj projector.
 
 use std::num::NonZeroU32;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use llama_cpp_2::context::params::LlamaContextParams;
@@ -76,6 +77,72 @@ fn unavailable(message: String) -> InferenceError {
     InferenceError::Unavailable(message)
 }
 
+/// Single-entry resident-model cache (ADR-0011): one GGUF stays loaded
+/// between generations so capture-engagement warm-up makes the next
+/// process start at prefill, not at load. Keyed by path + GPU layers;
+/// contexts are still created per generation.
+struct CachedTextModel {
+    key: String,
+    model: Arc<llama_cpp_2::model::LlamaModel>,
+}
+
+static TEXT_MODEL_CACHE: Mutex<Option<CachedTextModel>> = Mutex::new(None);
+
+fn model_cache_key(model_path: &str, gpu_layers: i32) -> String {
+    format!("{model_path}|gpu={gpu_layers}")
+}
+
+fn cached_model(
+    backend: &LlamaBackend,
+    model_path: &str,
+    params: &LlamaModelParams,
+    gpu_layers: i32,
+) -> Result<Arc<llama_cpp_2::model::LlamaModel>, InferenceError> {
+    let key = model_cache_key(model_path, gpu_layers);
+    let mut guard = TEXT_MODEL_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let hit = guard
+        .as_ref()
+        .filter(|cached| cached.key == key)
+        .map(|cached| cached.model.clone());
+    if let Some(model) = hit {
+        return Ok(model);
+    }
+    let model = Arc::new(load_model(backend, model_path, params)?);
+    *guard = Some(CachedTextModel {
+        key,
+        model: model.clone(),
+    });
+    Ok(model)
+}
+
+/// Pre-warms the resident text model (ADR-0011) so the next generation
+/// skips the load. No-op cost when already warm for this path.
+pub fn warm_text_engine(model_path: &str, gpu_layers: i32) -> Result<(), InferenceError> {
+    if !Path::new(model_path).is_file() {
+        return Err(unavailable(format!(
+            "text model file not found: {model_path}"
+        )));
+    }
+    let backend = backend()?;
+    let mut model_params = LlamaModelParams::default();
+    if gpu_layers > 0 {
+        model_params =
+            model_params.with_n_gpu_layers(u32::try_from(gpu_layers).unwrap_or(u32::MAX));
+    }
+    cached_model(backend, model_path, &model_params, gpu_layers)?;
+    Ok(())
+}
+
+/// Drops the resident text model, freeing its memory (ADR-0011 unload).
+pub fn unload_text_engine() {
+    let mut guard = TEXT_MODEL_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard = None;
+}
+
 /// Generates completion text for a fully rendered `prompt`.
 pub fn generate_text(
     model_path: &str,
@@ -107,7 +174,7 @@ pub fn generate_measured(
         model_params =
             model_params.with_n_gpu_layers(u32::try_from(config.gpu_layers).unwrap_or(u32::MAX));
     }
-    let model = load_model(backend, model_path, &model_params)?;
+    let model = cached_model(backend, model_path, &model_params, config.gpu_layers)?;
     let vocab = model.vocab();
 
     let threads = i32::try_from(config.threads.clamp(1, 16)).unwrap_or(4);
@@ -273,7 +340,7 @@ pub fn generate_with_image(
         model_params =
             model_params.with_n_gpu_layers(u32::try_from(config.gpu_layers).unwrap_or(u32::MAX));
     }
-    let model = load_model(backend, model_path, &model_params)?;
+    let model = cached_model(backend, model_path, &model_params, config.gpu_layers)?;
     let vocab = model.vocab();
 
     let threads = i32::try_from(config.threads.clamp(1, 16)).unwrap_or(4);
@@ -529,6 +596,37 @@ mod spike_tests {
             stats.generated_tokens, stats.prefill_ms, stats.decode_ms, stats.text
         );
         assert!(!stats.text.trim().is_empty(), "model produced no text");
+    }
+
+    /// ADR-0011 pre-warm proof: warm → generate twice (second hits the
+    /// resident cache with a fresh context/KV) → unload → generate
+    /// again (reloads). Run like the tiny-GGUF spike above.
+    #[test]
+    #[ignore = "requires a tiny GGUF via ESSENCIA_SPIKE_GGUF"]
+    fn spike_warm_cache_generates_repeatedly() {
+        let model = std::env::var("ESSENCIA_SPIKE_GGUF")
+            .expect("set ESSENCIA_SPIKE_GGUF to a tiny GGUF path");
+        let config = LlamaConfig {
+            max_tokens: 16,
+            ..LlamaConfig::default()
+        };
+        warm_text_engine(&model, 0).expect("warm should load the tiny model");
+        // Second warm for the same key must be a cheap cache hit.
+        warm_text_engine(&model, 0).expect("re-warm should hit the cache");
+        let first = generate_text(&model, "Hello, my name is", &config, 0.0)
+            .expect("generation 1 (warm cache)");
+        let second = generate_text(&model, "The capital of France is", &config, 0.0)
+            .expect("generation 2 (fresh context on cached model)");
+        assert!(!first.trim().is_empty(), "first generation produced text");
+        assert!(!second.trim().is_empty(), "second generation produced text");
+        unload_text_engine();
+        let third = generate_text(&model, "Once upon a time", &config, 0.0)
+            .expect("generation 3 (reload after unload)");
+        assert!(
+            !third.trim().is_empty(),
+            "post-unload generation produced text"
+        );
+        unload_text_engine();
     }
 
     /// Slice-5 host proof: loads a multimodal GGUF + projector and

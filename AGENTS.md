@@ -106,8 +106,10 @@ capabilities — record unknowns as unknown and stop.
    (ADR-0010, superseding ADR-0008's manual-only trigger).** Capture
    never waits on AI, sync, or network: the save returns first, then the
    capture is enqueued and processed on-device (text, transcription,
-   vision) while the app is open, with the engine loading per process
-   and unloading right after. A Models-screen switch opts out back to
+   vision) while the app is open. Engines pre-warm on capture
+   engagement and stay resident across processes (single-entry cache,
+   ADR-0011), unloading after 120 s idle or when the Capture tab
+   leaves. A Models-screen switch opts out back to
    manual per-capture Process (the button stays for reprocessing).
    Never a background service or wake lock. Phone and desktop AI
    results are interchangeable through the dual-stamp AI field group

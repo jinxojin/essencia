@@ -8,6 +8,7 @@
 //! rarely the bottleneck next to LLM prefill.
 
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
@@ -15,6 +16,62 @@ use crate::extraction::InferenceError;
 
 fn unavailable(message: String) -> InferenceError {
     InferenceError::Unavailable(message)
+}
+
+/// Single-entry resident whisper context (ADR-0011 pre-warm): the model
+/// stays loaded between transcriptions; a fresh state is created per
+/// transcription (state carries the audio/KV, context is immutable).
+struct CachedWhisper {
+    key: String,
+    ctx: Arc<WhisperContext>,
+}
+
+static WHISPER_CACHE: Mutex<Option<CachedWhisper>> = Mutex::new(None);
+
+fn cached_whisper(model_path: &str) -> Result<Arc<WhisperContext>, InferenceError> {
+    let mut guard = WHISPER_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let hit = guard
+        .as_ref()
+        .filter(|cached| cached.key == model_path)
+        .map(|cached| cached.ctx.clone());
+    if let Some(ctx) = hit {
+        return Ok(ctx);
+    }
+    let ctx_params = WhisperContextParameters {
+        use_gpu: false,
+        flash_attn: false,
+        ..Default::default()
+    };
+    let ctx = Arc::new(
+        WhisperContext::new_with_params(model_path, ctx_params)
+            .map_err(|err| unavailable(format!("failed to load speech model: {err}")))?,
+    );
+    *guard = Some(CachedWhisper {
+        key: model_path.to_owned(),
+        ctx: ctx.clone(),
+    });
+    Ok(ctx)
+}
+
+/// Pre-warms the resident whisper model (ADR-0011).
+pub fn warm_whisper_model(model_path: &str) -> Result<(), InferenceError> {
+    if !Path::new(model_path).is_file() {
+        return Err(unavailable(format!(
+            "speech model file not found: {model_path}"
+        )));
+    }
+    cached_whisper(model_path)?;
+    Ok(())
+}
+
+/// Drops the resident whisper model, freeing its memory (ADR-0011 unload).
+pub fn unload_whisper_model() {
+    let mut guard = WHISPER_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard = None;
 }
 
 /// Transcribes 16 kHz mono f32 samples with the model at `model_path`.
@@ -35,13 +92,7 @@ pub fn transcribe_samples(
             "no audio samples to transcribe".to_owned(),
         ));
     }
-    let ctx_params = WhisperContextParameters {
-        use_gpu: false,
-        flash_attn: false,
-        ..Default::default()
-    };
-    let ctx = WhisperContext::new_with_params(model_path, ctx_params)
-        .map_err(|err| unavailable(format!("failed to load speech model: {err}")))?;
+    let ctx = cached_whisper(model_path)?;
 
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     params.set_n_threads(i32::try_from(threads.clamp(1, 16)).unwrap_or(4));

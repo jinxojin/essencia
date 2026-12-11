@@ -107,8 +107,11 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   (ADR-0010): captures auto-enqueue on completion (typed/voice/share),
   drain sequentially in the foreground from a persistent local queue,
   engine loads per process and unloads after; Models-screen opt-out
-  switch; manual Process retained. Remaining: on-device text run +
-  Vulkan A/B (maintainer phone); warm-engine session cache deferred;
+  switch; manual Process retained. Pre-warm ✅ 2026-12-11 (ADR-0011):
+  single-entry resident caches (llama model + whisper context), warm
+  on engagement (workspace ready/field focus/record), unload after
+  120 s idle or tab dispose; host spike proves warm→generate×2→unload.
+  Remaining: on-device text run + Vulkan A/B (maintainer phone);
   voice recorder UI is the separate M1 item above.
   Parity study: `docs/AI_PROCESSING.md`. Slices in the ADR.
 - [x] Persistent identity: device secret + vault key AES-GCM-wrapped under
