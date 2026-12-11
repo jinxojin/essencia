@@ -37,7 +37,6 @@ data class CatalogModel(
 data class ModelPack(
     val id: String,
     val displayName: String,
-    val description: String,
     val models: List<CatalogModel>,
 ) {
     fun forTask(task: ModelTask): CatalogModel? = models.firstOrNull { it.task == task }
@@ -79,8 +78,6 @@ object ModelCatalog {
         ModelPack(
             id = "lite",
             displayName = "Lite",
-            description = "Same models as Essencia Desktop's Lite preset: " +
-                "Qwen 3.5 0.8B + vision projector + Whisper base. Smallest downloads.",
             models = listOf(
                 CatalogModel(
                     id = "qwen3.5-0.8b-q4",
@@ -112,8 +109,6 @@ object ModelCatalog {
         ModelPack(
             id = "standard",
             displayName = "Standard",
-            description = "Qwen 3.5 2B Q4_K_M + its vision projector + " +
-                "Whisper small. Better text/vision quality and transcription accuracy.",
             models = listOf(
                 CatalogModel(
                     id = "qwen3.5-2b-q4",

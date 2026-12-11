@@ -98,39 +98,66 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
         return file.isFile && file.length() == model.sizeBytes
     }
 
-    fun startDownload(model: CatalogModel) {
-        if (downloadingId != null) return
-        // Free-space guard (reference pattern): refuse before any
-        // bytes move when the pack file cannot fit, with margin.
-        val needed = model.sizeBytes -
-            File(modelsDir, model.fileName + ".part").length()
-        if (modelsDir.usableSpace < needed + 50_000_000L) {
-            message = "Not enough free space on this phone for ${model.displayName}."
-            messageIsError = true
-            return
-        }
+    /**
+     * Downloads [queue] sequentially in one foreground coroutine
+     * (ADR-0032): one model at a time so progress/cancel stay honest,
+     * the free-space guard runs before each file, and a failure or
+     * cancel stops the rest of the queue. [completionMessage] is
+     * shown when the whole queue lands; null falls back to the last
+     * model's installed message (single-model downloads).
+     */
+    fun startDownloads(queue: List<CatalogModel>, completionMessage: String?) {
+        if (downloadingId != null || queue.isEmpty()) return
         cancelFlag.set(false)
-        downloadingId = model.id
+        downloadingId = queue.first().id
         downloadProgress = 0f
         scope.launch {
+            var completedAll = true
             try {
-                withContext(Dispatchers.IO) {
-                    ModelDownloader.download(
-                        url = model.downloadUrl,
-                        dest = File(modelsDir, model.fileName),
-                        expectedSha256 = model.sha256,
-                        expectedSizeBytes = model.sizeBytes,
-                        isCancelled = { cancelFlag.get() },
-                        onProgress = { downloaded, total ->
-                            if (total > 0) {
-                                downloadProgress =
-                                    (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                            }
-                        },
-                    )
+                for (model in queue) {
+                    if (cancelFlag.get()) {
+                        message = "Download cancelled."
+                        messageIsError = false
+                        completedAll = false
+                        break
+                    }
+                    // Free-space guard (reference pattern): refuse
+                    // before any bytes move when the file cannot fit,
+                    // with margin (less any resumed .part bytes).
+                    val needed = model.sizeBytes -
+                        File(modelsDir, model.fileName + ".part").length()
+                    if (modelsDir.usableSpace < needed + 50_000_000L) {
+                        message = "Not enough free space on this phone " +
+                            "for ${model.displayName}."
+                        messageIsError = true
+                        completedAll = false
+                        break
+                    }
+                    downloadingId = model.id
+                    downloadProgress = 0f
+                    withContext(Dispatchers.IO) {
+                        ModelDownloader.download(
+                            url = model.downloadUrl,
+                            dest = File(modelsDir, model.fileName),
+                            expectedSha256 = model.sha256,
+                            expectedSizeBytes = model.sizeBytes,
+                            isCancelled = { cancelFlag.get() },
+                            onProgress = { downloaded, total ->
+                                if (total > 0) {
+                                    downloadProgress =
+                                        (downloaded.toFloat() / total.toFloat())
+                                            .coerceIn(0f, 1f)
+                                }
+                            },
+                        )
+                    }
+                    refreshTick++
                 }
-                message = "Installed ${model.displayName}."
-                messageIsError = false
+                if (completedAll) {
+                    message = completionMessage
+                        ?: "Installed ${queue.last().displayName}."
+                    messageIsError = false
+                }
             } catch (e: CancellationException) {
                 message = "Download cancelled."
                 messageIsError = false
@@ -144,15 +171,26 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
         }
     }
 
-    fun startPackDownload(pack: ModelPack) {
-        val missing = pack.models.firstOrNull { !isInstalled(it) } ?: run {
-            message = "${pack.displayName} pack is already fully installed."
-            messageIsError = false
-            return
+    fun startDownload(model: CatalogModel) {
+        startDownloads(listOf(model), null)
+    }
+
+    /**
+     * "Use this pack" (ADR-0032, replacing the separate select +
+     * Download-missing actions): select the pack, then automatically
+     * download whatever ingredient models the app does not already
+     * detect as installed. Expand first so the progress is visible
+     * where it happens.
+     */
+    fun usePack(pack: ModelPack) {
+        registry.selectedPackId = pack.id
+        selectedPackId = pack.id
+        val missing = pack.models.filter { !isInstalled(it) }
+        if (missing.isNotEmpty()) {
+            expandedPacks = expandedPacks + pack.id
+            startDownloads(missing, "${pack.displayName} pack is ready.")
         }
-        // Expand so the download progress is visible where it happens.
-        expandedPacks = expandedPacks + pack.id
-        startDownload(missing)
+        refreshTick++
     }
 
     val importLauncher = rememberLauncherForActivityResult(
@@ -396,17 +434,11 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                Text(
-                    eachPack.description,
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
-                )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                 if (eachPack.id == selectedPackId) {
-                    // Selected state as a greyed-out, unclickable button
-                    // at the same full width as Download missing below
-                    // (ADR-0031; replaces the small SELECTED PACK chip).
+                    // Selected state as a greyed-out, unclickable button,
+                    // full-width in the same slot as "Use this pack"
+                    // (ADR-0031/0032; replaces the SELECTED PACK chip).
                     EssenciaButton(
                         label = "Selected pack",
                         modifier = Modifier.fillMaxWidth(),
@@ -414,32 +446,19 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                         enabled = false,
                         onClick = {},
                     )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 } else {
+                    // The pack's one primary action (ADR-0032): selects
+                    // the pack and auto-downloads any ingredient models
+                    // not already detected as installed. Per-model
+                    // downloads in the expanded list stay Secondary.
                     EssenciaButton(
                         label = "Use this pack",
                         modifier = Modifier.fillMaxWidth(),
-                        variant = EssenciaButtonVariant.Secondary,
-                        onClick = {
-                            registry.selectedPackId = eachPack.id
-                            selectedPackId = eachPack.id
-                            refreshTick++
-                        },
+                        variant = EssenciaButtonVariant.Primary,
+                        enabled = downloadingId == null,
+                        onClick = { usePack(eachPack) },
                     )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 }
-                // The pack-level fetch is this section's primary action;
-                // per-model downloads below stay Secondary so only one
-                // filled button competes per pack (mobile-ui §1.1).
-                // Full-width stacked (never side-by-side halves: the
-                // label wraps at half card width, device-verified).
-                EssenciaButton(
-                    label = "Download missing",
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Primary,
-                    enabled = downloadingId == null,
-                    onClick = { startPackDownload(eachPack) },
-                )
 
                 if (packExpanded) {
                 eachPack.models.forEachIndexed { modelIndex, model ->
