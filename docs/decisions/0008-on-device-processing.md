@@ -124,6 +124,23 @@ by `audio_asset` (ADR-0006 slice 7 streaming).
   auto/background processing (battery + §12 capture-instant rules);
   sending captures to any cloud inference (privacy identity).
 
+## Reference study: X0D4N/Open-Essential (MIT, reference only)
+
+Studied 2026-12-11 (`docs/X0D4N_REFERENCE.md`; clone kept outside this
+repo, no code copied). Its Kotlin/JNI/CMake implementation confirms
+the spike approach is viable on Android (pinned llama.cpp `v1.0.0` +
+whisper.cpp `v1.9.5`, static/hidden-visibility arm64 builds, mtmd
+vision) and contributes patterns adopted here as our own Rust/Kotlin:
+GBNF-constrained JSON (native-slice decision), hand-rendered Qwen
+ChatML with empty-think prefill (`prompt::build_chat_prompt`),
+parse-retry-once (adopted in the pipeline), image scaling policy
+(768/1280 — bridge slice), mutually exclusive engines + threads
+clamp (native backend design), CPU feature gate + engine self-test
+(screen slice), resumable downloads (adopted in `ModelDownloader`).
+Deliberately not adopted: auto-processing on capture (manual here),
+its richer notes schema/embeddings (desktop schema is our contract),
+exact-catalog-only import (ours accepts any valid GGUF/whisper file).
+
 ## Follow-up implementation slices
 
 1. **Spike:** `essencia-inference` skeleton; `llama-cpp-2` +

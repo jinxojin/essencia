@@ -70,6 +70,15 @@ fun ModelsScreen(onBack: () -> Unit) {
 
     fun startDownload(model: CatalogModel) {
         if (downloadingId != null) return
+        // Free-space guard (reference pattern): refuse before any
+        // bytes move when the pack file cannot fit, with margin.
+        val needed = model.sizeBytes -
+            File(modelsDir, model.fileName + ".part").length()
+        if (modelsDir.usableSpace < needed + 50_000_000L) {
+            message = "Not enough free space on this phone for ${model.displayName}."
+            messageIsError = true
+            return
+        }
         cancelFlag.set(false)
         downloadingId = model.id
         downloadProgress = 0f

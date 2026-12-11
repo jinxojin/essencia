@@ -45,6 +45,24 @@ pub fn attempt_ladder(had_image: bool) -> Vec<ExtractionAttempt> {
     attempts
 }
 
+/// Hand-rendered Qwen3.5 ChatML prompt with thinking disabled via an
+/// empty think prefill (format convention from the model's own chat
+/// template; adopted from the X0D4N reference study, reimplemented
+/// here). Native backends for Qwen3.5 GGUFs use this verbatim unless
+/// the runtime's own template rendering disagrees (spike decides).
+pub fn build_chat_prompt(system: &str, user: &str, with_image: bool) -> String {
+    let mut prompt = String::new();
+    prompt.push_str("<|im_start|>system\n");
+    prompt.push_str(system.trim());
+    prompt.push_str("<|im_end|>\n<|im_start|>user\n");
+    if with_image {
+        prompt.push_str("<__media__>");
+    }
+    prompt.push_str(user.trim());
+    prompt.push_str("<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n");
+    prompt
+}
+
 /// A single backend extraction request (already mode-resolved).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExtractionRequest {
@@ -88,6 +106,17 @@ mod tests {
         ] {
             assert!(SYSTEM_PROMPT.contains(needle), "prompt missing: {needle}");
         }
+    }
+
+    #[test]
+    fn chat_prompt_renders_qwen_template_with_thinking_prefill() {
+        let text = build_chat_prompt("SYS", "hello", false);
+        assert_eq!(
+            text,
+            "<|im_start|>system\nSYS<|im_end|>\n<|im_start|>user\nhello<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+        );
+        let vision = build_chat_prompt("SYS", "look", true);
+        assert!(vision.contains("<|im_start|>user\n<__media__>look"));
     }
 
     #[test]

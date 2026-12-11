@@ -185,32 +185,52 @@ pub fn process_capture(
     let utterance = utterance_text(&input.text, transcript.as_deref());
     let had_image = input.image_path.is_some();
 
-    for attempt in attempt_ladder(had_image) {
-        let request = ExtractionRequest {
-            system_prompt: SYSTEM_PROMPT.to_owned(),
-            user_text: utterance.clone(),
-            image_path: if attempt.vision {
-                input.image_path.clone()
-            } else {
-                None
-            },
-            extended: attempt.extended,
-            temperature: EXTRACTION_TEMPERATURE,
-        };
-        match backend.extract(&request) {
-            Ok(raw) => match parse_llm_json(&raw) {
-                Ok(extraction) => {
-                    return from_extraction(input, extraction, transcript, &utterance, now, mode);
-                }
-                // Parse failures do not retry (desktop parity): the
-                // model answered, just unusably — fall back.
-                Err(_) => break,
-            },
-            Err(InferenceError::Rejected(_)) => continue,
-            Err(_) => break,
+    // Degraded ladder (desktop): extended → plain → text-only, retrying
+    // only on Rejected. Unparseable replies get ONE corrected re-ask on
+    // the same attempt shape (X0D4N reference pattern), then fallback.
+    let mut corrected = false;
+    let mut extraction_result: Option<LlmExtraction> = None;
+    'ladder: for attempt in attempt_ladder(had_image) {
+        let mut user_text = utterance.clone();
+        loop {
+            let request = ExtractionRequest {
+                system_prompt: SYSTEM_PROMPT.to_owned(),
+                user_text: user_text.clone(),
+                image_path: if attempt.vision {
+                    input.image_path.clone()
+                } else {
+                    None
+                },
+                extended: attempt.extended,
+                temperature: EXTRACTION_TEMPERATURE,
+            };
+            match backend.extract(&request) {
+                Ok(raw) => match parse_llm_json(&raw) {
+                    Ok(extraction) => {
+                        extraction_result = Some(extraction);
+                        break 'ladder;
+                    }
+                    Err(_) => {
+                        if corrected {
+                            break 'ladder;
+                        }
+                        corrected = true;
+                        user_text = format!(
+                            "{utterance}\nYour previous reply was not valid JSON. \
+                             Reply with only the JSON object, nothing else."
+                        );
+                        continue;
+                    }
+                },
+                Err(InferenceError::Rejected(_)) => break,
+                Err(_) => break 'ladder,
+            }
         }
     }
-    fallback_output(input, &utterance, transcript, now, mode)
+    match extraction_result {
+        Some(extraction) => from_extraction(input, extraction, transcript, &utterance, now, mode),
+        None => fallback_output(input, &utterance, transcript, now, mode),
+    }
 }
 
 /// Deterministic chrono-based extraction used when no local model is
@@ -743,12 +763,14 @@ mod tests {
         replies: Vec<Result<String, InferenceError>>,
         transcript: Option<String>,
         attempts: Vec<(bool, bool)>,
+        user_texts: Vec<String>,
     }
 
     impl InferenceBackend for FakeBackend {
         fn extract(&mut self, request: &ExtractionRequest) -> Result<String, InferenceError> {
             self.attempts
                 .push((request.extended, request.image_path.is_some()));
+            self.user_texts.push(request.user_text.clone());
             if self.replies.is_empty() {
                 return Err(InferenceError::Unavailable("script exhausted".into()));
             }
@@ -834,6 +856,7 @@ mod tests {
             replies: vec![Ok(GOOD_JSON.to_owned())],
             transcript: None,
             attempts: Vec::new(),
+            user_texts: Vec::new(),
         };
         let mut inp = input("emial the studio tomorrow");
         inp.image_path = Some("/tmp/shot.png".into());
@@ -849,6 +872,37 @@ mod tests {
     }
 
     #[test]
+    fn unparseable_reply_gets_one_corrected_retry() {
+        let mut backend = FakeBackend {
+            replies: vec![
+                Ok("here is your answer {{{".to_owned()),
+                Ok(GOOD_JSON.to_owned()),
+            ],
+            transcript: None,
+            attempts: Vec::new(),
+            user_texts: Vec::new(),
+        };
+        let out = process_capture(&input("email the studio"), &mut backend, fixed_now());
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+        assert_eq!(backend.attempts, [(true, false), (true, false)]);
+        assert!(backend.user_texts[1].contains("not valid JSON"));
+        assert!(backend.user_texts[1].contains("only the JSON object"));
+    }
+
+    #[test]
+    fn twice_unparseable_falls_back() {
+        let mut backend = FakeBackend {
+            replies: vec![Ok("nope".to_owned()), Ok("still nope".to_owned())],
+            transcript: None,
+            attempts: Vec::new(),
+            user_texts: Vec::new(),
+        };
+        let out = process_capture(&input("email the studio"), &mut backend, fixed_now());
+        assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+        assert_eq!(backend.attempts.len(), 2);
+    }
+
+    #[test]
     fn vision_rejection_degrades_to_text_only() {
         let mut backend = FakeBackend {
             replies: vec![
@@ -858,6 +912,7 @@ mod tests {
             ],
             transcript: None,
             attempts: Vec::new(),
+            user_texts: Vec::new(),
         };
         let mut inp = input("email the studio");
         inp.image_path = Some("/tmp/shot.png".into());
@@ -881,6 +936,7 @@ mod tests {
             )],
             transcript: None,
             attempts: Vec::new(),
+            user_texts: Vec::new(),
         };
         let mut inp = input("");
         inp.image_path = Some("/tmp/shot.png".into());
@@ -899,6 +955,7 @@ mod tests {
             )],
             transcript: None,
             attempts: Vec::new(),
+            user_texts: Vec::new(),
         };
         let mut inp = input("buy coffee beans");
         inp.image_path = Some("/tmp/shot.png".into());
@@ -913,6 +970,7 @@ mod tests {
             replies: vec![Ok(GOOD_JSON.to_owned())],
             transcript: Some("email the studio tomorrow".into()),
             attempts: Vec::new(),
+            user_texts: Vec::new(),
         };
         let mut inp = input("");
         inp.audio_path = Some("/tmp/voice.wav".into());

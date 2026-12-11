@@ -99,6 +99,13 @@ class ModelCatalogTest {
     }
 
     @Test
+    fun resumeAppendOnlyOn206WithExistingPart() {
+        assertTrue(dev.essencia.mobile.models.resumeAppend(100L, 206))
+        assertFalse(dev.essencia.mobile.models.resumeAppend(100L, 200))
+        assertFalse(dev.essencia.mobile.models.resumeAppend(0L, 206))
+    }
+
+    @Test
     fun customsSerializeRoundTrip() {
         val models = listOf(
             dev.essencia.mobile.models.CustomModel("my-model.gguf", "my-model.gguf", CustomModelKind.GGUF, 1234L),

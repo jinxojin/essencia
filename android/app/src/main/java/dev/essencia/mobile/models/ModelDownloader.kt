@@ -26,23 +26,50 @@ object ModelDownloader {
         isCancelled: () -> Boolean = { false },
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): File {
+        dest.parentFile?.mkdirs()
+        val tmp = File(dest.parentFile, dest.name + ".part")
+        // Resume: a previous .part (same expected size) is continued
+        // with a Range request instead of starting over (X0D4N
+        // reference pattern); the digest is seeded with its bytes.
+        var resumeFrom = if (tmp.isFile) tmp.length() else 0L
+        if (expectedSizeBytes > 0 && resumeFrom > expectedSizeBytes) {
+            tmp.delete()
+            resumeFrom = 0L
+        }
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 30_000
             readTimeout = 120_000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "Essencia-Android")
+            if (resumeFrom > 0) {
+                setRequestProperty("Range", "bytes=$resumeFrom-")
+            }
         }
-        val tmp = File(dest.parentFile, dest.name + ".part")
         try {
             val code = connection.responseCode
             if (code !in 200..299) {
                 throw ModelDownloadException("download failed (HTTP $code)")
             }
-            dest.parentFile?.mkdirs()
+            val append = resumeAppend(resumeFrom, code)
+            if (!append) {
+                tmp.delete()
+                resumeFrom = 0L
+            }
             val digest = MessageDigest.getInstance("SHA-256")
-            var downloaded = 0L
+            var downloaded = resumeFrom
+            if (append) {
+                tmp.inputStream().use { existing ->
+                    val buffer = ByteArray(128 * 1024)
+                    while (true) {
+                        val read = existing.read(buffer)
+                        if (read < 0) break
+                        digest.update(buffer, 0, read)
+                    }
+                }
+                onProgress(downloaded, expectedSizeBytes)
+            }
             connection.inputStream.use { input ->
-                FileOutputStream(tmp).use { output ->
+                FileOutputStream(tmp, append).use { output ->
                     val buffer = ByteArray(128 * 1024)
                     while (true) {
                         if (isCancelled()) {
@@ -108,3 +135,7 @@ object ModelDownloader {
 
 internal fun ByteArray.toHex(): String =
     joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+
+/** True when the response continues an existing `.part` (HTTP 206). */
+internal fun resumeAppend(partLength: Long, httpStatus: Int): Boolean =
+    partLength > 0 && httpStatus == 206
