@@ -20,6 +20,34 @@ data class CustomModel(
 class ModelRegistry(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appFilesDir = context.filesDir
+
+    fun modelsDir(): java.io.File = java.io.File(appFilesDir, "models")
+
+    fun customDir(): java.io.File = java.io.File(modelsDir(), "custom")
+
+    /**
+     * Absolute path of the installed model file selected for [task]
+     * (per-task custom override, else the selected pack's file), or
+     * null when nothing usable is installed. Pack files must match
+     * the catalog size (the downloader verifies SHA-256 before
+     * rename, so size is a cheap integrity re-check).
+     */
+    fun resolvedModelPath(task: ModelTask): String? {
+        val overrideRef = taskOverride(task)
+        if (overrideRef != null && overrideRef.startsWith("custom:")) {
+            val file = java.io.File(customDir(), overrideRef.removePrefix("custom:"))
+            return if (file.isFile) file.absolutePath else null
+        }
+        val pack = ModelCatalog.packById(selectedPackId) ?: ModelCatalog.PACKS.first()
+        val model = pack.forTask(task) ?: return null
+        val file = java.io.File(modelsDir(), model.fileName)
+        return if (file.isFile && file.length() == model.sizeBytes) {
+            file.absolutePath
+        } else {
+            null
+        }
+    }
 
     var selectedPackId: String
         get() = prefs.getString(KEY_PACK, ModelCatalog.PACKS.first().id) ?: "lite"
@@ -75,10 +103,18 @@ class ModelRegistry(context: Context) {
             editor.commit()
         }
 
+    /** Winning thread count from calibration (0 = unset/default). */
+    var benchThreads: Int
+        get() = prefs.getInt(KEY_BENCH_THREADS, 0)
+        set(value) {
+            prefs.edit().putInt(KEY_BENCH_THREADS, value).commit()
+        }
+
     companion object {
         const val PREFS_NAME = "essencia_models"
         private const val KEY_BENCH_SUMMARY = "bench_summary"
         private const val KEY_BENCH_BACKEND = "bench_backend"
+        private const val KEY_BENCH_THREADS = "bench_threads"
         private const val KEY_PACK = "pack_id"
         private const val KEY_CUSTOMS = "customs"
         private const val KEY_OVERRIDE_TEXT = "override_text"

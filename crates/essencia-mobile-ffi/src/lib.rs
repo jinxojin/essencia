@@ -82,6 +82,18 @@ pub struct SyncOutcomeFfi {
     pub cancelled: bool,
 }
 
+/// Calibration outcome for one text model (ADR-0008 §6): the winning
+/// backend label + threads, or empty backend when no candidate passed
+/// the correctness probe. `summary` is always human-readable.
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct BenchOutcomeFfi {
+    /// `cpu` / `gpu` / `npu`, or empty when nothing passed.
+    pub backend: String,
+    /// Winning thread count (0 when nothing passed).
+    pub threads: u32,
+    pub summary: String,
+}
+
 /// Outcome of one on-device processing run (ADR-0008).
 #[derive(Clone, Debug, Default, uniffi::Record)]
 pub struct ProcessOutcomeFfi {
@@ -127,6 +139,27 @@ fn outcome_from(stats: SessionStats, cancelled: bool) -> SyncOutcomeFfi {
         blob_failed: stats.blob_failed as i64,
         cancelled,
     }
+}
+
+/// Backend selection for `process_and_apply_capture` (ADR-0008
+/// slice 3): the native llama engine when this build has it and the
+/// shell selected an existing GGUF file, else the honest
+/// deterministic-fallback backend. Engine errors never reach here —
+/// the pipeline degrades to fallback on its own.
+fn make_backend(
+    _text_model_path: &str,
+    _text_threads: u32,
+) -> Box<dyn essencia_inference::InferenceBackend> {
+    #[cfg(feature = "native")]
+    if !_text_model_path.is_empty() && Path::new(_text_model_path).is_file() {
+        let mut backend =
+            essencia_inference::NativeBackend::new(Some(_text_model_path.to_owned()), None);
+        if _text_threads > 0 {
+            backend.threads = _text_threads;
+        }
+        return Box::new(backend);
+    }
+    Box::new(essencia_inference::UnavailableBackend)
 }
 
 /// Blocking transport façade for Kotlin (ADR-0006 §2/§4): owns a Tokio
@@ -338,18 +371,24 @@ impl TransportHandle {
     /// the normal save path, AI fields through `enrich_capture`
     /// (this device becomes the AI-group writer), extracted tasks as
     /// new task records. Discarded image blobs are deleted from
-    /// `blob_dir`. Until the native-runtime spike lands this runs the
-    /// deterministic fallback backend — honest `ai_status = "fallback"`,
-    /// never fabricated model output. Blocks the calling thread for
-    /// the processing duration; call from IO.
+    /// `blob_dir`. With the `native` feature and a non-empty
+    /// `text_model_path` (a GGUF file the registry selected), the
+    /// llama.cpp engine runs the extraction; otherwise — or on any
+    /// engine failure — the deterministic fallback backend applies,
+    /// honest `ai_status = "fallback"`, never fabricated model
+    /// output. `text_threads = 0` means the default (4) or the
+    /// calibrated winner the shell persisted. Blocks the calling
+    /// thread for the processing duration; call from IO.
     pub fn process_and_apply_capture(
         &self,
         capture_id: String,
         blob_dir: String,
+        text_model_path: String,
+        text_threads: u32,
     ) -> Result<ProcessOutcomeFfi, CoreError> {
         use essencia_core::domain::{CaptureKind, SyncStamp, Task};
         use essencia_core::ids::EntityId;
-        use essencia_inference::pipeline::UnavailableBackend;
+        use essencia_inference::InferenceBackend;
 
         let entity = EntityId::parse(capture_id)?;
         let capture = self
@@ -376,10 +415,10 @@ impl TransportHandle {
             image_path,
             audio_path,
         };
-        let mut backend = UnavailableBackend;
+        let mut backend: Box<dyn InferenceBackend> = make_backend(&text_model_path, text_threads);
         let out = essencia_inference::process_capture(
             &input,
-            &mut backend,
+            &mut *backend,
             essencia_inference::datetime::now_local(),
         );
 
@@ -458,6 +497,51 @@ impl TransportHandle {
             tasks_created,
             title: out.title,
         })
+    }
+
+    /// Post-download engine calibration for one text model (ADR-0008
+    /// §6): benchmarks CPU thread counts (and a GPU candidate when
+    /// this build has a GPU backend), disqualifies wrong answers, and
+    /// returns the winning config for the shell to persist. Without
+    /// the `native` feature, or when no candidate passes, `backend`
+    /// is empty and `summary` says so honestly. Blocks; call from IO.
+    pub fn benchmark_text_model(&self, model_path: String) -> Result<BenchOutcomeFfi, CoreError> {
+        #[cfg(feature = "native")]
+        {
+            let results =
+                essencia_inference::native_llama::benchmark_text_model(&model_path, &[1, 2, 4]);
+            let file_name = Path::new(&model_path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| model_path.clone());
+            Ok(
+                match essencia_inference::bench::choose_config(&results, &file_name) {
+                    Some(config) => BenchOutcomeFfi {
+                        backend: config.backend.as_str().to_owned(),
+                        threads: config.threads,
+                        summary: config.summary,
+                    },
+                    None => BenchOutcomeFfi {
+                        backend: String::new(),
+                        threads: 0,
+                        summary: "Engine check: no backend passed the correctness probe \
+                                  on this device. Processing will use the deterministic \
+                                  fallback."
+                            .to_owned(),
+                    },
+                },
+            )
+        }
+        #[cfg(not(feature = "native"))]
+        {
+            let _ = &model_path;
+            Ok(BenchOutcomeFfi {
+                backend: String::new(),
+                threads: 0,
+                summary: "Engine check unavailable in this build (native engine not compiled in)."
+                    .to_owned(),
+            })
+        }
     }
 
     /// Requests cancellation of the running session (no-op when idle).
@@ -702,7 +786,12 @@ mod tests {
         let handle = new_transport_handle(core_a.clone(), secret_a).unwrap();
         let dir = unique_dir("process");
         let outcome = handle
-            .process_and_apply_capture(saved.id.clone(), dir.to_string_lossy().into_owned())
+            .process_and_apply_capture(
+                saved.id.clone(),
+                dir.to_string_lossy().into_owned(),
+                String::new(),
+                0,
+            )
             .unwrap();
         assert_eq!(outcome.mode, "text");
         assert_eq!(outcome.ai_status, "fallback");
@@ -717,6 +806,16 @@ mod tests {
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "Buy coffee");
         assert!(tasks[0].due_label.starts_with("Tomorrow"));
+    }
+
+    #[test]
+    fn benchmark_without_model_passes_nothing() {
+        let (core_a, _core_b, secret_a, _secret_b, _device_b) = pair_handles();
+        let handle = new_transport_handle(core_a.clone(), secret_a).unwrap();
+        let outcome = handle.benchmark_text_model(String::new()).unwrap();
+        assert!(outcome.backend.is_empty());
+        assert_eq!(outcome.threads, 0);
+        assert!(!outcome.summary.is_empty());
     }
 
     #[tokio::test]

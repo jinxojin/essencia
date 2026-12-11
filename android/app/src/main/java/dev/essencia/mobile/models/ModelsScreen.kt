@@ -42,14 +42,15 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Model packs + custom imports (ADR-0008 slices 2): Lite mirrors the
- * desktop Lite preset; Standard upgrades the text/vision models.
- * Downloads are checksum-verified before use. On-device processing
- * itself lands with the inference engine slice — this screen is
- * honest about that; models downloaded here are stored ready.
+ * Model packs + custom imports (ADR-0008 slices 2–3): Lite mirrors
+ * the desktop Lite preset; Standard upgrades the text/vision
+ * models. Downloads are checksum-verified before use. When the
+ * native engine is compiled in and a text model is installed, the
+ * engine check benchmarks this device and persists the winning
+ * configuration (ADR-0008 §6).
  */
 @Composable
-fun ModelsScreen(onBack: () -> Unit) {
+fun ModelsScreen(onBack: () -> Unit, transport: uniffi.essencia_mobile.TransportHandle? = null) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -62,6 +63,7 @@ fun ModelsScreen(onBack: () -> Unit) {
     var customs by remember { mutableStateOf(registry.customs()) }
     var downloadingId by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableStateOf(0f) }
+    var benchRunning by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
     val cancelFlag = remember { AtomicBoolean(false) }
@@ -210,15 +212,47 @@ fun ModelsScreen(onBack: () -> Unit) {
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         EssenciaSectionLabel("ENGINE CHECK")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        // Calibration status (ADR-0008 §6): written by the post-download
-        // engine check once the native runtime lands.
+        // Calibration status + runner (ADR-0008 §6): benchmarks the
+        // installed text model on this device and persists the winner.
         val benchSummary = registry.benchSummary
         Text(
-            benchSummary ?: "Engine check: not run yet — it runs automatically " +
-                "after a pack download once the inference engine is installed.",
+            benchSummary ?: "Engine check: not run yet. Run it after installing " +
+                "a text model — it picks the fastest correct engine settings " +
+                "for this phone.",
             fontSize = EssenciaTypeSizes.small,
             color = colors.textSecondary,
             fontFamily = FontFamily.Monospace,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaButton(
+            label = if (benchRunning) "Checking…" else "Run engine check",
+            variant = EssenciaButtonVariant.Secondary,
+            enabled = transport != null && !benchRunning &&
+                registry.resolvedModelPath(ModelTask.TEXT) != null,
+            onClick = {
+                val currentTransport = transport ?: return@EssenciaButton
+                val path = registry.resolvedModelPath(ModelTask.TEXT)
+                    ?: return@EssenciaButton
+                benchRunning = true
+                scope.launch {
+                    try {
+                        val outcome = withContext(Dispatchers.IO) {
+                            currentTransport.benchmarkTextModel(path)
+                        }
+                        registry.benchSummary = outcome.summary
+                        registry.benchBackend = outcome.backend.ifEmpty { null }
+                        registry.benchThreads = outcome.threads.toInt()
+                        message = outcome.summary
+                        messageIsError = outcome.backend.isEmpty()
+                    } catch (e: Exception) {
+                        message = e.message ?: "engine check failed"
+                        messageIsError = true
+                    } finally {
+                        benchRunning = false
+                        refreshTick++
+                    }
+                }
+            },
         )
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))

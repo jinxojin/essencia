@@ -89,6 +89,11 @@ fun cargoEnvironment(): Map<String, String> = mapOf(
         ?: "${System.getProperty("user.home")}/Android/Sdk"),
     "ANDROID_NDK_HOME" to (System.getenv("ANDROID_NDK_HOME")
         ?: "${System.getProperty("user.home")}/Android/Sdk/ndk/28.2.13676358"),
+    // ADR-0008 slice 3: build ggml-cpu with ARMv8.2 dot-product + FP16
+    // kernels. The shell gates engine use on the runtime CPU-feature
+    // check (NativeCpuGate), so older CPUs keep the fallback instead
+    // of executing unsupported instructions. Ignored on x86_64.
+    "GGML_CPU_ARM_ARCH" to "armv8.2-a+dotprod+fp16",
 )
 
 // cargo-ndk copies every cdylib in the dep graph into jniLibs (core, iroh,
@@ -116,9 +121,17 @@ val cargoNdkDebug by tasks.registering(Exec::class) {
     description = "Build essencia-mobile-ffi (debug) for Android ABIs via cargo-ndk."
     workingDir(repoRoot)
     environment(cargoEnvironment())
+    // -P 31: llama.cpp needs API >= 23 headers (posix_madvise); at
+    // cargo-ndk's default platform 21 the cc crate injects
+    // --target=...android21 and the build fails (ADR-0008 spike).
+    // --features native links the llama.cpp text engine (slice 3).
     commandLine(
         listOf("cargo", "ndk") + essenciaAbis.flatMap { listOf("-t", it) } +
-            listOf("-o", jniLibsDir.absolutePath, "build", "-p", "essencia-mobile-ffi"),
+            listOf(
+                "-P", "31",
+                "-o", jniLibsDir.absolutePath,
+                "build", "-p", "essencia-mobile-ffi", "--features", "native",
+            ),
     )
     doLast { removeDepCdylibs() }
     outputs.upToDateWhen { false }
@@ -131,7 +144,11 @@ val cargoNdkRelease by tasks.registering(Exec::class) {
     environment(cargoEnvironment())
     commandLine(
         listOf("cargo", "ndk") + essenciaAbis.flatMap { listOf("-t", it) } +
-            listOf("-o", jniLibsDir.absolutePath, "build", "--release", "-p", "essencia-mobile-ffi"),
+            listOf(
+                "-P", "31",
+                "-o", jniLibsDir.absolutePath,
+                "build", "--release", "-p", "essencia-mobile-ffi", "--features", "native",
+            ),
     )
     doLast { removeDepCdylibs() }
     outputs.upToDateWhen { false }

@@ -90,8 +90,11 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   manual per-capture Process applying results via the AI field group
   (`enrich_capture_ai` FFI) — pipeline/prompting/modes ported from
   desktop into `essencia-inference` + Process button working via the
-  deterministic fallback (◐ slice 3: bridge wiring of NativeBackend
-  + whisper facade; CPU-feature gate; device bench vs Vulkan).
+  deterministic fallback. Slice 3 ✅ 2026-12-11: bridge `native`
+  feature + Gradle `-P 31`/`GGML_CPU_ARM_ARCH`, registry model-path
+  plumbing, `benchmark_text_model` FFI + persisted calibration,
+  `NativeCpuGate`. Remaining: whisper facade cdylib (slice 4),
+  on-device model run + Vulkan A/B (maintainer phone).
   Parity study: `docs/AI_PROCESSING.md`. Slices in the ADR.
 - [x] Persistent identity: device secret + vault key AES-GCM-wrapped under
   Android Keystore key (`DeviceIdentityStore`), on-disk `essencia.db`;

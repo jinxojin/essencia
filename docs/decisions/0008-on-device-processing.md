@@ -239,8 +239,21 @@ code. Notices in `THIRD_PARTY_NOTICES.md`.
    SHA-256 vectors, registry serialization. Runtime download on
    device unverified headlessly (first exercise on the maintainer's
    phone); processing itself still awaits slice 1/3.
-3. **Text path — ◐ behavior ported 2026-12-11; native engine proven
-   in slice 1, bridge wiring next:** studied desktop `integrations/ai` + `services/ai` +
+3. **Text path — ✅ wired 2026-12-11 (slice 3):** bridge `native`
+   feature links `native-llama` into the bridge `.so` (Gradle
+   cargo-ndk: `-P 31 --features native`,
+   `GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16`); `process_and_apply_capture`
+   takes the registry-selected GGUF path + calibrated threads and
+   runs `NativeBackend`, else the deterministic fallback.
+   `benchmark_text_model` FFI returns the `choose_config` winner;
+   the Models screen "Run engine check" persists backend/threads/
+   summary. `NativeCpuGate` (Kotlin, JVM-tested parser) refuses the
+   engine on CPUs lacking `asimddp` + (`fphp`|`asimdhp`) — those
+   devices get the honest fallback. Verified: bridge tests (both
+   cfgs), Android assemble/lint/JVM tests, arm64+x86_64 cross-builds;
+   release `.so` 31.7 MB. On-device model run + Vulkan A/B remain
+   maintainer-phone exercises (no GPU backend compiled yet).
+   Behavior ported from desktop `integrations/ai` + `services/ai` +
    `services/datetime` (see `docs/AI_PROCESSING.md`) and ported the
    pipeline into the new pure crate `essencia-inference`: SYSTEM_PROMPT
    (model-name clause adapted), extraction parsing (think/fence/brace
@@ -251,14 +264,12 @@ code. Notices in `THIRD_PARTY_NOTICES.md`.
    `enrich_capture_ai` FFI added (tested); bridge
    `process_and_apply_capture` applies user fields via save + AI
    fields via enrich + extracted tasks + blob discard deletion, and
-   the note list has a Process button. With `UnavailableBackend`
-   this honestly yields `ai_status = "fallback"` output today.
-   Slice-1 added `native_llama::generate_measured` +
-   `NativeBackend` (text) behind `native-llama`; remaining slice-3
-   work: bridge feature + Gradle `-P 31`, model-path plumbing from
-   the registry, CPU-feature gate before enabling
-   `GGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16`, on-device bench
-   (incl. Vulkan candidate) feeding `choose_config`.
+   the note list has a Process button. Slice-1 added
+   `native_llama::generate_measured` + `NativeBackend` (text) behind
+   `native-llama`; slice 3 (above) wired the bridge/Gradle/Kotlin
+   plumbing, the CPU gate, and the persisted calibration. Next for
+   text: on-device run with a real Lite/Standard GGUF (correctness
+   probe needs an instruct model), then Vulkan candidate A/B.
 4. **Speech path — ◐ engine proven:** WAV reader/resampler ✅
    (`essencia-inference::wav`, slice 1) and whisper transcription ✅
    on host (tiny model, JFK sample); remaining: whisper facade

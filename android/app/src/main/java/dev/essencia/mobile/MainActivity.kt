@@ -314,7 +314,7 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
     }
 
     if (showModels) {
-        ModelsScreen(onBack = { showModels = false })
+        ModelsScreen(onBack = { showModels = false }, transport = transport)
         return
     }
 
@@ -478,10 +478,40 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
                                                 context.filesDir,
                                                 "blobs",
                                             ).absolutePath
+                                            // Native text engine (ADR-0008
+                                            // slice 3): pass the registry's
+                                            // installed text model only when
+                                            // this CPU passes the feature
+                                            // gate; otherwise empty path ->
+                                            // honest deterministic fallback.
+                                            val selection = withContext(Dispatchers.IO) {
+                                                val registry = dev.essencia.mobile.models
+                                                    .ModelRegistry(context)
+                                                val resolved = registry.resolvedModelPath(
+                                                    dev.essencia.mobile.models.ModelTask.TEXT,
+                                                )
+                                                val supported = dev.essencia.mobile.models
+                                                    .NativeCpuGate.deviceSupported()
+                                                Triple(
+                                                    if (resolved != null && supported) {
+                                                        resolved
+                                                    } else {
+                                                        ""
+                                                    },
+                                                    if (resolved != null && supported) {
+                                                        registry.benchThreads
+                                                    } else {
+                                                        0
+                                                    },
+                                                    resolved != null && !supported,
+                                                )
+                                            }
                                             val outcome = withContext(Dispatchers.IO) {
                                                 currentTransport.processAndApplyCapture(
                                                     note.id,
                                                     blobDir,
+                                                    selection.first,
+                                                    selection.second.toUInt(),
                                                 )
                                             }
                                             notes = withContext(Dispatchers.IO) {
@@ -489,7 +519,13 @@ private fun EssenciaScaffoldScreen(sharedTextState: MutableState<String?>) {
                                             }
                                             notice = "Processed (${outcome.mode}, " +
                                                 "${outcome.aiStatus}, " +
-                                                "${outcome.tasksCreated} task(s) created)."
+                                                "${outcome.tasksCreated} task(s) created)." +
+                                                if (selection.third) {
+                                                    " Fallback used: this device lacks the " +
+                                                        "ARM features the engine needs."
+                                                } else {
+                                                    ""
+                                                }
                                         } catch (e: Exception) {
                                             error = e.message ?: "processing failed"
                                         }
