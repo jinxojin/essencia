@@ -15,6 +15,7 @@ object CaptureAccessibles {
     private const val KEY_VOLUME_SHORTCUT = "volume_shortcut"
     private const val KEY_ASSIST_ACTION = "assist_action"
     private const val KEY_NOTIFICATION = "capture_notification"
+    private const val KEY_HOLD_TO_TALK = "hold_to_talk"
 
     // Assistant-action vocabulary (ADR-0038): the three actions every
     // entry surface offers. Legacy stored values ("voice"/"note"/
@@ -98,6 +99,21 @@ object CaptureAccessibles {
 
     fun setAssistAction(context: Context, action: String) {
         prefs(context).edit().putString(KEY_ASSIST_ACTION, action).commit()
+    }
+
+    /**
+     * Hold-to-talk voice submit (ADR-0065, default on): a voice
+     * capture begun while its key is still held (Essential Key /
+     * volume hold, power-button assistant) submits the moment that
+     * key is lifted, instead of waiting for a tap on send. Tap-entry
+     * voice (double/single press, notification) and in-sheet
+     * text→voice switches are never armed — see PushToTalk.
+     */
+    fun holdToTalk(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_HOLD_TO_TALK, true)
+
+    fun setHoldToTalk(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HOLD_TO_TALK, enabled).commit()
     }
 
     /** Ongoing capture notification (default off — battery/silence). */

@@ -290,7 +290,13 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   switching text ↔ voice in-sheet (draft text survives the round
   trip; leaving voice discards the recording), field/timer in the
   middle, one yellow send icon button at the right (text: save;
-  voice: stop + attach). While recording, the middle shows the
+  voice: stop + attach). Voice entries begun while a key is held
+  (Essential/volume hold, power assistant) are hold-to-talk when
+  Settings > Capture "Hold to talk" is on (default, ADR-0065):
+  lifting that key submits through the same send path via the
+  latched `PushToTalk` session; tap-entry voice (double/single,
+  notification) and in-sheet text→voice switches always tap-send,
+  and text entries never arm. While recording, the middle shows the
   desktop-pattern level meter (ADR-0048/0053): mono timer + 12
   yellow square segments (sharp corners, desktop-style) lit by
   normalised RMS at 3× display gain (`ceil(min(level×3,1) × 12)`,

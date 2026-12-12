@@ -8,6 +8,8 @@ import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
 import dev.essencia.mobile.MainActivity
+import dev.essencia.mobile.capture.PushToTalk
+import dev.essencia.mobile.capture.PushToTalkSource
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.essentialkey.EssentialKeyService
 
@@ -30,8 +32,24 @@ class EssenciaAssistSession(
     service: VoiceInteractionSessionService,
 ) : VoiceInteractionSession(service) {
 
+    /**
+     * True only while the session is being hidden by [onShow]
+     * itself (the screenshot must not include the assistant UI).
+     * A later, system-initiated hide is treated as the power-key
+     * lift for hold-to-talk (ADR-0065) — see [onHide].
+     */
+    private var hidingByUs = false
+
+    override fun onHide() {
+        super.onHide()
+        if (!hidingByUs) {
+            PushToTalk.release(PushToTalkSource.POWER_BUTTON)
+        }
+    }
+
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        hidingByUs = false
         val mode = CaptureAccessibles.assistAction(context)
         // Screenshot combos (ADR-0038): hide the assistant UI first so
         // the screenshot captures the underlying screen, then the
@@ -45,9 +63,21 @@ class EssenciaAssistSession(
         }
         if (screenshotMode != null) {
             val keyService = EssentialKeyService.instance
+            hidingByUs = true
             hide()
             if (keyService != null) {
-                keyService.captureScreen(400, screenshotMode)
+                // Power-button hold-to-talk (ADR-0065): the user is
+                // still holding power through this entry; lifting
+                // it submits the voice capture. Text entries never
+                // arm (captureScreen also re-checks the setting).
+                keyService.captureScreen(
+                    400,
+                    screenshotMode,
+                    holdToTalk = screenshotMode ==
+                        dev.essencia.mobile.capture.CaptureComposerActivity
+                            .MODE_VOICE,
+                    pushToTalkSource = PushToTalkSource.POWER_BUTTON,
+                )
                 return
             }
             // No accessibility service: fall through to opening the app.
@@ -55,6 +85,7 @@ class EssenciaAssistSession(
             return
         }
         openMode(MainActivity.MODE_NOTE)
+        hidingByUs = true
         hide()
     }
 

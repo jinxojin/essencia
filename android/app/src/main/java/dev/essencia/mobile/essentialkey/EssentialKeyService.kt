@@ -15,6 +15,8 @@ import dev.essencia.mobile.MainActivity
 import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.CaptureComposerActivity
 import dev.essencia.mobile.capture.GesturePrewarm
+import dev.essencia.mobile.capture.PushToTalk
+import dev.essencia.mobile.capture.PushToTalkSource
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.NativeCpuGate
@@ -119,11 +121,11 @@ class EssentialKeyService : AccessibilityService() {
 
     private val essentialHold = Runnable {
         essentialClassifier.onHoldTimeout(SystemClock.uptimeMillis())
-            ?.let { perform(it) }
+            ?.let { perform(it, fromHold = true, PushToTalkSource.ESSENTIAL_KEY) }
     }
     private val volumeHold = Runnable {
         volumeClassifier.onHoldTimeout(SystemClock.uptimeMillis())
-            ?.let { perform(it) }
+            ?.let { perform(it, fromHold = true, PushToTalkSource.VOLUME_DOWN) }
     }
     private val essentialDecision = Runnable {
         essentialClassifier.onDecisionTimeout()?.let { perform(it) }
@@ -158,6 +160,19 @@ class EssentialKeyService : AccessibilityService() {
     }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
+        // Power button (ADR-0065): observed, never consumed — the
+        // system keeps full ownership (screen, assistant launch).
+        // A lift while a power-started push-to-talk voice capture
+        // is armed releases it (see PushToTalk); deliveries depend
+        // on the OEM exposing POWER to the accessibility key
+        // filter at all, hence the assistant session's onHide
+        // fallback in AssistServices.
+        if (event.keyCode == KeyEvent.KEYCODE_POWER) {
+            if (event.action == KeyEvent.ACTION_UP) {
+                PushToTalk.release(PushToTalkSource.POWER_BUTTON)
+            }
+            return false
+        }
         val source = when {
             event.scanCode == KeyGestureClassifier.ESSENTIAL_SCAN_CODE ->
                 KeySource.ESSENTIAL
@@ -186,6 +201,17 @@ class EssentialKeyService : AccessibilityService() {
             KeyEvent.ACTION_UP -> {
                 handler.removeCallbacks(holdRunnable)
                 val consumed = classifier.onUp()
+                // Hold-to-talk (ADR-0065): this lift submits a voice
+                // capture armed by this key's hold. Harmless when
+                // nothing is armed or the armed source differs —
+                // the latch itself enforces the match.
+                PushToTalk.release(
+                    if (source == KeySource.ESSENTIAL) {
+                        PushToTalkSource.ESSENTIAL_KEY
+                    } else {
+                        PushToTalkSource.VOLUME_DOWN
+                    },
+                )
                 handler.postDelayed(
                     decisionRunnable,
                     KeyGestureClassifier.DOUBLE_PRESS_MS,
@@ -196,7 +222,11 @@ class EssentialKeyService : AccessibilityService() {
         }
     }
 
-    private fun perform(action: GestureAction) {
+    private fun perform(
+        action: GestureAction,
+        fromHold: Boolean = false,
+        pushToTalkSource: PushToTalkSource = PushToTalkSource.ESSENTIAL_KEY,
+    ) {
         buzz()
         when (action) {
             // Screenshot combos warm inside captureScreen (shared with
@@ -210,6 +240,11 @@ class EssentialKeyService : AccessibilityService() {
             GestureAction.SCREENSHOT_VOICE -> captureScreen(
                 KeyGestureClassifier.DOUBLE_PRESS_MS / 2,
                 CaptureComposerActivity.MODE_VOICE,
+                // Hold-to-talk (ADR-0065): only a voice entry whose
+                // key is still held arms the latch — decision-time
+                // entries (double/single) released the key already.
+                holdToTalk = fromHold,
+                pushToTalkSource = pushToTalkSource,
             )
             // Open Essencia only — no capture, no pre-warm.
             GestureAction.OPEN_APP -> openMode(MainActivity.MODE_NOTE)
@@ -265,14 +300,36 @@ class EssentialKeyService : AccessibilityService() {
      * automatic processing as before. Safe to call from
      * notification/assistant paths while this service instance lives.
      */
-    fun captureScreen(delayMs: Long, composerMode: String? = null) {
+    fun captureScreen(
+        delayMs: Long,
+        composerMode: String? = null,
+        holdToTalk: Boolean = false,
+        pushToTalkSource: PushToTalkSource = PushToTalkSource.ESSENTIAL_KEY,
+    ) {
         // Gesture pre-warm (ADR-0033): also covers the notification /
         // assistant entries that call this directly, bypassing perform().
         warmEngineOnGesture()
-        handler.postDelayed({ takeScreenshotNow(composerMode) }, delayMs)
+        // Hold-to-talk arm (ADR-0065): voice entry + still-held key
+        // + setting on. Armed here, before the screenshot delay, so
+        // a lift during the capture/decode wait latches correctly.
+        val pushToTalkSessionId = if (
+            holdToTalk &&
+            composerMode == CaptureComposerActivity.MODE_VOICE &&
+            CaptureAccessibles.holdToTalk(this)
+        ) {
+            System.nanoTime().coerceAtLeast(1L).also { id ->
+                PushToTalk.arm(id, pushToTalkSource)
+            }
+        } else {
+            0L
+        }
+        handler.postDelayed(
+            { takeScreenshotNow(composerMode, pushToTalkSessionId) },
+            delayMs,
+        )
     }
 
-    private fun takeScreenshotNow(composerMode: String?) {
+    private fun takeScreenshotNow(composerMode: String?, pushToTalkSessionId: Long = 0L) {
         try {
             takeScreenshot(
                 Display.DEFAULT_DISPLAY,
@@ -291,22 +348,35 @@ class EssentialKeyService : AccessibilityService() {
                         }
                         if (bitmap == null) {
                             toast("Screenshot could not be read")
+                            if (pushToTalkSessionId != 0L) {
+                                PushToTalk.disarm(pushToTalkSessionId)
+                            }
                             return
                         }
-                        saveBitmap(bitmap, composerMode)
+                        saveBitmap(bitmap, composerMode, pushToTalkSessionId)
                     }
 
                     override fun onFailure(errorCode: Int) {
                         toast("Screenshot failed")
+                        if (pushToTalkSessionId != 0L) {
+                            PushToTalk.disarm(pushToTalkSessionId)
+                        }
                     }
                 },
             )
         } catch (e: Exception) {
             toast("Screenshot is unavailable")
+            if (pushToTalkSessionId != 0L) {
+                PushToTalk.disarm(pushToTalkSessionId)
+            }
         }
     }
 
-    private fun saveBitmap(bitmap: Bitmap, composerMode: String?) {
+    private fun saveBitmap(
+        bitmap: Bitmap,
+        composerMode: String?,
+        pushToTalkSessionId: Long = 0L,
+    ) {
         val sourcePackage = lastPackage
         val sourceLabel = if (
             sourcePackage == "android" ||
@@ -342,6 +412,7 @@ class EssentialKeyService : AccessibilityService() {
                                 composerMode,
                                 file.absolutePath,
                                 title,
+                                pushToTalkSessionId,
                             ),
                         )
                     }
@@ -367,6 +438,9 @@ class EssentialKeyService : AccessibilityService() {
                 // enough — the user pressed the key. Error toasts
                 // above remain.
             } catch (e: Exception) {
+                if (pushToTalkSessionId != 0L) {
+                    PushToTalk.disarm(pushToTalkSessionId)
+                }
                 toast("Screenshot could not be saved")
             }
         }.start()

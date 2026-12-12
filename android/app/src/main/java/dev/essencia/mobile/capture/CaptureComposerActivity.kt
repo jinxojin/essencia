@@ -147,6 +147,10 @@ class CaptureComposerActivity : ComponentActivity() {
         const val EXTRA_MODE = "dev.essencia.mobile.extra.COMPOSER_MODE"
         const val EXTRA_IMAGE_PATH = "dev.essencia.mobile.extra.COMPOSER_IMAGE_PATH"
         const val EXTRA_TITLE = "dev.essencia.mobile.extra.COMPOSER_TITLE"
+
+        /** Hold-to-talk session id (ADR-0065); 0 = not armed. */
+        const val EXTRA_PUSH_TO_TALK_SESSION =
+            "dev.essencia.mobile.extra.COMPOSER_PUSH_TO_TALK_SESSION"
         const val MODE_TEXT = "text"
         const val MODE_VOICE = "voice"
 
@@ -155,6 +159,7 @@ class CaptureComposerActivity : ComponentActivity() {
             mode: String,
             imagePath: String,
             title: String,
+            pushToTalkSessionId: Long = 0L,
         ): Intent =
             Intent(context, CaptureComposerActivity::class.java).apply {
                 addFlags(
@@ -168,6 +173,7 @@ class CaptureComposerActivity : ComponentActivity() {
                 putExtra(EXTRA_MODE, mode)
                 putExtra(EXTRA_IMAGE_PATH, imagePath)
                 putExtra(EXTRA_TITLE, title)
+                putExtra(EXTRA_PUSH_TO_TALK_SESSION, pushToTalkSessionId)
             }
     }
 
@@ -254,6 +260,8 @@ class CaptureComposerActivity : ComponentActivity() {
         val mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_TEXT
         val imagePath = intent.getStringExtra(EXTRA_IMAGE_PATH).orEmpty()
         val sourceTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+        val pushToTalkSessionId =
+            intent.getLongExtra(EXTRA_PUSH_TO_TALK_SESSION, 0L)
         tempImagePath = imagePath.takeIf { it.isNotBlank() }
         // Pre-decode at full resolution BEFORE the first frame
         // (ADR-0060): the async produceState decode landed
@@ -276,6 +284,7 @@ class CaptureComposerActivity : ComponentActivity() {
                     initialMode = mode,
                     imagePath = imagePath,
                     sourceTitle = sourceTitle,
+                    pushToTalkSessionId = pushToTalkSessionId,
                     initialBitmap = preloadBitmap,
                     onRecorderReady = { recorder = it },
                     onFinish = { finishNoAnimation() },
@@ -397,6 +406,7 @@ class CaptureComposerActivity : ComponentActivity() {
         initialMode: String,
         imagePath: String,
         sourceTitle: String,
+        pushToTalkSessionId: Long = 0L,
         initialBitmap: ImageBitmap?,
         onRecorderReady: (VoiceRecorder) -> Unit,
         onFinish: () -> Unit,
@@ -497,7 +507,15 @@ class CaptureComposerActivity : ComponentActivity() {
         }
         SideEffect {
             onRegisterCancel {
-                if (!busy && !exiting && !cancelling) cancelling = true
+                if (!busy && !exiting && !cancelling) {
+                    cancelling = true
+                    // A cancel wins over a pending key-lift submit
+                    // (ADR-0065): disarm so the release that lands
+                    // during the reverse-entry exit cannot save.
+                    if (pushToTalkSessionId != 0L) {
+                        PushToTalk.disarm(pushToTalkSessionId)
+                    }
+                }
             }
         }
         DisposableEffect(Unit) {
@@ -639,6 +657,16 @@ class CaptureComposerActivity : ComponentActivity() {
 
                 if (composerMode == MODE_VOICE) {
                     VoiceComposer(
+                        // Hold-to-talk (ADR-0065) arms ONLY a voice
+                        // entry: a text entry switched to voice in-sheet
+                        // (mic toggle) always submits by tap-send, even
+                        // if an armed session id somehow rode along.
+                        pushToTalkSessionId =
+                            if (initialMode == MODE_VOICE) {
+                                pushToTalkSessionId
+                            } else {
+                                0L
+                            },
                         onRecorderReady = onRecorderReady,
                         // Send success exits via the slide-right
                         // animation (ADR-0051), busy guards the dock.
@@ -1405,6 +1433,10 @@ class CaptureComposerActivity : ComponentActivity() {
 
     @Composable
     private fun VoiceComposer(
+        // Hold-to-talk session (ADR-0065); 0 = classic tap-send.
+        // Non-zero only for a voice entry begun while its key was
+        // still held — the key-lift submits via [submitRecording].
+        pushToTalkSessionId: Long = 0L,
         onRecorderReady: (VoiceRecorder) -> Unit,
         onFinish: () -> Unit,
         onSwitchToText: () -> Unit,
@@ -1421,16 +1453,78 @@ class CaptureComposerActivity : ComponentActivity() {
         var level by remember { mutableStateOf(0f) }
         var denied by remember { mutableStateOf(false) }
         var saving by remember { mutableStateOf(false) }
+        var submitted by remember { mutableStateOf(false) }
         var recordingFile by remember { mutableStateOf<File?>(null) }
+
+        // Single submit path (ADR-0065): the yellow send button and
+        // the hold-to-talk key-lift both land here — stop, finalize
+        // the WAV, save+attach, exit. Guarded to run once per
+        // recording. A failed save resets the guards (the recorder
+        // is already stopped, so the send stays disabled and Back
+        // dismisses — the pre-ADR-0065 failure behavior, unchanged).
+        fun submitRecording() {
+            if (submitted || saving) return
+            val file = recordingFile ?: return
+            if (!recording) return
+            submitted = true
+            saving = true
+            recording = false
+            scope.launch {
+                // stop() finalizes the WAV and returns the
+                // recorded duration (the attach label).
+                val durationMs =
+                    withContext(Dispatchers.IO) { recorder.stop() }
+                onSave(file, durationMs) { ok ->
+                    if (ok) {
+                        onFinish()
+                    } else {
+                        saving = false
+                        submitted = false
+                    }
+                }
+            }
+        }
+        val submitLatest by rememberUpdatedState { submitRecording() }
+
+        // Recording-start hook shared by both permission paths: if
+        // the key was already lifted while the screenshot/recording
+        // was getting going (latched release), submit right away.
+        fun onRecordingStarted(file: File) {
+            recordingFile = file
+            recording = true
+            if (
+                pushToTalkSessionId != 0L &&
+                PushToTalk.isReleased(pushToTalkSessionId)
+            ) {
+                submitRecording()
+            }
+        }
+
+        // Hold-to-talk observer (ADR-0065): the armed key's lift
+        // submits exactly like the send button. Leaving voice mode
+        // (mode switch / cancel / dispose) removes this collector
+        // and disarms below, so a later lift can never submit a
+        // text-mode composer.
+        if (pushToTalkSessionId != 0L) {
+            LaunchedEffect(pushToTalkSessionId) {
+                PushToTalk.state.collect { s ->
+                    if (
+                        s.sessionId == pushToTalkSessionId && s.released
+                    ) {
+                        submitLatest()
+                    }
+                }
+            }
+            DisposableEffect(pushToTalkSessionId) {
+                onDispose { PushToTalk.disarm(pushToTalkSessionId) }
+            }
+        }
 
         val permissionLauncher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission(),
         ) { granted ->
             if (granted) {
-                startRecording(recorder) { file ->
-                    recordingFile = file
-                    recording = true
-                }
+                startRecording(recorder) { file -> onRecordingStarted(file) }
             } else {
                 denied = true
             }
@@ -1442,10 +1536,7 @@ class CaptureComposerActivity : ComponentActivity() {
                 Manifest.permission.RECORD_AUDIO,
             ) == PackageManager.PERMISSION_GRANTED
             if (granted) {
-                startRecording(recorder) { file ->
-                    recordingFile = file
-                    recording = true
-                }
+                startRecording(recorder) { file -> onRecordingStarted(file) }
             } else {
                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
@@ -1523,27 +1614,12 @@ class CaptureComposerActivity : ComponentActivity() {
                     RecordingLevelMeter(level)
                 }
                 // Yellow send = stop + attach (ADR-0042); it takes the
-                // Stop button's old place and action.
+                // Stop button's old place and action. Hold-to-talk
+                // entries submit through the same path on key-lift
+                // (ADR-0065) — the button stays as the fallback.
                 ComposerSendButton(
                     enabled = recording && !saving,
-                    onClick = {
-                        val file = recordingFile ?: return@ComposerSendButton
-                        saving = true
-                        recording = false
-                        scope.launch {
-                            // stop() finalizes the WAV and returns the
-                            // recorded duration (the attach label).
-                            val durationMs =
-                                withContext(Dispatchers.IO) { recorder.stop() }
-                            onSave(file, durationMs) { ok ->
-                                if (ok) {
-                                    onFinish()
-                                } else {
-                                    saving = false
-                                }
-                            }
-                        }
-                    },
+                    onClick = { submitRecording() },
                 )
             }
         }

@@ -229,6 +229,12 @@ class MainActivity : ComponentActivity() {
                     service.captureScreen(
                         400,
                         dev.essencia.mobile.capture.CaptureComposerActivity.MODE_VOICE,
+                        // Assistant gesture = power still held:
+                        // hold-to-talk armed (ADR-0065).
+                        holdToTalk = true,
+                        pushToTalkSource =
+                            dev.essencia.mobile.capture.PushToTalkSource
+                                .POWER_BUTTON,
                     )
                     null
                 } else {

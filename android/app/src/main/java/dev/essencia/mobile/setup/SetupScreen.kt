@@ -173,6 +173,9 @@ fun SettingsScreen(
     var captureNotif by remember {
         mutableStateOf(CaptureAccessibles.notificationEnabled(context))
     }
+    var holdToTalk by remember {
+        mutableStateOf(CaptureAccessibles.holdToTalk(context))
+    }
     var autoProcess by remember {
         mutableStateOf(dev.essencia.mobile.capture.AutoProcessQueue.isEnabled(context))
     }
@@ -703,6 +706,23 @@ fun SettingsScreen(
                                     onClick = {
                                         essentialPickerGesture =
                                             CaptureAccessibles.GESTURE_TRIPLE
+                                    },
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                            EssenciaCard(padding = EssenciaSpacing.lg) {
+                                SettingsSwitchSection(
+                                    title = "Hold to talk",
+                                    description = "Voice started by holding the " +
+                                        "Essential Key or power button submits " +
+                                        "the moment you let go. Off = tap send. " +
+                                        "Text captures are unaffected.",
+                                    checked = holdToTalk,
+                                    onCheckedChange = { enabled ->
+                                        holdToTalk = enabled
+                                        CaptureAccessibles.setHoldToTalk(
+                                            context, enabled,
+                                        )
                                     },
                                 )
                             }
