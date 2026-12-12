@@ -69,7 +69,13 @@ the maintainer's eyeball/ear verdict, dated, against a build
 - [ ] **Collections**: create a collection, add/remove captures
   from the inspector, filter Library by it; sync carries membership.
 
-## Models & presets (ADR-0081/0082)
+## Models & presets (ADR-0081/0082/0083)
+
+- [ ] **Local AI density (ADR-0083)**: the whole Local AI page reads
+  tighter — cards pad `md`, divider groups are `sm`+hairline+`sm`
+  (switches, Active models, pack grid, imported files); nothing
+  feels airy or clipped at largest font scale, chevrons/buttons
+  keep 48dp targets.
 
 - [ ] **Combined pack box (ADR-0082)**: one "Model packs" card —
   "Lite selected" greyed beside "Use Standard"; the single chevron

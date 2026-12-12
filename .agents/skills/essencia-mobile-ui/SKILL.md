@@ -351,7 +351,12 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   a Custom models card (full-width Import + New preset, then a
   "Manage imported files" toggle row with mono count gating the
   imported-file list: name, kind · size, used-by line, Delete).
-  One primary action per pack; progress is real bytes.
+  One primary action per pack; progress is real bytes. The whole
+  Local AI page (switches card + models content) uses the ADR-0083
+  density rhythm: cards pad `md`, inter-card gaps `md`,
+  divider-separated groups `sm`+hairline+`sm`, header→action/
+  meta→control `smd`, no `lg`/`xl` vertical spacing — dense
+  management page, not airy detail cards (global tokens unchanged).
 - **Pairing (wizard; full-screen swap from Settings > Sync,
   ADR-0035).** Settings back header (`EssenciaBackHeader`, "SYNC") +
   section cards: SHOW CODE (centered QR + fingerprint badge +

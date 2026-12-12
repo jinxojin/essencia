@@ -39,10 +39,21 @@ checkable by grep/inspection alone (see
    For You home hero screen (display-size count + its label tier + body +
    meta tiers, ADR-0030) — no other screen may exceed 3 sizes.
 5. **4.dp spacing grid & 48.dp touch targets.** All gaps/padding come from
-   `EssenciaSpacing` (`4, 8, 12, 16, 24, 32, 48.dp`). No odd spacing literals
+   `EssenciaSpacing` (`xs 4, sm 8, smd 12, md 16, mlg 20, lg 24, xl 32,
+   xxl 48, xxxl 64.dp`). No odd spacing literals
    (`2.dp`, `6.dp`, `10.dp`, `14.dp`). `1.dp` hairlines and `2.dp` focus rings
    are strokes, not spacing. Every interactive target is `>= 48.dp × 48.dp`
    with a TalkBack `contentDescription`.
+   - **Local AI density rhythm (ADR-0083).** Settings > Local AI is a
+     dense management page, not an airy detail card: its cards pad at
+     `md`, inter-card gaps are `md`, divider-separated groups use
+     `sm` + hairline + `sm` (17dp total), header→action and
+     meta→control gaps are `smd`, switch-section title→description
+     has no spacer (font padding only; the switch centres on the
+     combined text block), and no
+     `lg`/`xl` vertical spacing appears on the page. The global token
+     scale is unchanged — this rhythm is a named page-level system
+     other dense pages may adopt explicitly.
 6. **Zero inline hex colors & zero stock Material3 styling.** No `Color(0x...)`
    outside `theme/Tokens.kt`; no `MaterialTheme.colorScheme` or
    `dynamicDarkColorScheme`; no `.shadow(`, `shadowElevation`,

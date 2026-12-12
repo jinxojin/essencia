@@ -392,6 +392,11 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
         }
     }
 
+    // Local AI density rhythm (ADR-0083): page cards pad at md,
+    // inter-card gaps are md, divider-separated groups use
+    // sm + hairline + sm, header->action and meta->control gaps
+    // are smd, title->description stays xs. No lg/xl vertical
+    // spacing on this page; global EssenciaSpacing unchanged.
     Column(modifier = Modifier.fillMaxWidth()) {
         // Read refreshTick so install/delete changes recompose this content.
         @Suppress("UNUSED_EXPRESSION")
@@ -399,7 +404,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
 
         // Engine check (ADR-0008 §6): benchmarks the installed text
         // model on this device and persists the winner.
-        EssenciaCard(padding = EssenciaSpacing.lg) {
+        EssenciaCard(padding = EssenciaSpacing.md) {
             ModelsCardTitle("Engine check")
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
@@ -408,7 +413,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
             )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             val benchSummary = registry.benchSummary
             if (benchSummary != null) {
                 Box(
@@ -416,7 +421,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(EssenciaRadius.small))
                         .background(colors.surfaceRaised)
-                        .padding(EssenciaSpacing.md),
+                        .padding(EssenciaSpacing.smd),
                 ) {
                     Text(
                         benchSummary,
@@ -435,7 +440,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     fontSize = EssenciaTypeSizes.small,
                 )
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             EssenciaButton(
                 label = if (benchRunning) "Checking…" else "Run engine check",
                 modifier = Modifier.fillMaxWidth(),
@@ -447,27 +452,27 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
         }
 
         message?.let { msg ->
-            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             EssenciaBanner(
                 message = msg,
                 tone = if (messageIsError) EssenciaBannerTone.Error else EssenciaBannerTone.Neutral,
             )
         }
 
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
         // Active model per task (ADR-0031): stacked rows — mono task
         // label over the resolved model's human display name, full
         // width. (Side-by-side label/value squeezed long ids into
         // uneven, truncated columns.)
-        EssenciaCard(padding = EssenciaSpacing.lg) {
+        EssenciaCard(padding = EssenciaSpacing.md) {
             ModelsCardTitle("Active models")
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             ModelTask.entries.forEachIndexed { index, task ->
                 if (index > 0) {
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     EssenciaDivider()
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 }
                 val missing = registry.isSlotMissing(task)
                 val resolvedName = registry.resolvedModelName(task) ?: "None"
@@ -485,11 +490,11 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
 
         // Named presets (ADR-0081): a preset is one chosen model per
         // task. Slots start empty; the picker lists installed files.
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         EssenciaSectionLabel("MODEL PRESETS")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         presets.forEach { preset ->
-            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             EssenciaCard(padding = EssenciaSpacing.md) {
                 val presetExpanded = preset.id in expandedPresets
                 Row(
@@ -547,7 +552,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
                 if (registry.isPresetActive(preset.id)) {
                     EssenciaButton(
                         label = "Active preset",
@@ -570,12 +575,12 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     )
                 }
                 if (presetExpanded) {
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     EssenciaDivider()
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     ModelTask.entries.forEachIndexed { index, task ->
                         if (index > 0) {
-                            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
                         }
                         val ref = preset.refFor(task)
                         val missing = presetSlotMissing(ref)
@@ -622,9 +627,9 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     EssenciaDivider()
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
@@ -649,7 +654,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
             }
         }
 
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         Text(
             "Downloaded only when you ask. Text, transcription, and vision " +
                 "run locally — nothing is uploaded.",
@@ -657,7 +662,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
             fontSize = EssenciaTypeSizes.small,
         )
 
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         // Lite + Standard share one box (ADR-0082, replacing the
         // per-pack cards of ADR-0031): one header with a single
         // chevron, the two pack actions side by side, and — expanded
@@ -710,7 +715,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             // Two pack actions side by side (ADR-0082): the pack name
             // rides in the label because each button only owns half
             // the row. Selecting auto-downloads missing ingredients
@@ -742,9 +747,9 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
             }
 
             if (packsExpanded) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 // Ingredient models as aligned grid rows (ADR-0082
                 // amendment): both packs share the task order
                 // (text, vision, speech), so each model slot renders
@@ -786,9 +791,9 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     }
                 }
                 ModelCatalog.PACKS.first().models.indices.forEach { modelIndex ->
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     EssenciaDivider()
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
@@ -842,7 +847,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
@@ -909,8 +914,8 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
         }
 
 
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-        EssenciaCard(padding = EssenciaSpacing.lg) {
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        EssenciaCard(padding = EssenciaSpacing.md) {
             ModelsCardTitle("Custom models")
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
@@ -918,14 +923,14 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
             )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             EssenciaButton(
                 label = "Import model file",
                 modifier = Modifier.fillMaxWidth(),
                 variant = EssenciaButtonVariant.Secondary,
                 onClick = { importLauncher.launch(arrayOf("*/*")) },
             )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             EssenciaButton(
                 label = "New preset",
                 variant = EssenciaButtonVariant.Secondary,
@@ -937,7 +942,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     showPresetNameSheet = true
                 },
             )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             EssenciaDivider()
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             // "Manage imported files" (ADR-0082): the imported-models
@@ -994,7 +999,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
             }
             if (showImportedFiles) {
                 if (customs.isEmpty()) {
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
                     Text(
                         "No custom models imported yet.",
                         color = colors.textMuted,
@@ -1002,9 +1007,9 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     )
                 }
                 customs.forEachIndexed { index, custom ->
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     EssenciaDivider()
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     Text(
                         custom.displayName,
                         color = colors.textPrimary,
@@ -1032,7 +1037,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
                     EssenciaButton(
                         label = "Delete",
                         variant = EssenciaButtonVariant.Destructive,

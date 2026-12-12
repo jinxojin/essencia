@@ -239,8 +239,11 @@ internal fun EssentialGestureRow(
     }
 }
 
-/** Switch section: title + switch on the first line, description full
- *  width below — never squeezed beside the switch (ADR-0028). */
+/** Switch section (ADR-0028, amended ADR-0083): title and
+ *  description stack in one column with no spacer between them
+ *  (font padding only), and the switch centres vertically against
+ *  the combined title+description block rather than the title
+ *  line alone. */
 @Composable
 internal fun SettingsSwitchSection(
     title: String,
@@ -254,15 +257,17 @@ internal fun SettingsSwitchSection(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = title,
-            color = colors.textPrimary,
-            fontSize = EssenciaTypeSizes.body,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.weight(1f),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            SettingsCardDescription(description)
+        }
         Spacer(modifier = Modifier.width(EssenciaSpacing.md))
         EssenciaSwitch(
             checked = checked,
@@ -271,8 +276,6 @@ internal fun SettingsSwitchSection(
             onCheckedChange = onCheckedChange,
         )
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-    SettingsCardDescription(description)
 }
 
 /** Copyable mono readout on a raised sub-panel (engine check, device id,

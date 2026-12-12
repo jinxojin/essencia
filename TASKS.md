@@ -162,6 +162,10 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   "Use Standard" halves (greyed "… selected" when active), single
   chevron, ingredient models in two columns when expanded; Custom
   models list behind a "Manage imported files" toggle with count.
+- [x] Local AI spacing density ✅ 2026-12-12 (ADR-0083): page-wide
+  tighter rhythm — cards pad `md`, inter-card gaps `md`, divider
+  groups `sm`+hairline+`sm`, no `lg`/`xl` vertical spacing on the
+  page; DESIGN_SYSTEM §5 + UI skill updated (global tokens unchanged).
 
 ## M2 — Capture accessibles — ✅ done (ADR-0012; per-change physical checks continue, see docs/DEVICE_VERIFICATION.md)
 - [x] `AccessibilityService` (`canRequestFilterKeyEvents`, no window

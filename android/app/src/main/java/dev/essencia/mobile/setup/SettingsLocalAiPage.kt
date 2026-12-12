@@ -27,7 +27,7 @@ internal fun SettingsLocalAiPage(
     val colors = EssenciaTheme.colors
 val context = LocalContext.current
 
-    EssenciaCard(padding = EssenciaSpacing.lg) {
+    EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsSwitchSection(
             title = "Process captures automatically",
             description = "Process on-device right after capture. " +
@@ -39,9 +39,9 @@ val context = LocalContext.current
                     .setEnabled(context, enabled)
             },
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Warm engine on capture",
             description = "Load the AI models when a capture starts, " +
@@ -53,9 +53,9 @@ val context = LocalContext.current
                     .setEnabled(context, enabled)
             },
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Keep AI engine always on",
             description = "Never unload the models while Essencia " +
@@ -71,6 +71,6 @@ val context = LocalContext.current
     // Model packs, engine check, and custom imports live
     // inline here (ADR-0029) — the former standalone
     // Models screen's content, cleaned into cards.
-    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
     dev.essencia.mobile.models.ModelsContent(transport = transport)
 }
