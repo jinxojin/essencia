@@ -454,17 +454,6 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
         EssenciaSectionLabel("MODEL PRESETS")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaButton(
-            label = "New preset",
-            variant = EssenciaButtonVariant.Secondary,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = {
-                renamingPresetId = null
-                presetNameDraft = ""
-                presetNameError = null
-                showPresetNameSheet = true
-            },
-        )
         presets.forEach { preset ->
             Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
             EssenciaCard(padding = EssenciaSpacing.md) {
@@ -836,6 +825,18 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                 modifier = Modifier.fillMaxWidth(),
                 variant = EssenciaButtonVariant.Secondary,
                 onClick = { importLauncher.launch(arrayOf("*/*")) },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            EssenciaButton(
+                label = "New preset",
+                variant = EssenciaButtonVariant.Secondary,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    renamingPresetId = null
+                    presetNameDraft = ""
+                    presetNameError = null
+                    showPresetNameSheet = true
+                },
             )
             if (customs.isEmpty()) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
