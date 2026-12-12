@@ -1,0 +1,553 @@
+package dev.essencia.mobile.capture
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.R
+import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaTextField
+import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.theme.EssenciaTokens
+import dev.essencia.mobile.theme.EssenciaSpacing
+import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.EssenciaTypeSizes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.essencia_core.CoreHandle
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * Entrance/cancel spring (ADR-0051/0052, gentler per ADR-0055):
+ * critically damped (no overshoot, mobile motion law) at
+ * MediumLow stiffness — slightly smoother than the original
+ * Medium. The exact same spec drives the cancel reversal, so
+ * dismiss is the entry played backwards.
+ */
+internal val ENTRY_SPRING = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = Spring.StiffnessMediumLow,
+)
+
+
+/**
+ * Crops the saved screenshot to the user's selection (ADR-0049)
+ * into a temp JPEG, or `null` when the crop is the full frame
+ * (keep the original blob untouched). Caller owns cleanup;
+ * the core copies the bytes into the blob store on replace.
+ */
+internal suspend fun cropScreenshotFile(
+    context: Context,
+    source: File?,
+    crop: NormRect,
+): File? {
+    if (source == null || crop.isFull()) return null
+    return withContext(Dispatchers.IO) {
+        runCatching {
+            val bmp = BitmapFactory.decodeFile(source.absolutePath)
+                ?: return@runCatching null
+            try {
+                val px = cropToPixels(crop, bmp.width, bmp.height)
+                val croppedBmp = Bitmap.createBitmap(
+                    bmp, px.left, px.top, px.width, px.height,
+                )
+                val out = File(
+                    context.cacheDir,
+                    "crop-${System.currentTimeMillis()}.jpg",
+                )
+                FileOutputStream(out).use { stream ->
+                    croppedBmp.compress(
+                        Bitmap.CompressFormat.JPEG, 90, stream,
+                    )
+                }
+                if (croppedBmp !== bmp) croppedBmp.recycle()
+                out
+            } finally {
+                bmp.recycle()
+            }
+        }.getOrNull()
+    }
+}
+
+/** Opens the workspace core for one save, then closes it. */
+internal suspend fun withCore(context: Context, block: (CoreHandle) -> Unit): Boolean =
+    withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        val stored = DeviceIdentityStore(appContext).load()
+            ?: return@withContext false
+        val core = CoreHandle.open(
+            File(appContext.filesDir, "essencia.db").absolutePath,
+            stored.deviceId,
+            stored.vaultKeyBase64,
+        )
+        try {
+            block(core)
+            true
+        } finally {
+            core.close()
+        }
+    }
+
+
+@Composable
+internal fun ComposerContent(
+    initialMode: String,
+    imagePath: String,
+    sourceTitle: String,
+    pushToTalkSessionId: Long = 0L,
+    initialBitmap: ImageBitmap?,
+    onRecorderReady: (VoiceRecorder) -> Unit,
+    onFinish: () -> Unit,
+    onRegisterCancel: ((() -> Unit)?) -> Unit,
+    onWindowAlpha: (Float) -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var imageFile by remember { mutableStateOf<File?>(null) }
+    // Screenshot crop (ADR-0049): normalised rect over the
+    // captured image, full frame until the user drags it.
+    var crop by remember { mutableStateOf(NormRect.FULL) }
+    // Switchable in-sheet (ADR-0042): the gesture chooses the
+    // starting mode; the left icon flips between text and voice
+    // without finishing. The draft text is hoisted so a
+    // text -> voice -> text round trip keeps it.
+    var composerMode by remember { mutableStateOf(initialMode) }
+    var text by remember { mutableStateOf("") }
+
+    // The temp screenshot rides in the intent (ADR-0052): no
+    // capture exists until send, so presenting it needs no
+    // core open at all.
+    LaunchedEffect(imagePath) {
+        val f = File(imagePath)
+        if (imagePath.isBlank() || !f.isFile) {
+            loadError = "Screenshot not found."
+        } else {
+            imageFile = f
+        }
+    }
+
+    // Bottom clearance: IME only (ADR-0059). The navigation
+    // bar is hidden for the presentation (ADR-0058) and its
+    // inset animates to zero during entry — deriving layout
+    // from it resized the crop container mid-shrink (visible
+    // jank). With the bar hidden the settled nav inset is 0
+    // anyway; the dock is invisible until the shrink midpoint,
+    // by which the hide has landed.
+    val density = LocalDensity.current
+    val bottomInset = with(density) {
+        WindowInsets.ime.getBottom(density).toDp()
+    }
+    val sheetSource = remember { MutableInteractionSource() }
+
+    // Entrance + exit motion (ADR-0051): the dock glides up on
+    // entry; on send the whole presentation (image + dock)
+    // slides right off-screen, then the activity finishes.
+    // Animatable-driven (ADR-0052): guaranteed to start at 0 on
+    // first frame and animate on entry. ENTRY_SPRING is the
+    // gentler MediumLow spec (ADR-0055).
+    val dockAnim = remember { Animatable(0f) }
+    // Dock entry is sequenced AFTER the shrink (ADR-0057): the
+    // screenshot starts shrinking first, and the dock glides
+    // in once the shrink passes its midpoint (CropImageArea
+    // reports via onShrinkMidway). The 900ms fallback covers
+    // the bitmap-never-arrives path (error state), where no
+    // shrink ever runs but the dock/Close must still show.
+    var dockEntryReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(900)
+        dockEntryReady = true
+    }
+    var exiting by remember { mutableStateOf(false) }
+    val exitAnim = remember { Animatable(0f) }
+    LaunchedEffect(exiting) {
+        if (exiting) {
+            exitAnim.animateTo(
+                1f,
+                tween(300, easing = FastOutSlowInEasing),
+            )
+            onFinish()
+        }
+    }
+
+    // Cancel motion (ADR-0055): dismiss plays the entry
+    // backwards with the same spring — the dock glides back
+    // down (dockAnim 1 → 0, reusing its entry graphicsLayer)
+    // while CropImageArea expands the screenshot back to
+    // full-coverage scale. The activity finishes once both
+    // legs land (with a fallback timeout for the no-bitmap
+    // case, where the image leg never runs). Back arrives via
+    // onRegisterCancel (re-registered every recomposition so
+    // the handler always sees current busy/exiting state);
+    // Back while saving or already exiting/cancelling is
+    // ignored.
+    var cancelling by remember { mutableStateOf(false) }
+    var dockReversed by remember { mutableStateOf(false) }
+    var imageReversed by remember { mutableStateOf(false) }
+    var cancelFinished by remember { mutableStateOf(false) }
+    fun finishCancelOnce() {
+        if (!cancelFinished) {
+            cancelFinished = true
+            onFinish()
+        }
+    }
+    SideEffect {
+        onRegisterCancel {
+            if (!busy && !exiting && !cancelling) {
+                cancelling = true
+                // A cancel wins over a pending key-lift submit
+                // (ADR-0065): disarm so the release that lands
+                // during the reverse-entry exit cannot save.
+                if (pushToTalkSessionId != 0L) {
+                    PushToTalk.disarm(pushToTalkSessionId)
+                }
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { onRegisterCancel(null) }
+    }
+    LaunchedEffect(dockEntryReady) {
+        if (dockEntryReady && !cancelling) {
+            dockAnim.animateTo(1f, ENTRY_SPRING)
+        }
+    }
+    LaunchedEffect(cancelling) {
+        if (cancelling) {
+            dockAnim.animateTo(0f, ENTRY_SPRING)
+            dockReversed = true
+        }
+    }
+    LaunchedEffect(dockReversed, imageReversed) {
+        if (dockReversed && imageReversed) finishCancelOnce()
+    }
+    LaunchedEffect(cancelling) {
+        if (cancelling) {
+            delay(1200)
+            finishCancelOnce()
+        }
+    }
+    val screenWPx = with(density) {
+        LocalConfiguration.current.screenWidthDp.dp.toPx()
+    }
+    // Fixed crop-area height (ADR-0063): full screen height
+    // minus the dock's at-rest reserve (56dp row + xs inner
+    // vertical padding + sm stadium bottom margin = 72dp).
+    // Derived from the CONFIGURATION screen height, not the
+    // window/layout height: this window is adjustResize, so
+    // opening the keyboard shrinks the window — a weight(1f)
+    // crop area shrank/shifted with it (the reported image
+    // jump). Anchored at the top with this fixed height, the
+    // image area is identical keyboard-open or -closed; the
+    // dock overlaid below simply rides the resized window's
+    // bottom edge (plus its IME inset padding) up over the
+    // image's bottom margin.
+    val cropHeightDp =
+        LocalConfiguration.current.screenHeightDp.dp -
+            (56.dp + EssenciaSpacing.xs * 2 + EssenciaSpacing.sm)
+
+    // Fullscreen black presentation (ADR-0049): the captured
+    // screen shrinks into a croppable image on black, with the
+    // floating dock underneath it. The surround is always the
+    // ExtraDark token (pure black) in every palette. Overlay
+    // layout (ADR-0063): crop area top-anchored at fixed
+    // height, dock bottom-anchored over it — the two no longer
+    // share a weighted column.
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationX = exitAnim.value * screenWPx
+                alpha = 1f - exitAnim.value * 0.4f
+            }
+            .background(EssenciaTokens.ExtraDark.background),
+    ) {
+        CropImageArea(
+            imageFile = imageFile,
+            initialBitmap = initialBitmap,
+            crop = crop,
+            onCropChange = { crop = it },
+            reverseShrink = cancelling,
+            onShrinkReversed = { imageReversed = true },
+            onShrinkMidway = { dockEntryReady = true },
+            onReverseAlpha = onWindowAlpha,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .height(cropHeightDp),
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                // dockAnim.value read HERE (draw phase, ADR-0056):
+                // reading it in composition recomposed the whole
+                // dock — text field included — on every frame of
+                // the glide, which is what made entry lag.
+                .graphicsLayer {
+                    val dockProgress = dockAnim.value
+                    translationY =
+                        (1f - dockProgress) * EssenciaSpacing.xxl.toPx()
+                    alpha = dockProgress
+                }
+                .padding(bottom = bottomInset)
+                // Floating dock margins (ADR-0046), mirroring the
+                // search dock: detached from the screen edges by
+                // token margins — md sides, sm below the sheet
+                // (on top of the IME/nav clearance above).
+                .padding(
+                    start = EssenciaSpacing.md,
+                    end = EssenciaSpacing.md,
+                    bottom = EssenciaSpacing.sm,
+                )
+                .clip(CircleShape)
+                .background(colors.surfaceRaised, CircleShape)
+                .border(1.dp, colors.essentialYellow, CircleShape)
+                // The sheet consumes its own taps so touches on
+                // non-button parts (labels, field) never leak to
+                // the app behind the window.
+                .clickable(
+                    interactionSource = sheetSource,
+                    indication = null,
+                ) { }
+                // Inner padding (ADR-0047): xs vertically like the
+                // search dock's row, so dock height = 56dp row +
+                // 4 + 4 = 64dp — the search input dock's height.
+                // Horizontal stays md (the stadium ends leave
+                // little room at the corners).
+                .padding(
+                    start = EssenciaSpacing.md,
+                    end = EssenciaSpacing.md,
+                    top = EssenciaSpacing.xs,
+                    bottom = EssenciaSpacing.xs,
+                ),
+        ) {
+            if (loadError != null) {
+                Text(
+                    loadError!!,
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                EssenciaButton(
+                    label = "Close",
+                    variant = EssenciaButtonVariant.Primary,
+                    modifier = Modifier.fillMaxWidth(),
+                    // Same reverse-entry exit as Back (ADR-0055);
+                    // with no bitmap loaded the fallback timeout
+                    // finishes after the dock leg.
+                    onClick = { if (!cancelling) cancelling = true },
+                )
+                return@Column
+            }
+
+            if (composerMode == CaptureComposerActivity.MODE_VOICE) {
+                VoiceComposer(
+                    // Hold-to-talk (ADR-0065) arms ONLY a voice
+                    // entry: a text entry switched to voice in-sheet
+                    // (mic toggle) always submits by tap-send, even
+                    // if an armed session id somehow rode along.
+                    pushToTalkSessionId =
+                        if (initialMode == CaptureComposerActivity.MODE_VOICE) {
+                            pushToTalkSessionId
+                        } else {
+                            0L
+                        },
+                    onRecorderReady = onRecorderReady,
+                    // Send success exits via the slide-right
+                    // animation (ADR-0051), busy guards the dock.
+                    onFinish = {
+                        if (!cancelling) {
+                            busy = true
+                            exiting = true
+                        }
+                    },
+                    onSwitchToText = { composerMode = CaptureComposerActivity.MODE_TEXT },
+                    onSave = { file, durationMs, done ->
+                        scope.launch {
+                            busy = true
+                            val cropped = cropScreenshotFile(
+                                context, imageFile, crop,
+                            )
+                            var newCaptureId: String? = null
+                            val ok = runCatching {
+                                withCore(context) { core ->
+                                    // Deferred save (ADR-0052): the
+                                    // capture is created now, from
+                                    // the (possibly cropped) temp.
+                                    val saved = core.saveImageCapture(
+                                        (cropped ?: imageFile)!!
+                                            .absolutePath,
+                                        sourceTitle,
+                                        File(
+                                            context.filesDir,
+                                            "blobs",
+                                        ).absolutePath,
+                                    )
+                                    newCaptureId = saved.id
+                                    core.attachAudioToCapture(
+                                        saved.id,
+                                        file.absolutePath,
+                                        durationMs.toULong(),
+                                    )
+                                }
+                            }.getOrDefault(false)
+                            cropped?.delete()
+                            val doneId = newCaptureId
+                            if (ok && doneId != null) {
+                                AutoProcessQueue.enqueue(
+                                    context, doneId,
+                                )
+                            }
+                            busy = false
+                            done(ok && doneId != null)
+                        }
+                    },
+                )
+            } else {
+                // Message-composer row (ADR-0042): mode toggle on
+                // the left, the field filling the middle, the
+                // yellow send icon on the right. No header, no
+                // Cancel — tap outside or Back dismisses.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ComposerModeToggle(
+                        iconRes = R.drawable.ic_microphone,
+                        description = "Voice input",
+                        enabled = !busy && !cancelling,
+                        onClick = { composerMode = CaptureComposerActivity.MODE_VOICE },
+                    )
+                    Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                    EssenciaTextField(
+                        value = text,
+                        onValueChange = { text = it },
+                        placeholder = "Add text about this screenshot…",
+                        // Blend into the dock (ADR-0062/0063): same
+                        // fill AND border as the dock's
+                        // surfaceRaised in every state — no grey
+                        // highlight box while typing/focused (the
+                        // ADR-0054 strong hairline drew one), and
+                        // never the blue focus ring.
+                        containerColor = colors.surfaceRaised,
+                        focusedBorderColor = colors.surfaceRaised,
+                        unfocusedBorderColor = colors.surfaceRaised,
+                        // Single line (ADR-0042): the narrower field
+                        // would otherwise wrap the placeholder to
+                        // two lines when empty, growing the sheet
+                        // vs. its typed/voice heights.
+                        singleLine = true,
+                        // Capped at 56.dp like the search field
+                        // (ADR-0047): uncapped, the placeholder's
+                        // line height measures ~60dp, making the
+                        // text dock taller than voice/search.
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(max = 56.dp),
+                    )
+                    Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                    ComposerSendButton(
+                        // Empty text is submittable (ADR-0052): a
+                        // blank send saves the (possibly cropped)
+                        // screenshot capture with no text attached.
+                        enabled = !busy && !cancelling,
+                        onClick = {
+                            busy = true
+                            scope.launch {
+                                val cropped = cropScreenshotFile(
+                                    context, imageFile, crop,
+                                )
+                                var newCaptureId: String? = null
+                                val ok = runCatching {
+                                    withCore(context) { core ->
+                                        val saved = core.saveImageCapture(
+                                            (cropped ?: imageFile)!!
+                                                .absolutePath,
+                                            sourceTitle,
+                                            File(
+                                                context.filesDir,
+                                                "blobs",
+                                            ).absolutePath,
+                                        )
+                                        newCaptureId = saved.id
+                                        if (text.isNotBlank()) {
+                                            core.setCaptureText(
+                                                saved.id,
+                                                sharedTextTitle(text),
+                                                sharedTextBody(text),
+                                            )
+                                        }
+                                    }
+                                }.getOrDefault(false)
+                                cropped?.delete()
+                                val doneId = newCaptureId
+                                if (ok && doneId != null) {
+                                    AutoProcessQueue.enqueue(
+                                        context, doneId,
+                                    )
+                                    exiting = true
+                                } else {
+                                    busy = false
+                                }
+                            }
+                        },
+                    )
+                }
+                // No equaliser (ADR-0047): both modes are a single
+                // centred 56dp row (field height in text mode;
+                // explicit row height in voice mode), so the
+                // dock is 64dp in both and every element sits on
+                // the dock's vertical centre.
+            }
+        }
+    }
+}

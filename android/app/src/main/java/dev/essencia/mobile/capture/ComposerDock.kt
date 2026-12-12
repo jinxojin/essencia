@@ -1,0 +1,338 @@
+package dev.essencia.mobile.capture
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.Icon
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.core.content.ContextCompat
+import dev.essencia.mobile.R
+import dev.essencia.mobile.theme.EssenciaSpacing
+import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.EssenciaTypeSizes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+import android.os.Handler
+import android.os.Looper
+
+/**
+ * Left-edge mode toggle (ADR-0042): microphone in text mode,
+ * keyboard in voice mode. A 48dp hit area with a 24dp glyph;
+ * no fill — the yellow send at the other end is the sheet's
+ * one action.
+ */
+@Composable
+internal fun ComposerModeToggle(
+    iconRes: Int,
+    description: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    Box(
+        modifier = Modifier
+            .size(EssenciaSpacing.xxl)
+            .clip(CircleShape)
+            .semantics { contentDescription = description }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = enabled,
+            ) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = if (enabled) colors.textPrimary else colors.textMuted,
+            modifier = Modifier.size(EssenciaSpacing.lg),
+        )
+    }
+}
+
+/**
+ * Yellow send icon (ADR-0042, always yellow per ADR-0046):
+ * solid Essential Yellow circle — the sheet's one Execute —
+ * with the solid-ink plane glyph in both states (ADR-0047).
+ * Disabled (nothing to send / save in flight) is conveyed by
+ * the glyph alone being inert — the fill stays yellow.
+ */
+@Composable
+internal fun ComposerSendButton(
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    Box(
+        modifier = Modifier
+            .size(EssenciaSpacing.xxl)
+            .clip(CircleShape)
+            .background(colors.essentialYellow)
+            .semantics { contentDescription = "Send" }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = enabled,
+            ) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_send),
+            contentDescription = null,
+            // Solid ink glyph in both states (ADR-0047): the
+            // disabled fade tested too faint.
+            tint = colors.essentialYellowInk,
+            modifier = Modifier.size(EssenciaSpacing.lg),
+        )
+    }
+}
+
+@Composable
+internal fun VoiceComposer(
+    // Hold-to-talk session (ADR-0065); 0 = classic tap-send.
+    // Non-zero only for a voice entry begun while its key was
+    // still held — the key-lift submits via [submitRecording].
+    pushToTalkSessionId: Long = 0L,
+    onRecorderReady: (VoiceRecorder) -> Unit,
+    onFinish: () -> Unit,
+    onSwitchToText: () -> Unit,
+    onSave: (File, Long, (Boolean) -> Unit) -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val recorder = remember {
+        VoiceRecorder(context).also(onRecorderReady)
+    }
+    var recording by remember { mutableStateOf(false) }
+    var elapsedMs by remember { mutableStateOf(0L) }
+    var level by remember { mutableStateOf(0f) }
+    var denied by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
+    var recordingFile by remember { mutableStateOf<File?>(null) }
+
+    // Single submit path (ADR-0065): the yellow send button and
+    // the hold-to-talk key-lift both land here — stop, finalize
+    // the WAV, save+attach, exit. Guarded to run once per
+    // recording. A failed save resets the guards (the recorder
+    // is already stopped, so the send stays disabled and Back
+    // dismisses — the pre-ADR-0065 failure behavior, unchanged).
+    fun submitRecording() {
+        if (submitted || saving) return
+        val file = recordingFile ?: return
+        if (!recording) return
+        submitted = true
+        saving = true
+        recording = false
+        scope.launch {
+            // stop() finalizes the WAV and returns the
+            // recorded duration (the attach label).
+            val durationMs =
+                withContext(Dispatchers.IO) { recorder.stop() }
+            onSave(file, durationMs) { ok ->
+                if (ok) {
+                    onFinish()
+                } else {
+                    saving = false
+                    submitted = false
+                }
+            }
+        }
+    }
+    val submitLatest by rememberUpdatedState { submitRecording() }
+
+    // Recording-start hook shared by both permission paths: if
+    // the key was already lifted while the screenshot/recording
+    // was getting going (latched release), submit right away.
+    fun onRecordingStarted(file: File) {
+        recordingFile = file
+        recording = true
+        if (
+            pushToTalkSessionId != 0L &&
+            PushToTalk.isReleased(pushToTalkSessionId)
+        ) {
+            submitRecording()
+        }
+    }
+
+    // Hold-to-talk observer (ADR-0065): the armed key's lift
+    // submits exactly like the send button. Leaving voice mode
+    // (mode switch / cancel / dispose) removes this collector
+    // and disarms below, so a later lift can never submit a
+    // text-mode composer.
+    if (pushToTalkSessionId != 0L) {
+        LaunchedEffect(pushToTalkSessionId) {
+            PushToTalk.state.collect { s ->
+                if (
+                    s.sessionId == pushToTalkSessionId && s.released
+                ) {
+                    submitLatest()
+                }
+            }
+        }
+        DisposableEffect(pushToTalkSessionId) {
+            onDispose { PushToTalk.disarm(pushToTalkSessionId) }
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            startRecording(context, recorder) { file -> onRecordingStarted(file) }
+        } else {
+            denied = true
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            startRecording(context, recorder) { file -> onRecordingStarted(file) }
+        } else {
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    LaunchedEffect(recording) {
+        while (recording) {
+            elapsedMs = recorder.elapsedMs()
+            level = recorder.inputLevel
+            kotlinx.coroutines.delay(50)
+        }
+    }
+
+    // Leaving voice mode without sending discards the recording
+    // (ADR-0042), exactly like Cancel/Back did: stop the recorder
+    // so no orphan recording keeps running over the text mode.
+    // stop() is idempotent, so the post-save dispose is a no-op.
+    DisposableEffect(recorder) {
+        onDispose { runCatching { recorder.stop() } }
+    }
+
+    if (denied) {
+        // No header/Cancel (ADR-0042): the keyboard toggle on the
+        // left is the way back to a working mode.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ComposerModeToggle(
+                iconRes = R.drawable.ic_keyboard,
+                description = "Text input",
+                enabled = true,
+                onClick = onSwitchToText,
+            )
+            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+            Text(
+                "Microphone permission denied — this screenshot cannot take voice input.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ComposerModeToggle(
+                iconRes = R.drawable.ic_keyboard,
+                description = "Text input",
+                enabled = !saving,
+                onClick = onSwitchToText,
+            )
+            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+            // Live timer + yellow square-segment level meter in
+            // the middle (ADR-0048/0053, desktop recording strip
+            // order), replacing the old single red dot. No hint
+            // label (ADR-0053): timer + meter + send say it all.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = dev.essencia.mobile.home.formatElapsed(elapsedMs),
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                RecordingLevelMeter(level)
+            }
+            // Yellow send = stop + attach (ADR-0042); it takes the
+            // Stop button's old place and action. Hold-to-talk
+            // entries submit through the same path on key-lift
+            // (ADR-0065) — the button stays as the fallback.
+            ComposerSendButton(
+                enabled = recording && !saving,
+                onClick = { submitRecording() },
+            )
+        }
+    }
+}
+
+internal fun startRecording(
+    context: Context,
+    recorder: VoiceRecorder,
+    onStarted: (File) -> Unit,
+) {
+    // VoiceRecorder.start blocks on AudioRecord init; callers are
+    // composition/permission callbacks — keep it off the main path
+    // via a short-lived thread (recorder itself is thread-safe
+    // around start/stop, matching CaptureProcessor's IO usage).
+    Thread {
+        val dir = File(context.applicationContext.filesDir, "audio").apply { mkdirs() }
+        val file = File(dir, "voice-${System.currentTimeMillis()}.wav")
+        val started = runCatching { recorder.start(file) }.getOrDefault(false)
+        if (started) {
+            Handler(Looper.getMainLooper()).post { onStarted(file) }
+        }
+    }.start()
+}
