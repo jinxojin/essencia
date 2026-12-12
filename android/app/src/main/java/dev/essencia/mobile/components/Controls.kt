@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.text.PlatformTextStyle
@@ -193,7 +194,12 @@ fun EssenciaPill(
             modifier = modifier
                 .heightIn(min = 48.dp)
                 .clip(CircleShape)
-                .semantics { role = Role.Button }
+                .semantics {
+                    role = Role.Button
+                    // Announce the selected state to TalkBack
+                    // (ADR-0080 accessibility pass).
+                    this.selected = selected
+                }
                 .clickable(enabled = enabled, onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
@@ -211,7 +217,12 @@ fun EssenciaPill(
             modifier = modifier
                 .clip(CircleShape)
                 .heightIn(min = 48.dp)
-                .semantics { role = Role.Button }
+                .semantics {
+                    role = Role.Button
+                    // Announce the selected state to TalkBack
+                    // (ADR-0080 accessibility pass).
+                    this.selected = selected
+                }
                 .clickable(enabled = enabled, onClick = onClick),
             content = content,
         )

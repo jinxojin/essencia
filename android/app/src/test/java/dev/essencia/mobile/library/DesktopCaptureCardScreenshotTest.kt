@@ -4,7 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
@@ -85,6 +88,46 @@ class DesktopCaptureCardScreenshotTest {
                         // the capture time, deterministically.
                         now = java.time.Instant.parse("2026-12-11T18:22:00Z"),
                     )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun textCardLargeFontScale() {
+        // Truncation law at 1.3x font scale (ADR-0080): the title
+        // ellipsizes beside the stamp instead of pushing it out,
+        // and the card hugs to the scaled text.
+        val note = fakeNote(
+            title = "Water the plants tomorrow after lunch and then " +
+                "check the soil moisture before the weekend arrives",
+            body = "Water the plants tomorrow after lunch",
+            summary = "Reminder to water the plants tomorrow after lunch.",
+            aiStatus = "completed",
+        )
+        paparazzi.snapshot {
+            EssenciaTheme(EssenciaPalette.Dark) {
+                Box(
+                    Modifier
+                        .width(200.dp)
+                        .background(EssenciaTheme.colors.background)
+                        .padding(EssenciaSpacing.sm),
+                ) {
+                    val baseDensity = LocalDensity.current
+                    CompositionLocalProvider(
+                        LocalDensity provides Density(
+                            baseDensity.density,
+                            fontScale = 1.3f,
+                        ),
+                    ) {
+                        DesktopCaptureCard(
+                            note = note,
+                            processing = false,
+                            imageFile = null,
+                            onClick = {},
+                            now = java.time.Instant.parse("2026-12-11T18:22:00Z"),
+                        )
+                    }
                 }
             }
         }

@@ -42,6 +42,22 @@ class BottomBarScreenshotTest {
     }
 
     @Test
+    fun forYouSelectedLight() {
+        // Light palette selected tab: Essential Yellow fill + ink
+        // (ADR-0074/0080 — previously verified on device only).
+        paparazzi.snapshot {
+            EssenciaTheme(EssenciaPalette.Light) {
+                Box(modifier = Modifier.width(360.dp)) {
+                    EssenciaBottomBar(
+                        destination = EssenciaDestination.ForYou,
+                        onSelect = {},
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
     fun settingsSelected() {
         paparazzi.snapshot {
             EssenciaTheme(EssenciaPalette.Dark) {

@@ -15,8 +15,11 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
+import androidx.activity.compose.LocalActivity
+import androidx.core.view.WindowInsetsControllerCompat
 import android.content.Intent
 import dev.essencia.mobile.theme.EssenciaPalette
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -85,6 +88,23 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     EssenciaPalette.Light
+                }
+            }
+            // Bar icon appearance follows the resolved palette, not
+            // the system night mode (ADR-0080): enableEdgeToEdge()
+            // defaults to the system setting, which left white icons
+            // on the light bar whenever the app theme was Light
+            // while the system was in Dark mode.
+            val activity = LocalActivity.current
+            SideEffect {
+                if (activity != null) {
+                    val controller = WindowInsetsControllerCompat(
+                        activity.window,
+                        activity.window.decorView,
+                    )
+                    val lightBars = palette == EssenciaPalette.Light
+                    controller.isAppearanceLightStatusBars = lightBars
+                    controller.isAppearanceLightNavigationBars = lightBars
                 }
             }
             EssenciaTheme(palette) {
