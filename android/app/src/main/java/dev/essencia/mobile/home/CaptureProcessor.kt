@@ -269,7 +269,7 @@ class CaptureProcessor(
                 // gate; otherwise empty paths ->
                 // honest deterministic fallback.
                 val selection = resolveSelection()
-                val outcome = withContext(Dispatchers.IO) {
+                withContext(Dispatchers.IO) {
                     currentTransport.processAndApplyCapture(
                         note.id,
                         blobDir,
@@ -283,15 +283,17 @@ class CaptureProcessor(
                     currentHandle.listCaptures(50u)
                 })
                 notesLoaded = true
-                notice = "Processed (${outcome.mode}, " +
-                    "${outcome.aiStatus}, " +
-                    "${outcome.tasksCreated} task(s) created)." +
-                    if (selection.gateBlocked) {
-                        " Fallback used: this device lacks the " +
-                            "ARM features the engine needs."
-                    } else {
-                        ""
-                    }
+                // Silent on success (ADR-0067): the orbiting border
+                // stops, the AI title/summary land on the card, and
+                // the pending count moves — the old "Processed
+                // (mode, status, n task(s) created)." banner only
+                // restated those, permanently. Only the degraded
+                // path still speaks: a CPU-gate fallback the user
+                // would otherwise never be told about.
+                if (selection.gateBlocked) {
+                    notice = "Fallback used: this device lacks the " +
+                        "ARM features the engine needs."
+                }
             } catch (e: Exception) {
                 error = e.message ?: "processing failed"
             } finally {

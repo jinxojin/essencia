@@ -112,6 +112,9 @@ class DesktopCaptureCardScreenshotTest {
                         imageFile = null,
                         onClick = {},
                         now = java.time.Instant.parse("2026-12-11T18:22:00Z"),
+                        // Pinned comet phase: infinite transitions
+                        // render nondeterministically in goldens.
+                        processingPhase = 0.30f,
                     )
                 }
             }

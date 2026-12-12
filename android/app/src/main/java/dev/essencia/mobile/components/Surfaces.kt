@@ -41,11 +41,15 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
 /**
  * Flat card surface (docs/COMPONENTS.md §2): `surface` fill, 1.dp
  * `dividerSubtle` hairline, card radius (8.dp), zero shadow/elevation.
+ * [borderColor] overrides the hairline (null = `dividerSubtle`) —
+ * the processing card tints it yellow under its orbiting comet
+ * border (ADR-0066).
  */
 @Composable
 fun EssenciaCard(
     modifier: Modifier = Modifier,
     padding: Dp = EssenciaSpacing.md,
+    borderColor: androidx.compose.ui.graphics.Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -55,7 +59,7 @@ fun EssenciaCard(
             .fillMaxWidth()
             .clip(shape)
             .background(colors.surface, shape)
-            .border(1.dp, colors.dividerSubtle, shape)
+            .border(1.dp, borderColor ?: colors.dividerSubtle, shape)
             .padding(padding),
         content = content,
     )

@@ -30,7 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaCard
-import dev.essencia.mobile.components.EssenciaAiBadge
+import dev.essencia.mobile.components.processingOrbitBorder
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -145,9 +145,11 @@ fun capturePreview(note: CaptureFfi): String {
  * frame, then the title row with the mono meta stamp at its right
  * (capture time within 24h, else date — no kind label and no
  * voice-memo label; the form is evident from the card itself, and
- * duration/playback live in the inspector), secondary preview,
- * AI PROCESSING badge while the session processor is working.
- * Whole card is the tap target; actions live in the inspector sheet.
+ * duration/playback live in the inspector), secondary preview.
+ * While the session processor is working on this capture there is
+ * no label — the card's border turns yellow and a glowing comet
+ * circles it clockwise (ADR-0066). Whole card is the tap target;
+ * actions live in the inspector sheet.
  */
 @Composable
 fun DesktopCaptureCard(
@@ -157,10 +159,22 @@ fun DesktopCaptureCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     now: java.time.Instant = java.time.Instant.now(),
+    // Test hook (ADR-0066): pins the processing comet for goldens,
+    // whose infinite transitions render nondeterministically.
+    processingPhase: Float? = null,
 ) {
     val colors = EssenciaTheme.colors
     val bitmap = rememberCaptureBitmap(imageFile, variant = "card")
-    EssenciaCard(modifier = modifier.clickable(onClick = onClick)) {
+    EssenciaCard(
+        modifier = modifier
+            .processingOrbitBorder(processing, processingPhase)
+            .clickable(onClick = onClick),
+        borderColor = if (processing) {
+            colors.essentialYellow.copy(alpha = 0.55f)
+        } else {
+            null
+        },
+    ) {
         // The 140.dp frame is reserved from the first frame whenever the
         // capture has an image asset, bitmap loaded or not. Rendering it
         // only once the async decode landed made cards grow ~148.dp
@@ -221,10 +235,6 @@ fun DesktopCaptureCard(
                 maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-        if (processing) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            EssenciaAiBadge(label = "AI PROCESSING")
         }
     }
 }

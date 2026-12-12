@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -48,6 +50,11 @@ enum class EssenciaBannerTone {
  * Honest status/error banner (docs/COMPONENTS.md §4): body is
  * selectable and a one-tap Copy button puts [copyText] (defaulting
  * to [message]) on the clipboard — errors must always be copyable.
+ * When [onDismiss] is non-null, a close (X) affordance renders at
+ * the message row's right end (48dp target, "Dismiss" label); the
+ * caller owns clearing the underlying state. The scaffold banner
+ * passes it because its notices are never auto-cleared (ADR-0068);
+ * in-screen banners omit it and leave with their screen.
  */
 @Composable
 fun EssenciaBanner(
@@ -55,6 +62,7 @@ fun EssenciaBanner(
     modifier: Modifier = Modifier,
     tone: EssenciaBannerTone = EssenciaBannerTone.Neutral,
     copyText: String? = null,
+    onDismiss: (() -> Unit)? = null,
 ) {
     val colors = EssenciaTheme.colors
     val clipboard = LocalClipboardManager.current
@@ -91,6 +99,25 @@ fun EssenciaBanner(
                     },
                     fontSize = EssenciaTypeSizes.small,
                 )
+            }
+            if (onDismiss != null) {
+                Box(
+                    modifier = Modifier
+                        .size(EssenciaSpacing.xxl)
+                        .clip(CircleShape)
+                        .clickable { onDismiss() }
+                        .semantics { contentDescription = "Dismiss" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(
+                            dev.essencia.mobile.R.drawable.ic_close,
+                        ),
+                        contentDescription = null,
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(EssenciaSpacing.lg),
+                    )
+                }
             }
         }
         EssenciaButton(
@@ -148,7 +175,9 @@ fun EssenciaStatusChip(
  * Essential Yellow AI-activity badge (desktop `ai_processing_badge`):
  * tinted `essentialYellowSurface` fill, `essentialYellowText` hairline and
  * label, solid `essentialYellow` dot. For transient AI/busy states only
- * ("AI PROCESSING", "DOWNLOADING") — never a standing status chip.
+ * ("DOWNLOADING", "EXPORTING") — never a standing status chip. Capture
+ * processing no longer uses it: the card's orbiting yellow border
+ * (ADR-0066) replaced the "AI PROCESSING" label.
  */
 @Composable
 fun EssenciaAiBadge(

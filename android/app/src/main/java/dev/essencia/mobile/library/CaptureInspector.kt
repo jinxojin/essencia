@@ -29,7 +29,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.essencia.mobile.components.EssenciaAiBadge
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
@@ -90,16 +89,9 @@ fun CaptureInspectorSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = EssenciaSpacing.lg, vertical = EssenciaSpacing.sm),
         ) {
-            if (processing) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Spacer(modifier = Modifier.weight(1f))
-                    EssenciaAiBadge("AI PROCESSING")
-                }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            }
+            // No "AI PROCESSING" label (ADR-0066): while processing,
+            // the busy Process button label below carries the state;
+            // the Library card shows the orbiting yellow border.
             Row(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),

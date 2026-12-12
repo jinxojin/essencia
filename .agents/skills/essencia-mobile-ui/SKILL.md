@@ -113,9 +113,13 @@ These are already coded in both repos; never re-litigate them per screen:
    the mic/camera.
 10. **Feedback without decoration.** Pressed states via opacity/surface-tier
     change (no shadow bloom). State changes animate 120–180ms; every enter
-    has an exit; reduced-motion snaps instantly. Notices confirm completion
-    ("Processed (text, fallback, 1 task(s) created).") — honest outcome
-    copy, including mode/status, beats generic "Done".
+    has an exit; reduced-motion snaps instantly. Processing completion
+    is silent (ADR-0067): the orbiting border stops and the result
+    lands on the card — never a "Processed (…, n task(s) created)"
+    banner restating it. Notices are reserved for direct user actions
+    (saved/trashed/shared) and invisible degradations (CPU-gate
+    fallback); the scaffold banner carries a dismiss X because its
+    notices are never auto-cleared (ADR-0068).
 11. **Restraint pass.** Nothing on screen that didn't earn its place: no
     decorative icons in rows that scan as text, no card-per-list-row
     inflation (a list of captures is rows in one surface or lightly separated
@@ -351,9 +355,11 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   Storage.
 - **Detail/inspector.** `CaptureInspectorSheet` (bottom sheet, opened by
   tapping a card in For You / Library / Search): title row with the
-  date stamp at its right, no kind header (Essential Yellow AI badge
-  gets its own row above the title only while processing,
-  ADR-0024/0025),
+  date stamp at its right, no kind header and no AI-processing
+  label — while processing, the Library card's border turns yellow
+  with a glowing comet circling it clockwise (slow at the top, fast
+  falling down the right flank; ADR-0066) and the inspector relies
+  on its busy Process button label,
   image/voice cue (image tap → full-screen viewer: pinch zoom
   1–5×, drag pan clamped to the image edges, double-tap toggles
   fit/2.5×, back arrow or system Back closes; voice → inline player
@@ -371,8 +377,10 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   Process — the sheet's one Execute — only when needed: not yet
   completed or actively processing).
   No section header over the meta/body blocks, no HLC id line,
-  and no standing AI-status chip (ADR-0020) — processing state shows on
-  the yellow card/inspector badge and the Process button label.
+  and no standing AI-status chip (ADR-0020) — processing state shows
+  as the card's orbiting yellow border (ADR-0066; the "AI PROCESSING"
+  badge is retired — `EssenciaAiBadge` remains for DOWNLOADING/
+  EXPORTING only) and the Process button label.
   Don't invent a second detail anatomy.
 
 ## §3 Anti-patterns (scan every screen; zero hits to ship)

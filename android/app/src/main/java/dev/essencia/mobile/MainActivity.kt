@@ -604,10 +604,17 @@ private fun EssenciaScaffoldScreen(
         // No app/device header (ADR-0018): content starts at the top;
         // banners and recording chrome follow when active.
         processor.error?.let { msg ->
-            EssenciaBanner(message = msg, tone = EssenciaBannerTone.Error)
+            EssenciaBanner(
+                message = msg,
+                tone = EssenciaBannerTone.Error,
+                onDismiss = { processor.error = null },
+            )
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         } ?: processor.notice?.let { msg ->
-            EssenciaBanner(message = msg)
+            EssenciaBanner(
+                message = msg,
+                onDismiss = { processor.notice = null },
+            )
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         }
 
