@@ -81,10 +81,9 @@ Loaded for Rust core, transport, FFI, and Android platform work in
 - `docs/DESIGN_SYSTEM.md` & `docs/COMPONENTS.md` — mobile visual language and
   Compose component catalog (synced to desktop `design/TOKENS.toml`).
 - `docs/DESKTOP_HANDOFF.md` — itemized desktop coordination list (D1–D12).
-- `docs/decisions/` — accepted ADRs (`0001`–`0078`, index:
-  `docs/decisions/README.md`; latest: `0076` capture-list paging,
-  `0077` CI parity + signed releases, `0078` device-verification
-  codification; `0006` FFI transport surface slices 1–7 done, `0007`
-  QR pairing dependencies).
+- `docs/decisions/` — accepted ADRs (`0001`–`0080`, index:
+  `docs/decisions/README.md`; latest: `0079` collections UI,
+  `0080` Light status bars + accessibility; `0006` FFI transport
+  surface slices 1–7 done, `0007` QR pairing dependencies).
 - `../open-essential/design/TOKENS.toml` — canonical visual tokens (read-only
   reference; never edit desktop files from this repo).
