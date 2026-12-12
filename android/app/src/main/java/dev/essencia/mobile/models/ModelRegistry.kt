@@ -1,6 +1,7 @@
 package dev.essencia.mobile.models
 
 import android.content.Context
+import java.util.UUID
 
 /** A user-imported custom model file (ADR-0008 §4). */
 data class CustomModel(
@@ -12,35 +13,178 @@ data class CustomModel(
 )
 
 /**
- * Model selection registry (ADR-0008 §3/§4): which pack is selected,
- * per-task overrides (catalog id or `custom:<fileName>`), and the
- * custom-import list. Plain SharedPreferences — model *files* are not
- * secrets; the prefs file is still inside the backup-excluded data.
+ * A user-named model preset (ADR-0081): one model pick per task.
+ * Refs reuse the existing encoding — `custom:<fileName>` for an
+ * imported file, a catalog model id for a downloaded pack model,
+ * or null for "not set". Prompts/pipeline are identical for every
+ * model; a preset stores file picks only.
+ */
+data class ModelPreset(
+    val id: String,
+    val name: String,
+    val textRef: String?,
+    val speechRef: String?,
+    val visionRef: String?,
+) {
+    fun refFor(task: ModelTask): String? = when (task) {
+        ModelTask.TEXT -> textRef
+        ModelTask.SPEECH -> speechRef
+        ModelTask.VISION -> visionRef
+    }
+
+    fun withRef(task: ModelTask, ref: String?): ModelPreset = when (task) {
+        ModelTask.TEXT -> copy(textRef = ref)
+        ModelTask.SPEECH -> copy(speechRef = ref)
+        ModelTask.VISION -> copy(visionRef = ref)
+    }
+}
+
+/**
+ * Model selection registry (ADR-0008 §3/§4, ADR-0081): the active
+ * configuration — a builtin pack (`pack:<id>`) or a user preset
+ * (`preset:<id>`) — plus builtin-pack selection, named presets,
+ * per-config calibration, and the custom-import list. Plain
+ * SharedPreferences — model *files* are not secrets; the prefs
+ * file is still inside the backup-excluded data.
+ *
+ * One-time migration (ADR-0081): pre-preset per-task overrides are
+ * synthesized into a "My models" preset (slots = override ?: the
+ * selected pack's model) and made active; legacy bench values move
+ * to the then-active config's per-config keys. All local to prefs.
  */
 class ModelRegistry(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val appFilesDir = context.filesDir
 
+    init {
+        migrateIfNeeded()
+    }
+
     fun modelsDir(): java.io.File = java.io.File(appFilesDir, "models")
 
     fun customDir(): java.io.File = java.io.File(modelsDir(), "custom")
 
+    // -- Active configuration -------------------------------------------
+
+    /** `pack:<id>` or `preset:<id>` — the single selection pointer. */
+    val activeConfigKey: String
+        get() = prefs.getString(KEY_ACTIVE_CONFIG, null)
+            ?: "pack:${prefs.getString(KEY_PACK, ModelCatalog.PACKS.first().id) ?: "lite"}"
+
+    fun activatePack(packId: String) {
+        // selectedPackId's setter keeps the active pointer in sync.
+        selectedPackId = packId
+    }
+
+    fun activatePreset(presetId: String) {
+        if (presetById(presetId) == null) return
+        prefs.edit().putString(KEY_ACTIVE_CONFIG, "preset:$presetId").commit()
+    }
+
+    fun isPackActive(packId: String): Boolean = activeConfigKey == "pack:$packId"
+
+    fun isPresetActive(presetId: String): Boolean =
+        activeConfigKey == "preset:$presetId"
+
+    /** Last builtin pack chosen (fallback when a preset is deleted). */
+    var selectedPackId: String
+        get() = prefs.getString(KEY_PACK, ModelCatalog.PACKS.first().id) ?: "lite"
+        set(value) {
+            prefs.edit()
+                .putString(KEY_PACK, value)
+                .putString(KEY_ACTIVE_CONFIG, "pack:$value")
+                .commit()
+        }
+
+    // -- Presets ---------------------------------------------------------
+
+    fun presets(): List<ModelPreset> =
+        deserializePresets(prefs.getString(KEY_PRESETS, null))
+
+    fun presetById(id: String): ModelPreset? = presets().firstOrNull { it.id == id }
+
+    fun addPreset(preset: ModelPreset) {
+        val clean = validatedPreset(preset, excludeId = null)
+        savePresets(presets() + clean)
+    }
+
+    fun updatePreset(preset: ModelPreset) {
+        val clean = validatedPreset(preset, excludeId = preset.id)
+        val updated = presets().map { if (it.id == preset.id) clean else it }
+        if (updated.none { it.id == preset.id }) {
+            throw IllegalArgumentException("Preset no longer exists.")
+        }
+        savePresets(updated)
+    }
+
+    fun removePreset(id: String) {
+        savePresets(presets().filter { it.id != id })
+        if (activeConfigKey == "preset:$id") {
+            prefs.edit()
+                .putString(KEY_ACTIVE_CONFIG, "pack:$selectedPackId")
+                .commit()
+        }
+    }
+
+    private fun savePresets(list: List<ModelPreset>) {
+        prefs.edit().putString(KEY_PRESETS, serializePresets(list)).commit()
+    }
+
+    /**
+     * Sanitizes the name and validates slot refs (custom refs must
+     * name a registered import; catalog refs must exist). Throws
+     * IllegalArgumentException with a user-facing message.
+     */
+    private fun validatedPreset(preset: ModelPreset, excludeId: String?): ModelPreset {
+        val name = sanitizePresetName(preset.name)
+        presetNameError(name, presets(), excludeId)?.let {
+            throw IllegalArgumentException(it)
+        }
+        for (task in ModelTask.entries) {
+            val ref = preset.refFor(task) ?: continue
+            val known = if (ref.startsWith("custom:")) {
+                val fileName = ref.removePrefix("custom:")
+                customs().any { it.fileName == fileName }
+            } else {
+                ModelCatalog.modelById(ref) != null
+            }
+            if (!known) {
+                throw IllegalArgumentException("Unknown model for ${task.name.lowercase()}.")
+            }
+        }
+        return preset.copy(name = name)
+    }
+
+    // -- Resolution ------------------------------------------------------
+
+    /** The configured ref for [task] under the active config, if any. */
+    fun slotRef(task: ModelTask): String? {
+        val config = activeConfigKey
+        return if (config.startsWith("preset:")) {
+            presetById(config.removePrefix("preset:"))?.refFor(task)
+        } else {
+            val pack = ModelCatalog.packById(config.removePrefix("pack:"))
+                ?: ModelCatalog.PACKS.first()
+            pack.forTask(task)?.id
+        }
+    }
+
     /**
      * Absolute path of the installed model file selected for [task]
-     * (per-task custom override, else the selected pack's file), or
-     * null when nothing usable is installed. Pack files must match
-     * the catalog size (the downloader verifies SHA-256 before
-     * rename, so size is a cheap integrity re-check).
+     * under the active config, or null when the slot is unset or
+     * its file is missing (pack files must match the catalog size;
+     * the downloader verifies SHA-256 before rename, so size is a
+     * cheap integrity re-check). Missing files never silently
+     * substitute another model (ADR-0081).
      */
     fun resolvedModelPath(task: ModelTask): String? {
-        val overrideRef = taskOverride(task)
-        if (overrideRef != null && overrideRef.startsWith("custom:")) {
-            val file = java.io.File(customDir(), overrideRef.removePrefix("custom:"))
+        val ref = slotRef(task) ?: return null
+        if (ref.startsWith("custom:")) {
+            val file = java.io.File(customDir(), ref.removePrefix("custom:"))
             return if (file.isFile) file.absolutePath else null
         }
-        val pack = ModelCatalog.packById(selectedPackId) ?: ModelCatalog.PACKS.first()
-        val model = pack.forTask(task) ?: return null
+        val model = ModelCatalog.modelById(ref) ?: return null
         val file = java.io.File(modelsDir(), model.fileName)
         return if (file.isFile && file.length() == model.sizeBytes) {
             file.absolutePath
@@ -49,11 +193,22 @@ class ModelRegistry(context: Context) {
         }
     }
 
-    var selectedPackId: String
-        get() = prefs.getString(KEY_PACK, ModelCatalog.PACKS.first().id) ?: "lite"
-        set(value) {
-            prefs.edit().putString(KEY_PACK, value).commit()
+    /** Human name of the configured model for [task], or null if unset. */
+    fun resolvedModelName(task: ModelTask): String? {
+        val ref = slotRef(task) ?: return null
+        return if (ref.startsWith("custom:")) {
+            val fileName = ref.removePrefix("custom:")
+            customs().firstOrNull { it.fileName == fileName }?.displayName ?: ref
+        } else {
+            ModelCatalog.modelById(ref)?.displayName ?: ref
         }
+    }
+
+    /** True when a model is configured for [task] but its file is absent. */
+    fun isSlotMissing(task: ModelTask): Boolean =
+        slotRef(task) != null && resolvedModelPath(task) == null
+
+    // -- Customs -----------------------------------------------------------
 
     fun customs(): List<CustomModel> =
         deserializeCustoms(prefs.getString(KEY_CUSTOMS, null))
@@ -66,7 +221,7 @@ class ModelRegistry(context: Context) {
     fun removeCustom(fileName: String) {
         val updated = customs().filter { it.fileName != fileName }
         prefs.edit().putString(KEY_CUSTOMS, serializeCustoms(updated)).commit()
-        // Clear any task override pointing at the removed file.
+        // Clear any legacy task override pointing at the removed file.
         val editor = prefs.edit()
         for (key in listOf(KEY_OVERRIDE_TEXT, KEY_OVERRIDE_SPEECH, KEY_OVERRIDE_VISION)) {
             if (prefs.getString(key, null) == customRef(fileName)) {
@@ -74,9 +229,23 @@ class ModelRegistry(context: Context) {
             }
         }
         editor.commit()
+        // Clear the slot in every preset that referenced the file.
+        val ref = customRef(fileName)
+        val current = presets()
+        val cleared = current.map { preset ->
+            var next = preset
+            for (task in ModelTask.entries) {
+                if (next.refFor(task) == ref) next = next.withRef(task, null)
+            }
+            next
+        }
+        if (cleared != current) savePresets(cleared)
     }
 
-    /** Per-task override ref: catalog model id, `custom:<fileName>`, or null (use pack). */
+    /**
+     * Legacy per-task override ref (pre-ADR-0081; migrated once at
+     * construction, kept readable for the migration itself).
+     */
     fun taskOverride(task: ModelTask): String? = prefs.getString(overrideKey(task), null)
 
     fun setTaskOverride(task: ModelTask, ref: String?) {
@@ -85,30 +254,76 @@ class ModelRegistry(context: Context) {
         editor.commit()
     }
 
-    /** Calibration summary persisted after a bench run (ADR-0008 §6). */
+    // -- Calibration (per active config, ADR-0081) -------------------------
+
+    private fun benchKey(base: String, config: String = activeConfigKey): String =
+        "${base}_$config"
+
+    fun hasBenchFor(config: String): Boolean =
+        prefs.getString(benchKey(KEY_BENCH_SUMMARY, config), null) != null
+
+    /** Calibration summary for the active config, if run. */
     var benchSummary: String?
-        get() = prefs.getString(KEY_BENCH_SUMMARY, null)
+        get() = prefs.getString(benchKey(KEY_BENCH_SUMMARY), null)
         set(value) {
             val editor = prefs.edit()
-            if (value == null) editor.remove(KEY_BENCH_SUMMARY) else editor.putString(KEY_BENCH_SUMMARY, value)
+            if (value == null) {
+                editor.remove(benchKey(KEY_BENCH_SUMMARY))
+            } else {
+                editor.putString(benchKey(KEY_BENCH_SUMMARY), value)
+            }
             editor.commit()
         }
 
-    /** Winning backend label from calibration (`cpu`/`gpu`/`npu`), if any. */
+    /** Winning backend label for the active config (`cpu`/`gpu`/`npu`), if any. */
     var benchBackend: String?
-        get() = prefs.getString(KEY_BENCH_BACKEND, null)
+        get() = prefs.getString(benchKey(KEY_BENCH_BACKEND), null)
         set(value) {
             val editor = prefs.edit()
-            if (value == null) editor.remove(KEY_BENCH_BACKEND) else editor.putString(KEY_BENCH_BACKEND, value)
+            if (value == null) {
+                editor.remove(benchKey(KEY_BENCH_BACKEND))
+            } else {
+                editor.putString(benchKey(KEY_BENCH_BACKEND), value)
+            }
             editor.commit()
         }
 
-    /** Winning thread count from calibration (0 = unset/default). */
+    /** Winning thread count for the active config (0 = unset/default). */
     var benchThreads: Int
-        get() = prefs.getInt(KEY_BENCH_THREADS, 0)
+        get() = prefs.getInt(benchKey(KEY_BENCH_THREADS), 0)
         set(value) {
-            prefs.edit().putInt(KEY_BENCH_THREADS, value).commit()
+            prefs.edit().putInt(benchKey(KEY_BENCH_THREADS), value).commit()
         }
+
+    // -- One-time migration from loose overrides (ADR-0081) ----------------
+
+    private fun migrateIfNeeded() {
+        if (prefs.getBoolean(KEY_MIGRATED_V1, false)) return
+        val packId = prefs.getString(KEY_PACK, ModelCatalog.PACKS.first().id) ?: "lite"
+        val overrides = ModelTask.entries.associateWith { taskOverride(it) }
+        val preset = migratedPreset(overrides, packId)
+        val active = if (preset != null) "preset:${preset.id}" else "pack:$packId"
+        val editor = prefs.edit()
+        if (preset != null) {
+            val existing = deserializePresets(prefs.getString(KEY_PRESETS, null))
+            editor.putString(KEY_PRESETS, serializePresets(existing + preset))
+        }
+        editor.putString(KEY_ACTIVE_CONFIG, active)
+        // Move legacy (global) bench values onto the migrated config.
+        for (base in listOf(KEY_BENCH_SUMMARY, KEY_BENCH_BACKEND)) {
+            prefs.getString(base, null)?.let { editor.putString(benchKey(base, active), it) }
+            editor.remove(base)
+        }
+        if (prefs.contains(KEY_BENCH_THREADS)) {
+            editor.putInt(benchKey(KEY_BENCH_THREADS, active), prefs.getInt(KEY_BENCH_THREADS, 0))
+            editor.remove(KEY_BENCH_THREADS)
+        }
+        for (key in listOf(KEY_OVERRIDE_TEXT, KEY_OVERRIDE_SPEECH, KEY_OVERRIDE_VISION)) {
+            editor.remove(key)
+        }
+        editor.putBoolean(KEY_MIGRATED_V1, true)
+        editor.commit()
+    }
 
     companion object {
         const val PREFS_NAME = "essencia_models"
@@ -117,9 +332,15 @@ class ModelRegistry(context: Context) {
         private const val KEY_BENCH_THREADS = "bench_threads"
         private const val KEY_PACK = "pack_id"
         private const val KEY_CUSTOMS = "customs"
+        private const val KEY_PRESETS = "presets"
+        private const val KEY_ACTIVE_CONFIG = "active_config"
+        private const val KEY_MIGRATED_V1 = "migrated_presets_v1"
         private const val KEY_OVERRIDE_TEXT = "override_text"
         private const val KEY_OVERRIDE_SPEECH = "override_speech"
         private const val KEY_OVERRIDE_VISION = "override_vision"
+
+        /** Name given to the preset synthesized from legacy overrides. */
+        const val MIGRATED_PRESET_NAME = "My models"
 
         fun customRef(fileName: String): String = "custom:$fileName"
 
@@ -127,6 +348,50 @@ class ModelRegistry(context: Context) {
             ModelTask.TEXT -> KEY_OVERRIDE_TEXT
             ModelTask.SPEECH -> KEY_OVERRIDE_SPEECH
             ModelTask.VISION -> KEY_OVERRIDE_VISION
+        }
+
+        /** Trims, collapses line breaks/unit separators, caps length. */
+        fun sanitizePresetName(raw: String): String = raw
+            .replace('\u0001', ' ')
+            .replace('\n', ' ')
+            .replace('\r', ' ')
+            .trim()
+            .take(48)
+
+        /** Validation error for [name] against [existing] presets, or null. */
+        fun presetNameError(
+            name: String,
+            existing: List<ModelPreset>,
+            excludeId: String?,
+        ): String? = when {
+            name.isBlank() -> "Give the preset a name."
+            existing.any {
+                it.id != excludeId && it.name.equals(name, ignoreCase = true)
+            } -> "A preset with this name already exists."
+            else -> null
+        }
+
+        /**
+         * The preset synthesized from pre-ADR-0081 loose overrides:
+         * each slot is the task override when set, else the selected
+         * pack's catalog model for that task. Null when no override
+         * was ever set (nothing to preserve).
+         */
+        fun migratedPreset(
+            overrides: Map<ModelTask, String?>,
+            packId: String,
+        ): ModelPreset? {
+            if (overrides.values.all { it == null }) return null
+            val pack = ModelCatalog.packById(packId) ?: ModelCatalog.PACKS.first()
+            fun slot(task: ModelTask): String? =
+                overrides[task] ?: pack.forTask(task)?.id
+            return ModelPreset(
+                id = UUID.randomUUID().toString(),
+                name = MIGRATED_PRESET_NAME,
+                textRef = slot(ModelTask.TEXT),
+                speechRef = slot(ModelTask.SPEECH),
+                visionRef = slot(ModelTask.VISION),
+            )
         }
 
         // Line-per-model, unit-separator fields (display names are
@@ -149,6 +414,32 @@ class ModelRegistry(context: Context) {
                     fileName = parts[1],
                     kind = kind,
                     sizeBytes = parts[3].toLongOrNull() ?: 0L,
+                )
+            }
+        }
+
+        fun serializePresets(presets: List<ModelPreset>): String =
+            presets.joinToString(LINE) { p ->
+                listOf(
+                    p.id,
+                    p.name,
+                    p.textRef.orEmpty(),
+                    p.speechRef.orEmpty(),
+                    p.visionRef.orEmpty(),
+                ).joinToString(SEP)
+            }
+
+        fun deserializePresets(serialized: String?): List<ModelPreset> {
+            if (serialized.isNullOrBlank()) return emptyList()
+            return serialized.split(LINE).mapNotNull { line ->
+                val parts = line.split(SEP)
+                if (parts.size != 5) return@mapNotNull null
+                ModelPreset(
+                    id = parts[0],
+                    name = parts[1],
+                    textRef = parts[2].takeIf { it.isNotEmpty() },
+                    speechRef = parts[3].takeIf { it.isNotEmpty() },
+                    visionRef = parts[4].takeIf { it.isNotEmpty() },
                 )
             }
         }

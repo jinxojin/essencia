@@ -69,6 +69,21 @@ the maintainer's eyeball/ear verdict, dated, against a build
 - [ ] **Collections**: create a collection, add/remove captures
   from the inspector, filter Library by it; sync carries membership.
 
+## Models & presets (ADR-0081)
+
+- [ ] **Create preset**: slots start empty; Change → picker lists
+  only installed files for that task (vision shows the match hint);
+  pick custom text + speech (+ projector), activate, and the engine
+  check **auto-runs** for the new preset.
+- [ ] **Migration**: with a legacy “Use for …” override set from the
+  old build, upgrade → a “My models” preset is active with the same
+  effective models; bench summary carried over.
+- [ ] **Delete referenced custom**: delete a file used by a preset →
+  confirm lists the preset/slots; slots clear; Active models shows
+  “None”, and a file deleted outside the app shows “(missing)”.
+- [ ] **Rename/delete preset**: duplicate name rejected inline;
+  deleting the active preset falls back to the last builtin pack.
+
 ## Themes & system bars
 
 - [ ] **Light mode with system dark**: status/navigation bar icons

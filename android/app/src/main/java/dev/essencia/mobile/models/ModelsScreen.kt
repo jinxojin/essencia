@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,6 +47,8 @@ import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
+import dev.essencia.mobile.components.EssenciaModalSheet
+import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.components.EssenciaProgressBar
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.theme.EssenciaRadius
@@ -57,6 +60,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.CancellationException
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -83,6 +87,19 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
     var refreshTick by remember { mutableStateOf(0) }
     var selectedPackId by remember { mutableStateOf(registry.selectedPackId) }
     var customs by remember { mutableStateOf(registry.customs()) }
+    // Named presets + active config (ADR-0081): the single selection
+    // pointer replaces loose per-task overrides.
+    var presets by remember { mutableStateOf(registry.presets()) }
+    var activeConfigKey by remember { mutableStateOf(registry.activeConfigKey) }
+    var expandedPresets by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showPresetNameSheet by remember { mutableStateOf(false) }
+    var renamingPresetId by remember { mutableStateOf<String?>(null) }
+    var presetNameDraft by remember { mutableStateOf("") }
+    var presetNameError by remember { mutableStateOf<String?>(null) }
+    var pickerPresetId by remember { mutableStateOf<String?>(null) }
+    var pickerTask by remember { mutableStateOf<ModelTask?>(null) }
+    var pendingDeletePreset by remember { mutableStateOf<ModelPreset?>(null) }
+    var pendingDeleteCustom by remember { mutableStateOf<CustomModel?>(null) }
     var downloadingId by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableStateOf(0f) }
     var benchRunning by remember { mutableStateOf(false) }
@@ -96,6 +113,95 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
     fun isInstalled(model: CatalogModel): Boolean {
         val file = File(modelsDir, model.fileName)
         return file.isFile && file.length() == model.sizeBytes
+    }
+
+    /** Runs the engine check against the active config's text model. */
+    fun runEngineCheck() {
+        val currentTransport = transport ?: return
+        if (benchRunning) return
+        val path = registry.resolvedModelPath(ModelTask.TEXT) ?: return
+        benchRunning = true
+        scope.launch {
+            try {
+                val outcome = withContext(Dispatchers.IO) {
+                    currentTransport.benchmarkTextModel(path)
+                }
+                registry.benchSummary = outcome.summary
+                registry.benchBackend = outcome.backend.ifEmpty { null }
+                registry.benchThreads = outcome.threads.toInt()
+                message = outcome.summary
+                messageIsError = outcome.backend.isEmpty()
+            } catch (e: Exception) {
+                message = e.message ?: "engine check failed"
+                messageIsError = true
+            } finally {
+                benchRunning = false
+                refreshTick++
+            }
+        }
+    }
+
+    /**
+     * Bench automatically when a configuration without one becomes
+     * active (ADR-0081): calibrated threads belong to a config, and
+     * reusing another model's bench would silently mis-size the
+     * engine. No-op without transport or an installed text model.
+     */
+    fun maybeAutoBench() {
+        if (benchRunning) return
+        if (registry.benchSummary != null) return
+        if (registry.resolvedModelPath(ModelTask.TEXT) == null) return
+        runEngineCheck()
+    }
+
+    /** Display name for a preset slot ref, or "Not set". */
+    fun presetSlotName(ref: String?): String {
+        if (ref == null) return "Not set"
+        return if (ref.startsWith("custom:")) {
+            val fileName = ref.removePrefix("custom:")
+            customs.firstOrNull { it.fileName == fileName }?.displayName ?: ref
+        } else {
+            ModelCatalog.modelById(ref)?.displayName ?: ref
+        }
+    }
+
+    fun presetSlotMissing(ref: String?): Boolean {
+        if (ref == null) return false
+        return if (ref.startsWith("custom:")) {
+            !File(customDir, ref.removePrefix("custom:")).isFile
+        } else {
+            val model = ModelCatalog.modelById(ref) ?: return true
+            !isInstalled(model)
+        }
+    }
+
+    fun presetSizeBytes(preset: ModelPreset): Long =
+        ModelTask.entries.sumOf { task ->
+            when (val ref = preset.refFor(task)) {
+                null -> 0L
+                else -> if (ref.startsWith("custom:")) {
+                    customs.firstOrNull {
+                        ModelRegistry.customRef(it.fileName) == ref
+                    }?.sizeBytes ?: 0L
+                } else {
+                    ModelCatalog.modelById(ref)?.sizeBytes ?: 0L
+                }
+            }
+        }
+
+    /** "In: Big (text), Quiet (speech)" — or "Not in any preset". */
+    fun usedByLine(custom: CustomModel): String {
+        val ref = ModelRegistry.customRef(custom.fileName)
+        val hits = presets.flatMap { preset ->
+            ModelTask.entries.mapNotNull { task ->
+                if (preset.refFor(task) == ref) {
+                    "${preset.name} (${task.name.lowercase()})"
+                } else {
+                    null
+                }
+            }
+        }
+        return if (hits.isEmpty()) "Not in any preset" else "In: ${hits.joinToString(", ")}"
     }
 
     /**
@@ -157,6 +263,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     message = completionMessage
                         ?: "Installed ${queue.last().displayName}."
                     messageIsError = false
+                    if (completionMessage != null) maybeAutoBench()
                 }
             } catch (e: CancellationException) {
                 message = "Download cancelled."
@@ -185,10 +292,13 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
     fun usePack(pack: ModelPack) {
         registry.selectedPackId = pack.id
         selectedPackId = pack.id
+        activeConfigKey = registry.activeConfigKey
         val missing = pack.models.filter { !isInstalled(it) }
         if (missing.isNotEmpty()) {
             expandedPacks = expandedPacks + pack.id
             startDownloads(missing, "${pack.displayName} pack is ready.")
+        } else {
+            maybeAutoBench()
         }
         refreshTick++
     }
@@ -284,7 +394,9 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                 }
             } else {
                 Text(
-                    "Not run yet. Run it after installing a text model.",
+                    "Not run yet for this configuration. It runs " +
+                        "automatically when you switch configurations, " +
+                        "or run it now.",
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.small,
                 )
@@ -296,30 +408,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                 variant = EssenciaButtonVariant.Secondary,
                 enabled = transport != null && !benchRunning &&
                     registry.resolvedModelPath(ModelTask.TEXT) != null,
-                onClick = {
-                    val currentTransport = transport ?: return@EssenciaButton
-                    val path = registry.resolvedModelPath(ModelTask.TEXT)
-                        ?: return@EssenciaButton
-                    benchRunning = true
-                    scope.launch {
-                        try {
-                            val outcome = withContext(Dispatchers.IO) {
-                                currentTransport.benchmarkTextModel(path)
-                            }
-                            registry.benchSummary = outcome.summary
-                            registry.benchBackend = outcome.backend.ifEmpty { null }
-                            registry.benchThreads = outcome.threads.toInt()
-                            message = outcome.summary
-                            messageIsError = outcome.backend.isEmpty()
-                        } catch (e: Exception) {
-                            message = e.message ?: "engine check failed"
-                            messageIsError = true
-                        } finally {
-                            benchRunning = false
-                            refreshTick++
-                        }
-                    }
-                },
+                onClick = { runEngineCheck() },
             )
         }
 
@@ -337,7 +426,6 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
         // label over the resolved model's human display name, full
         // width. (Side-by-side label/value squeezed long ids into
         // uneven, truncated columns.)
-        val pack = ModelCatalog.packById(selectedPackId) ?: ModelCatalog.PACKS.first()
         EssenciaCard(padding = EssenciaSpacing.lg) {
             ModelsCardTitle("Active models")
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -347,22 +435,194 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     EssenciaDivider()
                     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 }
-                val overrideRef = registry.taskOverride(task)
-                val resolvedName = when {
-                    overrideRef != null -> customs.firstOrNull {
-                        ModelRegistry.customRef(it.fileName) == overrideRef
-                    }?.displayName ?: overrideRef
-                    else -> pack.forTask(task)?.displayName ?: "None"
-                }
+                val missing = registry.isSlotMissing(task)
+                val resolvedName = registry.resolvedModelName(task) ?: "None"
                 EssenciaSectionLabel(task.name)
                 Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Text(
-                    resolvedName,
-                    color = colors.textPrimary,
+                    if (missing) "$resolvedName (missing)" else resolvedName,
+                    color = if (missing) colors.textMuted else colors.textPrimary,
                     fontSize = EssenciaTypeSizes.body,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+        }
+
+        // Named presets (ADR-0081): a preset is one chosen model per
+        // task. Slots start empty; the picker lists installed files.
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        EssenciaSectionLabel("MODEL PRESETS")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaButton(
+            label = "New preset",
+            variant = EssenciaButtonVariant.Secondary,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                renamingPresetId = null
+                presetNameDraft = ""
+                presetNameError = null
+                showPresetNameSheet = true
+            },
+        )
+        presets.forEach { preset ->
+            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            EssenciaCard(padding = EssenciaSpacing.md) {
+                val presetExpanded = preset.id in expandedPresets
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        preset.name,
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        formatModelSize(presetSizeBytes(preset)),
+                        color = colors.textMuted,
+                        fontSize = EssenciaTypeSizes.caption,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = if (presetExpanded) {
+                                    "Hide models in ${preset.name} preset"
+                                } else {
+                                    "Show models in ${preset.name} preset"
+                                }
+                            }
+                            .clickable {
+                                expandedPresets = if (presetExpanded) {
+                                    expandedPresets - preset.id
+                                } else {
+                                    expandedPresets + preset.id
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                dev.essencia.mobile.R.drawable.ic_chevron_down,
+                            ),
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .graphicsLayer {
+                                    rotationZ = if (presetExpanded) 180f else 0f
+                                },
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                if (registry.isPresetActive(preset.id)) {
+                    EssenciaButton(
+                        label = "Active preset",
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = EssenciaButtonVariant.Secondary,
+                        enabled = false,
+                        onClick = {},
+                    )
+                } else {
+                    EssenciaButton(
+                        label = "Use this preset",
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = EssenciaButtonVariant.Primary,
+                        onClick = {
+                            registry.activatePreset(preset.id)
+                            activeConfigKey = registry.activeConfigKey
+                            refreshTick++
+                            maybeAutoBench()
+                        },
+                    )
+                }
+                if (presetExpanded) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    EssenciaDivider()
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    ModelTask.entries.forEachIndexed { index, task ->
+                        if (index > 0) {
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                        }
+                        val ref = preset.refFor(task)
+                        val missing = presetSlotMissing(ref)
+                        EssenciaSectionLabel(task.name)
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    if (missing) {
+                                        "${presetSlotName(ref)} (missing)"
+                                    } else {
+                                        presetSlotName(ref)
+                                    },
+                                    color = if (missing) {
+                                        colors.textMuted
+                                    } else {
+                                        colors.textPrimary
+                                    },
+                                    fontSize = EssenciaTypeSizes.body,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (task == ModelTask.VISION && ref != null) {
+                                    Text(
+                                        "Must match the text model",
+                                        color = colors.textMuted,
+                                        fontSize = EssenciaTypeSizes.caption,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            EssenciaButton(
+                                label = "Change",
+                                variant = EssenciaButtonVariant.Ghost,
+                                onClick = {
+                                    pickerPresetId = preset.id
+                                    pickerTask = task
+                                },
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    EssenciaDivider()
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        EssenciaButton(
+                            label = "Rename",
+                            variant = EssenciaButtonVariant.Ghost,
+                            onClick = {
+                                renamingPresetId = preset.id
+                                presetNameDraft = preset.name
+                                presetNameError = null
+                                showPresetNameSheet = true
+                            },
+                        )
+                        EssenciaButton(
+                            label = "Delete",
+                            variant = EssenciaButtonVariant.Destructive,
+                            onClick = { pendingDeletePreset = preset },
+                        )
+                    }
+                }
             }
         }
 
@@ -437,7 +697,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     }
                 }
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                if (eachPack.id == selectedPackId) {
+                if (registry.isPackActive(eachPack.id)) {
                     // Selected state as a greyed-out, unclickable button,
                     // full-width in the same slot as "Use this pack"
                     // (ADR-0031/0032; replaces the SELECTED PACK chip).
@@ -606,54 +866,28 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Text(
+                    usedByLine(custom),
+                    color = colors.textMuted,
+                    fontSize = EssenciaTypeSizes.caption,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                ) {
-                    if (ModelImport.kindSupportsTask(custom.kind, ModelTask.TEXT)) {
-                        EssenciaButton(
-                            label = "Use for text",
-                            variant = EssenciaButtonVariant.Ghost,
-                            onClick = {
-                                registry.setTaskOverride(
-                                    ModelTask.TEXT,
-                                    ModelRegistry.customRef(custom.fileName),
-                                )
-                                refreshTick++
-                            },
-                        )
-                    }
-                    if (ModelImport.kindSupportsTask(custom.kind, ModelTask.SPEECH)) {
-                        EssenciaButton(
-                            label = "Use for speech",
-                            variant = EssenciaButtonVariant.Ghost,
-                            onClick = {
-                                registry.setTaskOverride(
-                                    ModelTask.SPEECH,
-                                    ModelRegistry.customRef(custom.fileName),
-                                )
-                                refreshTick++
-                            },
-                        )
-                    }
-                    if (ModelImport.kindSupportsTask(custom.kind, ModelTask.VISION)) {
-                        EssenciaButton(
-                            label = "Use for vision",
-                            variant = EssenciaButtonVariant.Ghost,
-                            onClick = {
-                                registry.setTaskOverride(
-                                    ModelTask.VISION,
-                                    ModelRegistry.customRef(custom.fileName),
-                                )
-                                refreshTick++
-                            },
-                        )
-                    }
-                    EssenciaButton(
-                        label = "Delete",
-                        variant = EssenciaButtonVariant.Destructive,
-                        onClick = {
+                EssenciaButton(
+                    label = "Delete",
+                    variant = EssenciaButtonVariant.Destructive,
+                    onClick = {
+                        val ref = ModelRegistry.customRef(custom.fileName)
+                        val referenced = presets.any { preset ->
+                            ModelTask.entries.any { preset.refFor(it) == ref }
+                        }
+                        if (referenced) {
+                            pendingDeleteCustom = custom
+                        } else {
                             scope.launch {
                                 withContext(Dispatchers.IO) {
                                     File(customDir, custom.fileName).delete()
@@ -662,13 +896,283 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                                 customs = registry.customs()
                                 refreshTick++
                             }
-                        },
-                    )
-                }
+                        }
+                    },
+                )
             }
         }
     }
+
+    // Preset name sheet (ADR-0081): create (empty slots) or rename.
+    if (showPresetNameSheet) {
+        EssenciaModalSheet(onDismiss = { showPresetNameSheet = false }) {
+            Text(
+                if (renamingPresetId == null) "New preset" else "Rename preset",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                if (renamingPresetId == null) {
+                    "Slots start empty — set text, speech, and vision with Change."
+                } else {
+                    "The preset's model picks stay the same."
+                },
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            EssenciaTextField(
+                value = presetNameDraft,
+                onValueChange = {
+                    presetNameDraft = it
+                    presetNameError = null
+                },
+                placeholder = "Preset name",
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            presetNameError?.let { error ->
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Text(
+                    error,
+                    color = colors.error,
+                    fontSize = EssenciaTypeSizes.small,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            EssenciaButton(
+                label = if (renamingPresetId == null) "Create preset" else "Save name",
+                variant = EssenciaButtonVariant.Primary,
+                enabled = presetNameDraft.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    try {
+                        val cleanName = ModelRegistry.sanitizePresetName(presetNameDraft)
+                        val renameId = renamingPresetId
+                        if (renameId == null) {
+                            registry.addPreset(
+                                ModelPreset(
+                                    id = UUID.randomUUID().toString(),
+                                    name = cleanName,
+                                    textRef = null,
+                                    speechRef = null,
+                                    visionRef = null,
+                                ),
+                            )
+                        } else {
+                            val existing = registry.presetById(renameId)
+                                ?: return@EssenciaButton
+                            registry.updatePreset(existing.copy(name = cleanName))
+                        }
+                        presets = registry.presets()
+                        activeConfigKey = registry.activeConfigKey
+                        showPresetNameSheet = false
+                        refreshTick++
+                    } catch (e: IllegalArgumentException) {
+                        presetNameError = e.message ?: "Could not save this preset."
+                    }
+                },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        }
+    }
+
+    // Slot picker sheet (ADR-0081): installed candidates + Not set.
+    val pickerPreset = pickerPresetId?.let { registry.presetById(it) }
+    val pickerTaskValue = pickerTask
+    if (pickerPreset != null && pickerTaskValue != null) {
+        val task = pickerTaskValue
+        val candidates = buildList {
+            add(null to "Not set")
+            customs.filter { ModelImport.kindSupportsTask(it.kind, task) }.forEach { custom ->
+                add(ModelRegistry.customRef(custom.fileName) to custom.displayName)
+            }
+            ModelCatalog.PACKS.asSequence().flatMap { it.models.asSequence() }
+                .filter { it.task == task && isInstalled(it) }
+                .forEach { model -> add(model.id to model.displayName) }
+        }
+        EssenciaModalSheet(
+            onDismiss = {
+                pickerPresetId = null
+                pickerTask = null
+            },
+        ) {
+            Text(
+                when (task) {
+                    ModelTask.TEXT -> "Text model"
+                    ModelTask.SPEECH -> "Speech model"
+                    ModelTask.VISION -> "Vision projector"
+                },
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (task == ModelTask.VISION) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Text(
+                    "Must match the preset's text model.",
+                    color = colors.textMuted,
+                    fontSize = EssenciaTypeSizes.small,
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            candidates.forEach { (ref, label) ->
+                val selected = ref == pickerPreset.refFor(task)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable {
+                            val wasActiveText =
+                                task == ModelTask.TEXT && registry.isPresetActive(pickerPreset.id)
+                            val changedText =
+                                wasActiveText && ref != pickerPreset.textRef
+                            registry.updatePreset(pickerPreset.withRef(task, ref))
+                            presets = registry.presets()
+                            if (changedText) {
+                                registry.benchSummary = null
+                                registry.benchBackend = null
+                                registry.benchThreads = 0
+                            }
+                            pickerPresetId = null
+                            pickerTask = null
+                            refreshTick++
+                            if (changedText) maybeAutoBench()
+                        }
+                        .semantics { contentDescription = label },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        label,
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (selected) {
+                        Icon(
+                            painter = painterResource(
+                                dev.essencia.mobile.R.drawable.ic_check,
+                            ),
+                            contentDescription = null,
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        }
+    }
+
+    // Delete preset confirm (ADR-0081): models stay imported.
+    pendingDeletePreset?.let { preset ->
+        EssenciaModalSheet(onDismiss = { pendingDeletePreset = null }) {
+            Text(
+                "Delete preset?",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                "\"${preset.name}\" will be deleted. Its models stay " +
+                    "imported on this phone.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                EssenciaButton(
+                    label = "Cancel",
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = { pendingDeletePreset = null },
+                )
+                EssenciaButton(
+                    label = "Delete preset",
+                    variant = EssenciaButtonVariant.Destructive,
+                    onClick = {
+                        registry.removePreset(preset.id)
+                        presets = registry.presets()
+                        activeConfigKey = registry.activeConfigKey
+                        pendingDeletePreset = null
+                        refreshTick++
+                    },
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        }
+    }
+
+    // Delete referenced custom model confirm (ADR-0081): slots clear.
+    pendingDeleteCustom?.let { custom ->
+        val ref = ModelRegistry.customRef(custom.fileName)
+        val usedBy = presets.flatMap { preset ->
+            ModelTask.entries.mapNotNull { task ->
+                if (preset.refFor(task) == ref) {
+                    "${preset.name} (${task.name.lowercase()})"
+                } else {
+                    null
+                }
+            }
+        }
+        EssenciaModalSheet(onDismiss = { pendingDeleteCustom = null }) {
+            Text(
+                "Delete model?",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                "\"${custom.displayName}\" will be deleted from this phone. " +
+                    "It is used in ${usedBy.joinToString(", ")} — those slots " +
+                    "will be cleared.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                EssenciaButton(
+                    label = "Cancel",
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = { pendingDeleteCustom = null },
+                )
+                EssenciaButton(
+                    label = "Delete model",
+                    variant = EssenciaButtonVariant.Destructive,
+                    onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                File(customDir, custom.fileName).delete()
+                            }
+                            registry.removeCustom(custom.fileName)
+                            customs = registry.customs()
+                            presets = registry.presets()
+                            activeConfigKey = registry.activeConfigKey
+                            pendingDeleteCustom = null
+                            refreshTick++
+                        }
+                    },
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        }
+    }
 }
+
 
 /** Section title inside a models card, matching Settings detail cards
  *  (body SemiBold tier, ADR-0030). */

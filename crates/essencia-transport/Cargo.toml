@@ -11,7 +11,7 @@ repository.workspace = true
 [dependencies]
 base64.workspace = true
 blake3.workspace = true
-essencia-core = { path = "../essencia-core", default-features = false, features = ["store"] }
+essencia-core = { path = "../essencia-core", default-features = false }
 iroh = { workspace = true, optional = true }
 mdns-sd = { version = "0.22", optional = true }
 serde.workspace = true
@@ -20,5 +20,7 @@ thiserror.workspace = true
 tokio = { workspace = true, optional = true }
 
 [features]
-iroh = ["dep:iroh", "dep:tokio"]
+default = ["store"]
+store = ["essencia-core/store"]
+iroh = ["store", "dep:iroh", "dep:tokio"]
 lan-discovery = ["iroh", "dep:mdns-sd"]

@@ -151,6 +151,12 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   create/manage sheet (delete with confirm), inspector membership
   pills; smart collections listed only (derivation stays desktop-side).
   Capture paging ✅ same day (ADR-0076).
+- [x] Named model presets ✅ 2026-12-12 (ADR-0081): create/rename/delete
+  presets with empty-seeded text/speech/vision slots picked from
+  installed customs/catalog models; single active-config pointer
+  (pack or preset) with one-time migration from loose overrides;
+  per-config bench with auto-run on activation; custom-model delete
+  confirms and clears referencing slots.
 
 ## M2 — Capture accessibles — ✅ done (ADR-0012; per-change physical checks continue, see docs/DEVICE_VERIFICATION.md)
 - [x] `AccessibilityService` (`canRequestFilterKeyEvents`, no window

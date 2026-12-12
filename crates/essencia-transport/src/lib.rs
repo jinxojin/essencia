@@ -20,19 +20,23 @@
 //! beyond `essencia-core` so framing stays testable on the host.
 
 pub mod blobs;
+#[cfg(feature = "store")]
 pub mod cursor;
 pub mod framing;
+#[cfg(feature = "store")]
 pub mod session;
 
-#[cfg(feature = "iroh")]
+#[cfg(all(feature = "store", feature = "iroh"))]
 pub mod iroh_transport;
 
-#[cfg(feature = "lan-discovery")]
+#[cfg(all(feature = "store", feature = "lan-discovery"))]
 pub mod lan_discovery;
 
 pub use blobs::{
     BLOB_CHUNK_BYTES, BlobError, BlobExchange, BlobOffer, BlobReceiver, BlobSender, MAX_BLOB_BYTES,
 };
+#[cfg(feature = "store")]
 pub use cursor::{advance_cursor, cursor_key, get_cursor};
 pub use framing::{Ack, Decoder, Message, encode_frame};
+#[cfg(feature = "store")]
 pub use session::{HandleResult, SessionError, default_limit, handle_message, next_batch};
