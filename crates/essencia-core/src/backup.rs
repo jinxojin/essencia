@@ -86,6 +86,51 @@ impl BackupSnapshot {
 }
 
 impl WorkspaceBackup {
+    /// Rejects snapshots whose ids do not parse (ADR-0075): domain
+    /// ids deserialize transparently, so a hand-edited or corrupt
+    /// `backup.json` could otherwise smuggle a malformed entity id
+    /// into the store — where the row-to-record conversion would
+    /// then fail every subsequent list. Checked for every record id,
+    /// task capture references, and stamp device ids, before any
+    /// record is applied.
+    pub fn validate_ids(&self) -> Result<(), String> {
+        use crate::ids::DeviceId;
+        fn entity(id: &EntityId) -> Result<(), String> {
+            EntityId::parse(id.as_str())
+                .map(|_| ())
+                .map_err(|_| "invalid backup: malformed entity id".to_string())
+        }
+        fn device(device: &DeviceId) -> Result<(), String> {
+            DeviceId::parse(device.to_string())
+                .map(|_| ())
+                .map_err(|_| "invalid backup: malformed device id".to_string())
+        }
+        for capture in self.captures.iter().chain(&self.trashed_captures) {
+            entity(&capture.id)?;
+            device(&capture.stamp.device)?;
+            device(&capture.ai_stamp.device)?;
+            for collection_id in &capture.collection_ids {
+                entity(collection_id)?;
+            }
+        }
+        for task in &self.tasks {
+            entity(&task.id)?;
+            device(&task.stamp.device)?;
+            if let Some(capture_id) = &task.capture_id {
+                entity(capture_id)?;
+            }
+        }
+        for collection in &self.collections {
+            entity(&collection.id)?;
+            device(&collection.stamp.device)?;
+        }
+        for event in &self.events {
+            entity(&event.id)?;
+            device(&event.stamp.device)?;
+        }
+        Ok(())
+    }
+
     /// Serialize to the pretty-printed lossless `backup.json` payload
     /// (human-inspectable; round-trips via [`BackupSnapshot::from_json`]).
     pub fn to_json(&self) -> Result<String, String> {
@@ -129,6 +174,23 @@ impl WorkspaceBackup {
             event_count: self.events.len(),
         })
     }
+}
+
+/// Per-kind counts of records an import actually applied (ADR-0075):
+/// stale (local-newer) and duplicate records are excluded — they are
+/// no-ops under the merge rules, not imports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BackupImportOutcome {
+    /// Active captures applied.
+    pub captures: usize,
+    /// Trashed captures applied (restored into Trash).
+    pub trashed_captures: usize,
+    /// Tasks applied.
+    pub tasks: usize,
+    /// Collections applied.
+    pub collections: usize,
+    /// Calendar events applied.
+    pub events: usize,
 }
 
 /// The rendered backup tree plus its summary counts.

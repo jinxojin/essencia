@@ -45,9 +45,20 @@ import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CoreHandle
 
 /**
+ * Current local time in the floating `YYYY-MM-DDTHH:MM:SS` shape the
+ * core's trash retention sweep expects (ADR-0075). Shared with the
+ * scaffold's startup sweep.
+ */
+internal fun localTimestampNow(): String =
+    java.time.LocalDateTime.now().format(
+        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"),
+    )
+
+/**
  * Trash: soft-deleted captures waiting for an explicit decision —
- * restore to the active list, or delete forever (tombstone stub
- * remains for sync convergence, by design). Opened from
+ * restore to the active list, delete forever, empty the whole trash,
+ * or age out via the 30-day retention sweep on load (ADR-0075;
+ * tombstone stubs remain for sync convergence, by design). Opened from
  * Settings > Storage as a full-screen swap; system Back returns to
  * Settings via the scaffold's BackHandler (ADR-0035). Cards mirror
  * the Library/Search anatomy (ADR-0030/0034): SemiBold title with
@@ -65,11 +76,23 @@ fun TrashScreen(
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
     var pendingPurge by remember { mutableStateOf<CaptureFfi?>(null) }
+    var pendingEmptyTrash by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(core, refreshTick) {
-        items = withContext(Dispatchers.IO) { core.listTrashedCaptures(50u) }
+        // 30-day retention sweep first (ADR-0075): anything trashed
+        // over 30 days ago is purged forever before the list loads,
+        // so expired items never render. The scaffold count refreshes
+        // when the sweep actually removed something.
+        val loaded = withContext(Dispatchers.IO) {
+            val purged = runCatching {
+                core.purgeExpiredTrash(localTimestampNow())
+            }.getOrDefault(0u)
+            purged to core.listTrashedCaptures(50u)
+        }
+        items = loaded.second
+        if (loaded.first > 0u) onChanged()
     }
 
     fun reload() {
@@ -91,14 +114,24 @@ fun TrashScreen(
             Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
         }
         Text(
-            "Trashed notes stay here until you restore or delete them forever. " +
-                "Deleting forever cannot be undone.",
+            "Trashed notes stay here until you restore them, delete them " +
+                "forever, or 30 days pass — then they are deleted forever " +
+                "automatically. Deleting forever cannot be undone.",
             fontSize = EssenciaTypeSizes.small,
             color = colors.textSecondary,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         error?.let { msg ->
             EssenciaBanner(message = msg, tone = EssenciaBannerTone.Error)
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        }
+        if (items.isNotEmpty()) {
+            EssenciaButton(
+                label = "Empty trash",
+                variant = EssenciaButtonVariant.Destructive,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { pendingEmptyTrash = true },
+            )
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         }
         if (items.isEmpty()) {
@@ -239,6 +272,62 @@ fun TrashScreen(
                                     ?: "could not delete this note forever"
                             }
                             pendingPurge = null
+                            reload()
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    if (pendingEmptyTrash) {
+        EssenciaModalSheet(onDismiss = { pendingEmptyTrash = false }) {
+            Text(
+                "Empty trash?",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                if (items.size == 1) {
+                    "1 trashed capture will be permanently deleted on this " +
+                        "phone and every paired device. This cannot be undone."
+                } else {
+                    "${items.size} trashed captures will be permanently " +
+                        "deleted on this phone and every paired device. " +
+                        "This cannot be undone."
+                },
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            EssenciaDivider()
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                EssenciaButton(
+                    label = "Cancel",
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = { pendingEmptyTrash = false },
+                )
+                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                EssenciaButton(
+                    label = "Empty trash",
+                    variant = EssenciaButtonVariant.Destructive,
+                    onClick = {
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { core.emptyTrash() }
+                                error = null
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                error = e.message ?: "could not empty the trash"
+                            }
+                            pendingEmptyTrash = false
                             reload()
                         }
                     },

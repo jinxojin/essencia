@@ -461,6 +461,17 @@ pub struct BackupFilesFfi {
     pub event_count: u32,
 }
 
+/// Applied-record counts from a backup import (ADR-0075): records
+/// the merge rules skipped as stale/duplicates are not counted.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct BackupImportFfi {
+    pub captures: u32,
+    pub trashed_captures: u32,
+    pub tasks: u32,
+    pub collections: u32,
+    pub events: u32,
+}
+
 /// Plain-data calendar-event record.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct SpaceEventFfi {
@@ -1070,6 +1081,76 @@ impl CoreHandle {
         })
     }
 
+    /// Merges a `backup.json` snapshot into the workspace (ADR-0075):
+    /// records apply through the peer-apply path under their own
+    /// stamps, so newer local rows win and nothing local-only is
+    /// deleted. Unsupported snapshot versions are rejected.
+    pub fn import_workspace_backup(&self, json: String) -> Result<BackupImportFfi, CoreError> {
+        let snapshot = crate::backup::BackupSnapshot::from_json(&json)
+            .map_err(|_| failure("not a valid backup.json"))?;
+        if snapshot.version != crate::backup::BACKUP_SNAPSHOT_VERSION {
+            return Err(failure("unsupported backup version"));
+        }
+        snapshot.data.validate_ids().map_err(|e| failure(&e))?;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        let outcome = engine.import_backup(db, &snapshot)?;
+        Ok(BackupImportFfi {
+            captures: outcome.captures as u32,
+            trashed_captures: outcome.trashed_captures as u32,
+            tasks: outcome.tasks as u32,
+            collections: outcome.collections as u32,
+            events: outcome.events as u32,
+        })
+    }
+
+    /// Permanently purges trashed captures older than 30 days
+    /// relative to `now_local` (`YYYY-MM-DDTHH:MM:SS`, floating
+    /// local — the same shape `trashed_at` is written in, so the
+    /// ISO strings compare lexicographically). Each purge is a
+    /// tombstone delete through the engine (logged for sync).
+    /// Returns the number purged.
+    pub fn purge_expired_trash(&self, now_local: String) -> Result<u32, CoreError> {
+        const TRASH_RETENTION_DAYS: i64 = 30;
+        let now = chrono::NaiveDateTime::parse_from_str(&now_local, "%Y-%m-%dT%H:%M:%S")
+            .map_err(|_| failure("invalid timestamp"))?;
+        let cutoff = (now - chrono::Duration::days(TRASH_RETENTION_DAYS))
+            .format("%Y-%m-%dT%H:%M:%S")
+            .to_string();
+        let mut inner = self.lock()?;
+        let expired: Vec<crate::domain::Capture> = inner
+            .db
+            .list_trashed_captures(100_000)?
+            .into_iter()
+            .filter(|c| {
+                c.trashed_at
+                    .as_ref()
+                    .is_some_and(|trashed_at| trashed_at.as_str() < cutoff.as_str())
+            })
+            .collect();
+        let mut purged = 0u32;
+        for mut capture in expired {
+            let CoreInner { db, engine } = &mut *inner;
+            engine.delete_capture(db, &mut capture)?;
+            purged += 1;
+        }
+        Ok(purged)
+    }
+
+    /// Permanently purges every trashed capture (tombstone deletes
+    /// through the engine). Returns the number purged.
+    pub fn empty_trash(&self) -> Result<u32, CoreError> {
+        let mut inner = self.lock()?;
+        let trashed: Vec<crate::domain::Capture> = inner.db.list_trashed_captures(100_000)?;
+        let mut purged = 0u32;
+        for mut capture in trashed {
+            let CoreInner { db, engine } = &mut *inner;
+            engine.delete_capture(db, &mut capture)?;
+            purged += 1;
+        }
+        Ok(purged)
+    }
+
     /// Serialized next outbound `EventBatch` JSON for `peer_device_id`
     /// starting after log `seq` (peer-authored events excluded). An empty
     /// batch means the peer is fully caught up.
@@ -1406,6 +1487,97 @@ mod tests {
         let purged = handle.delete_capture(saved.id.clone()).unwrap();
         assert!(purged.deleted);
         assert!(handle.list_trashed_captures(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn backup_import_merges_and_is_idempotent() {
+        let (source, _, _) = handle();
+        let note = source
+            .save_note("Import me".into(), "zebra backup body".into(), None)
+            .unwrap();
+        let task = TaskFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            title: "Book it".into(),
+            due_at: None,
+            due_label: "tomorrow".into(),
+            status: "upcoming".into(),
+            capture_id: Some(note.id.clone()),
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        };
+        source.save_task(task).unwrap();
+        let files = source.render_workspace_backup().unwrap();
+        let json = files
+            .files
+            .iter()
+            .find(|f| f.relative_path == crate::backup::BACKUP_JSON_FILENAME)
+            .unwrap()
+            .contents
+            .clone();
+
+        // A fresh workspace (different device + vault) merges it in.
+        let (target, _, _) = handle();
+        let outcome = target.import_workspace_backup(json.clone()).unwrap();
+        assert_eq!(outcome.captures, 1);
+        assert_eq!(outcome.tasks, 1);
+        let listed = target.list_captures(10).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, note.id);
+        assert_eq!(listed[0].body, "zebra backup body");
+        assert_eq!(target.list_tasks(10).unwrap().len(), 1);
+
+        // Re-import is a no-op: every record is stale under its stamp.
+        let again = target.import_workspace_backup(json.clone()).unwrap();
+        assert_eq!(again.captures, 0);
+        assert_eq!(again.tasks, 0);
+        assert_eq!(target.list_captures(10).unwrap().len(), 1);
+
+        // Garbage, wrong versions, and malformed ids rejected whole.
+        assert!(target.import_workspace_backup("nope".into()).is_err());
+        let malformed = json.replace(&note.id, "01a26c03-f471-76ec-895a-");
+        assert!(target.import_workspace_backup(malformed).is_err());
+        assert_eq!(target.list_captures(10).unwrap().len(), 1);
+        let wrong_version = json.replace("\"version\": 1", "\"version\": 99");
+        assert!(target.import_workspace_backup(wrong_version).is_err());
+    }
+
+    #[test]
+    fn trash_expired_purge_and_empty_trash() {
+        let (handle, _, _) = handle();
+        let old = handle.save_note("Old".into(), "x".into(), None).unwrap();
+        let fresh = handle.save_note("Fresh".into(), "y".into(), None).unwrap();
+        handle.trash_capture(old.id.clone()).unwrap();
+        handle.trash_capture(fresh.id.clone()).unwrap();
+        // Backdate the old one's trashed_at past the 30-day window by
+        // trashing fresh later is not possible here; instead purge
+        // with a `now` 31 days after both trashes (both expire), then
+        // check the boundary with a second pair.
+        let purged = handle
+            .purge_expired_trash("2999-01-01T00:00:00".into())
+            .unwrap();
+        assert_eq!(purged, 2);
+        assert!(handle.list_trashed_captures(10).unwrap().is_empty());
+
+        let a = handle.save_note("A".into(), "x".into(), None).unwrap();
+        let b = handle.save_note("B".into(), "y".into(), None).unwrap();
+        handle.trash_capture(a.id.clone()).unwrap();
+        handle.trash_capture(b.id.clone()).unwrap();
+        let trashed_at = handle.list_trashed_captures(10).unwrap()[0]
+            .trashed_at
+            .clone()
+            .unwrap();
+        // `now` == trashed_at + 29 days: nothing expires yet.
+        let t = chrono::NaiveDateTime::parse_from_str(&trashed_at, "%Y-%m-%dT%H:%M:%S").unwrap();
+        let plus29 = (t + chrono::Duration::days(29))
+            .format("%Y-%m-%dT%H:%M:%S")
+            .to_string();
+        assert_eq!(handle.purge_expired_trash(plus29).unwrap(), 0);
+        assert_eq!(handle.empty_trash().unwrap(), 2);
+        assert!(handle.list_trashed_captures(10).unwrap().is_empty());
+        assert_eq!(handle.empty_trash().unwrap(), 0);
+        assert!(handle.purge_expired_trash("not a date".into()).is_err());
     }
 
     #[test]

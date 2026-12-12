@@ -112,6 +112,9 @@ fun SettingsScreen(
     onSyncNow: () -> Unit,
     onOpenPairing: () -> Unit,
     onOpenTrash: () -> Unit,
+    // Scaffold refresh after a workspace-mutating Settings action
+    // (backup import, ADR-0075): reloads notes/tasks/trash count.
+    onDataChanged: () -> Unit = {},
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
     extraDark: Boolean,
@@ -213,6 +216,66 @@ fun SettingsScreen(
     var backupExporting by remember { mutableStateOf(false) }
     var backupResult by remember { mutableStateOf<BackupOutcome?>(null) }
     var backupError by remember { mutableStateOf<String?>(null) }
+    // Backup import (ADR-0075): merge a backup.json back into the
+    // workspace through the core's stamp-authority apply path.
+    var backupImporting by remember { mutableStateOf(false) }
+    var backupImportResult by remember { mutableStateOf<String?>(null) }
+    var backupImportError by remember { mutableStateOf<String?>(null) }
+
+    var startBackupImport: (Uri) -> Unit = {}
+
+    val backupImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            startBackupImport(uri)
+        }
+    }
+
+    startBackupImport = { uri ->
+        val currentCore = core
+        if (currentCore != null) {
+            backupImporting = true
+            backupImportError = null
+            backupImportResult = null
+            settingsScope.launch {
+                try {
+                    val counts = withContext(Dispatchers.IO) {
+                        val json = context.contentResolver
+                            .openInputStream(uri)
+                            ?.bufferedReader()
+                            ?.use { it.readText() }
+                            ?: throw IllegalStateException(
+                                "could not read that file",
+                            )
+                        currentCore.importWorkspaceBackup(json)
+                    }
+                    val total = counts.captures + counts.trashedCaptures +
+                        counts.tasks + counts.collections + counts.events
+                    backupImportResult = if (total == 0u) {
+                        "Already up to date — nothing new to import"
+                    } else {
+                        buildString {
+                            append("Imported: ${counts.captures} captures")
+                            if (counts.trashedCaptures > 0u) {
+                                append(" · ${counts.trashedCaptures} trashed")
+                            }
+                            append(" · ${counts.tasks} tasks")
+                            append(" · ${counts.collections} collections")
+                            append(" · ${counts.events} events")
+                        }
+                    }
+                    onDataChanged()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    backupImportError = e.message ?: "backup import failed"
+                } finally {
+                    backupImporting = false
+                }
+            }
+        }
+    }
 
     var startBackupExport: (Uri) -> Unit = {}
 
@@ -819,11 +882,15 @@ fun SettingsScreen(
                                 Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                                 SettingsCardDescription(
                                     "Export every capture, task, and collection to a " +
-                                        "folder with Markdown notes and a lossless backup.json.",
+                                        "folder with Markdown notes and a lossless backup.json. " +
+                                        "Import merges a backup.json back in — newer local " +
+                                        "changes win, nothing is deleted.",
                                 )
-                                if (backupExporting) {
+                                if (backupExporting || backupImporting) {
                                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                                    EssenciaAiBadge("EXPORTING")
+                                    EssenciaAiBadge(
+                                        if (backupImporting) "IMPORTING" else "EXPORTING",
+                                    )
                                 }
                                 Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                                 EssenciaButton(
@@ -834,7 +901,8 @@ fun SettingsScreen(
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                     variant = EssenciaButtonVariant.Primary,
-                                    enabled = core != null && !backupExporting,
+                                    enabled = core != null && !backupExporting &&
+                                        !backupImporting,
                                     onClick = {
                                         val saved = WorkspaceBackup.savedTreeUri(context)
                                         if (saved != null) {
@@ -855,6 +923,36 @@ fun SettingsScreen(
                                     )
                                 }
                                 backupError?.let { msg ->
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                    EssenciaBanner(
+                                        message = msg,
+                                        tone = EssenciaBannerTone.Error,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                EssenciaDivider()
+                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                EssenciaButton(
+                                    label = if (backupImporting) {
+                                        "Importing…"
+                                    } else {
+                                        "Import backup"
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    variant = EssenciaButtonVariant.Secondary,
+                                    enabled = core != null && !backupImporting &&
+                                        !backupExporting,
+                                    onClick = {
+                                        backupImportLauncher.launch(
+                                            arrayOf("application/json", "text/plain"),
+                                        )
+                                    },
+                                )
+                                backupImportResult?.let { result ->
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                    SettingsMonoPanel(result)
+                                }
+                                backupImportError?.let { msg ->
                                     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                                     EssenciaBanner(
                                         message = msg,

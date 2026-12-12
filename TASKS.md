@@ -142,8 +142,11 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [x] Review-before-commit inbox + recoverable 30-day trash. ✅ 2026-12-11:
   core trash/restore/list-trashed (USER-group `trashed_at`, search
   hides trashed), Trash screen with restore + confirmed permanent
-  purge (tombstone stub). Auto-purge after 30 days not yet
-  implemented — trashed items persist until the user acts.
+  purge (tombstone stub). 30-day auto-purge + Empty trash button
+  ✅ 2026-12-12 (ADR-0075): sweep at workspace open and Trash open,
+  tombstone deletes logged for sync. Backup import ✅ same ADR:
+  merge a `backup.json` through the peer-apply path (export was
+  ADR-0036).
 
 ## M2 — Capture accessibles — ◐ in progress (ADR-0012)
 - [x] `AccessibilityService` (`canRequestFilterKeyEvents`, no window

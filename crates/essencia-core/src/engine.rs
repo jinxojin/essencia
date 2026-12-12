@@ -348,6 +348,56 @@ impl SyncEngine {
         Ok(outcome)
     }
 
+    /// Merges a parsed workspace backup into the local store
+    /// (ADR-0075): every record is sealed into its own sync event
+    /// carrying the record's own stamps and run through the peer
+    /// [`Self::apply`] path, so import obeys exactly the convergence
+    /// rules — stamp authority, dual-group capture merge, dedupe,
+    /// stale-is-logged. Nothing local is deleted: rows absent from
+    /// the backup are untouched, and a local row newer than its
+    /// backup copy wins. Re-importing the same backup is a no-op
+    /// (all stale). Note the capture wire form strips `audio_path`
+    /// (sync privacy), so imports rely on `audio_asset` blobs for
+    /// media resolution, same as a synced peer capture.
+    pub fn import_backup(
+        &mut self,
+        db: &mut Database,
+        snapshot: &crate::backup::BackupSnapshot,
+    ) -> Result<crate::backup::BackupImportOutcome, EngineError> {
+        let mut outcome = crate::backup::BackupImportOutcome::default();
+        for collection in &snapshot.data.collections {
+            let event = SyncEvent::collection_upsert(&self.vault, collection)?;
+            if self.apply(db, &event)? == ApplyOutcome::Applied {
+                outcome.collections += 1;
+            }
+        }
+        for capture in &snapshot.data.captures {
+            let event = SyncEvent::capture_upsert(&self.vault, capture)?;
+            if self.apply(db, &event)? == ApplyOutcome::Applied {
+                outcome.captures += 1;
+            }
+        }
+        for capture in &snapshot.data.trashed_captures {
+            let event = SyncEvent::capture_upsert(&self.vault, capture)?;
+            if self.apply(db, &event)? == ApplyOutcome::Applied {
+                outcome.trashed_captures += 1;
+            }
+        }
+        for task in &snapshot.data.tasks {
+            let event = SyncEvent::task_upsert(&self.vault, task)?;
+            if self.apply(db, &event)? == ApplyOutcome::Applied {
+                outcome.tasks += 1;
+            }
+        }
+        for space_event in &snapshot.data.events {
+            let event = SyncEvent::space_event_upsert(&self.vault, space_event)?;
+            if self.apply(db, &event)? == ApplyOutcome::Applied {
+                outcome.events += 1;
+            }
+        }
+        Ok(outcome)
+    }
+
     /// The next outbound batch for a peer, in log order.
     pub fn outbound(
         &self,

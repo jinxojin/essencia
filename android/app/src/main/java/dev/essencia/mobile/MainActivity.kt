@@ -378,6 +378,16 @@ private fun EssenciaScaffoldScreen(
             vaultKeyBase64 = result.vaultKeyBase64
             endpointSecretBase64 = result.endpointSecretBase64
             notes = withContext(Dispatchers.IO) { result.core.listCaptures(50u) }
+            // 30-day trash retention sweep at workspace open (ADR-0075),
+            // before the count is read. Best-effort: a failed sweep
+            // surfaces on the next Trash open instead of blocking launch.
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    result.core.purgeExpiredTrash(
+                        dev.essencia.mobile.trash.localTimestampNow(),
+                    )
+                }
+            }
             trashCount = withContext(Dispatchers.IO) {
                 result.core.listTrashedCaptures(50u).size
             }
@@ -693,6 +703,19 @@ private fun EssenciaScaffoldScreen(
                     },
                     onOpenPairing = { showPairing = true },
                     onOpenTrash = { showTrash = true },
+                    onDataChanged = {
+                        val current = handle
+                        if (current != null) {
+                            scope.launch {
+                                val refreshed = withContext(Dispatchers.IO) {
+                                    current.listCaptures(50u) to
+                                        current.listTrashedCaptures(50u).size
+                                }
+                                notes = refreshed.first
+                                trashCount = refreshed.second
+                            }
+                        }
+                    },
                     themeMode = themeMode,
                     extraDark = extraDark,
                     onThemeModeChange = onThemeModeChange,
