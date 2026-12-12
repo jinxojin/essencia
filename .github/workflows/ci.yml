@@ -13,6 +13,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Runner disks are small; the multi-feature test matrix +
+      # release build filled the disk mid-run (2026-12-12, run
+      # 49027130007) — same reclaim android.yml already uses.
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          preinstalled-runtimes: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
