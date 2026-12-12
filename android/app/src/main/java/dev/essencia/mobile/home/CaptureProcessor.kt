@@ -44,6 +44,9 @@ fun formatElapsed(ms: Long): String {
     return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
 }
 
+/** Captures per Library page (ADR-0076); the first load is one page. */
+const val CAPTURE_PAGE_SIZE = 50
+
 /** Display name for a shared image URI, or a generic title. */
 private fun sharedImageTitle(context: Context, uri: Uri): String {
     try {
@@ -95,6 +98,14 @@ class CaptureProcessor(
     var notice by mutableStateOf<String?>(null)
     var error by mutableStateOf<String?>(null)
     var notesLoaded by mutableStateOf(false)
+
+    // Library paging (ADR-0076): the scaffold list grows page by
+    // page; `hasMoreNotes` starts optimistic and only an empty/short
+    // page clears it. Kind totals always describe the whole
+    // workspace (store counts), never the loaded pages.
+    var hasMoreNotes by mutableStateOf(true)
+    var loadingMoreNotes by mutableStateOf(false)
+    var captureKindCounts by mutableStateOf<Map<String, Int>>(emptyMap())
 
     // Voice capture (ADR-0012 hotkeys + assistant): recorder state is
     // scaffold-owned since the For You rework (ADR-0017) removed the
@@ -178,8 +189,44 @@ class CaptureProcessor(
 
     suspend fun refreshNotes() {
         val current = getHandle() ?: return
-        setNotes(withContext(Dispatchers.IO) { current.listCaptures(50u) })
+        // Reload at least one page, and at least what is already
+        // loaded, so a refresh after deep paging (or a mutation)
+        // never collapses the Library back to the first page.
+        val wanted = maxOf(CAPTURE_PAGE_SIZE, getNotes().size)
+        val (list, counts) = withContext(Dispatchers.IO) {
+            current.listCaptures(wanted.toUInt()) to current.captureKindCounts()
+        }
+        setNotes(list)
+        captureKindCounts = counts.associate { it.kind to it.count.toInt() }
+        hasMoreNotes = list.size >= wanted
         notesLoaded = true
+    }
+
+    /** Append the next Library page after the last loaded capture. */
+    fun loadMoreNotes() {
+        val current = getHandle() ?: return
+        if (loadingMoreNotes || !hasMoreNotes) return
+        val cursor = getNotes().lastOrNull()?.id ?: return
+        loadingMoreNotes = true
+        scope.launch {
+            try {
+                val page = withContext(Dispatchers.IO) {
+                    current.listCapturesPage(CAPTURE_PAGE_SIZE.toUInt(), cursor)
+                }
+                if (page.isNotEmpty()) {
+                    val known = getNotes().mapTo(HashSet()) { it.id }
+                    setNotes(getNotes() + page.filter { it.id !in known })
+                }
+                hasMoreNotes = page.size >= CAPTURE_PAGE_SIZE
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                hasMoreNotes = false
+                error = e.message ?: "could not load more captures"
+            } finally {
+                loadingMoreNotes = false
+            }
+        }
     }
 
     fun trashNote(note: CaptureFfi) {
@@ -187,7 +234,7 @@ class CaptureProcessor(
         scope.launch {
             try {
                 withContext(Dispatchers.IO) { current.trashCapture(note.id) }
-                setNotes(withContext(Dispatchers.IO) { current.listCaptures(50u) })
+                refreshNotes()
                 onTrashed()
                 notice = "Moved to Trash."
             } catch (e: Exception) {
@@ -279,10 +326,7 @@ class CaptureProcessor(
                         selection.visionProjectorPath,
                     )
                 }
-                setNotes(withContext(Dispatchers.IO) {
-                    currentHandle.listCaptures(50u)
-                })
-                notesLoaded = true
+                refreshNotes()
                 // Silent on success (ADR-0067): the orbiting border
                 // stops, the AI title/summary land on the card, and
                 // the pending count moves — the old "Processed

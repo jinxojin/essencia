@@ -368,20 +368,58 @@ impl Database {
     /// captures (`deleted_at` set, desktop semantics) are hidden here too,
     /// matching desktop list/search behavior.
     pub fn list_captures(&self, limit: usize) -> Result<Vec<Capture>, StoreError> {
+        self.list_captures_page(limit, None)
+    }
+
+    /// One page of active captures, newest first, continuing after
+    /// `before` (the last capture of the previous page) when given.
+    /// The cursor is the previous page's last capture id: its rowid is
+    /// resolved inside the query, so pages are stable under concurrent
+    /// inserts at the head (new captures never shift later pages) —
+    /// the property a fixed `LIMIT` slice cannot offer. An unknown
+    /// cursor (deleted between fetches) yields an empty page; callers
+    /// refresh from the first page in that case. Internal rowids are
+    /// never exposed, keeping the ordering authority question local:
+    /// this is display paging only, never a merge decision.
+    pub fn list_captures_page(
+        &self,
+        limit: usize,
+        before: Option<&EntityId>,
+    ) -> Result<Vec<Capture>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT capture_id, source_id, kind, title, summary, body, audio_duration,
                     image_caption, image_asset, created_at, audio_path, transcript,
                     ai_status, ai_discarded_image, hlc, origin_device, deleted,
                     deleted_at, ai_hlc, ai_origin_device, audio_asset
-             FROM captures WHERE deleted = 0 AND deleted_at IS NULL
+             FROM captures
+             WHERE deleted = 0 AND deleted_at IS NULL
+               AND (?2 IS NULL
+                    OR rowid < (SELECT rowid FROM captures WHERE capture_id = ?2))
              ORDER BY rowid DESC LIMIT ?1",
         )?;
-        let rows = stmt.query_map(params![limit as i64], row_to_capture)?;
+        let rows = stmt.query_map(
+            params![limit as i64, before.map(|id| id.to_string())],
+            row_to_capture,
+        )?;
         let mut captures = rows.collect::<Result<Vec<_>, _>>()?;
         for capture in &mut captures {
             self.hydrate(capture)?;
         }
         Ok(captures)
+    }
+
+    /// Active-capture counts grouped by kind (Library filter pills
+    /// show workspace totals, not loaded-page totals). Trashed and
+    /// tombstoned captures are excluded, matching `list_captures`.
+    pub fn capture_kind_counts(&self) -> Result<Vec<(String, u32)>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT kind, COUNT(*) FROM captures
+             WHERE deleted = 0 AND deleted_at IS NULL GROUP BY kind ORDER BY kind",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u32))
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     /// Trashed captures (`deleted_at` set, not tombstoned), most
@@ -1128,6 +1166,68 @@ mod tests {
         db.upsert_capture(&capture).unwrap();
         assert!(db.capture(&capture.id).unwrap().is_none());
         assert!(db.search("gone", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn list_pages_are_disjoint_complete_and_stable_at_the_head() {
+        let mut db = db();
+        let device = DeviceId::generate();
+        let mut ids = Vec::new();
+        for i in 0..5 {
+            let capture = Capture::note(format!("n{i}"), "b", stamp(&device));
+            ids.push(capture.id.clone());
+            db.upsert_capture(&capture).unwrap();
+        }
+        // Newest first; pages of 2 walk the whole list exactly once.
+        let page1 = db.list_captures_page(2, None).unwrap();
+        let page2 = db.list_captures_page(2, Some(&page1[1].id)).unwrap();
+        let page3 = db.list_captures_page(2, Some(&page2[1].id)).unwrap();
+        let walked: Vec<_> = page1
+            .iter()
+            .chain(&page2)
+            .chain(&page3)
+            .map(|c| c.id.clone())
+            .collect();
+        let all = db.list_captures(10).unwrap();
+        assert_eq!(walked, all.iter().map(|c| c.id.clone()).collect::<Vec<_>>());
+        assert_eq!(walked[0], *ids.last().unwrap());
+        // Past the end and unknown cursors are empty pages, not errors.
+        assert!(
+            db.list_captures_page(2, Some(&page3[0].id))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            db.list_captures_page(2, Some(&EntityId::new()))
+                .unwrap()
+                .is_empty()
+        );
+        // A new head insert does not shift an in-flight page walk.
+        db.upsert_capture(&Capture::note("fresh", "b", stamp(&device)))
+            .unwrap();
+        let again = db.list_captures_page(2, Some(&page1[1].id)).unwrap();
+        assert_eq!(again[0].id, page2[0].id);
+    }
+
+    #[test]
+    fn kind_counts_cover_active_captures_only() {
+        let mut db = db();
+        let device = DeviceId::generate();
+        db.upsert_capture(&Capture::note("a", "b", stamp(&device)))
+            .unwrap();
+        db.upsert_capture(&Capture::note("b", "b", stamp(&device)))
+            .unwrap();
+        let mut shot = Capture::note("c", "b", stamp(&device));
+        shot.kind = CaptureKind::Screenshot;
+        db.upsert_capture(&shot).unwrap();
+        let mut trashed = Capture::note("d", "b", stamp(&device));
+        trashed.trashed_at = Some("2026-12-12T00:00:00".to_string());
+        db.upsert_capture(&trashed).unwrap();
+
+        assert_eq!(
+            db.capture_kind_counts().unwrap(),
+            vec![("note".to_string(), 2), ("screenshot".to_string(), 1)]
+        );
     }
 
     #[test]

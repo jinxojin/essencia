@@ -14,7 +14,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
@@ -57,14 +61,35 @@ fun SearchScreen(
     onOpenNote: (CaptureFfi) -> Unit,
     query: String,
     now: java.time.Instant = java.time.Instant.now(),
+    // Whole-workspace FTS (title/summary/body/caption/kind/links);
+    // merged ahead of the in-memory loaded-page filter, which also
+    // covers transcript/tags the FTS index does not carry (ADR-0076).
+    onSearchFts: suspend (String) -> List<CaptureFfi> = { emptyList() },
 ) {
     val colors = EssenciaTheme.colors
 
-    val results = remember(query, notes) {
+    var ftsResults by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
+    LaunchedEffect(query) {
+        if (query.isBlank()) {
+            ftsResults = emptyList()
+        } else {
+            try {
+                ftsResults = onSearchFts(query.trim())
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ftsResults = emptyList()
+            }
+        }
+    }
+
+    val results = remember(query, notes, ftsResults) {
         if (query.isBlank()) {
             notes.take(5)
         } else {
-            notes.filter { captureMatchesQuery(it, query) }
+            val seen = HashSet<String>()
+            (ftsResults + notes.filter { captureMatchesQuery(it, query) })
+                .filter { seen.add(it.id) }
         }
     }
 

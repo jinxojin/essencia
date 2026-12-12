@@ -377,7 +377,11 @@ private fun EssenciaScaffoldScreen(
             secretKeyBase64 = result.secretKeyBase64
             vaultKeyBase64 = result.vaultKeyBase64
             endpointSecretBase64 = result.endpointSecretBase64
-            notes = withContext(Dispatchers.IO) { result.core.listCaptures(50u) }
+            notes = withContext(Dispatchers.IO) {
+                result.core.listCaptures(
+                    dev.essencia.mobile.home.CAPTURE_PAGE_SIZE.toUInt(),
+                )
+            }
             // 30-day trash retention sweep at workspace open (ADR-0075),
             // before the count is read. Best-effort: a failed sweep
             // surfaces on the next Trash open instead of blocking launch.
@@ -444,6 +448,21 @@ private fun EssenciaScaffoldScreen(
         captureModeState = captureModeState,
         pendingImageUrisState = pendingImageUrisState,
     )
+
+    // Workspace kind totals for the Library pills (ADR-0076): loaded
+    // once per workspace open; refreshNotes keeps them current after.
+    LaunchedEffect(handle) {
+        val current = handle ?: return@LaunchedEffect
+        try {
+            processor.captureKindCounts = withContext(Dispatchers.IO) {
+                current.captureKindCounts()
+            }.associate { it.kind to it.count.toInt() }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            processor.error = e.message ?: "could not load capture counts"
+        }
+    }
 
     // Reload For You tasks whenever captures refresh (startup,
     // processing — which extracts tasks — resume, share intake).
@@ -534,9 +553,7 @@ private fun EssenciaScaffoldScreen(
                             handle = reopened.first
                             transport = reopened.second
                             vaultKeyBase64 = newVault
-                            notes = withContext(Dispatchers.IO) {
-                                reopened.first.listCaptures(50u)
-                            }
+                            processor.refreshNotes()
                         } catch (e: Exception) {
                             startupError = e.message ?: "vault adoption failed"
                         }
@@ -558,12 +575,10 @@ private fun EssenciaScaffoldScreen(
                 onBack = { showTrash = false },
                 onChanged = {
                     scope.launch {
-                        val refreshed = withContext(Dispatchers.IO) {
-                            current.listCaptures(50u) to
-                                current.listTrashedCaptures(50u).size
+                        processor.refreshNotes()
+                        trashCount = withContext(Dispatchers.IO) {
+                            current.listTrashedCaptures(50u).size
                         }
-                        notes = refreshed.first
-                        trashCount = refreshed.second
                     }
                 },
             )
@@ -663,9 +678,10 @@ private fun EssenciaScaffoldScreen(
                     tasks = tasks,
                     onToggleTask = toggleTask,
                     onOpenCapture = { captureId ->
-                        notes.firstOrNull { it.id == captureId }?.let {
-                            inspectorId = it.id
-                        }
+                        // May name a capture beyond the loaded
+                        // Library pages; the inspector resolves it
+                        // by id below (ADR-0076).
+                        inspectorId = captureId
                     },
                 )
             }
@@ -686,6 +702,16 @@ private fun EssenciaScaffoldScreen(
                     notes = notes,
                     onOpenNote = { inspectorId = it.id },
                     query = searchQuery,
+                    onSearchFts = { q ->
+                        val current = handle
+                        if (current == null) {
+                            emptyList()
+                        } else {
+                            withContext(Dispatchers.IO) {
+                                current.searchCaptures(q, 100u)
+                            }
+                        }
+                    },
                 )
             }
             EssenciaDestination.Settings -> {
@@ -707,12 +733,10 @@ private fun EssenciaScaffoldScreen(
                         val current = handle
                         if (current != null) {
                             scope.launch {
-                                val refreshed = withContext(Dispatchers.IO) {
-                                    current.listCaptures(50u) to
-                                        current.listTrashedCaptures(50u).size
+                                processor.refreshNotes()
+                                trashCount = withContext(Dispatchers.IO) {
+                                    current.listTrashedCaptures(50u).size
                                 }
-                                notes = refreshed.first
-                                trashCount = refreshed.second
                             }
                         }
                     },
@@ -725,9 +749,26 @@ private fun EssenciaScaffoldScreen(
                 )
             }
         }
-        val inspectorNote = inspectorId?.let { id ->
-            notes.firstOrNull { it.id == id }
+        // Inspector resolution (ADR-0076): loaded pages first, then
+        // a by-id fetch — For You task sources and FTS search
+        // results can name captures beyond the loaded pages.
+        var fetchedInspectorNote by remember { mutableStateOf<CaptureFfi?>(null) }
+        LaunchedEffect(inspectorId, notes, handle) {
+            val id = inspectorId ?: run {
+                fetchedInspectorNote = null
+                return@LaunchedEffect
+            }
+            val loaded = notes.firstOrNull { it.id == id }
+            if (loaded != null) {
+                fetchedInspectorNote = loaded
+            } else if (fetchedInspectorNote?.id != id) {
+                val current = handle ?: return@LaunchedEffect
+                fetchedInspectorNote = withContext(Dispatchers.IO) {
+                    current.getCapture(id)
+                }
+            }
         }
+        val inspectorNote = fetchedInspectorNote?.takeIf { it.id == inspectorId }
         if (inspectorNote != null) {
             dev.essencia.mobile.library.CaptureInspectorSheet(
                 note = inspectorNote,

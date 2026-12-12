@@ -418,6 +418,14 @@ impl From<&Collection> for CollectionFfi {
     }
 }
 
+/// Active-capture count for one kind (Library filter pills,
+/// ADR-0076). Totals come from the store, never from a loaded page.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct KindCountFfi {
+    pub kind: String,
+    pub count: u32,
+}
+
 impl CollectionFfi {
     fn into_collection(self) -> Result<Collection, CoreError> {
         let id = if self.id.is_empty() {
@@ -901,6 +909,41 @@ impl CoreHandle {
             .list_captures(clamp_limit(limit))?
             .iter()
             .map(CaptureFfi::from)
+            .collect())
+    }
+
+    /// One page of active captures continuing after `before_id`
+    /// (the previous page's last capture; empty string = first
+    /// page). A full page means more may follow; a short page is
+    /// the end. See `store::Database::list_captures_page` (ADR-0076).
+    pub fn list_captures_page(
+        &self,
+        limit: u32,
+        before_id: String,
+    ) -> Result<Vec<CaptureFfi>, CoreError> {
+        let before = if before_id.is_empty() {
+            None
+        } else {
+            Some(EntityId::parse(before_id)?)
+        };
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_captures_page(clamp_limit(limit), before.as_ref())?
+            .iter()
+            .map(CaptureFfi::from)
+            .collect())
+    }
+
+    /// Active-capture totals per kind, for filter-pill counts that
+    /// describe the whole workspace rather than the loaded pages.
+    pub fn capture_kind_counts(&self) -> Result<Vec<KindCountFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .capture_kind_counts()?
+            .into_iter()
+            .map(|(kind, count)| KindCountFfi { kind, count })
             .collect())
     }
 
