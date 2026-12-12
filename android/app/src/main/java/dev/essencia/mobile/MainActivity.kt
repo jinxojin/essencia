@@ -96,7 +96,11 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Capture-entry mode extra understood by the scaffold (ADR-0012). */
         const val EXTRA_MODE = "dev.essencia.mobile.extra.MODE"
+
+        /** Open Essencia only (no capture). */
         const val MODE_NOTE = "note"
+
+        /** Standalone voice note (assistant fallback / legacy entries). */
         const val MODE_VOICE = "voice"
     }
 
@@ -198,24 +202,40 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Capture mode from tile/notification/hotkey extras, or the
-     *  configured assistant action for a bare ACTION_ASSIST (ADR-0012). */
+     *  configured assistant action for a bare ACTION_ASSIST
+     *  (ADR-0012/0038). Screenshot combos take the screenshot through
+     *  the accessibility service, which re-opens this activity at the
+     *  input mode carrying the saved capture id. */
     private fun extractMode(intent: Intent?): String? {
         intent?.getStringExtra(EXTRA_MODE)?.let { return it }
         if (intent?.action != Intent.ACTION_ASSIST) return null
+        val service = dev.essencia.mobile.essentialkey.EssentialKeyService.instance
         return when (dev.essencia.mobile.essentialkey.CaptureAccessibles
             .assistAction(this)
         ) {
-            dev.essencia.mobile.essentialkey.CaptureAccessibles.ASSIST_SCREENSHOT -> {
-                val service = dev.essencia.mobile.essentialkey.EssentialKeyService.instance
+            dev.essencia.mobile.essentialkey.CaptureAccessibles.ASSIST_SCREENSHOT_TEXT -> {
                 if (service != null) {
-                    service.captureScreen(400)
+                    service.captureScreen(
+                        400,
+                        dev.essencia.mobile.capture.CaptureComposerActivity.MODE_TEXT,
+                    )
                     null
                 } else {
                     MODE_NOTE
                 }
             }
-            dev.essencia.mobile.essentialkey.CaptureAccessibles.ASSIST_NOTE -> MODE_NOTE
-            else -> MODE_VOICE
+            dev.essencia.mobile.essentialkey.CaptureAccessibles.ASSIST_SCREENSHOT_VOICE -> {
+                if (service != null) {
+                    service.captureScreen(
+                        400,
+                        dev.essencia.mobile.capture.CaptureComposerActivity.MODE_VOICE,
+                    )
+                    null
+                } else {
+                    MODE_NOTE
+                }
+            }
+            else -> MODE_NOTE
         }
     }
 

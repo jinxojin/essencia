@@ -478,13 +478,19 @@ fun rememberCaptureProcessor(
     }
 
     // Capture-entry modes (ADR-0012): hotkey/notification/assistant
-    // voice requests land here once the workspace is open, on any tab.
+    // voice requests land here once the workspace is open, on any
+    // tab. Screenshot+input combos no longer pass through here —
+    // the service opens the standalone composer activity directly
+    // (ADR-0039). The mode is consumed only once the handle exists.
     LaunchedEffect(captureModeState.value, handle) {
         val mode = captureModeState.value ?: return@LaunchedEffect
+        handle ?: return@LaunchedEffect
         captureModeState.value = null
-        if (mode == MainActivity.MODE_VOICE && handle != null) {
+        if (mode == MainActivity.MODE_VOICE) {
             processor.requestVoiceCapture()
         }
+        // MODE_NOTE ("Open Essencia") and anything else: opening the
+        // app is the whole action.
     }
 
     // Recording timer + engine idle unload (ADR-0011): 120 s without

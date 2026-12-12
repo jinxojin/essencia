@@ -765,6 +765,59 @@ impl CoreHandle {
         Ok(CaptureFfi::from(&capture))
     }
 
+    /// Replaces a capture's user text (title/body) and logs the save
+    /// (ADR-0038 screenshot+text flow: the composer attaches typed
+    /// input to an already-saved screenshot capture). A blank title
+    /// keeps the existing one (screenshots arrive with a generated
+    /// title the user may not want to retype).
+    pub fn set_capture_text(
+        &self,
+        id: String,
+        title: String,
+        body: String,
+    ) -> Result<CaptureFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let mut inner = self.lock()?;
+        let mut capture = inner
+            .db
+            .capture(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        if !title.trim().is_empty() {
+            capture.title = title;
+        }
+        capture.body = body;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// Attaches a locally recorded WAV to an existing capture
+    /// (ADR-0038 screenshot+voice flow: the recording lands on the
+    /// screenshot capture instead of becoming its own voice note).
+    /// `duration_ms` formats to the same `MM:SS` label as
+    /// `save_voice_note`.
+    pub fn attach_audio_to_capture(
+        &self,
+        id: String,
+        audio_path: String,
+        duration_ms: u64,
+    ) -> Result<CaptureFfi, CoreError> {
+        if audio_path.trim().is_empty() {
+            return Err(failure("audio path required"));
+        }
+        let entity = EntityId::parse(id)?;
+        let mut inner = self.lock()?;
+        let mut capture = inner
+            .db
+            .capture(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        capture.audio_path = Some(audio_path);
+        capture.audio_duration = Some(format_duration_mm_ss(duration_ms));
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
     /// One active capture by id (`None` when absent or tombstoned).
     pub fn get_capture(&self, id: String) -> Result<Option<CaptureFfi>, CoreError> {
         let entity = EntityId::parse(id)?;
@@ -1051,6 +1104,54 @@ impl CoreHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ADR-0038: typed text and recorded audio attach to an existing
+    /// (screenshot) capture through the new FFI setters.
+    #[test]
+    fn ffi_set_capture_text_and_attach_audio() {
+        let device = generate_device_identity();
+        let vault = generate_vault_key();
+        let handle = CoreHandle::open_in_memory(device.device_id.clone(), vault.clone()).unwrap();
+        let saved = handle
+            .save_note("Screenshot".to_string(), String::new(), None)
+            .unwrap();
+
+        let updated = handle
+            .set_capture_text(
+                saved.id.clone(),
+                "Team lunch".to_string(),
+                "Kaiya Cafe at 12:30".to_string(),
+            )
+            .unwrap();
+        assert_eq!(updated.title, "Team lunch");
+        assert_eq!(updated.body, "Kaiya Cafe at 12:30");
+
+        // Blank title keeps the existing one.
+        let updated = handle
+            .set_capture_text(saved.id.clone(), String::new(), "more detail".to_string())
+            .unwrap();
+        assert_eq!(updated.title, "Team lunch");
+        assert_eq!(updated.body, "more detail");
+
+        let attached = handle
+            .attach_audio_to_capture(saved.id.clone(), "/tmp/voice-1.wav".to_string(), 90_000)
+            .unwrap();
+        assert_eq!(attached.audio_path.as_deref(), Some("/tmp/voice-1.wav"));
+        assert_eq!(attached.audio_duration.as_deref(), Some("01:30"));
+
+        // Unknown ids fail honestly rather than fabricating a capture.
+        let missing = EntityId::new().to_string();
+        assert!(
+            handle
+                .set_capture_text(missing.clone(), "x".to_string(), "y".to_string())
+                .is_err()
+        );
+        assert!(
+            handle
+                .attach_audio_to_capture(missing, "/tmp/v.wav".to_string(), 1)
+                .is_err()
+        );
+    }
 
     #[test]
     fn ffi_pairing_flow_round_trips() {

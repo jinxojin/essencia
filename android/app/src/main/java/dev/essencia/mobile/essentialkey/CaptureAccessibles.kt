@@ -16,40 +16,62 @@ object CaptureAccessibles {
     private const val KEY_ASSIST_ACTION = "assist_action"
     private const val KEY_NOTIFICATION = "capture_notification"
 
-    const val ASSIST_VOICE = "voice"
-    const val ASSIST_NOTE = "note"
-    const val ASSIST_SCREENSHOT = "screenshot"
+    // Assistant-action vocabulary (ADR-0038): the three actions every
+    // entry surface offers. Legacy stored values ("voice"/"note"/
+    // "screenshot") normalize on read — see [normalizeAction].
+    const val ASSIST_SCREENSHOT_TEXT = "screenshot_text"
+    const val ASSIST_SCREENSHOT_VOICE = "screenshot_voice"
+    const val ASSIST_OPEN_APP = "open_app"
 
-    // Per-gesture Essential Key actions (ADR-0037). Values reuse the
-    // assist-action vocabulary where they overlap; COMPOSE opens the
-    // app in note mode (same target as ASSIST_NOTE), ASSISTANT defers
-    // to [assistAction], NONE swallows the gesture silently.
+    // Per-gesture Essential Key actions (ADR-0037/0038). There is no
+    // plain screenshot or plain voice action: screenshot gestures
+    // continue into text/voice input on the saved capture, and
+    // OPEN_APP just opens Essencia. ASSISTANT (single press only)
+    // defers to [assistAction]; NONE swallows the gesture silently.
     const val GESTURE_SINGLE = "single"
     const val GESTURE_HOLD = "hold"
     const val GESTURE_DOUBLE = "double"
     const val GESTURE_TRIPLE = "triple"
 
-    const val ACTION_VOICE = "voice"
-    const val ACTION_SCREENSHOT = "screenshot"
-    const val ACTION_COMPOSE = "compose"
+    const val ACTION_SCREENSHOT_TEXT = "screenshot_text"
+    const val ACTION_SCREENSHOT_VOICE = "screenshot_voice"
+    const val ACTION_OPEN_APP = "open_app"
     const val ACTION_ASSISTANT = "assistant"
     const val ACTION_NONE = "none"
 
     private const val KEY_GESTURE_PREFIX = "essential_"
 
-    /** Default action per gesture — the pre-configuration mapping. */
+    /**
+     * Maps any stored action (including pre-ADR-0038 legacy values)
+     * into the current vocabulary: plain screenshot → screenshot+text,
+     * plain voice → screenshot+voice, compose/note → open app.
+     * Unknown values fall back to [fallback].
+     */
+    fun normalizeAction(raw: String?, fallback: String): String = when (raw) {
+        ACTION_SCREENSHOT_TEXT, ACTION_SCREENSHOT_VOICE, ACTION_OPEN_APP,
+        ACTION_ASSISTANT, ACTION_NONE,
+        -> raw
+        "screenshot" -> ACTION_SCREENSHOT_TEXT
+        "voice" -> ACTION_SCREENSHOT_VOICE
+        "compose", "note" -> ACTION_OPEN_APP
+        else -> fallback
+    }
+
+    /** Default action per gesture (ADR-0038 mapping). */
     fun gestureDefault(gesture: String): String = when (gesture) {
         GESTURE_SINGLE -> ACTION_ASSISTANT
-        GESTURE_HOLD -> ACTION_VOICE
-        GESTURE_DOUBLE -> ACTION_SCREENSHOT
-        GESTURE_TRIPLE -> ACTION_COMPOSE
+        GESTURE_HOLD -> ACTION_SCREENSHOT_VOICE
+        GESTURE_DOUBLE -> ACTION_SCREENSHOT_TEXT
+        GESTURE_TRIPLE -> ACTION_OPEN_APP
         else -> ACTION_NONE
     }
 
     /** Configured Essential Key action for [gesture] (single/hold/double/triple). */
     fun essentialGestureAction(context: Context, gesture: String): String =
-        prefs(context).getString(KEY_GESTURE_PREFIX + gesture, gestureDefault(gesture))
-            ?: gestureDefault(gesture)
+        normalizeAction(
+            prefs(context).getString(KEY_GESTURE_PREFIX + gesture, null),
+            gestureDefault(gesture),
+        )
 
     fun setEssentialGestureAction(context: Context, gesture: String, action: String) {
         prefs(context).edit().putString(KEY_GESTURE_PREFIX + gesture, action).commit()
@@ -63,9 +85,16 @@ object CaptureAccessibles {
         prefs(context).edit().putBoolean(KEY_VOLUME_SHORTCUT, enabled).commit()
     }
 
-    /** What the default-assistant entry points do: voice/note/screenshot. */
+    /**
+     * What the default-assistant entry points do (ADR-0038
+     * vocabulary, legacy values normalized on read). Default matches
+     * the old voice default, now screenshot+voice.
+     */
     fun assistAction(context: Context): String =
-        prefs(context).getString(KEY_ASSIST_ACTION, ASSIST_VOICE) ?: ASSIST_VOICE
+        normalizeAction(
+            prefs(context).getString(KEY_ASSIST_ACTION, null),
+            ASSIST_SCREENSHOT_VOICE,
+        )
 
     fun setAssistAction(context: Context, action: String) {
         prefs(context).edit().putString(KEY_ASSIST_ACTION, action).commit()

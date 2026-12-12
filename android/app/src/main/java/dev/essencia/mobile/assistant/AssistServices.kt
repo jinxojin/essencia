@@ -15,8 +15,9 @@ import dev.essencia.mobile.essentialkey.EssentialKeyService
  * Default-assistant entry (ADR-0012): when Essencia is chosen as the
  * phone's digital assistant app, the system binds [EssenciaAssistService]
  * and shows a session on the assistant gesture (hold power / home).
- * The session honors the configured assist action (voice/note/
- * screenshot) and opens the app at that mode, then hides.
+ * The session honors the configured assist action (screenshot+text /
+ * screenshot+voice / open app, ADR-0038) and opens the app
+ * accordingly, then hides.
  */
 class EssenciaAssistService : VoiceInteractionService()
 
@@ -32,18 +33,28 @@ class EssenciaAssistSession(
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         val mode = CaptureAccessibles.assistAction(context)
-        if (mode == CaptureAccessibles.ASSIST_SCREENSHOT) {
+        // Screenshot combos (ADR-0038): hide the assistant UI first so
+        // the screenshot captures the underlying screen, then the
+        // service re-opens the app for text/voice input on the capture.
+        val screenshotMode = when (mode) {
+            CaptureAccessibles.ASSIST_SCREENSHOT_TEXT ->
+                dev.essencia.mobile.capture.CaptureComposerActivity.MODE_TEXT
+            CaptureAccessibles.ASSIST_SCREENSHOT_VOICE ->
+                dev.essencia.mobile.capture.CaptureComposerActivity.MODE_VOICE
+            else -> null
+        }
+        if (screenshotMode != null) {
             val keyService = EssentialKeyService.instance
             hide()
             if (keyService != null) {
-                keyService.captureScreen(400)
+                keyService.captureScreen(400, screenshotMode)
                 return
             }
-            // No accessibility service: fall through to the note sheet.
+            // No accessibility service: fall through to opening the app.
             openMode(MainActivity.MODE_NOTE)
             return
         }
-        openMode(mode)
+        openMode(MainActivity.MODE_NOTE)
         hide()
     }
 

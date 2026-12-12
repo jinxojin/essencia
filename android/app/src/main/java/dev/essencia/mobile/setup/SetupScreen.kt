@@ -153,10 +153,12 @@ fun SettingsScreen(
     }
     var essentialPickerGesture by remember { mutableStateOf<String?>(null) }
 
+    // Labels omit "Screenshot" (ADR-0038 amendment): the combo
+    // functions stay, the selectors just save space — Text / Voice.
     fun essentialActionLabel(action: String): String = when (action) {
-        CaptureAccessibles.ACTION_VOICE -> "Voice memo"
-        CaptureAccessibles.ACTION_SCREENSHOT -> "Screenshot"
-        CaptureAccessibles.ACTION_COMPOSE -> "Open note"
+        CaptureAccessibles.ACTION_SCREENSHOT_TEXT -> "Text"
+        CaptureAccessibles.ACTION_SCREENSHOT_VOICE -> "Voice"
+        CaptureAccessibles.ACTION_OPEN_APP -> "Open"
         CaptureAccessibles.ACTION_ASSISTANT -> "Assistant action"
         else -> "None"
     }
@@ -523,9 +525,8 @@ fun SettingsScreen(
                             EssenciaCard(padding = EssenciaSpacing.lg) {
                                 SettingsSwitchSection(
                                     title = "Volume-down shortcut",
-                                    description = "Double-press captures the screen; " +
-                                        "long-press starts a voice note. Single press " +
-                                        "still adjusts volume.",
+                                    description = "Double-press: text. Long-press: voice. " +
+                                        "Single press still adjusts volume.",
                                     checked = volumeShortcut,
                                     onCheckedChange = { enabled ->
                                         volumeShortcut = enabled
@@ -717,13 +718,14 @@ fun SettingsScreen(
                                 Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                                 EssenciaPillRow {
                                     listOf(
-                                        CaptureAccessibles.ASSIST_VOICE to "Voice",
-                                        CaptureAccessibles.ASSIST_NOTE to "Note",
-                                        CaptureAccessibles.ASSIST_SCREENSHOT to "Screenshot",
+                                        CaptureAccessibles.ASSIST_SCREENSHOT_TEXT to "Text",
+                                        CaptureAccessibles.ASSIST_SCREENSHOT_VOICE to "Voice",
+                                        CaptureAccessibles.ASSIST_OPEN_APP to "Open",
                                     ).forEach { (key, label) ->
                                         EssenciaPill(
                                             label = label,
                                             selected = assistAction == key,
+                                            modifier = Modifier.weight(1f),
                                             onClick = {
                                                 assistAction = key
                                                 CaptureAccessibles.setAssistAction(context, key)
@@ -753,7 +755,7 @@ fun SettingsScreen(
                             EssenciaCard(padding = EssenciaSpacing.lg) {
                                 SettingsSwitchSection(
                                     title = "Capture notification",
-                                    description = "Ongoing note, voice, and screenshot " +
+                                    description = "Ongoing text, voice, and open " +
                                         "actions in your notification shade.",
                                     checked = captureNotif,
                                     onCheckedChange = { enabled ->
@@ -968,16 +970,16 @@ fun SettingsScreen(
         val options = if (gesture == CaptureAccessibles.GESTURE_SINGLE) {
             listOf(
                 CaptureAccessibles.ACTION_ASSISTANT,
-                CaptureAccessibles.ACTION_VOICE,
-                CaptureAccessibles.ACTION_SCREENSHOT,
-                CaptureAccessibles.ACTION_COMPOSE,
+                CaptureAccessibles.ACTION_SCREENSHOT_TEXT,
+                CaptureAccessibles.ACTION_SCREENSHOT_VOICE,
+                CaptureAccessibles.ACTION_OPEN_APP,
                 CaptureAccessibles.ACTION_NONE,
             )
         } else {
             listOf(
-                CaptureAccessibles.ACTION_VOICE,
-                CaptureAccessibles.ACTION_SCREENSHOT,
-                CaptureAccessibles.ACTION_COMPOSE,
+                CaptureAccessibles.ACTION_SCREENSHOT_TEXT,
+                CaptureAccessibles.ACTION_SCREENSHOT_VOICE,
+                CaptureAccessibles.ACTION_OPEN_APP,
                 CaptureAccessibles.ACTION_NONE,
             )
         }

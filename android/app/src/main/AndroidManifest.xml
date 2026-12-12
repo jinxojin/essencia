@@ -74,6 +74,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Standalone screenshot+text/voice composer (ADR-0039):
+             opened by hotkey/notification/assistant after the
+             screenshot; own task, excluded from recents, finishes
+             itself on save/cancel so the full app never opens. -->
+        <activity
+            android:name=".capture.CaptureComposerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.composer"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Quick Settings tile → compose screen (M1). Manual add from
              the QS tile editor; no background work, no sync trigger. -->
         <service
@@ -145,9 +156,9 @@
             android:name=".capture.CaptureActionReceiver"
             android:exported="false">
             <intent-filter>
-                <action android:name="dev.essencia.mobile.action.CAPTURE_NOTE" />
-                <action android:name="dev.essencia.mobile.action.CAPTURE_VOICE" />
-                <action android:name="dev.essencia.mobile.action.CAPTURE_SCREENSHOT" />
+                <action android:name="dev.essencia.mobile.action.SCREENSHOT_TEXT" />
+                <action android:name="dev.essencia.mobile.action.SCREENSHOT_VOICE" />
+                <action android:name="dev.essencia.mobile.action.OPEN_APP" />
             </intent-filter>
         </receiver>
     </application>

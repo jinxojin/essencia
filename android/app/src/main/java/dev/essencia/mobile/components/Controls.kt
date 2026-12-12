@@ -178,6 +178,7 @@ fun EssenciaPill(
                 color = if (selected) colors.background else colors.textPrimary,
                 fontSize = if (compact) EssenciaTypeSizes.small else EssenciaTypeSizes.body,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

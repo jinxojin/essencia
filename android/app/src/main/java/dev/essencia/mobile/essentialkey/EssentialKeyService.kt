@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.widget.Toast
 import dev.essencia.mobile.MainActivity
 import dev.essencia.mobile.capture.AutoProcessQueue
+import dev.essencia.mobile.capture.CaptureComposerActivity
 import dev.essencia.mobile.capture.GesturePrewarm
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
@@ -26,8 +27,9 @@ import java.io.FileOutputStream
  * key events only — window content is never retrieved (see
  * res/xml/key_service.xml). Gestures resolve in [KeyGestureClassifier];
  * Essential Key actions are user-configurable per press pattern
- * (ADR-0037, defaults: double → screenshot, triple → compose,
- * long-press → voice, single → assistant action once freed).
+ * (ADR-0037/0038, defaults: double → screenshot+text, triple → open
+ * app, long-press → screenshot+voice, single → assistant action
+ * once freed).
  * Screenshot captures save silently through the workspace core
  * and join the automatic processing queue; compose/voice open the app
  * at that mode. The service instance is exposed (same-process) so the
@@ -75,22 +77,22 @@ class EssentialKeyService : AccessibilityService() {
     )
 
     /**
-     * Maps a stored gesture action (ADR-0037) to a capture action.
-     * "Assistant action" defers to the assistant-action pref (the
-     * pre-configuration single-press behavior); "none" and unknown
-     * values resolve to null (gesture swallowed silently).
+     * Maps a stored gesture action (ADR-0037/0038) to a capture
+     * action. "Assistant action" defers to the assistant-action
+     * pref; "none" resolves to null (gesture swallowed silently).
      */
     private fun essentialActionFor(gesture: String): GestureAction? =
         when (CaptureAccessibles.essentialGestureAction(this, gesture)) {
-            CaptureAccessibles.ACTION_VOICE -> GestureAction.VOICE
-            CaptureAccessibles.ACTION_SCREENSHOT -> GestureAction.SCREENSHOT
-            CaptureAccessibles.ACTION_COMPOSE -> GestureAction.COMPOSE
+            CaptureAccessibles.ACTION_SCREENSHOT_TEXT -> GestureAction.SCREENSHOT_TEXT
+            CaptureAccessibles.ACTION_SCREENSHOT_VOICE -> GestureAction.SCREENSHOT_VOICE
+            CaptureAccessibles.ACTION_OPEN_APP -> GestureAction.OPEN_APP
             CaptureAccessibles.ACTION_ASSISTANT -> when (
                 CaptureAccessibles.assistAction(this)
             ) {
-                CaptureAccessibles.ASSIST_SCREENSHOT -> GestureAction.SCREENSHOT
-                CaptureAccessibles.ASSIST_NOTE -> GestureAction.COMPOSE
-                else -> GestureAction.VOICE
+                CaptureAccessibles.ASSIST_SCREENSHOT_VOICE ->
+                    GestureAction.SCREENSHOT_VOICE
+                CaptureAccessibles.ASSIST_OPEN_APP -> GestureAction.OPEN_APP
+                else -> GestureAction.SCREENSHOT_TEXT
             }
             else -> null
         }
@@ -197,21 +199,20 @@ class EssentialKeyService : AccessibilityService() {
     private fun perform(action: GestureAction) {
         buzz()
         when (action) {
-            // Screenshot warms inside captureScreen (shared with the
-            // notification/assistant entries); compose/voice warm here,
-            // at gesture decision time, before the app even opens.
-            GestureAction.SCREENSHOT -> captureScreen(
+            // Screenshot combos warm inside captureScreen (shared with
+            // the notification/assistant entries) and continue into
+            // text/voice input on the saved capture (ADR-0038).
+            GestureAction.SCREENSHOT_TEXT -> captureScreen(
                 // Let transient UI (volume panel, key overlay) fade first.
                 KeyGestureClassifier.DOUBLE_PRESS_MS / 2,
+                CaptureComposerActivity.MODE_TEXT,
             )
-            GestureAction.COMPOSE -> {
-                warmEngineOnGesture()
-                openMode(MainActivity.MODE_NOTE)
-            }
-            GestureAction.VOICE -> {
-                warmEngineOnGesture()
-                openMode(MainActivity.MODE_VOICE)
-            }
+            GestureAction.SCREENSHOT_VOICE -> captureScreen(
+                KeyGestureClassifier.DOUBLE_PRESS_MS / 2,
+                CaptureComposerActivity.MODE_VOICE,
+            )
+            // Open Essencia only — no capture, no pre-warm.
+            GestureAction.OPEN_APP -> openMode(MainActivity.MODE_NOTE)
         }
     }
 
@@ -256,18 +257,22 @@ class EssentialKeyService : AccessibilityService() {
 
     /**
      * Captures the screen (after [delayMs]) and saves it as a
-     * screenshot capture in the workspace, queued for automatic
-     * processing. Safe to call from the notification/assistant paths
-     * while this service instance is alive.
+     * screenshot capture in the workspace. With [composerMode] set
+     * (ADR-0038/0039 combos), the standalone composer activity then
+     * opens directly (the full app never opens) carrying the saved
+     * capture id, and the capture is NOT queued yet — processing
+     * starts once input lands. Without a mode it queues for
+     * automatic processing as before. Safe to call from
+     * notification/assistant paths while this service instance lives.
      */
-    fun captureScreen(delayMs: Long) {
+    fun captureScreen(delayMs: Long, composerMode: String? = null) {
         // Gesture pre-warm (ADR-0033): also covers the notification /
         // assistant entries that call this directly, bypassing perform().
         warmEngineOnGesture()
-        handler.postDelayed({ takeScreenshotNow() }, delayMs)
+        handler.postDelayed({ takeScreenshotNow(composerMode) }, delayMs)
     }
 
-    private fun takeScreenshotNow() {
+    private fun takeScreenshotNow(composerMode: String?) {
         try {
             takeScreenshot(
                 Display.DEFAULT_DISPLAY,
@@ -288,7 +293,7 @@ class EssentialKeyService : AccessibilityService() {
                             toast("Screenshot could not be read")
                             return
                         }
-                        saveBitmap(bitmap)
+                        saveBitmap(bitmap, composerMode)
                     }
 
                     override fun onFailure(errorCode: Int) {
@@ -301,7 +306,7 @@ class EssentialKeyService : AccessibilityService() {
         }
     }
 
-    private fun saveBitmap(bitmap: Bitmap) {
+    private fun saveBitmap(bitmap: Bitmap, composerMode: String?) {
         val sourcePackage = lastPackage
         val sourceLabel = if (
             sourcePackage == "android" ||
@@ -333,7 +338,22 @@ class EssentialKeyService : AccessibilityService() {
                     title,
                     File(filesDir, "blobs").absolutePath,
                 )
-                if (AutoProcessQueue.isEnabled(this@EssentialKeyService)) {
+                if (composerMode != null) {
+                    // Combo flow (ADR-0038/0039): open the standalone
+                    // composer directly (the full app never opens);
+                    // processing enqueues only after text/voice lands
+                    // (or not at all if the user dismisses the input —
+                    // manual Process from the inspector remains).
+                    handler.post {
+                        startActivity(
+                            CaptureComposerActivity.intent(
+                                this@EssentialKeyService,
+                                composerMode,
+                                saved.id,
+                            ),
+                        )
+                    }
+                } else if (AutoProcessQueue.isEnabled(this@EssentialKeyService)) {
                     AutoProcessQueue.enqueue(this@EssentialKeyService, saved.id)
                 }
                 toast("Screenshot saved")

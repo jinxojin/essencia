@@ -13,17 +13,19 @@ import dev.essencia.mobile.R
 import dev.essencia.mobile.essentialkey.EssentialKeyService
 
 /**
- * Opt-in ongoing capture notification (ADR-0012, default off): Note /
- * Voice / Screenshot actions without opening the app. Posted only
+ * Opt-in ongoing capture notification (ADR-0012, default off):
+ * Screenshot+text / Screenshot+voice / Open Essencia actions
+ * (ADR-0038 — no plain screenshot or plain voice). Posted only
  * while the Settings toggle is on (reposted on app launch), cancelled
- * the moment it is switched off. Screenshot routes through the
- * accessibility service when enabled and says so when it is not.
+ * the moment it is switched off. Screenshot combos route through
+ * the accessibility service when enabled and say so when it is not;
+ * the screenshot lands first, then the app opens for text/voice input.
  */
 object CaptureNotification {
 
-    const val ACTION_NOTE = "dev.essencia.mobile.action.CAPTURE_NOTE"
-    const val ACTION_VOICE = "dev.essencia.mobile.action.CAPTURE_VOICE"
-    const val ACTION_SCREENSHOT = "dev.essencia.mobile.action.CAPTURE_SCREENSHOT"
+    const val ACTION_SCREENSHOT_TEXT = "dev.essencia.mobile.action.SCREENSHOT_TEXT"
+    const val ACTION_SCREENSHOT_VOICE = "dev.essencia.mobile.action.SCREENSHOT_VOICE"
+    const val ACTION_OPEN_APP = "dev.essencia.mobile.action.OPEN_APP"
 
     private const val CHANNEL_ID = "capture_actions"
     private const val NOTIFICATION_ID = 4711
@@ -36,7 +38,7 @@ object CaptureNotification {
             "Capture actions",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Note, voice, and screenshot capture shortcuts"
+            description = "Text, voice, and open capture shortcuts"
         }
         manager.createNotificationChannel(channel)
 
@@ -49,12 +51,12 @@ object CaptureNotification {
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_capture)
             .setContentTitle("Essencia")
-            .setContentText("Capture without opening the app")
+            .setContentText("Capture shortcuts")
             .setOngoing(true)
             .setContentIntent(openApp)
-            .addAction(0, "Note", broadcast(context, ACTION_NOTE, 1))
-            .addAction(0, "Voice", broadcast(context, ACTION_VOICE, 2))
-            .addAction(0, "Screenshot", broadcast(context, ACTION_SCREENSHOT, 3))
+            .addAction(0, "Text", broadcast(context, ACTION_SCREENSHOT_TEXT, 1))
+            .addAction(0, "Voice", broadcast(context, ACTION_SCREENSHOT_VOICE, 2))
+            .addAction(0, "Open", broadcast(context, ACTION_OPEN_APP, 3))
             .build()
         try {
             manager.notify(NOTIFICATION_ID, notification)
@@ -89,20 +91,25 @@ class CaptureActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         when (intent?.action) {
-            CaptureNotification.ACTION_NOTE -> openMode(context, MainActivity.MODE_NOTE)
-            CaptureNotification.ACTION_VOICE -> openMode(context, MainActivity.MODE_VOICE)
-            CaptureNotification.ACTION_SCREENSHOT -> {
-                val service = EssentialKeyService.instance
-                if (service != null) {
-                    service.captureScreen(0)
-                } else {
-                    Toast.makeText(
-                        context,
-                        "Enable Essencia in Accessibility settings for screenshot capture",
-                        Toast.LENGTH_LONG,
-                    ).show()
-                }
-            }
+            CaptureNotification.ACTION_OPEN_APP ->
+                openMode(context, MainActivity.MODE_NOTE)
+            CaptureNotification.ACTION_SCREENSHOT_TEXT ->
+                captureWithMode(context, CaptureComposerActivity.MODE_TEXT)
+            CaptureNotification.ACTION_SCREENSHOT_VOICE ->
+                captureWithMode(context, CaptureComposerActivity.MODE_VOICE)
+        }
+    }
+
+    private fun captureWithMode(context: Context, mode: String) {
+        val service = EssentialKeyService.instance
+        if (service != null) {
+            service.captureScreen(0, mode)
+        } else {
+            Toast.makeText(
+                context,
+                "Enable Essencia in Accessibility settings for screenshot capture",
+                Toast.LENGTH_LONG,
+            ).show()
         }
     }
 

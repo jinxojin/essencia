@@ -220,10 +220,16 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   capture" (gesture-decision pre-warm, default on, ADR-0033), and
   "Keep AI engine always on" (disables the 120 s idle unload while
   the process lives, default off, ADR-0034). The Capture detail
-  carries an "Essential Key presses" card (ADR-0037): single / press
-  and hold / double / triple each assignable (Voice memo /
-  Screenshot / Open note / None, single also "Assistant action");
-  single row disabled until Essential Space is freed.
+  carries an "Essential Key presses" card (ADR-0037/0038): single /
+  press and hold / double / triple each assignable to Text
+  (standalone composer activity on the saved screenshot) / Voice
+  (recording attached to the screenshot capture) / Open Essencia /
+  None, single also "Assistant action". Selector labels omit
+  "Screenshot" (Text/Voice/Open) to save space; functions still
+  screenshot first. Text/Voice open the composer activity directly
+  (ADR-0039) — never the full app. There is no plain-screenshot or
+  plain-voice gesture action; single row disabled until Essential
+  Space is freed. Legacy stored values normalize on read.
   Destructive/unpair actions isolated at the group's end or in a confirm
   sheet. Theme follows the system by default (persisted
   System/Light/Dark + Extra Dark choice in the Appearance detail).

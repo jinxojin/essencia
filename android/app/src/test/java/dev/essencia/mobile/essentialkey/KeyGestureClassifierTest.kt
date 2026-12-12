@@ -27,27 +27,27 @@ class KeyGestureClassifierTest {
     }
 
     @Test
-    fun essentialDoublePressResolvesScreenshot() {
+    fun essentialDoublePressResolvesScreenshotText() {
         val c = KeyGestureClassifier(KeySource.ESSENTIAL)
         press(c, 0, 100)
         press(c, 300, 400)
-        assertEquals(GestureAction.SCREENSHOT, c.onDecisionTimeout())
+        assertEquals(GestureAction.SCREENSHOT_TEXT, c.onDecisionTimeout())
     }
 
     @Test
-    fun essentialTriplePressResolvesCompose() {
+    fun essentialTriplePressResolvesOpenApp() {
         val c = KeyGestureClassifier(KeySource.ESSENTIAL)
         press(c, 0, 100)
         press(c, 300, 400)
         press(c, 600, 700)
-        assertEquals(GestureAction.COMPOSE, c.onDecisionTimeout())
+        assertEquals(GestureAction.OPEN_APP, c.onDecisionTimeout())
     }
 
     @Test
-    fun essentialLongPressResolvesVoiceAndSuppressesDecision() {
+    fun essentialLongPressResolvesScreenshotVoiceAndSuppressesDecision() {
         val c = KeyGestureClassifier(KeySource.ESSENTIAL)
         c.onDown(0, 0)
-        assertEquals(GestureAction.VOICE, c.onHoldTimeout(600))
+        assertEquals(GestureAction.SCREENSHOT_VOICE, c.onHoldTimeout(600))
         assertTrue(c.onUp())
         assertNull(c.onDecisionTimeout())
     }
@@ -69,19 +69,19 @@ class KeyGestureClassifierTest {
     }
 
     @Test
-    fun volumeDoublePressConsumesSecondPressAndScreenshots() {
+    fun volumeDoublePressConsumesSecondPressAndScreenshotsText() {
         val c = KeyGestureClassifier(KeySource.VOLUME_DOWN)
         assertFalse(press(c, 0, 100))
         assertTrue(c.onDown(300, 0))
         assertTrue(c.onUp())
-        assertEquals(GestureAction.SCREENSHOT, c.onDecisionTimeout())
+        assertEquals(GestureAction.SCREENSHOT_TEXT, c.onDecisionTimeout())
     }
 
     @Test
-    fun volumeLongPressResolvesVoice() {
+    fun volumeLongPressResolvesScreenshotVoice() {
         val c = KeyGestureClassifier(KeySource.VOLUME_DOWN)
         assertFalse(c.onDown(0, 0)) // first press still adjusts volume
-        assertEquals(GestureAction.VOICE, c.onHoldTimeout(650))
+        assertEquals(GestureAction.SCREENSHOT_VOICE, c.onHoldTimeout(650))
         assertFalse(c.onUp()) // first-press release passes back through
     }
 
@@ -99,10 +99,10 @@ class KeyGestureClassifierTest {
     fun singlePressUsesProviderWhenFreed() {
         val c = KeyGestureClassifier(
             KeySource.ESSENTIAL,
-            singleActionProvider = { GestureAction.COMPOSE },
+            singleActionProvider = { GestureAction.OPEN_APP },
         )
         press(c, 0, 100)
-        assertEquals(GestureAction.COMPOSE, c.onDecisionTimeout())
+        assertEquals(GestureAction.OPEN_APP, c.onDecisionTimeout())
     }
 
     @Test
@@ -119,10 +119,10 @@ class KeyGestureClassifierTest {
     fun customHoldProviderOverridesVoiceAndNoneSwallows() {
         val screenshotHold = KeyGestureClassifier(
             KeySource.ESSENTIAL,
-            holdActionProvider = { GestureAction.SCREENSHOT },
+            holdActionProvider = { GestureAction.SCREENSHOT_TEXT },
         )
         screenshotHold.onDown(0, 0)
-        assertEquals(GestureAction.SCREENSHOT, screenshotHold.onHoldTimeout(600))
+        assertEquals(GestureAction.SCREENSHOT_TEXT, screenshotHold.onHoldTimeout(600))
 
         val noneHold = KeyGestureClassifier(
             KeySource.ESSENTIAL,
@@ -139,16 +139,16 @@ class KeyGestureClassifierTest {
         val c = KeyGestureClassifier(
             KeySource.ESSENTIAL,
             multiPressActionProvider = { count ->
-                if (count >= 3) GestureAction.VOICE else GestureAction.COMPOSE
+                if (count >= 3) GestureAction.SCREENSHOT_VOICE else GestureAction.OPEN_APP
             },
         )
         press(c, 0, 100)
         press(c, 300, 400)
-        assertEquals(GestureAction.COMPOSE, c.onDecisionTimeout())
+        assertEquals(GestureAction.OPEN_APP, c.onDecisionTimeout())
         press(c, 1000, 1100)
         press(c, 1300, 1400)
         press(c, 1600, 1700)
-        assertEquals(GestureAction.VOICE, c.onDecisionTimeout())
+        assertEquals(GestureAction.SCREENSHOT_VOICE, c.onDecisionTimeout())
     }
 
     @Test
@@ -169,6 +169,6 @@ class KeyGestureClassifierTest {
         c.onDown(500, 0) // second press begins before decision runs
         assertNull(c.onDecisionTimeout()) // held: not yet decidable
         c.onUp()
-        assertEquals(GestureAction.SCREENSHOT, c.onDecisionTimeout())
+        assertEquals(GestureAction.SCREENSHOT_TEXT, c.onDecisionTimeout())
     }
 }

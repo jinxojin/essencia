@@ -9,19 +9,31 @@ enum class KeySource {
     VOLUME_DOWN,
 }
 
-/** Capture actions a resolved gesture fires. */
+/**
+ * Capture actions a resolved gesture fires (ADR-0038). There is no
+ * plain-screenshot or plain-voice action: screenshot gestures always
+ * continue into text or voice input on the saved capture, and the
+ * remaining action just opens the app.
+ */
 enum class GestureAction {
-    SCREENSHOT,
-    COMPOSE,
-    VOICE,
+    /** Screenshot, then a text composer attached to it. */
+    SCREENSHOT_TEXT,
+
+    /** Screenshot, then voice recording attached to it. */
+    SCREENSHOT_VOICE,
+
+    /** Open Essencia (no capture). */
+    OPEN_APP,
 }
 
 /**
  * Pure press-pattern classifier for capture hotkeys (ADR-0012).
  * Timestamps are injected so JVM tests can replay sequences without a
- * handler or device. Mapping: double-press → screenshot, triple-press
- * → compose, long-press (held past [HOLD_MS]) → voice. A single press
- * resolves to nothing (system keeps it: Essential Space / volume).
+ * handler or device. Default mapping (ADR-0038): double-press →
+ * screenshot+text, triple-press → open app, long-press (held past
+ * [HOLD_MS]) → screenshot+voice. A single press resolves to nothing
+ * (system keeps it: Essential Space / volume). Providers let the
+ * service plug in per-gesture user configuration (ADR-0037).
  *
  * Consumption: the Essential Key is always consumed (the system
  * single-press action fires regardless of accessibility consumption).
@@ -42,16 +54,16 @@ class KeyGestureClassifier(
      * null for "none" (swallow silently). Default keeps the classic
      * long-press → voice mapping.
      */
-    private val holdActionProvider: () -> GestureAction? = { GestureAction.VOICE },
+    private val holdActionProvider: () -> GestureAction? = { GestureAction.SCREENSHOT_VOICE },
     /**
      * Resolves a multi-press count (≥2) at decision time (ADR-0037),
-     * or null for "none". Default keeps double → screenshot,
-     * triple-or-more → compose.
+     * or null for "none". Default keeps double → screenshot+text,
+     * triple-or-more → open app (ADR-0038).
      */
     private val multiPressActionProvider: (pressCount: Int) -> GestureAction? = { count ->
         when {
-            count >= 3 -> GestureAction.COMPOSE
-            count == 2 -> GestureAction.SCREENSHOT
+            count >= 3 -> GestureAction.OPEN_APP
+            count == 2 -> GestureAction.SCREENSHOT_TEXT
             else -> null
         }
     },
