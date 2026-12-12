@@ -1,0 +1,97 @@
+package dev.essencia.mobile.setup
+
+
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaDivider
+import dev.essencia.mobile.theme.EssenciaSpacing
+import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.EssenciaTypeSizes
+import uniffi.essencia_core.PairedDeviceFfi
+
+@Composable
+internal fun SettingsSyncPage(
+    deviceId: String?,
+    peers: List<PairedDeviceFfi>,
+    transportReady: Boolean,
+    onSyncNow: () -> Unit,
+    onOpenPairing: () -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+
+    if (deviceId != null) {
+        EssenciaCard(padding = EssenciaSpacing.lg) {
+            SettingsCardTitle("This device")
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            SettingsMonoPanel(deviceId)
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+    }
+    EssenciaCard(padding = EssenciaSpacing.lg) {
+        SettingsCardTitle("Paired devices")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        if (peers.isEmpty()) {
+            SettingsCardDescription(
+                "No paired devices yet. Pair this phone with " +
+                    "your computer to sync notes and finished " +
+                    "processing.",
+            )
+        } else {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            peers.forEachIndexed { index, peer ->
+                if (index > 0) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    EssenciaDivider()
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                }
+                Text(
+                    peer.label.ifBlank { "Paired device" },
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                SelectionContainer {
+                    Text(
+                        peer.nodeId ?: peer.deviceId,
+                        color = colors.textMuted,
+                        fontSize = EssenciaTypeSizes.caption,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
+            }
+        }
+    }
+    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+    EssenciaCard(padding = EssenciaSpacing.lg) {
+        EssenciaButton(
+            label = "Sync now",
+            modifier = Modifier.fillMaxWidth(),
+            variant = EssenciaButtonVariant.Primary,
+            enabled = transportReady && peers.any { it.nodeId != null },
+            onClick = onSyncNow,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        EssenciaButton(
+            label = "Pair device",
+            modifier = Modifier.fillMaxWidth(),
+            variant = EssenciaButtonVariant.Secondary,
+            enabled = transportReady,
+            onClick = onOpenPairing,
+        )
+    }
+}
