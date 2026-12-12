@@ -243,6 +243,23 @@ class CaptureProcessor(
         }
     }
 
+    /** Replace a capture's collection memberships (ADR-0079). */
+    fun setCaptureCollections(note: CaptureFfi, collectionIds: List<String>) {
+        val current = getHandle() ?: return
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    current.setCaptureCollections(note.id, collectionIds)
+                }
+                refreshNotes()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "could not update collections"
+            }
+        }
+    }
+
     suspend fun resolveSelection(): ProcessSelection =
         withContext(Dispatchers.IO) {
                         val registry = dev.essencia.mobile.models

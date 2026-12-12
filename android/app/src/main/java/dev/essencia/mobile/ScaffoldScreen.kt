@@ -53,6 +53,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
+import uniffi.essencia_core.CollectionFfi
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.TaskFfi
 import uniffi.essencia_core.generateDeviceIdentity
@@ -136,6 +137,10 @@ internal fun EssenciaScaffoldScreen(
     var settingsPageName by remember { mutableStateOf<String?>(null) }
     var inspectorId by remember { mutableStateOf<String?>(null) }
     var notes by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
+    // Collections (ADR-0079): loaded per workspace open and after
+    // create/delete/import; consumed by Library filters and the
+    // inspector membership pills.
+    var collections by remember { mutableStateOf<List<CollectionFfi>>(emptyList()) }
     // For You home data (ADR-0017): tasks reload whenever the
     // capture list refreshes (startup, processing, resume), so counts
     // and lists always derive from the workspace store, never hardcode.
@@ -257,6 +262,12 @@ internal fun EssenciaScaffoldScreen(
         pendingImageUrisState = pendingImageUrisState,
     )
 
+    suspend fun loadCollections(current: CoreHandle) {
+        collections = withContext(Dispatchers.IO) {
+            current.listCollections(200u)
+        }
+    }
+
     // Workspace kind totals for the Library pills (ADR-0076): loaded
     // once per workspace open; refreshNotes keeps them current after.
     LaunchedEffect(handle) {
@@ -265,6 +276,7 @@ internal fun EssenciaScaffoldScreen(
             processor.captureKindCounts = withContext(Dispatchers.IO) {
                 current.captureKindCounts()
             }.associate { it.kind to it.count.toInt() }
+            loadCollections(current)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -498,6 +510,57 @@ internal fun EssenciaScaffoldScreen(
                     notes = notes,
                     processor = processor,
                     onOpenNote = { inspectorId = it.id },
+                    collections = collections,
+                    onCreateCollection = { name ->
+                        val current = handle
+                        if (current != null) {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        current.saveCollection(
+                                            CollectionFfi(
+                                                id = "",
+                                                sourceId = "local",
+                                                name = name,
+                                                kind = "manual",
+                                                rule = null,
+                                                hlc = "",
+                                                originDevice = "",
+                                                deleted = false,
+                                            ),
+                                        )
+                                    }
+                                    loadCollections(current)
+                                    processor.notice = "Collection created."
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    processor.error =
+                                        e.message ?: "could not create collection"
+                                }
+                            }
+                        }
+                    },
+                    onDeleteCollection = { collection ->
+                        val current = handle
+                        if (current != null) {
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        current.deleteCollection(collection.id)
+                                    }
+                                    loadCollections(current)
+                                    processor.refreshNotes()
+                                    processor.notice = "Collection deleted."
+                                } catch (e: kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    processor.error =
+                                        e.message ?: "could not delete collection"
+                                }
+                            }
+                        }
+                    },
                 )
             }
             EssenciaDestination.Search -> {
@@ -542,6 +605,7 @@ internal fun EssenciaScaffoldScreen(
                         if (current != null) {
                             scope.launch {
                                 processor.refreshNotes()
+                                loadCollections(current)
                                 trashCount = withContext(Dispatchers.IO) {
                                     current.listTrashedCaptures(50u).size
                                 }
@@ -597,6 +661,16 @@ internal fun EssenciaScaffoldScreen(
                     inspectorId = null
                 },
                 onClose = { inspectorId = null },
+                collections = collections,
+                onToggleCollection = { collection, member ->
+                    val ids = inspectorNote.collectionIds.toMutableList()
+                    if (member) {
+                        ids.remove(collection.id)
+                    } else {
+                        ids.add(collection.id)
+                    }
+                    processor.setCaptureCollections(inspectorNote, ids)
+                },
             )
         }
         }

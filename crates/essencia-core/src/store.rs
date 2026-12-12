@@ -487,6 +487,20 @@ impl Database {
             .filter(|task| !task.stamp.deleted))
     }
 
+    /// One collection by id (tombstones read as absent).
+    pub fn collection(&self, id: &EntityId) -> Result<Option<Collection>, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT collection_id, source_id, name, kind, rule, hlc, origin_device, deleted
+                 FROM collections WHERE collection_id = ?1",
+                params![id.to_string()],
+                row_to_collection,
+            )
+            .optional()?
+            .filter(|collection| !collection.stamp.deleted))
+    }
+
     /// Tag list for one capture, in insertion order.
     pub fn tags(&self, capture_id: &EntityId) -> Result<Vec<String>, StoreError> {
         let mut stmt = self

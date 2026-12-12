@@ -495,6 +495,57 @@ impl CoreHandle {
             .collect())
     }
 
+    /// Replaces a capture's manual collection memberships (ADR-0079):
+    /// USER-group edit through the engine, so it stamps fresh and
+    /// logs a sync event. Every id must parse and name a live
+    /// collection (the membership join enforces it too); duplicates
+    /// collapse, order is kept.
+    pub fn set_capture_collections(
+        &self,
+        id: String,
+        collection_ids: Vec<String>,
+    ) -> Result<CaptureFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let mut wanted: Vec<EntityId> = Vec::new();
+        for raw in collection_ids {
+            let parsed = EntityId::parse(raw)?;
+            if !wanted.contains(&parsed) {
+                wanted.push(parsed);
+            }
+        }
+        let mut inner = self.lock()?;
+        for collection_id in &wanted {
+            if inner.db.collection(collection_id)?.is_none() {
+                return Err(failure("collection not found"));
+            }
+        }
+        let CoreInner { db, engine } = &mut *inner;
+        let mut capture = db
+            .capture_raw(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        capture.collection_ids = wanted;
+        engine.save_capture(db, &mut capture)?;
+        let stored = db
+            .capture(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        Ok(CaptureFfi::from(&stored))
+    }
+
+    /// Tombstones a collection and logs the delete (ADR-0079).
+    /// Member captures keep their stored ids; the collection simply
+    /// stops listing, matching desktop delete semantics.
+    pub fn delete_collection(&self, id: String) -> Result<CollectionFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        let mut collection = db
+            .collection(&entity)?
+            .ok_or_else(|| failure("collection not found"))?;
+        collection.stamp.deleted = true;
+        engine.save_collection(db, &mut collection)?;
+        Ok(CollectionFfi::from(&collection))
+    }
+
     /// Stamps, writes, and logs a calendar event.
     pub fn save_space_event(&self, event: SpaceEventFfi) -> Result<SpaceEventFfi, CoreError> {
         let mut event = event.into_space_event()?;

@@ -32,12 +32,14 @@ import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
+import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import uniffi.essencia_core.CaptureFfi
+import uniffi.essencia_core.CollectionFfi
 import java.io.File
 
 /**
@@ -77,6 +79,10 @@ fun CaptureInspectorSheet(
     onProcess: () -> Unit,
     onTrash: (() -> Unit)?,
     onClose: () -> Unit,
+    // Collections (ADR-0079): manual memberships toggle as pills,
+    // smart collections show read-only (membership is derived).
+    collections: List<CollectionFfi> = emptyList(),
+    onToggleCollection: (CollectionFfi, Boolean) -> Unit = { _, _ -> },
 ) {
     val colors = EssenciaTheme.colors
     val bitmap = rememberCaptureBitmap(imageFile)
@@ -165,6 +171,29 @@ fun CaptureInspectorSheet(
                 ) {
                     note.tags.take(8).forEach { tag ->
                         EssenciaStatusChip(label = tag)
+                    }
+                }
+            }
+            if (collections.any { it.kind != "smart" }) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
+                ) {
+                    // Manual memberships only: smart membership is
+                    // derived from rules (desktop-side) and is not
+                    // stored in collectionIds, so a chip here would
+                    // mislabel membership (ADR-0079).
+                    collections.filter { it.kind != "smart" }.forEach { collection ->
+                        val member = note.collectionIds.contains(collection.id)
+                        EssenciaPill(
+                            label = collection.name,
+                            selected = member,
+                            compact = true,
+                            onClick = {
+                                onToggleCollection(collection, member)
+                            },
+                        )
                     }
                 }
             }

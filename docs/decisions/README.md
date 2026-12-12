@@ -16,10 +16,11 @@ Reading guidance:
 - `0037`–`0065` — the standalone composer saga (gesture vocabulary,
   deferred save, motion, crop, hold-to-talk); each ADR amends the
   previous, so read the latest in any chain you touch.
-- `0066`–`0078` — processing/For-You/backup hardening: orbit border
+- `0066`–`0079` — processing/For-You/backup hardening: orbit border
   (0066), dynamic due labels + sections (0069/0070), highlights
   (0071–0074), backup import + trash retention (0075), paging
-  (0076), CI/release engineering (0077), device verification (0078).
+  (0076), CI/release engineering (0077), device verification (0078),
+  collections UI (0079).
 
 | ADR | Title | Status |
 | --- | --- | --- |
@@ -101,3 +102,4 @@ Reading guidance:
 | [0076](0076-capture-list-paging.md) | Capture list paging, workspace kind counts, hybrid search | accepted (2026-12-12) |
 | [0077](0077-ci-parity-signed-releases.md) | CI gate parity and signed release builds | accepted (2026-12-12) |
 | [0078](0078-device-verification-codification.md) | Codify physical device verification | accepted (2026-12-12) |
+| [0079](0079-collections-ui.md) | Collections on mobile — filter pills, create/manage sheet, inspector membership | accepted (2026-12-12) |

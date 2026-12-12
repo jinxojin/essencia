@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
@@ -27,13 +29,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
+import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
+import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.home.CaptureProcessor
 import dev.essencia.mobile.theme.EssenciaSpacing
+import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.EssenciaTypeSizes
 import uniffi.essencia_core.CaptureFfi
+import uniffi.essencia_core.CollectionFfi
 import java.io.File
 
 /**
@@ -46,19 +56,29 @@ fun LibraryScreen(
     notes: List<CaptureFfi>,
     processor: CaptureProcessor,
     onOpenNote: (CaptureFfi) -> Unit,
+    // Collections (ADR-0079): manual collections filter the grid;
+    // smart membership is derived desktop-side, so smart
+    // collections are listed (as "auto") but not filter pills.
+    collections: List<CollectionFfi> = emptyList(),
+    onCreateCollection: (String) -> Unit = {},
+    onDeleteCollection: (CollectionFfi) -> Unit = {},
 ) {
+    val colors = EssenciaTheme.colors
     val context = LocalContext.current
     val blobDir = remember { File(context.filesDir, "blobs") }
     var filter by remember { mutableStateOf<String?>(null) }
+    var collectionId by remember { mutableStateOf<String?>(null) }
+    var showCollectionSheet by remember { mutableStateOf(false) }
+    var collectionName by remember { mutableStateOf("") }
+    var pendingDeleteCollection by remember { mutableStateOf<CollectionFfi?>(null) }
     // Pill counts are workspace totals from the store (ADR-0076),
     // not counts of the pages loaded so far; fall back to the
     // loaded subset only before the first count load lands.
     val derivedCounts = remember(notes) { notes.groupingBy { it.kind }.eachCount() }
     val counts = processor.captureKindCounts.ifEmpty { derivedCounts }
-    val filtered = if (filter == null) {
-        notes
-    } else {
-        notes.filter { it.kind == filter }
+    val filtered = notes.filter { note ->
+        (filter == null || note.kind == filter) &&
+            (collectionId == null || note.collectionIds.contains(collectionId))
     }
 
     // Infinite scroll (ADR-0076): fetch the next page when the
@@ -75,7 +95,7 @@ fun LibraryScreen(
     }
     // A filter matching nothing loaded yet may still match older
     // pages: keep loading until it matches or the workspace ends.
-    LaunchedEffect(filter, notes.size, processor.hasMoreNotes, processor.loadingMoreNotes) {
+    LaunchedEffect(filter, collectionId, notes.size, processor.hasMoreNotes, processor.loadingMoreNotes) {
         if (filtered.isEmpty() && processor.hasMoreNotes && !processor.loadingMoreNotes) {
             processor.loadMoreNotes()
         }
@@ -104,9 +124,39 @@ fun LibraryScreen(
             }
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        // Collections row (ADR-0079): manual collections as toggle
+        // pills (name only — member counts would describe loaded
+        // pages, not the workspace), plus the create/manage pill.
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+        ) {
+            collections.filter { it.kind != "smart" }.forEach { collection ->
+                EssenciaPill(
+                    label = collection.name,
+                    selected = collectionId == collection.id,
+                    onClick = {
+                        collectionId =
+                            if (collectionId == collection.id) null else collection.id
+                    },
+                    compact = true,
+                )
+            }
+            EssenciaPill(
+                label = "New collection",
+                selected = false,
+                onClick = { showCollectionSheet = true },
+                compact = true,
+            )
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         if (filtered.isEmpty()) {
             EssenciaEmptyState(
-                title = if (filter == null) "No captures yet" else "No captures of this kind",
+                title = when {
+                    collectionId != null -> "Nothing in this collection"
+                    filter == null -> "No captures yet"
+                    else -> "No captures of this kind"
+                },
                 body = "Switch the filter or capture something new.",
             )
             if (processor.hasMoreNotes && notes.isNotEmpty()) {
@@ -140,14 +190,128 @@ fun LibraryScreen(
                     item(span = StaggeredGridItemSpan.FullLine, key = "load-more") {
                         Text(
                             text = "Loading more…",
-                            color = dev.essencia.mobile.theme.EssenciaTheme.colors.textMuted,
-                            fontSize = dev.essencia.mobile.theme.EssenciaTypeSizes.caption,
+                            color = colors.textMuted,
+                            fontSize = EssenciaTypeSizes.caption,
                             fontFamily = FontFamily.Monospace,
                             modifier = Modifier.padding(EssenciaSpacing.md),
                         )
                     }
                 }
             }
+        }
+    }
+
+    // Create/manage collections (ADR-0079): name field + create,
+    // existing manual collections with destructive delete, smart
+    // collections listed as auto (membership derived elsewhere).
+    if (showCollectionSheet) {
+        EssenciaModalSheet(onDismiss = { showCollectionSheet = false }) {
+            Text(
+                "New collection",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaTextField(
+                value = collectionName,
+                onValueChange = { collectionName = it },
+                placeholder = "Collection name",
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            EssenciaButton(
+                label = "Create collection",
+                variant = EssenciaButtonVariant.Primary,
+                enabled = collectionName.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    onCreateCollection(collectionName.trim())
+                    collectionName = ""
+                    showCollectionSheet = false
+                },
+            )
+            if (collections.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                EssenciaDivider()
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                collections.forEachIndexed { index, collection ->
+                    if (index > 0) {
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                    ) {
+                        Text(
+                            text = collection.name,
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.body,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (collection.kind == "smart") {
+                            Text(
+                                text = "auto",
+                                color = colors.textMuted,
+                                fontSize = EssenciaTypeSizes.caption,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        } else {
+                            EssenciaButton(
+                                label = "Delete",
+                                variant = EssenciaButtonVariant.Destructive,
+                                onClick = { pendingDeleteCollection = collection },
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        }
+    }
+
+    pendingDeleteCollection?.let { collection ->
+        EssenciaModalSheet(onDismiss = { pendingDeleteCollection = null }) {
+            Text(
+                "Delete collection?",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                "\"${collection.name}\" will stop listing. Its captures stay " +
+                    "in your library untouched.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                EssenciaButton(
+                    label = "Cancel",
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = { pendingDeleteCollection = null },
+                )
+                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                EssenciaButton(
+                    label = "Delete collection",
+                    variant = EssenciaButtonVariant.Destructive,
+                    onClick = {
+                        onDeleteCollection(collection)
+                        if (collectionId == collection.id) collectionId = null
+                        pendingDeleteCollection = null
+                        showCollectionSheet = false
+                    },
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         }
     }
 }

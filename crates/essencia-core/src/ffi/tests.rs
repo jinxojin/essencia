@@ -491,6 +491,63 @@ fn handle_enriches_ai_fields_without_touching_user_fields() {
 }
 
 #[test]
+fn set_capture_collections_and_delete_collection() {
+    let (handle, _device_id, _) = handle();
+    let collection = handle
+        .save_collection(CollectionFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            name: "Ideas".into(),
+            kind: "manual".into(),
+            rule: None,
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+    let note = handle.save_note("t".into(), "b".into(), None).unwrap();
+
+    // Unknown (but well-formed) collection ids and captures reject.
+    assert!(
+        handle
+            .set_capture_collections(note.id.clone(), vec![EntityId::new().to_string()])
+            .is_err()
+    );
+    assert!(
+        handle
+            .set_capture_collections(EntityId::new().to_string(), vec![collection.id.clone()])
+            .is_err()
+    );
+
+    // Membership round-trips and is visible on the stored capture.
+    let updated = handle
+        .set_capture_collections(
+            note.id.clone(),
+            vec![collection.id.clone(), collection.id.clone()],
+        )
+        .unwrap();
+    assert_eq!(updated.collection_ids, vec![collection.id.clone()]);
+    assert_eq!(
+        handle
+            .get_capture(note.id.clone())
+            .unwrap()
+            .unwrap()
+            .collection_ids,
+        vec![collection.id.clone()]
+    );
+
+    // Clearing works; tombstoning the collection unlists it.
+    let cleared = handle
+        .set_capture_collections(note.id.clone(), vec![])
+        .unwrap();
+    assert!(cleared.collection_ids.is_empty());
+    let deleted = handle.delete_collection(collection.id.clone()).unwrap();
+    assert!(deleted.deleted);
+    assert!(handle.list_collections(10).unwrap().is_empty());
+    assert!(handle.delete_collection(collection.id.clone()).is_err());
+}
+
+#[test]
 fn handle_rejects_bad_inputs_without_panicking() {
     assert!(CoreHandle::open_in_memory("nope".into(), generate_vault_key()).is_err());
     let (handle, _, _) = handle();

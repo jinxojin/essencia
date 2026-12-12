@@ -147,6 +147,10 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   tombstone deletes logged for sync. Backup import ✅ same ADR:
   merge a `backup.json` through the peer-apply path (export was
   ADR-0036).
+- [x] Collections UI ✅ 2026-12-12 (ADR-0079): Library filter pills,
+  create/manage sheet (delete with confirm), inspector membership
+  pills; smart collections listed only (derivation stays desktop-side).
+  Capture paging ✅ same day (ADR-0076).
 
 ## M2 — Capture accessibles — ✅ done (ADR-0012; per-change physical checks continue, see docs/DEVICE_VERIFICATION.md)
 - [x] `AccessibilityService` (`canRequestFilterKeyEvents`, no window
