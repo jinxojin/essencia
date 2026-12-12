@@ -1,0 +1,500 @@
+use std::sync::Arc;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+use crate::ids::EntityId;
+
+use super::*;
+
+/// ADR-0038: typed text and recorded audio attach to an existing
+/// (screenshot) capture through the new FFI setters.
+#[test]
+fn ffi_set_capture_text_and_attach_audio() {
+    let device = generate_device_identity();
+    let vault = generate_vault_key();
+    let handle = CoreHandle::open_in_memory(device.device_id.clone(), vault.clone()).unwrap();
+    let saved = handle
+        .save_note("Screenshot".to_string(), String::new(), None)
+        .unwrap();
+
+    let updated = handle
+        .set_capture_text(
+            saved.id.clone(),
+            "Team lunch".to_string(),
+            "Kaiya Cafe at 12:30".to_string(),
+        )
+        .unwrap();
+    assert_eq!(updated.title, "Team lunch");
+    assert_eq!(updated.body, "Kaiya Cafe at 12:30");
+
+    // Blank title keeps the existing one.
+    let updated = handle
+        .set_capture_text(saved.id.clone(), String::new(), "more detail".to_string())
+        .unwrap();
+    assert_eq!(updated.title, "Team lunch");
+    assert_eq!(updated.body, "more detail");
+
+    let attached = handle
+        .attach_audio_to_capture(saved.id.clone(), "/tmp/voice-1.wav".to_string(), 90_000)
+        .unwrap();
+    assert_eq!(attached.audio_path.as_deref(), Some("/tmp/voice-1.wav"));
+    assert_eq!(attached.audio_duration.as_deref(), Some("01:30"));
+
+    // Unknown ids fail honestly rather than fabricating a capture.
+    let missing = EntityId::new().to_string();
+    assert!(
+        handle
+            .set_capture_text(missing.clone(), "x".to_string(), "y".to_string())
+            .is_err()
+    );
+    assert!(
+        handle
+            .attach_audio_to_capture(missing, "/tmp/v.wav".to_string(), 1)
+            .is_err()
+    );
+}
+
+/// ADR-0049: replacing a capture's image swaps the blob, removes
+/// the unreferenced old blob file, and keeps a shared blob.
+#[test]
+fn ffi_replace_capture_image_swaps_blob_and_collects_stale() {
+    let device = generate_device_identity();
+    let vault = generate_vault_key();
+    let handle = CoreHandle::open_in_memory(device.device_id.clone(), vault.clone()).unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "essencia-replace-image-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let blobs = dir.join("blobs");
+    let full = dir.join("full.jpg");
+    let cropped = dir.join("cropped.jpg");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(&full, b"full-frame-bytes").unwrap();
+    std::fs::write(&cropped, b"cropped-bytes").unwrap();
+
+    let saved = handle
+        .save_image_capture(
+            full.to_string_lossy().into_owned(),
+            "Screenshot".to_string(),
+            blobs.to_string_lossy().into_owned(),
+        )
+        .unwrap();
+    let old_hash = saved.image_asset.clone().expect("asset after save");
+    let shared = handle
+        .save_image_capture(
+            full.to_string_lossy().into_owned(),
+            "Screenshot again".to_string(),
+            blobs.to_string_lossy().into_owned(),
+        )
+        .unwrap();
+    assert_eq!(shared.image_asset.as_deref(), Some(old_hash.as_str()));
+
+    let replaced = handle
+        .replace_capture_image(
+            saved.id.clone(),
+            cropped.to_string_lossy().into_owned(),
+            blobs.to_string_lossy().into_owned(),
+        )
+        .unwrap();
+    let new_hash = replaced.image_asset.clone().expect("asset after replace");
+    assert_ne!(new_hash, old_hash);
+    assert!(blobs.join(&new_hash).is_file());
+    // Still referenced by the second capture: old blob survives.
+    assert!(blobs.join(&old_hash).is_file());
+
+    // Replacing the last reference collects the old blob.
+    let _ = handle
+        .replace_capture_image(
+            shared.id.clone(),
+            cropped.to_string_lossy().into_owned(),
+            blobs.to_string_lossy().into_owned(),
+        )
+        .unwrap();
+    assert!(!blobs.join(&old_hash).exists());
+
+    // Unknown id and missing file fail honestly.
+    let missing = EntityId::new().to_string();
+    assert!(
+        handle
+            .replace_capture_image(
+                missing,
+                cropped.to_string_lossy().into_owned(),
+                blobs.to_string_lossy().into_owned(),
+            )
+            .is_err()
+    );
+    assert!(
+        handle
+            .replace_capture_image(
+                saved.id.clone(),
+                dir.join("does-not-exist.jpg")
+                    .to_string_lossy()
+                    .into_owned(),
+                blobs.to_string_lossy().into_owned(),
+            )
+            .is_err()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ffi_pairing_flow_round_trips() {
+    let device = generate_device_identity();
+    let vault = generate_vault_key();
+    let code = encode_pairing_payload(
+        "Pixel 8".to_string(),
+        device.device_id.clone(),
+        device.secret_key_base64.clone(),
+        vault.clone(),
+        Some("node-id".to_string()),
+        None,
+    )
+    .unwrap();
+
+    let decoded = decode_pairing_payload(code).unwrap();
+    assert_eq!(decoded.label, "Pixel 8");
+    assert_eq!(decoded.device_id, device.device_id);
+    assert_eq!(decoded.public_key_base64, device.public_key_base64);
+    assert_eq!(decoded.vault_key_base64, vault);
+    assert_eq!(decoded.fingerprint.len(), 9);
+}
+
+#[test]
+fn ffi_rejects_bad_codes_and_secrets() {
+    assert!(decode_pairing_payload("nope".to_string()).is_err());
+    let device = generate_device_identity();
+    assert!(
+        encode_pairing_payload(
+            "x".to_string(),
+            device.device_id,
+            URL_SAFE_NO_PAD.encode([0u8; 8]),
+            generate_vault_key(),
+            None,
+            None,
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn ffi_blob_hash_matches_core() {
+    assert_eq!(
+        blob_hash(b"hello".to_vec()),
+        crate::crypto::content_hash(b"hello")
+    );
+}
+
+fn handle() -> (Arc<CoreHandle>, String, String) {
+    let device = generate_device_identity();
+    let vault = generate_vault_key();
+    let handle = CoreHandle::open_in_memory(device.device_id.clone(), vault.clone()).unwrap();
+    (handle, device.device_id, vault)
+}
+
+#[test]
+fn handle_saves_voice_note_with_desktop_duration_format() {
+    let (handle, _device_id, _) = handle();
+    let saved = handle
+        .save_voice_note(
+            "Voice note".into(),
+            "/data/audio/voice-1.wav".into(),
+            65_000,
+        )
+        .unwrap();
+    assert_eq!(saved.kind, "voice");
+    assert_eq!(saved.audio_path.as_deref(), Some("/data/audio/voice-1.wav"));
+    assert_eq!(saved.audio_duration.as_deref(), Some("01:05"));
+    assert!(saved.audio_asset.is_none());
+    let listed = handle.list_captures(10).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].kind, "voice");
+    // Hours roll over like desktop format_duration_ms.
+    let long = handle
+        .save_voice_note("Long".into(), "/data/audio/long.wav".into(), 3_909_000)
+        .unwrap();
+    assert_eq!(long.audio_duration.as_deref(), Some("1:05:09"));
+    assert!(
+        handle
+            .save_voice_note("Bad".into(), String::new(), 1000)
+            .is_err()
+    );
+}
+
+#[test]
+fn handle_trash_restore_and_purge_round_trip() {
+    let (handle, _device_id, _) = handle();
+    let saved = handle
+        .save_note("Draft".into(), "throwaway zebra text".into(), None)
+        .unwrap();
+    let trashed = handle.trash_capture(saved.id.clone()).unwrap();
+    assert!(trashed.trashed_at.is_some());
+    assert!(handle.list_captures(10).unwrap().is_empty());
+    assert!(
+        handle
+            .search_captures("zebra".into(), 10)
+            .unwrap()
+            .is_empty()
+    );
+    let trash_list = handle.list_trashed_captures(10).unwrap();
+    assert_eq!(trash_list.len(), 1);
+    assert_eq!(trash_list[0].id, saved.id);
+    // Idempotent trash/restore.
+    assert!(handle.trash_capture(saved.id.clone()).is_ok());
+    let restored = handle.restore_capture(saved.id.clone()).unwrap();
+    assert!(restored.trashed_at.is_none());
+    assert_eq!(handle.list_captures(10).unwrap().len(), 1);
+    assert!(handle.restore_capture(saved.id.clone()).is_ok());
+    // Purge from trash via tombstone delete.
+    handle.trash_capture(saved.id.clone()).unwrap();
+    let purged = handle.delete_capture(saved.id.clone()).unwrap();
+    assert!(purged.deleted);
+    assert!(handle.list_trashed_captures(10).unwrap().is_empty());
+}
+
+#[test]
+fn backup_import_merges_and_is_idempotent() {
+    let (source, _, _) = handle();
+    let note = source
+        .save_note("Import me".into(), "zebra backup body".into(), None)
+        .unwrap();
+    let task = TaskFfi {
+        id: String::new(),
+        source_id: "local".into(),
+        title: "Book it".into(),
+        due_at: None,
+        due_label: "tomorrow".into(),
+        status: "upcoming".into(),
+        capture_id: Some(note.id.clone()),
+        hlc: String::new(),
+        origin_device: String::new(),
+        deleted: false,
+    };
+    source.save_task(task).unwrap();
+    let files = source.render_workspace_backup().unwrap();
+    let json = files
+        .files
+        .iter()
+        .find(|f| f.relative_path == crate::backup::BACKUP_JSON_FILENAME)
+        .unwrap()
+        .contents
+        .clone();
+
+    // A fresh workspace (different device + vault) merges it in.
+    let (target, _, _) = handle();
+    let outcome = target.import_workspace_backup(json.clone()).unwrap();
+    assert_eq!(outcome.captures, 1);
+    assert_eq!(outcome.tasks, 1);
+    let listed = target.list_captures(10).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, note.id);
+    assert_eq!(listed[0].body, "zebra backup body");
+    assert_eq!(target.list_tasks(10).unwrap().len(), 1);
+
+    // Re-import is a no-op: every record is stale under its stamp.
+    let again = target.import_workspace_backup(json.clone()).unwrap();
+    assert_eq!(again.captures, 0);
+    assert_eq!(again.tasks, 0);
+    assert_eq!(target.list_captures(10).unwrap().len(), 1);
+
+    // Garbage, wrong versions, and malformed ids rejected whole.
+    assert!(target.import_workspace_backup("nope".into()).is_err());
+    let malformed = json.replace(&note.id, "01a26c03-f471-76ec-895a-");
+    assert!(target.import_workspace_backup(malformed).is_err());
+    assert_eq!(target.list_captures(10).unwrap().len(), 1);
+    let wrong_version = json.replace("\"version\": 1", "\"version\": 99");
+    assert!(target.import_workspace_backup(wrong_version).is_err());
+}
+
+#[test]
+fn trash_expired_purge_and_empty_trash() {
+    let (handle, _, _) = handle();
+    let old = handle.save_note("Old".into(), "x".into(), None).unwrap();
+    let fresh = handle.save_note("Fresh".into(), "y".into(), None).unwrap();
+    handle.trash_capture(old.id.clone()).unwrap();
+    handle.trash_capture(fresh.id.clone()).unwrap();
+    // Backdate the old one's trashed_at past the 30-day window by
+    // trashing fresh later is not possible here; instead purge
+    // with a `now` 31 days after both trashes (both expire), then
+    // check the boundary with a second pair.
+    let purged = handle
+        .purge_expired_trash("2999-01-01T00:00:00".into())
+        .unwrap();
+    assert_eq!(purged, 2);
+    assert!(handle.list_trashed_captures(10).unwrap().is_empty());
+
+    let a = handle.save_note("A".into(), "x".into(), None).unwrap();
+    let b = handle.save_note("B".into(), "y".into(), None).unwrap();
+    handle.trash_capture(a.id.clone()).unwrap();
+    handle.trash_capture(b.id.clone()).unwrap();
+    let trashed_at = handle.list_trashed_captures(10).unwrap()[0]
+        .trashed_at
+        .clone()
+        .unwrap();
+    // `now` == trashed_at + 29 days: nothing expires yet.
+    let t = chrono::NaiveDateTime::parse_from_str(&trashed_at, "%Y-%m-%dT%H:%M:%S").unwrap();
+    let plus29 = (t + chrono::Duration::days(29))
+        .format("%Y-%m-%dT%H:%M:%S")
+        .to_string();
+    assert_eq!(handle.purge_expired_trash(plus29).unwrap(), 0);
+    assert_eq!(handle.empty_trash().unwrap(), 2);
+    assert!(handle.list_trashed_captures(10).unwrap().is_empty());
+    assert_eq!(handle.empty_trash().unwrap(), 0);
+    assert!(handle.purge_expired_trash("not a date".into()).is_err());
+}
+
+#[test]
+fn handle_saves_lists_searches_and_deletes_captures() {
+    let (handle, device_id, _) = handle();
+    let saved = handle
+        .save_note("Idea".into(), "body with zebra stripes".into(), None)
+        .unwrap();
+    assert!(!saved.id.is_empty());
+    assert_eq!(saved.origin_device, device_id);
+    assert!(!saved.hlc.is_empty());
+    assert!(!saved.deleted);
+
+    let listed = handle.list_captures(10).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].title, "Idea");
+    assert_eq!(
+        handle.get_capture(saved.id.clone()).unwrap().unwrap().body,
+        "body with zebra stripes"
+    );
+    assert_eq!(handle.search_captures("zebra".into(), 10).unwrap().len(), 1);
+    assert_eq!(
+        handle.search_captures("absent".into(), 10).unwrap().len(),
+        0
+    );
+
+    let tombstoned = handle.delete_capture(saved.id.clone()).unwrap();
+    assert!(tombstoned.deleted);
+    assert!(handle.list_captures(10).unwrap().is_empty());
+    assert!(handle.get_capture(saved.id).unwrap().is_none());
+}
+
+#[test]
+fn handle_tasks_round_trip_status_changes() {
+    let (handle, _, _) = handle();
+    let task = handle
+        .save_task(TaskFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            title: "develop film".into(),
+            due_at: None,
+            due_label: String::new(),
+            status: "upcoming".into(),
+            capture_id: None,
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+    assert_eq!(handle.list_tasks(10).unwrap().len(), 1);
+    let done = handle
+        .set_task_status(task.id.clone(), "completed".into())
+        .unwrap();
+    assert_eq!(done.status, "completed");
+    assert!(handle.set_task_status(task.id, "bogus".into()).is_err());
+}
+
+#[test]
+fn two_handles_converge_through_batch_json() {
+    let vault = generate_vault_key();
+    let dev_a = generate_device_identity();
+    let dev_b = generate_device_identity();
+    let a = CoreHandle::open_in_memory(dev_a.device_id.clone(), vault.clone()).unwrap();
+    let b = CoreHandle::open_in_memory(dev_b.device_id.clone(), vault.clone()).unwrap();
+
+    let saved = a
+        .save_note("Phone note".into(), "from the phone".into(), None)
+        .unwrap();
+    let batch = a
+        .outbound_batch_json(dev_b.device_id.clone(), 0, 256)
+        .unwrap();
+    let outcome = b.apply_batch_json(batch).unwrap();
+    assert_eq!(outcome.applied, 1);
+    assert!(outcome.failed.is_empty());
+    assert_eq!(
+        b.get_capture(saved.id.clone()).unwrap().unwrap().title,
+        "Phone note"
+    );
+
+    // Replay is a duplicate, not a rewind.
+    let batch = a
+        .outbound_batch_json(dev_b.device_id.clone(), 0, 256)
+        .unwrap();
+    let replay = b.apply_batch_json(batch).unwrap();
+    assert_eq!(replay.duplicate, 1);
+}
+
+#[test]
+fn handle_pairs_and_unpairs_devices() {
+    let (handle, _, _) = handle();
+    let peer = generate_device_identity();
+    handle
+        .upsert_paired_device(
+            peer.device_id.clone(),
+            "Peer".into(),
+            peer.public_key_base64.clone(),
+            Some("node-1".into()),
+            None,
+        )
+        .unwrap();
+    assert_eq!(handle.paired_devices().unwrap().len(), 1);
+    assert!(handle.remove_paired_device(peer.device_id.clone()).unwrap());
+    assert!(handle.paired_devices().unwrap().is_empty());
+    // Second removal reports not-paired instead of failing.
+    assert!(!handle.remove_paired_device(peer.device_id).unwrap());
+    assert!(handle.remove_paired_device("not-hex".into()).is_err());
+}
+
+#[test]
+fn handle_enriches_ai_fields_without_touching_user_fields() {
+    let (handle, device_id, _) = handle();
+    let saved = handle
+        .save_note("Original title".into(), "body".into(), None)
+        .unwrap();
+    let enriched = handle
+        .enrich_capture_ai(
+            saved.id.clone(),
+            Some("A tender summary".into()),
+            Some("transcript text".into()),
+            None,
+            "completed".into(),
+            true,
+        )
+        .unwrap();
+    assert_eq!(enriched.summary, "A tender summary");
+    assert_eq!(enriched.transcript.as_deref(), Some("transcript text"));
+    assert_eq!(enriched.ai_status, "completed");
+    assert!(enriched.ai_discarded_image);
+    assert_eq!(enriched.title, "Original title"); // user field untouched
+    assert_eq!(enriched.body, "body");
+    assert_eq!(enriched.ai_origin_device, device_id);
+    assert_ne!(enriched.ai_hlc, "000000000000000000000000");
+    // Unknown capture is an honest error, not a panic.
+    let missing = crate::ids::EntityId::new().to_string();
+    assert!(
+        handle
+            .enrich_capture_ai(
+                missing,
+                Some("x".into()),
+                None,
+                None,
+                "completed".into(),
+                false
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn handle_rejects_bad_inputs_without_panicking() {
+    assert!(CoreHandle::open_in_memory("nope".into(), generate_vault_key()).is_err());
+    let (handle, _, _) = handle();
+    assert!(handle.apply_batch_json("not json".into()).is_err());
+    assert!(handle.get_capture("not-a-uuid".into()).is_err());
+    assert!(handle.outbound_batch_json("short".into(), 0, 10).is_err());
+}

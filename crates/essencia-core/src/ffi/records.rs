@@ -1,0 +1,422 @@
+//! Plain-data FFI records and their domain conversions.
+
+use crate::domain::{
+    Capture, CaptureKind, Collection, CollectionKind, SpaceEvent, SyncStamp, Task, TaskStatus,
+};
+use crate::hlc::Hlc;
+use crate::ids::{DeviceId, EntityId};
+
+use super::CoreError;
+
+/// Plain-data capture record crossing the UniFFI boundary.
+/// `kind` is the wire value (`note`/`voice`/`screenshot`/`web`); an empty
+/// `id` on save means "mint a new UUIDv7". Stamp fields are informational
+/// on the way in (the engine restamps every save) and authoritative on
+/// the way out.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct CaptureFfi {
+    pub id: String,
+    pub source_id: String,
+    pub kind: String,
+    pub title: String,
+    pub summary: String,
+    pub body: String,
+    pub created_at: Option<String>,
+    pub audio_path: Option<String>,
+    /// BLAKE3 hex of the audio blob (synced); `audio_path` stays local.
+    pub audio_asset: Option<String>,
+    pub audio_duration: Option<String>,
+    pub transcript: Option<String>,
+    pub image_caption: Option<String>,
+    pub image_asset: Option<String>,
+    pub ai_status: String,
+    pub ai_discarded_image: bool,
+    pub tags: Vec<String>,
+    /// AI-group stamp HLC (empty/zero = never enriched).
+    pub ai_hlc: String,
+    /// AI-group stamp device id.
+    pub ai_origin_device: String,
+    /// Extracted links (AI group).
+    pub links: Vec<CaptureLinkFfi>,
+    /// Manual collection memberships (user group).
+    pub collection_ids: Vec<String>,
+    /// Trash stamp; `None` = active. Distinct from `deleted` (tombstone).
+    pub trashed_at: Option<String>,
+    pub hlc: String,
+    pub origin_device: String,
+    pub deleted: bool,
+}
+
+/// One extracted link as plain data.
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct CaptureLinkFfi {
+    pub url: String,
+    pub title: String,
+    pub domain: String,
+}
+
+impl From<&Capture> for CaptureFfi {
+    fn from(capture: &Capture) -> Self {
+        Self {
+            id: capture.id.to_string(),
+            source_id: capture.source_id.clone(),
+            kind: capture.kind.as_str().to_string(),
+            title: capture.title.clone(),
+            summary: capture.summary.clone(),
+            body: capture.body.clone(),
+            created_at: capture.created_at.clone(),
+            audio_path: capture.audio_path.clone(),
+            audio_asset: capture.audio_asset.clone(),
+            audio_duration: capture.audio_duration.clone(),
+            transcript: capture.transcript.clone(),
+            image_caption: capture.image_caption.clone(),
+            image_asset: capture.image_asset.clone(),
+            ai_status: capture.ai_status.clone(),
+            ai_discarded_image: capture.ai_discarded_image,
+            tags: capture.tags.clone(),
+            ai_hlc: capture.ai_stamp.hlc.encode(),
+            ai_origin_device: capture.ai_stamp.device.as_str().to_string(),
+            links: capture
+                .links
+                .iter()
+                .map(|link| CaptureLinkFfi {
+                    url: link.url.clone(),
+                    title: link.title.clone(),
+                    domain: link.domain.clone(),
+                })
+                .collect(),
+            collection_ids: capture
+                .collection_ids
+                .iter()
+                .map(|id| id.to_string())
+                .collect(),
+            trashed_at: capture.trashed_at.clone(),
+            hlc: capture.stamp.hlc.encode(),
+            origin_device: capture.stamp.device.as_str().to_string(),
+            deleted: capture.stamp.deleted,
+        }
+    }
+}
+
+impl CaptureFfi {
+    pub(crate) fn into_capture(self) -> Result<Capture, CoreError> {
+        let id = if self.id.is_empty() {
+            EntityId::new()
+        } else {
+            EntityId::parse(self.id)?
+        };
+        let kind = CaptureKind::parse(&self.kind).ok_or_else(|| failure("invalid capture kind"))?;
+        Ok(Capture {
+            id,
+            source_id: if self.source_id.is_empty() {
+                "local".to_string()
+            } else {
+                self.source_id
+            },
+            kind,
+            title: self.title,
+            summary: self.summary,
+            body: self.body,
+            created_at: self.created_at,
+            audio_path: self.audio_path,
+            audio_asset: self.audio_asset,
+            audio_duration: self.audio_duration,
+            transcript: self.transcript,
+            image_caption: self.image_caption,
+            image_asset: self.image_asset,
+            ai_status: if self.ai_status.is_empty() {
+                "idle".to_string()
+            } else {
+                self.ai_status
+            },
+            ai_discarded_image: self.ai_discarded_image,
+            tags: self.tags,
+            ai_stamp: crate::domain::AiStamp {
+                hlc: Hlc::decode(&self.ai_hlc).unwrap_or(Hlc::ZERO),
+                device: DeviceId::parse(&self.ai_origin_device)
+                    .unwrap_or_else(|_| DeviceId::legacy()),
+            },
+            links: self
+                .links
+                .into_iter()
+                .map(|link| crate::domain::CaptureLink {
+                    url: link.url,
+                    title: link.title,
+                    domain: link.domain,
+                })
+                .collect(),
+            collection_ids: self
+                .collection_ids
+                .into_iter()
+                .map(EntityId::parse)
+                .collect::<Result<Vec<_>, _>>()?,
+            trashed_at: self.trashed_at,
+            stamp: stamp_from(self.hlc, self.origin_device, self.deleted),
+        })
+    }
+}
+
+/// Plain-data task record. `status` is `upcoming`/`overdue`/`completed`.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct TaskFfi {
+    pub id: String,
+    pub source_id: String,
+    pub title: String,
+    pub due_at: Option<String>,
+    pub due_label: String,
+    pub status: String,
+    pub capture_id: Option<String>,
+    pub hlc: String,
+    pub origin_device: String,
+    pub deleted: bool,
+}
+
+impl From<&Task> for TaskFfi {
+    fn from(task: &Task) -> Self {
+        Self {
+            id: task.id.to_string(),
+            source_id: task.source_id.clone(),
+            title: task.title.clone(),
+            due_at: task.due_at.clone(),
+            due_label: task.due_label.clone(),
+            status: task.status.as_str().to_string(),
+            capture_id: task.capture_id.as_ref().map(|id| id.to_string()),
+            hlc: task.stamp.hlc.encode(),
+            origin_device: task.stamp.device.as_str().to_string(),
+            deleted: task.stamp.deleted,
+        }
+    }
+}
+
+impl TaskFfi {
+    pub(crate) fn into_task(self) -> Result<Task, CoreError> {
+        let id = if self.id.is_empty() {
+            EntityId::new()
+        } else {
+            EntityId::parse(self.id)?
+        };
+        let status =
+            TaskStatus::parse(&self.status).ok_or_else(|| failure("invalid task status"))?;
+        let capture_id = match &self.capture_id {
+            Some(raw) if !raw.is_empty() => Some(EntityId::parse(raw.clone())?),
+            _ => None,
+        };
+        Ok(Task {
+            id,
+            source_id: if self.source_id.is_empty() {
+                "local".to_string()
+            } else {
+                self.source_id
+            },
+            title: self.title,
+            due_at: self.due_at,
+            due_label: self.due_label,
+            status,
+            capture_id,
+            stamp: stamp_from(self.hlc, self.origin_device, self.deleted),
+        })
+    }
+}
+
+/// Plain-data collection record. `kind` is `manual`/`smart`.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct CollectionFfi {
+    pub id: String,
+    pub source_id: String,
+    pub name: String,
+    pub kind: String,
+    pub rule: Option<String>,
+    pub hlc: String,
+    pub origin_device: String,
+    pub deleted: bool,
+}
+
+impl From<&Collection> for CollectionFfi {
+    fn from(collection: &Collection) -> Self {
+        Self {
+            id: collection.id.to_string(),
+            source_id: collection.source_id.clone(),
+            name: collection.name.clone(),
+            kind: collection.kind.as_str().to_string(),
+            rule: collection.rule.clone(),
+            hlc: collection.stamp.hlc.encode(),
+            origin_device: collection.stamp.device.as_str().to_string(),
+            deleted: collection.stamp.deleted,
+        }
+    }
+}
+
+/// Active-capture count for one kind (Library filter pills,
+/// ADR-0076). Totals come from the store, never from a loaded page.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct KindCountFfi {
+    pub kind: String,
+    pub count: u32,
+}
+
+impl CollectionFfi {
+    pub(crate) fn into_collection(self) -> Result<Collection, CoreError> {
+        let id = if self.id.is_empty() {
+            EntityId::new()
+        } else {
+            EntityId::parse(self.id)?
+        };
+        let kind =
+            CollectionKind::parse(&self.kind).ok_or_else(|| failure("invalid collection kind"))?;
+        Ok(Collection {
+            id,
+            source_id: if self.source_id.is_empty() {
+                "local".to_string()
+            } else {
+                self.source_id
+            },
+            name: self.name,
+            kind,
+            rule: self.rule,
+            stamp: stamp_from(self.hlc, self.origin_device, self.deleted),
+        })
+    }
+}
+
+/// One rendered backup file: path relative to the backup folder
+/// plus its full text contents (ADR-0036).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct BackupTextFileFfi {
+    pub relative_path: String,
+    pub contents: String,
+}
+
+/// Rendered workspace backup (ADR-0036): the file tree the shell
+/// writes into a timestamped folder, plus the summary counts.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct BackupFilesFfi {
+    pub files: Vec<BackupTextFileFfi>,
+    pub capture_count: u32,
+    pub task_count: u32,
+    pub collection_count: u32,
+    pub event_count: u32,
+}
+
+/// Applied-record counts from a backup import (ADR-0075): records
+/// the merge rules skipped as stale/duplicates are not counted.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct BackupImportFfi {
+    pub captures: u32,
+    pub trashed_captures: u32,
+    pub tasks: u32,
+    pub collections: u32,
+    pub events: u32,
+}
+
+/// Plain-data calendar-event record.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SpaceEventFfi {
+    pub id: String,
+    pub source_id: String,
+    pub title: String,
+    pub time_label: String,
+    pub location: String,
+    pub hlc: String,
+    pub origin_device: String,
+    pub deleted: bool,
+}
+
+impl From<&SpaceEvent> for SpaceEventFfi {
+    fn from(event: &SpaceEvent) -> Self {
+        Self {
+            id: event.id.to_string(),
+            source_id: event.source_id.clone(),
+            title: event.title.clone(),
+            time_label: event.time_label.clone(),
+            location: event.location.clone(),
+            hlc: event.stamp.hlc.encode(),
+            origin_device: event.stamp.device.as_str().to_string(),
+            deleted: event.stamp.deleted,
+        }
+    }
+}
+
+impl SpaceEventFfi {
+    pub(crate) fn into_space_event(self) -> Result<SpaceEvent, CoreError> {
+        let id = if self.id.is_empty() {
+            EntityId::new()
+        } else {
+            EntityId::parse(self.id)?
+        };
+        Ok(SpaceEvent {
+            id,
+            source_id: if self.source_id.is_empty() {
+                "local".to_string()
+            } else {
+                self.source_id
+            },
+            title: self.title,
+            time_label: self.time_label,
+            location: self.location,
+            stamp: stamp_from(self.hlc, self.origin_device, self.deleted),
+        })
+    }
+}
+
+/// A paired peer as shown in Settings (public addressing only).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct PairedDeviceFfi {
+    pub device_id: String,
+    pub label: String,
+    pub node_id: Option<String>,
+    pub server_url: Option<String>,
+}
+
+/// Aggregate outcome of applying one inbound batch.
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct BatchOutcomeFfi {
+    pub applied: i64,
+    pub duplicate: i64,
+    pub stale: i64,
+    /// Secret-free `"event_id: reason"` entries for events that failed.
+    pub failed: Vec<String>,
+}
+
+pub(crate) fn failure(message: &str) -> CoreError {
+    CoreError::Failure {
+        text: message.to_string(),
+    }
+}
+
+pub(crate) fn stamp_from(hlc: String, origin_device: String, deleted: bool) -> SyncStamp {
+    SyncStamp {
+        hlc: Hlc::decode(&hlc).unwrap_or(Hlc::ZERO),
+        device: DeviceId::parse(&origin_device).unwrap_or_else(|_| DeviceId::legacy()),
+        deleted,
+    }
+}
+
+/// Desktop `format_duration_ms` parity (app/mod.rs): "MM:SS", or
+/// "H:MM:SS" past an hour.
+pub(crate) fn format_duration_mm_ss(duration_ms: u64) -> String {
+    let total_seconds = duration_ms / 1000;
+    let hours = total_seconds / 3600;
+    let minutes = (total_seconds / 60) % 60;
+    let seconds = total_seconds % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}")
+    }
+}
+
+pub(crate) fn clamp_limit(limit: u32) -> usize {
+    if limit == 0 {
+        50
+    } else {
+        (limit as usize).min(500)
+    }
+}
+
+impl From<crate::workspace::WorkspaceError> for CoreError {
+    fn from(error: crate::workspace::WorkspaceError) -> Self {
+        Self::Failure {
+            text: error.to_string(),
+        }
+    }
+}

@@ -1,0 +1,705 @@
+//! The exported workspace handle: every Kotlin-callable operation.
+
+use std::sync::{Arc, MutexGuard};
+
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+use crate::crypto::VaultKey;
+use crate::domain::{Capture, SyncStamp, TaskStatus};
+use crate::ids::{DeviceId, EntityId};
+use crate::store::Database;
+use crate::sync::EventBatch;
+use crate::workspace::{CoreInner, Workspace};
+
+use super::CoreError;
+use super::records::*;
+
+/// Open workspace handle for Kotlin: wraps the shared [`Workspace`]
+/// (the one database + sync engine; ADR-0006).
+///
+/// Sync methods are blocking (rusqlite has no runtime); callers must invoke
+/// them off the Android main thread. Every save goes through the engine, so
+/// a row can never be written without its sealed sync event (PRINCIPLES §4).
+#[derive(uniffi::Object)]
+pub struct CoreHandle {
+    workspace: Arc<Workspace>,
+}
+
+impl CoreHandle {
+    fn lock(&self) -> Result<MutexGuard<'_, CoreInner>, CoreError> {
+        self.workspace
+            .lock()
+            .map_err(|_| failure("core handle lock poisoned"))
+    }
+
+    fn new(db: Database, device_id: DeviceId, vault: VaultKey) -> Result<Arc<Self>, CoreError> {
+        Ok(Arc::new(Self {
+            workspace: Workspace::new(db, device_id, vault)?,
+        }))
+    }
+
+    /// The shared workspace behind this handle (Rust-only, not exported
+    /// over UniFFI): the transport bridge (ADR-0006) borrows the same
+    /// `Arc` so a sync session and Kotlin calls share one engine.
+    pub fn workspace(&self) -> Arc<Workspace> {
+        Arc::clone(&self.workspace)
+    }
+}
+
+#[uniffi::export]
+impl CoreHandle {
+    /// Opens (creating/migrating) the workspace database at `path`.
+    #[uniffi::constructor]
+    pub fn open(
+        path: String,
+        device_id: String,
+        vault_key_base64: String,
+    ) -> Result<Arc<Self>, CoreError> {
+        let device = DeviceId::parse(device_id)?;
+        let vault = VaultKey::from_base64(&vault_key_base64)?;
+        Self::new(Database::open(path)?, device, vault)
+    }
+
+    /// Opens an ephemeral in-memory workspace (tests, previews, showcase).
+    #[uniffi::constructor]
+    pub fn open_in_memory(
+        device_id: String,
+        vault_key_base64: String,
+    ) -> Result<Arc<Self>, CoreError> {
+        let device = DeviceId::parse(device_id)?;
+        let vault = VaultKey::from_base64(&vault_key_base64)?;
+        Self::new(Database::open_in_memory()?, device, vault)
+    }
+
+    /// This device's 16-hex id.
+    pub fn device_id(&self) -> Result<String, CoreError> {
+        Ok(self.lock()?.engine.device().to_string())
+    }
+
+    /// Encoded HLC clock head (diagnostics / About screen).
+    pub fn last_hlc(&self) -> Result<String, CoreError> {
+        Ok(self.lock()?.engine.last_hlc().encode())
+    }
+
+    /// Stamps, writes, and logs a capture. Returns the stamped record.
+    pub fn save_capture(&self, capture: CaptureFfi) -> Result<CaptureFfi, CoreError> {
+        let mut capture = capture.into_capture()?;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// Applies AI-group fields to a capture (ADR-0005/0008): summary,
+    /// transcript, image caption, ai_status, discarded-image flag.
+    /// `None` fields keep their stored values. The engine stamps a
+    /// fresh `ai_stamp` from this device and seals an AI upsert event;
+    /// user fields (title/body/tags) are untouched — apply those via
+    /// `save_capture`.
+    pub fn enrich_capture_ai(
+        &self,
+        id: String,
+        summary: Option<String>,
+        transcript: Option<String>,
+        image_caption: Option<String>,
+        ai_status: String,
+        ai_discarded_image: bool,
+    ) -> Result<CaptureFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let mut inner = self.lock()?;
+        let mut enrichment = inner
+            .db
+            .capture_raw(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        if let Some(summary) = summary {
+            enrichment.summary = summary;
+        }
+        if let Some(transcript) = transcript {
+            enrichment.transcript = Some(transcript);
+        }
+        if let Some(image_caption) = image_caption {
+            enrichment.image_caption = Some(image_caption);
+        }
+        enrichment.ai_status = ai_status;
+        enrichment.ai_discarded_image = ai_discarded_image;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.enrich_capture(db, &enrichment)?;
+        let stored = db
+            .capture(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        Ok(CaptureFfi::from(&stored))
+    }
+
+    /// Convenience for the capture fast-path: a new text note.
+    pub fn save_note(
+        &self,
+        title: String,
+        body: String,
+        created_at: Option<String>,
+    ) -> Result<CaptureFfi, CoreError> {
+        let mut capture = Capture::note(title, body, SyncStamp::legacy());
+        capture.created_at = created_at;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// Convenience for the voice fast-path: a new voice memo backed
+    /// by a local WAV file (ADR-0008 speech path). `duration_ms`
+    /// formats to desktop's `MM:SS` label; the transcript arrives
+    /// later through `enrich_capture_ai`.
+    pub fn save_voice_note(
+        &self,
+        title: String,
+        audio_path: String,
+        duration_ms: u64,
+    ) -> Result<CaptureFfi, CoreError> {
+        if audio_path.trim().is_empty() {
+            return Err(failure("audio path required for a voice note"));
+        }
+        let mut capture = Capture::voice(title, audio_path, SyncStamp::legacy());
+        capture.audio_duration = Some(format_duration_mm_ss(duration_ms));
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// Saves an image file as a screenshot capture (ADR-0012): hashes
+    /// the bytes (BLAKE3 content address), copies them into
+    /// `blob_dir` under the hash when absent, and records the capture
+    /// with `image_asset` pointing at it. The source file is left in
+    /// place (callers own temp-file cleanup).
+    pub fn save_image_capture(
+        &self,
+        image_path: String,
+        title: String,
+        blob_dir: String,
+    ) -> Result<CaptureFfi, CoreError> {
+        if image_path.trim().is_empty() || blob_dir.trim().is_empty() {
+            return Err(failure("image path and blob directory required"));
+        }
+        let bytes =
+            std::fs::read(&image_path).map_err(|e| failure(&format!("image read failed: {e}")))?;
+        if bytes.is_empty() {
+            return Err(failure("image file is empty"));
+        }
+        let hash = crate::crypto::content_hash(&bytes);
+        std::fs::create_dir_all(&blob_dir)
+            .map_err(|e| failure(&format!("blob directory create failed: {e}")))?;
+        let dest = std::path::Path::new(&blob_dir).join(&hash);
+        if !dest.is_file() {
+            std::fs::write(&dest, &bytes)
+                .map_err(|e| failure(&format!("image blob write failed: {e}")))?;
+        }
+        let title = if title.trim().is_empty() {
+            "Image".to_owned()
+        } else {
+            title
+        };
+        let mut capture = Capture::screenshot(title, hash, SyncStamp::legacy());
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// Replaces a capture's user text (title/body) and logs the save
+    /// (ADR-0038 screenshot+text flow: the composer attaches typed
+    /// input to an already-saved screenshot capture). A blank title
+    /// keeps the existing one (screenshots arrive with a generated
+    /// title the user may not want to retype).
+    pub fn set_capture_text(
+        &self,
+        id: String,
+        title: String,
+        body: String,
+    ) -> Result<CaptureFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let mut inner = self.lock()?;
+        let mut capture = inner
+            .db
+            .capture(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        if !title.trim().is_empty() {
+            capture.title = title;
+        }
+        capture.body = body;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// Attaches a locally recorded WAV to an existing capture
+    /// (ADR-0038 screenshot+voice flow: the recording lands on the
+    /// screenshot capture instead of becoming its own voice note).
+    /// `duration_ms` formats to the same `MM:SS` label as
+    /// `save_voice_note`.
+    pub fn attach_audio_to_capture(
+        &self,
+        id: String,
+        audio_path: String,
+        duration_ms: u64,
+    ) -> Result<CaptureFfi, CoreError> {
+        if audio_path.trim().is_empty() {
+            return Err(failure("audio path required"));
+        }
+        let entity = EntityId::parse(id)?;
+        let mut inner = self.lock()?;
+        let mut capture = inner
+            .db
+            .capture(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        capture.audio_path = Some(audio_path);
+        capture.audio_duration = Some(format_duration_mm_ss(duration_ms));
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// Replaces a capture's image blob with a new image file
+    /// (ADR-0049 screenshot crop: the composer crops the saved
+    /// screenshot and swaps the asset before enqueueing, so phone
+    /// and desktop AI both process the cropped region). Hashes and
+    /// stores the new bytes exactly like `save_image_capture`;
+    /// the previous blob file is removed when no live capture
+    /// references it any more.
+    pub fn replace_capture_image(
+        &self,
+        id: String,
+        image_path: String,
+        blob_dir: String,
+    ) -> Result<CaptureFfi, CoreError> {
+        if image_path.trim().is_empty() || blob_dir.trim().is_empty() {
+            return Err(failure("image path and blob directory required"));
+        }
+        let bytes =
+            std::fs::read(&image_path).map_err(|e| failure(&format!("image read failed: {e}")))?;
+        if bytes.is_empty() {
+            return Err(failure("image file is empty"));
+        }
+        let hash = crate::crypto::content_hash(&bytes);
+        std::fs::create_dir_all(&blob_dir)
+            .map_err(|e| failure(&format!("blob directory create failed: {e}")))?;
+        let dest = std::path::Path::new(&blob_dir).join(&hash);
+        if !dest.is_file() {
+            std::fs::write(&dest, &bytes)
+                .map_err(|e| failure(&format!("image blob write failed: {e}")))?;
+        }
+        let entity = EntityId::parse(id)?;
+        let (record, stale_blob) = {
+            let mut inner = self.lock()?;
+            let mut capture = inner
+                .db
+                .capture(&entity)?
+                .ok_or_else(|| failure("capture not found"))?;
+            let old = capture.image_asset.take();
+            capture.image_asset = Some(hash.clone());
+            let CoreInner { db, engine } = &mut *inner;
+            engine.save_capture(db, &mut capture)?;
+            let stale = match &old {
+                Some(old_hash) if *old_hash != hash => {
+                    let refs = db.captures_with_image_asset(old_hash)?;
+                    (refs == 0).then(|| old_hash.clone())
+                }
+                _ => None,
+            };
+            (CaptureFfi::from(&capture), stale)
+        };
+        if let Some(old_hash) = stale_blob {
+            // Best effort: an orphaned blob is harmless storage
+            // waste; a failed delete must not fail the crop.
+            let _ = std::fs::remove_file(std::path::Path::new(&blob_dir).join(old_hash));
+        }
+        Ok(record)
+    }
+
+    /// One active capture by id (`None` when absent or tombstoned).
+    pub fn get_capture(&self, id: String) -> Result<Option<CaptureFfi>, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let inner = self.lock()?;
+        Ok(inner.db.capture(&entity)?.as_ref().map(CaptureFfi::from))
+    }
+
+    /// Active captures, most recently written first.
+    pub fn list_captures(&self, limit: u32) -> Result<Vec<CaptureFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_captures(clamp_limit(limit))?
+            .iter()
+            .map(CaptureFfi::from)
+            .collect())
+    }
+
+    /// One page of active captures continuing after `before_id`
+    /// (the previous page's last capture; empty string = first
+    /// page). A full page means more may follow; a short page is
+    /// the end. See `store::Database::list_captures_page` (ADR-0076).
+    pub fn list_captures_page(
+        &self,
+        limit: u32,
+        before_id: String,
+    ) -> Result<Vec<CaptureFfi>, CoreError> {
+        let before = if before_id.is_empty() {
+            None
+        } else {
+            Some(EntityId::parse(before_id)?)
+        };
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_captures_page(clamp_limit(limit), before.as_ref())?
+            .iter()
+            .map(CaptureFfi::from)
+            .collect())
+    }
+
+    /// Active-capture totals per kind, for filter-pill counts that
+    /// describe the whole workspace rather than the loaded pages.
+    pub fn capture_kind_counts(&self) -> Result<Vec<KindCountFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .capture_kind_counts()?
+            .into_iter()
+            .map(|(kind, count)| KindCountFfi { kind, count })
+            .collect())
+    }
+
+    /// Tombstones a capture and logs the delete. Returns the stamped record.
+    pub fn delete_capture(&self, id: String) -> Result<CaptureFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let mut inner = self.lock()?;
+        let mut capture = inner
+            .db
+            .capture(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.delete_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// Moves a capture to Trash (USER group): hidden from active
+    /// lists/search, recoverable via `restore_capture`, permanent
+    /// removal via `delete_capture` (tombstone stub remains).
+    /// Trashing an already-trashed capture is a no-op success.
+    pub fn trash_capture(&self, id: String) -> Result<CaptureFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let mut inner = self.lock()?;
+        let mut capture = inner
+            .db
+            .capture(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        if capture.trashed_at.is_some() {
+            return Ok(CaptureFfi::from(&capture));
+        }
+        let CoreInner { db, engine } = &mut *inner;
+        engine.trash_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// Restores a trashed capture to the active list. Restoring an
+    /// active capture is a no-op success.
+    pub fn restore_capture(&self, id: String) -> Result<CaptureFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let mut inner = self.lock()?;
+        let mut capture = inner
+            .db
+            .capture(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        if capture.trashed_at.is_none() {
+            return Ok(CaptureFfi::from(&capture));
+        }
+        let CoreInner { db, engine } = &mut *inner;
+        engine.restore_capture(db, &mut capture)?;
+        Ok(CaptureFfi::from(&capture))
+    }
+
+    /// Trashed captures, most recently written first.
+    pub fn list_trashed_captures(&self, limit: u32) -> Result<Vec<CaptureFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_trashed_captures(clamp_limit(limit))?
+            .iter()
+            .map(CaptureFfi::from)
+            .collect())
+    }
+
+    /// FTS5 search over active captures (BM25 order).
+    pub fn search_captures(&self, query: String, limit: u32) -> Result<Vec<CaptureFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .search(&query, clamp_limit(limit))?
+            .iter()
+            .map(CaptureFfi::from)
+            .collect())
+    }
+
+    /// Stamps, writes, and logs a task.
+    pub fn save_task(&self, task: TaskFfi) -> Result<TaskFfi, CoreError> {
+        let mut task = task.into_task()?;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_task(db, &mut task)?;
+        Ok(TaskFfi::from(&task))
+    }
+
+    /// Changes a task's status (`upcoming`/`overdue`/`completed`) and logs it.
+    pub fn set_task_status(&self, id: String, status: String) -> Result<TaskFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let status = TaskStatus::parse(&status).ok_or_else(|| failure("invalid task status"))?;
+        let mut inner = self.lock()?;
+        let mut task = inner
+            .db
+            .task(&entity)?
+            .ok_or_else(|| failure("task not found"))?;
+        task.status = status;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_task(db, &mut task)?;
+        Ok(TaskFfi::from(&task))
+    }
+
+    /// Active tasks, most recently written first.
+    pub fn list_tasks(&self, limit: u32) -> Result<Vec<TaskFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_tasks(clamp_limit(limit))?
+            .iter()
+            .map(TaskFfi::from)
+            .collect())
+    }
+
+    /// Stamps, writes, and logs a collection.
+    pub fn save_collection(&self, collection: CollectionFfi) -> Result<CollectionFfi, CoreError> {
+        let mut collection = collection.into_collection()?;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_collection(db, &mut collection)?;
+        Ok(CollectionFfi::from(&collection))
+    }
+
+    /// Active collections, most recently written first.
+    pub fn list_collections(&self, limit: u32) -> Result<Vec<CollectionFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_collections(clamp_limit(limit))?
+            .iter()
+            .map(CollectionFfi::from)
+            .collect())
+    }
+
+    /// Stamps, writes, and logs a calendar event.
+    pub fn save_space_event(&self, event: SpaceEventFfi) -> Result<SpaceEventFfi, CoreError> {
+        let mut event = event.into_space_event()?;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_space_event(db, &mut event)?;
+        Ok(SpaceEventFfi::from(&event))
+    }
+
+    /// Active calendar events, most recently written first.
+    pub fn list_space_events(&self, limit: u32) -> Result<Vec<SpaceEventFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_space_events(clamp_limit(limit))?
+            .iter()
+            .map(SpaceEventFfi::from)
+            .collect())
+    }
+
+    /// Renders the full workspace backup (ADR-0036): `backup.json`,
+    /// `TASKS.md`, `COLLECTIONS.md`, and one Markdown file per active
+    /// capture, mirroring the desktop exporter's file tree. Pure
+    /// rendering over the store snapshot — the shell owns writing.
+    pub fn render_workspace_backup(&self) -> Result<BackupFilesFfi, CoreError> {
+        const BACKUP_LIMIT: usize = 100_000;
+        let inner = self.lock()?;
+        let backup = crate::backup::WorkspaceBackup {
+            captures: inner.db.list_captures(BACKUP_LIMIT)?,
+            events: inner.db.list_space_events(BACKUP_LIMIT)?,
+            tasks: inner.db.list_tasks(BACKUP_LIMIT)?,
+            collections: inner.db.list_collections(BACKUP_LIMIT)?,
+            trashed_captures: inner.db.list_trashed_captures(BACKUP_LIMIT)?,
+        };
+        let rendered = backup.files().map_err(|e| failure(&e))?;
+        Ok(BackupFilesFfi {
+            files: rendered
+                .files
+                .into_iter()
+                .map(|(relative_path, contents)| BackupTextFileFfi {
+                    relative_path,
+                    contents,
+                })
+                .collect(),
+            capture_count: rendered.capture_count as u32,
+            task_count: rendered.task_count as u32,
+            collection_count: rendered.collection_count as u32,
+            event_count: rendered.event_count as u32,
+        })
+    }
+
+    /// Merges a `backup.json` snapshot into the workspace (ADR-0075):
+    /// records apply through the peer-apply path under their own
+    /// stamps, so newer local rows win and nothing local-only is
+    /// deleted. Unsupported snapshot versions are rejected.
+    pub fn import_workspace_backup(&self, json: String) -> Result<BackupImportFfi, CoreError> {
+        let snapshot = crate::backup::BackupSnapshot::from_json(&json)
+            .map_err(|_| failure("not a valid backup.json"))?;
+        if snapshot.version != crate::backup::BACKUP_SNAPSHOT_VERSION {
+            return Err(failure("unsupported backup version"));
+        }
+        snapshot.data.validate_ids().map_err(|e| failure(&e))?;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        let outcome = engine.import_backup(db, &snapshot)?;
+        Ok(BackupImportFfi {
+            captures: outcome.captures as u32,
+            trashed_captures: outcome.trashed_captures as u32,
+            tasks: outcome.tasks as u32,
+            collections: outcome.collections as u32,
+            events: outcome.events as u32,
+        })
+    }
+
+    /// Permanently purges trashed captures older than 30 days
+    /// relative to `now_local` (`YYYY-MM-DDTHH:MM:SS`, floating
+    /// local — the same shape `trashed_at` is written in, so the
+    /// ISO strings compare lexicographically). Each purge is a
+    /// tombstone delete through the engine (logged for sync).
+    /// Returns the number purged.
+    pub fn purge_expired_trash(&self, now_local: String) -> Result<u32, CoreError> {
+        const TRASH_RETENTION_DAYS: i64 = 30;
+        let now = chrono::NaiveDateTime::parse_from_str(&now_local, "%Y-%m-%dT%H:%M:%S")
+            .map_err(|_| failure("invalid timestamp"))?;
+        let cutoff = (now - chrono::Duration::days(TRASH_RETENTION_DAYS))
+            .format("%Y-%m-%dT%H:%M:%S")
+            .to_string();
+        let mut inner = self.lock()?;
+        let expired: Vec<crate::domain::Capture> = inner
+            .db
+            .list_trashed_captures(100_000)?
+            .into_iter()
+            .filter(|c| {
+                c.trashed_at
+                    .as_ref()
+                    .is_some_and(|trashed_at| trashed_at.as_str() < cutoff.as_str())
+            })
+            .collect();
+        let mut purged = 0u32;
+        for mut capture in expired {
+            let CoreInner { db, engine } = &mut *inner;
+            engine.delete_capture(db, &mut capture)?;
+            purged += 1;
+        }
+        Ok(purged)
+    }
+
+    /// Permanently purges every trashed capture (tombstone deletes
+    /// through the engine). Returns the number purged.
+    pub fn empty_trash(&self) -> Result<u32, CoreError> {
+        let mut inner = self.lock()?;
+        let trashed: Vec<crate::domain::Capture> = inner.db.list_trashed_captures(100_000)?;
+        let mut purged = 0u32;
+        for mut capture in trashed {
+            let CoreInner { db, engine } = &mut *inner;
+            engine.delete_capture(db, &mut capture)?;
+            purged += 1;
+        }
+        Ok(purged)
+    }
+
+    /// Serialized next outbound `EventBatch` JSON for `peer_device_id`
+    /// starting after log `seq` (peer-authored events excluded). An empty
+    /// batch means the peer is fully caught up.
+    pub fn outbound_batch_json(
+        &self,
+        peer_device_id: String,
+        after_seq: i64,
+        limit: u32,
+    ) -> Result<String, CoreError> {
+        let peer = DeviceId::parse(peer_device_id)?;
+        let inner = self.lock()?;
+        let events = inner
+            .db
+            .events_since_except(after_seq, &peer, clamp_limit(limit))?;
+        let batch = EventBatch::new(inner.engine.device().clone(), events);
+        serde_json::to_string(&batch).map_err(|_| failure("failed to encode batch"))
+    }
+
+    /// Applies one inbound `EventBatch` JSON (see `SYNC_PROTOCOL.md` §5).
+    /// Failed events are reported, never silently swallowed.
+    pub fn apply_batch_json(&self, json: String) -> Result<BatchOutcomeFfi, CoreError> {
+        let batch: EventBatch =
+            serde_json::from_str(&json).map_err(|_| failure("invalid batch json"))?;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        let outcome = engine.apply_batch(db, &batch)?;
+        Ok(BatchOutcomeFfi {
+            applied: outcome.applied as i64,
+            duplicate: outcome.duplicate as i64,
+            stale: outcome.stale as i64,
+            failed: outcome
+                .failed
+                .iter()
+                .map(|f| format!("{}: {}", f.event_id, f.reason))
+                .collect(),
+        })
+    }
+
+    /// Records/updates a paired device (public addressing only).
+    pub fn upsert_paired_device(
+        &self,
+        device_id: String,
+        label: String,
+        public_key_base64: String,
+        node_id: Option<String>,
+        server_url: Option<String>,
+    ) -> Result<(), CoreError> {
+        let device = DeviceId::parse(device_id)?;
+        let public = URL_SAFE_NO_PAD
+            .decode(public_key_base64)
+            .map_err(|_| failure("public key is not valid base64"))?;
+        if public.len() != 32 {
+            return Err(failure("public key must be 32 bytes"));
+        }
+        self.lock()?.db.upsert_device(
+            &device,
+            &label,
+            &public,
+            node_id.as_deref(),
+            server_url.as_deref(),
+        )?;
+        Ok(())
+    }
+
+    /// Removes a paired device (unpair). Returns whether it was paired.
+    pub fn remove_paired_device(&self, device_id: String) -> Result<bool, CoreError> {
+        let device = DeviceId::parse(device_id)?;
+        let mut inner = self.lock()?;
+        Ok(inner.db.remove_device(&device)?)
+    }
+
+    /// All paired devices, in pairing order.
+    pub fn paired_devices(&self) -> Result<Vec<PairedDeviceFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .paired_devices()?
+            .iter()
+            .map(|d| PairedDeviceFfi {
+                device_id: d.device_id.clone(),
+                label: d.label.clone(),
+                node_id: d.node_id.clone(),
+                server_url: d.server_url.clone(),
+            })
+            .collect())
+    }
+}
