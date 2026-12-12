@@ -28,7 +28,7 @@ pub use bench::{BackendBench, BackendKind, BenchConfig, choose_config};
 
 pub use extraction::{ExtractedTaskCandidate, InferenceError, LlmExtraction, parse_llm_json};
 #[cfg(any(feature = "native-llama", feature = "native-whisper"))]
-pub use native_backend::NativeBackend;
+pub use native_backend::{NativeBackend, clamp_max_tokens, clamp_n_ctx};
 pub use pipeline::{
     AI_STATUS_COMPLETED, AI_STATUS_FALLBACK, AI_STATUS_IDLE, AI_STATUS_PROCESSING, CaptureMode,
     CapturePipelineInput, CapturePipelineOutput, ExtractedTaskSpec, InferenceBackend,

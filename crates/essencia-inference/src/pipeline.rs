@@ -21,7 +21,10 @@ use essencia_core::domain::{TaskStatus, normalize_tags};
 
 use crate::datetime::{format_local_iso, format_relative_label, is_overdue, parse_due_input};
 use crate::extraction::{ExtractedTaskCandidate, InferenceError, LlmExtraction, parse_llm_json};
-use crate::prompt::{EXTRACTION_TEMPERATURE, ExtractionRequest, SYSTEM_PROMPT, attempt_ladder};
+use crate::prompt::{
+    EXTRACTION_TEMPERATURE, ExtractionRequest, attempt_ladder,
+    system_prompt_with_extra_instructions,
+};
 
 /// AI status label set while a capture is being processed.
 pub const AI_STATUS_PROCESSING: &str = "processing";
@@ -83,7 +86,7 @@ impl CaptureMode {
 
 /// One capture ready for processing. Paths are *resolved local files*
 /// (the bridge maps blob hashes to `filesDir/blobs/<hash>`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct CapturePipelineInput {
     pub capture_id: String,
     /// Typed note text (may be empty for voice/image-only captures).
@@ -92,6 +95,13 @@ pub struct CapturePipelineInput {
     pub image_path: Option<String>,
     /// Local WAV audio path, if a voice note was recorded.
     pub audio_path: Option<String>,
+    /// User extra instructions appended to the built-in extraction
+    /// prompt (ADR-0084); empty = built-in prompt only.
+    pub extra_instructions: String,
+    /// Sampling temperature for extraction; non-finite values fall
+    /// back to [`EXTRACTION_TEMPERATURE`] and finite values are
+    /// clamped to `0.0..=1.0` in `process_capture`.
+    pub temperature: f32,
 }
 
 /// A task extracted by the pipeline, due resolved against the clock.
@@ -189,13 +199,19 @@ pub fn process_capture(
     // Degraded ladder (desktop): extended → plain → text-only, retrying
     // only on Rejected. Unparseable replies get ONE corrected re-ask on
     // the same attempt shape (X0D4N reference pattern), then fallback.
+    let temperature = if input.temperature.is_finite() {
+        input.temperature.clamp(0.0, 1.0)
+    } else {
+        EXTRACTION_TEMPERATURE
+    };
+    let system_prompt = system_prompt_with_extra_instructions(&input.extra_instructions);
     let mut corrected = false;
     let mut extraction_result: Option<LlmExtraction> = None;
     'ladder: for attempt in attempt_ladder(had_image) {
         let mut user_text = utterance.clone();
         loop {
             let request = ExtractionRequest {
-                system_prompt: SYSTEM_PROMPT.to_owned(),
+                system_prompt: system_prompt.clone(),
                 user_text: user_text.clone(),
                 image_path: if attempt.vision {
                     input.image_path.clone()
@@ -203,7 +219,7 @@ pub fn process_capture(
                     None
                 },
                 extended: attempt.extended,
-                temperature: EXTRACTION_TEMPERATURE,
+                temperature,
             };
             match backend.extract(&request) {
                 Ok(raw) => match parse_llm_json(&raw) {
@@ -755,6 +771,8 @@ mod tests {
             text: text.to_owned(),
             image_path: None,
             audio_path: None,
+            extra_instructions: String::new(),
+            temperature: EXTRACTION_TEMPERATURE,
         }
     }
 
@@ -765,6 +783,8 @@ mod tests {
         transcript: Option<String>,
         attempts: Vec<(bool, bool)>,
         user_texts: Vec<String>,
+        system_prompts: Vec<String>,
+        temperatures: Vec<f32>,
     }
 
     impl InferenceBackend for FakeBackend {
@@ -772,6 +792,8 @@ mod tests {
             self.attempts
                 .push((request.extended, request.image_path.is_some()));
             self.user_texts.push(request.user_text.clone());
+            self.system_prompts.push(request.system_prompt.clone());
+            self.temperatures.push(request.temperature);
             if self.replies.is_empty() {
                 return Err(InferenceError::Unavailable("script exhausted".into()));
             }
@@ -858,6 +880,8 @@ mod tests {
             transcript: None,
             attempts: Vec::new(),
             user_texts: Vec::new(),
+            system_prompts: Vec::new(),
+            temperatures: Vec::new(),
         };
         let mut inp = input("emial the studio tomorrow");
         inp.image_path = Some("/tmp/shot.png".into());
@@ -873,6 +897,25 @@ mod tests {
     }
 
     #[test]
+    fn extra_instructions_and_temperature_reach_backend() {
+        let mut backend = FakeBackend {
+            replies: vec![Ok(GOOD_JSON.to_owned())],
+            transcript: None,
+            attempts: Vec::new(),
+            user_texts: Vec::new(),
+            system_prompts: Vec::new(),
+            temperatures: Vec::new(),
+        };
+        let mut inp = input("email the studio tomorrow");
+        inp.extra_instructions = "Prefer short titles.".to_owned();
+        inp.temperature = 0.6;
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+        assert!(backend.system_prompts[0].contains("Prefer short titles."));
+        assert_eq!(backend.temperatures, [0.6]);
+    }
+
+    #[test]
     fn unparseable_reply_gets_one_corrected_retry() {
         let mut backend = FakeBackend {
             replies: vec![
@@ -882,6 +925,8 @@ mod tests {
             transcript: None,
             attempts: Vec::new(),
             user_texts: Vec::new(),
+            system_prompts: Vec::new(),
+            temperatures: Vec::new(),
         };
         let out = process_capture(&input("email the studio"), &mut backend, fixed_now());
         assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
@@ -897,6 +942,8 @@ mod tests {
             transcript: None,
             attempts: Vec::new(),
             user_texts: Vec::new(),
+            system_prompts: Vec::new(),
+            temperatures: Vec::new(),
         };
         let out = process_capture(&input("email the studio"), &mut backend, fixed_now());
         assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
@@ -914,6 +961,8 @@ mod tests {
             transcript: None,
             attempts: Vec::new(),
             user_texts: Vec::new(),
+            system_prompts: Vec::new(),
+            temperatures: Vec::new(),
         };
         let mut inp = input("email the studio");
         inp.image_path = Some("/tmp/shot.png".into());
@@ -938,6 +987,8 @@ mod tests {
             transcript: None,
             attempts: Vec::new(),
             user_texts: Vec::new(),
+            system_prompts: Vec::new(),
+            temperatures: Vec::new(),
         };
         let mut inp = input("");
         inp.image_path = Some("/tmp/shot.png".into());
@@ -957,6 +1008,8 @@ mod tests {
             transcript: None,
             attempts: Vec::new(),
             user_texts: Vec::new(),
+            system_prompts: Vec::new(),
+            temperatures: Vec::new(),
         };
         let mut inp = input("buy coffee beans");
         inp.image_path = Some("/tmp/shot.png".into());
@@ -972,6 +1025,8 @@ mod tests {
             transcript: Some("email the studio tomorrow".into()),
             attempts: Vec::new(),
             user_texts: Vec::new(),
+            system_prompts: Vec::new(),
+            temperatures: Vec::new(),
         };
         let mut inp = input("");
         inp.audio_path = Some("/tmp/voice.wav".into());

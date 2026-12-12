@@ -77,7 +77,7 @@ internal enum class SetupPage(
     ),
     Capture(
         "Capture",
-        "Essential Key & hotkeys",
+        "Essential Key & shortcuts",
         dev.essencia.mobile.R.drawable.ic_capture,
     ),
     Storage(

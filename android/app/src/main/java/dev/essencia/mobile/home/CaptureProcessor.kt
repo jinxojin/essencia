@@ -75,6 +75,8 @@ data class ProcessSelection(
     val speechModelPath: String,
     val visionProjectorPath: String,
     val gateBlocked: Boolean,
+    val engineConfig: dev.essencia.mobile.models.EngineConfig =
+        dev.essencia.mobile.models.EngineConfig(),
 )
 
 /**
@@ -273,6 +275,8 @@ class CaptureProcessor(
                         val resolvedVision = registry.resolvedModelPath(
                             dev.essencia.mobile.models.ModelTask.VISION,
                         )
+                        val engineConfig = dev.essencia.mobile.models
+                            .EngineConfigStore.load(context)
                         val supported = dev.essencia.mobile.models
                             .NativeCpuGate.deviceSupported()
                         val gateBlocked = !supported &&
@@ -311,6 +315,7 @@ class CaptureProcessor(
                                 ""
                             },
                             gateBlocked = gateBlocked,
+                            engineConfig = engineConfig,
                         )
         }
 
@@ -335,12 +340,26 @@ class CaptureProcessor(
                 val selection = resolveSelection()
                 withContext(Dispatchers.IO) {
                     currentTransport.processAndApplyCapture(
-                        note.id,
-                        blobDir,
-                        selection.textModelPath,
-                        selection.textThreads.toUInt(),
-                        selection.speechModelPath,
-                        selection.visionProjectorPath,
+                        uniffi.essencia_mobile.ProcessCaptureRequestFfi(
+                            captureId = note.id,
+                            blobDir = blobDir,
+                            textModelPath = selection.textModelPath,
+                            textThreads = selection.textThreads.toUInt(),
+                            speechModelPath = selection.speechModelPath,
+                            visionProjectorPath =
+                                selection.visionProjectorPath,
+                            engineConfig =
+                                uniffi.essencia_mobile.EngineConfigFfi(
+                                    nCtx =
+                                        selection.engineConfig.contextTokens.toUInt(),
+                                    maxTokens =
+                                        selection.engineConfig.maxTokens.toUInt(),
+                                    temperature =
+                                        selection.engineConfig.temperature,
+                                    extraInstructions =
+                                        selection.engineConfig.extraInstructions,
+                                ),
+                        ),
                     )
                 }
                 refreshNotes()

@@ -122,6 +122,31 @@ pub struct BenchOutcomeFfi {
     pub summary: String,
 }
 
+/// Basic engine tuning from Settings > Local AI (ADR-0084):
+/// context size, reply length, temperature, and extra prompt
+/// instructions. `0`/unknown values mean the engine defaults
+/// (4096 / 1024 / 0.1) — clamped in the bridge.
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct EngineConfigFfi {
+    pub n_ctx: u32,
+    pub max_tokens: u32,
+    pub temperature: f32,
+    pub extra_instructions: String,
+}
+
+/// All inputs for one `process_and_apply_capture` call (ADR-0084:
+/// bundled so the FFI signature stays a single record).
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct ProcessCaptureRequestFfi {
+    pub capture_id: String,
+    pub blob_dir: String,
+    pub text_model_path: String,
+    pub text_threads: u32,
+    pub speech_model_path: String,
+    pub vision_projector_path: String,
+    pub engine_config: EngineConfigFfi,
+}
+
 /// Outcome of one on-device processing run (ADR-0008).
 #[derive(Clone, Debug, Default, uniffi::Record)]
 pub struct ProcessOutcomeFfi {
@@ -183,6 +208,11 @@ struct CombinedBackend {
     vision_projector_path: String,
     speech_model_path: String,
     threads: u32,
+    // Only read by the native text path (see vision field above).
+    #[cfg(feature = "native")]
+    n_ctx: u32,
+    #[cfg(feature = "native")]
+    max_tokens: u32,
 }
 
 impl essencia_inference::InferenceBackend for CombinedBackend {
@@ -200,6 +230,8 @@ impl essencia_inference::InferenceBackend for CombinedBackend {
             if self.threads > 0 {
                 backend.threads = self.threads;
             }
+            backend.n_ctx = essencia_inference::clamp_n_ctx(self.n_ctx);
+            backend.max_tokens = essencia_inference::clamp_max_tokens(self.max_tokens);
             return backend.extract(request);
         }
         #[cfg(not(feature = "native"))]
@@ -228,15 +260,21 @@ fn make_backend(
     text_threads: u32,
     speech_model_path: &str,
     vision_projector_path: &str,
+    n_ctx: u32,
+    max_tokens: u32,
 ) -> Box<dyn essencia_inference::InferenceBackend> {
     #[cfg(not(feature = "native"))]
-    let _ = vision_projector_path;
+    let _ = (vision_projector_path, n_ctx, max_tokens);
     Box::new(CombinedBackend {
         text_model_path: text_model_path.to_owned(),
         #[cfg(feature = "native")]
         vision_projector_path: vision_projector_path.to_owned(),
         speech_model_path: speech_model_path.to_owned(),
         threads: text_threads,
+        #[cfg(feature = "native")]
+        n_ctx,
+        #[cfg(feature = "native")]
+        max_tokens,
     })
 }
 
@@ -613,13 +651,17 @@ impl TransportHandle {
     /// Blocks the calling thread; call from IO.
     pub fn process_and_apply_capture(
         &self,
-        capture_id: String,
-        blob_dir: String,
-        text_model_path: String,
-        text_threads: u32,
-        speech_model_path: String,
-        vision_projector_path: String,
+        request: ProcessCaptureRequestFfi,
     ) -> Result<ProcessOutcomeFfi, CoreError> {
+        let ProcessCaptureRequestFfi {
+            capture_id,
+            blob_dir,
+            text_model_path,
+            text_threads,
+            speech_model_path,
+            vision_projector_path,
+            engine_config,
+        } = request;
         use essencia_core::domain::{CaptureKind, SyncStamp, Task};
         use essencia_core::ids::EntityId;
         use essencia_inference::InferenceBackend;
@@ -648,12 +690,16 @@ impl TransportHandle {
             text: capture.body.clone(),
             image_path,
             audio_path,
+            extra_instructions: engine_config.extra_instructions.clone(),
+            temperature: engine_config.temperature,
         };
         let mut backend: Box<dyn InferenceBackend> = make_backend(
             &text_model_path,
             text_threads,
             &speech_model_path,
             &vision_projector_path,
+            engine_config.n_ctx,
+            engine_config.max_tokens,
         );
         let out = essencia_inference::process_capture(
             &input,
@@ -1038,14 +1084,15 @@ mod tests {
         let handle = new_transport_handle(core_a.clone(), secret_a).unwrap();
         let dir = unique_dir("process");
         let outcome = handle
-            .process_and_apply_capture(
-                saved.id.clone(),
-                dir.to_string_lossy().into_owned(),
-                String::new(),
-                0,
-                String::new(),
-                String::new(),
-            )
+            .process_and_apply_capture(ProcessCaptureRequestFfi {
+                capture_id: saved.id.clone(),
+                blob_dir: dir.to_string_lossy().into_owned(),
+                text_model_path: String::new(),
+                text_threads: 0,
+                speech_model_path: String::new(),
+                vision_projector_path: String::new(),
+                engine_config: EngineConfigFfi::default(),
+            })
             .unwrap();
         assert_eq!(outcome.mode, "text");
         assert_eq!(outcome.ai_status, "fallback");
@@ -1074,7 +1121,7 @@ mod tests {
     fn whisper_facade_transcribes_speech() {
         let model = std::env::var("ESSENCIA_SPIKE_WHISPER").expect("set ESSENCIA_SPIKE_WHISPER");
         let wav = std::env::var("ESSENCIA_SPIKE_WAV").expect("set ESSENCIA_SPIKE_WAV");
-        let mut backend = make_backend("", 0, &model, "");
+        let mut backend = make_backend("", 0, &model, "", 0, 0);
         let text = backend.transcribe(&wav).expect("facade transcription");
         eprintln!("facade transcript: {text:?}");
         assert!(

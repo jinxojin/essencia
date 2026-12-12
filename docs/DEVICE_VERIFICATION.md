@@ -41,6 +41,11 @@ the maintainer's eyeball/ear verdict, dated, against a build
 - [ ] **Per-gesture presets** (ADR-0037/0038): single / hold /
   double / triple each fire their assigned Text/Voice/Open/None;
   single stays gated until Essential Space handlers are freed.
+- [ ] **Capture page organisation (ADR-0084)**: four blocks in
+  order (Accessibility service → Essential Key presses → Other
+  capture methods → Single press (Nothing phones)); the
+  Intelligence toolkit button reads as an optional alternative
+  and nothing else on the page requires it.
 - [ ] **Intelligence-toolkit freeing path**: verify the guided
   wizard's toggle actually frees single-press without the ADB
   package-disable commands.
@@ -69,13 +74,17 @@ the maintainer's eyeball/ear verdict, dated, against a build
 - [ ] **Collections**: create a collection, add/remove captures
   from the inspector, filter Library by it; sync carries membership.
 
-## Models & presets (ADR-0081/0082/0083)
+## Models & presets (ADR-0081/0082/0083/0084)
 
 - [ ] **Local AI density (ADR-0083)**: the whole Local AI page reads
   tighter — cards pad `md`, divider groups are `sm`+hairline+`sm`
   (switches, Active models, pack grid, imported files); nothing
   feels airy or clipped at largest font scale, chevrons/buttons
   keep 48dp targets.
+- [ ] **Engine configuration (ADR-0084)**: extra instructions visibly
+  steer a processed capture (e.g. short titles); Context 16,384 on a
+  very long note still completes; Reset to defaults restores
+  Auto/0.1/empty and processing is unchanged.
 
 - [ ] **Combined pack box (ADR-0082)**: one "Model packs" card —
   "Lite selected" greyed beside "Use Standard"; the single chevron

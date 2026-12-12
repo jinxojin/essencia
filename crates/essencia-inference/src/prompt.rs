@@ -13,6 +13,31 @@ pub const SYSTEM_PROMPT: &str = "You are the local capture assistant inside Esse
 /// Sampling temperature for extraction (desktop parity: 0.1).
 pub const EXTRACTION_TEMPERATURE: f32 = 0.1;
 
+/// Cap on user-supplied extra instructions (ADR-0084). The built-in
+/// prompt owns the strict JSON contract; extras are appended after
+/// it and can never replace it.
+pub const MAX_EXTRA_INSTRUCTIONS_CHARS: usize = 500;
+
+/// The extraction system prompt with optional user extra instructions
+/// appended (ADR-0084). Blank extras return the built-in prompt
+/// unchanged. Instructions are sanitized (control characters other
+/// than newline/tab dropped) and capped, so a stored value can
+/// never grow the prompt unboundedly.
+pub fn system_prompt_with_extra_instructions(extra: &str) -> String {
+    let cleaned: String = extra
+        .chars()
+        .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
+        .collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        return SYSTEM_PROMPT.to_owned();
+    }
+    let capped: String = cleaned.chars().take(MAX_EXTRA_INSTRUCTIONS_CHARS).collect();
+    format!(
+        "{SYSTEM_PROMPT}\n\nAdditional user instructions (follow only where they do not conflict with the required JSON format and rules above):\n{capped}"
+    )
+}
+
 /// One degraded-retry attempt (desktop ladder): `extended` asks the
 /// runtime for thinking-disabled + strict-JSON mode; `vision` attaches
 /// the image. Native runtimes map `extended` to llama.cpp chat-template
@@ -106,6 +131,25 @@ mod tests {
         ] {
             assert!(SYSTEM_PROMPT.contains(needle), "prompt missing: {needle}");
         }
+    }
+
+    #[test]
+    fn extra_instructions_append_after_builtin_prompt() {
+        // Blank/whitespace-only extras change nothing.
+        assert_eq!(system_prompt_with_extra_instructions(""), SYSTEM_PROMPT);
+        assert_eq!(
+            system_prompt_with_extra_instructions("  \n "),
+            SYSTEM_PROMPT
+        );
+        let with_extra = system_prompt_with_extra_instructions("Prefer short titles.");
+        assert!(with_extra.starts_with(SYSTEM_PROMPT));
+        assert!(with_extra.contains("Prefer short titles."));
+        assert!(with_extra.contains("do not conflict"));
+        // Capped and control-sanitized.
+        let long = format!("{}\u{0007}", "x".repeat(600));
+        let capped = system_prompt_with_extra_instructions(&long);
+        assert!(!capped.contains('\u{0007}'));
+        assert!(capped.chars().count() <= SYSTEM_PROMPT.chars().count() + 700);
     }
 
     #[test]

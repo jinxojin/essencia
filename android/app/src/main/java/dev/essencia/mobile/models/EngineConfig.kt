@@ -1,0 +1,109 @@
+package dev.essencia.mobile.models
+
+import android.content.Context
+
+/**
+ * Basic on-device engine tuning (ADR-0084), stored in plain
+ * SharedPreferences — none of this is secret.
+ *
+ * Defaults are the values the engine already used before this
+ * section existed (4096-token context, 1024-token replies,
+ * temperature 0.1), so "Automatic" changes nothing. Context is a
+ * power-user knob: Essencia captures are short, and the default
+ * covers them; larger contexts cost memory and speed.
+ *
+ * The prompt is deliberately *additional* instructions appended
+ * to Essencia's built-in extraction prompt (which owns the strict
+ * JSON contract) — never a replacement for it (ADR-0081: prompts
+ * are identical for every model).
+ */
+data class EngineConfig(
+    val extraInstructions: String = "",
+    val contextTokens: Int = DEFAULT_CONTEXT_TOKENS,
+    val maxTokens: Int = DEFAULT_MAX_TOKENS,
+    val temperature: Float = DEFAULT_TEMPERATURE,
+) {
+    companion object {
+        const val DEFAULT_CONTEXT_TOKENS = 4096
+        const val DEFAULT_MAX_TOKENS = 1024
+        const val DEFAULT_TEMPERATURE = 0.1f
+
+        const val MAX_EXTRA_INSTRUCTIONS_CHARS = 500
+
+        /** Offered context sizes; [DEFAULT_CONTEXT_TOKENS] is "Automatic". */
+        val CONTEXT_OPTIONS = listOf(4096, 8192, 16384)
+
+        /** Offered reply lengths; [DEFAULT_MAX_TOKENS] is "Automatic". */
+        val MAX_TOKEN_OPTIONS = listOf(512, 1024, 2048)
+
+        /** Offered temperatures; [DEFAULT_TEMPERATURE] is "Stable". */
+        val TEMPERATURE_OPTIONS = listOf(0.1f, 0.3f, 0.6f)
+
+        /**
+         * Trims, drops control characters except line breaks/tabs,
+         * and caps length. Pure — shared by save and load paths.
+         */
+        fun sanitizeExtraInstructions(raw: String): String = raw
+            .filter { it == '\n' || it == '\t' || !it.isISOControl() }
+            .trim()
+            .take(MAX_EXTRA_INSTRUCTIONS_CHARS)
+
+        /** Nearest offered option, or the default for unknown values. */
+        fun clampContextTokens(value: Int): Int =
+            if (value in CONTEXT_OPTIONS) value else DEFAULT_CONTEXT_TOKENS
+
+        fun clampMaxTokens(value: Int): Int =
+            if (value in MAX_TOKEN_OPTIONS) value else DEFAULT_MAX_TOKENS
+
+        fun clampTemperature(value: Float): Float =
+            TEMPERATURE_OPTIONS.minByOrNull { kotlin.math.abs(it - value) }
+                ?: DEFAULT_TEMPERATURE
+    }
+}
+
+/** SharedPreferences-backed [EngineConfig] persistence. */
+object EngineConfigStore {
+
+    private const val PREFS_NAME = "essencia_engine_config"
+    private const val KEY_EXTRA = "extra_instructions"
+    private const val KEY_CONTEXT = "context_tokens"
+    private const val KEY_MAX_TOKENS = "max_tokens"
+    private const val KEY_TEMPERATURE = "temperature"
+
+    fun load(context: Context): EngineConfig {
+        val prefs = prefs(context)
+        return EngineConfig(
+            extraInstructions = EngineConfig.sanitizeExtraInstructions(
+                prefs.getString(KEY_EXTRA, "") ?: "",
+            ),
+            contextTokens = EngineConfig.clampContextTokens(
+                prefs.getInt(KEY_CONTEXT, EngineConfig.DEFAULT_CONTEXT_TOKENS),
+            ),
+            maxTokens = EngineConfig.clampMaxTokens(
+                prefs.getInt(KEY_MAX_TOKENS, EngineConfig.DEFAULT_MAX_TOKENS),
+            ),
+            temperature = EngineConfig.clampTemperature(
+                prefs.getFloat(KEY_TEMPERATURE, EngineConfig.DEFAULT_TEMPERATURE),
+            ),
+        )
+    }
+
+    fun save(context: Context, config: EngineConfig) {
+        prefs(context).edit()
+            .putString(
+                KEY_EXTRA,
+                EngineConfig.sanitizeExtraInstructions(config.extraInstructions),
+            )
+            .putInt(KEY_CONTEXT, EngineConfig.clampContextTokens(config.contextTokens))
+            .putInt(KEY_MAX_TOKENS, EngineConfig.clampMaxTokens(config.maxTokens))
+            .putFloat(KEY_TEMPERATURE, EngineConfig.clampTemperature(config.temperature))
+            .commit()
+    }
+
+    fun reset(context: Context) {
+        save(context, EngineConfig())
+    }
+
+    private fun prefs(context: Context) = context.applicationContext
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+}

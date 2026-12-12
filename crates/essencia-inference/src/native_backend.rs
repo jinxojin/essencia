@@ -27,6 +27,24 @@ pub struct NativeBackend {
     pub max_tokens: u32,
 }
 
+/// Offered context sizes (ADR-0084); unknown values fall back to
+/// the 4096 default the engine always used.
+pub fn clamp_n_ctx(value: u32) -> u32 {
+    match value {
+        4096 | 8192 | 16384 => value,
+        _ => 4096,
+    }
+}
+
+/// Offered reply lengths (ADR-0084); unknown values fall back to
+/// the 1024 default.
+pub fn clamp_max_tokens(value: u32) -> u32 {
+    match value {
+        512 | 1024 | 2048 => value,
+        _ => 1024,
+    }
+}
+
 impl Default for NativeBackend {
     fn default() -> Self {
         Self {
@@ -168,6 +186,19 @@ mod tests {
             backend.extract(&request(true)),
             Err(InferenceError::Rejected(_))
         ));
+    }
+
+    #[test]
+    fn engine_clamps_accept_only_offered_options() {
+        assert_eq!(clamp_n_ctx(4096), 4096);
+        assert_eq!(clamp_n_ctx(8192), 8192);
+        assert_eq!(clamp_n_ctx(16384), 16384);
+        assert_eq!(clamp_n_ctx(0), 4096);
+        assert_eq!(clamp_n_ctx(999_999), 4096);
+        assert_eq!(clamp_max_tokens(512), 512);
+        assert_eq!(clamp_max_tokens(2048), 2048);
+        assert_eq!(clamp_max_tokens(0), 1024);
+        assert_eq!(clamp_max_tokens(12_345), 1024);
     }
 
     #[test]

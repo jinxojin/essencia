@@ -166,6 +166,15 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   tighter rhythm — cards pad `md`, inter-card gaps `md`, divider
   groups `sm`+hairline+`sm`, no `lg`/`xl` vertical spacing on the
   page; DESIGN_SYSTEM §5 + UI skill updated (global tokens unchanged).
+- [x] Capture settings organisation + Engine configuration ✅
+  2026-12-12 (ADR-0084): Capture page rebuilt as Accessibility
+  status → Essential Key presses → Other capture methods →
+  optional Nothing single-press section (Intelligence toolkit
+  demoted to an explained optional alternative); Local AI gains
+  an Engine configuration card (extra prompt instructions appended
+  to the built-in prompt, context Auto/8,192/16,384, reply length,
+  temperature, reset) plumbed prefs → FFI → pipeline; defaults =
+  previous compiled-in behaviour.
 
 ## M2 — Capture accessibles — ✅ done (ADR-0012; per-change physical checks continue, see docs/DEVICE_VERIFICATION.md)
 - [x] `AccessibilityService` (`canRequestFilterKeyEvents`, no window

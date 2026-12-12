@@ -1,17 +1,32 @@
 package dev.essencia.mobile.setup
 
 
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
+import dev.essencia.mobile.components.EssenciaPill
+import dev.essencia.mobile.components.EssenciaPillRow
+import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.capture.EngineAlwaysOn
+import dev.essencia.mobile.models.EngineConfig
+import dev.essencia.mobile.models.EngineConfigStore
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.EssenciaTypeSizes
 
 @Composable
 internal fun SettingsLocalAiPage(
@@ -24,8 +39,7 @@ internal fun SettingsLocalAiPage(
     onWarmEngine: () -> Unit,
     transport: uniffi.essencia_mobile.TransportHandle?,
 ) {
-    val colors = EssenciaTheme.colors
-val context = LocalContext.current
+    val context = LocalContext.current
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsSwitchSection(
@@ -68,9 +82,159 @@ val context = LocalContext.current
             },
         )
     }
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    EngineConfigurationCard()
     // Model packs, engine check, and custom imports live
     // inline here (ADR-0029) — the former standalone
     // Models screen's content, cleaned into cards.
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
     dev.essencia.mobile.models.ModelsContent(transport = transport)
+}
+
+/**
+ * Basic engine tuning (ADR-0084): extra prompt instructions,
+ * context size, reply length, and temperature. All default to
+ * the values the engine already used ("Automatic"), so this card
+ * is optional tuning, not required setup. Performance (threads /
+ * backend) stays with the Engine check calibration below.
+ */
+@Composable
+private fun EngineConfigurationCard() {
+    val colors = EssenciaTheme.colors
+    val context = LocalContext.current
+    var config by remember { mutableStateOf(EngineConfigStore.load(context)) }
+
+    fun update(next: EngineConfig) {
+        config = next
+        EngineConfigStore.save(context, next)
+    }
+
+    EssenciaCard(padding = EssenciaSpacing.md) {
+        SettingsCardTitle("Engine configuration")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        Text(
+            "Basic tuning for the on-device models. Defaults are " +
+                "Automatic — most people never need to change these.",
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.small,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+        SettingsCardTitle("Extra instructions")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        Text(
+            "Added to Essencia's built-in prompt, which keeps the " +
+                "required output format. For example, prefer short " +
+                "titles, or keep place names exactly as spoken.",
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.small,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaTextField(
+            value = config.extraInstructions,
+            onValueChange = { raw ->
+                update(
+                    config.copy(
+                        extraInstructions = EngineConfig
+                            .sanitizeExtraInstructions(raw),
+                    ),
+                )
+            },
+            placeholder = "Optional — e.g. Prefer short titles",
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EngineChoiceRow(
+            title = "Context size",
+            description = "How much of a capture the model can " +
+                "consider at once. Automatic (4,096) fits ordinary " +
+                "text, voice, and screenshots. Larger values help " +
+                "very long notes but use more memory and time.",
+            options = EngineConfig.CONTEXT_OPTIONS,
+            labels = listOf("Auto", "8,192", "16,384"),
+            selected = config.contextTokens,
+            onSelect = { update(config.copy(contextTokens = it)) },
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EngineChoiceRow(
+            title = "Reply length",
+            description = "Longest model reply. Automatic (1,024) " +
+                "suits summaries and task lists. Longer helps " +
+                "detailed or list-heavy captures.",
+            options = EngineConfig.MAX_TOKEN_OPTIONS,
+            labels = listOf("512", "Auto", "2,048"),
+            selected = config.maxTokens,
+            onSelect = { update(config.copy(maxTokens = it)) },
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EngineChoiceRow(
+            title = "Temperature",
+            description = "Lower is steadier and more predictable. " +
+                "0.1 (Stable) is recommended for titles, summaries, " +
+                "and extracted tasks; 0.3 is Balanced, 0.6 Creative.",
+            options = EngineConfig.TEMPERATURE_OPTIONS,
+            labels = listOf("0.1", "0.3", "0.6"),
+            selected = config.temperature,
+            onSelect = { update(config.copy(temperature = it)) },
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        Text(
+            "Performance (threads and backend) is chosen " +
+                "automatically by Engine check below, for this " +
+                "device and model.",
+            color = colors.textMuted,
+            fontSize = EssenciaTypeSizes.caption,
+        )
+        if (config != EngineConfig()) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaButton(
+                label = "Reset to defaults",
+                variant = EssenciaButtonVariant.Ghost,
+                onClick = {
+                    EngineConfigStore.reset(context)
+                    config = EngineConfig()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun <T> EngineChoiceRow(
+    title: String,
+    description: String,
+    options: List<T>,
+    labels: List<String>,
+    selected: T,
+    onSelect: (T) -> Unit,
+) {
+    ColumnContent(title, description)
+    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+    EssenciaPillRow(modifier = Modifier.fillMaxWidth()) {
+        options.forEachIndexed { index, option ->
+            EssenciaPill(
+                label = labels.getOrElse(index) { option.toString() },
+                selected = selected == option,
+                modifier = Modifier.weight(1f),
+                onClick = { onSelect(option) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColumnContent(title: String, description: String) {
+    val colors = EssenciaTheme.colors
+    SettingsCardTitle(title)
+    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+    Text(
+        description,
+        color = colors.textSecondary,
+        fontSize = EssenciaTypeSizes.small,
+    )
 }

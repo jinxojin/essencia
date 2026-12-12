@@ -51,9 +51,11 @@ checkable by grep/inspection alone (see
      meta→control gaps are `smd`, switch-section title→description
      has no spacer (font padding only; the switch centres on the
      combined text block), and no
-     `lg`/`xl` vertical spacing appears on the page. The global token
-     scale is unchanged — this rhythm is a named page-level system
-     other dense pages may adopt explicitly.
+     `lg`/`xl` vertical spacing appears on the page — including the
+     Engine configuration card (ADR-0084: extra instructions,
+     context/reply-length/temperature choices, reset). The global
+     token scale is unchanged — this rhythm is a named page-level
+     system other dense pages may adopt explicitly.
 6. **Zero inline hex colors & zero stock Material3 styling.** No `Color(0x...)`
    outside `theme/Tokens.kt`; no `MaterialTheme.colorScheme` or
    `dynamicDarkColorScheme`; no `.shadow(`, `shadowElevation`,

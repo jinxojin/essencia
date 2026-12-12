@@ -229,8 +229,18 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   switches: "Process captures automatically", "Warm engine on
   capture" (gesture-decision pre-warm, default on, ADR-0033), and
   "Keep AI engine always on" (disables the 120 s idle unload while
-  the process lives, default off, ADR-0034). The Capture detail
-  carries an "Essential Key presses" card (ADR-0037/0038): single /
+  the process lives, default off, ADR-0034), followed by the
+  "Engine configuration" card (ADR-0084: extra prompt instructions
+  appended to the built-in prompt, context Auto/8,192/16,384,
+  reply length, temperature — all defaulting to the previous
+  compiled-in values; performance stays with Engine check). The
+  Capture detail is four ordered blocks (ADR-0084): Accessibility
+  service status → "Essential Key presses" card (ADR-0037/0038) →
+  one grouped "Other capture methods" card (volume shortcut,
+  hold-to-talk, Assistant action, capture notification) → the
+  optional Nothing-only "Single press" section last (direct App
+  info path first; Intelligence toolkit only as an explained
+  optional alternative; ADB last under Advanced). Single /
   press and hold / double / triple each assignable to Text
   (standalone composer activity on the saved screenshot) / Voice
   (recording attached to the screenshot capture) / Open Essencia /
