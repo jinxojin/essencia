@@ -227,10 +227,13 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   None, single also "Assistant action". Selector labels omit
   "Screenshot" (Text/Voice/Open) to save space; functions still
   screenshot first. Text/Voice open the composer activity directly
-  (ADR-0039) — never the full app — presented as a bottom sheet
-  over a translucent window (ADR-0040): the app behind stays visible
+  (ADR-0039) — never the full app — presented as a floating dock
+  over a translucent window (ADR-0040/0046): a surfaceRaised stadium
+  detached by the search dock's token margins (md sides, sm below)
+  with a 1.dp essential-yellow border; the app behind stays visible
   above the sheet, tapping the visible area cancels like
-  Cancel/Back, and there is no screenshot preview inside the sheet
+  Cancel/Back, and there is no screenshot preview inside the sheet.
+  No "Screenshot saved" toast on capture (error toasts remain)
   (the visible screen is the preview; Text/Voice sheets are the same
   height, ADR-0041). Inside, it is a message row (ADR-0042): no
   header, no Cancel — mode toggle (mic/keyboard glyph) at the left

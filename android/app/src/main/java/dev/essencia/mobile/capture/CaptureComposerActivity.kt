@@ -14,8 +14,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
@@ -32,7 +31,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -48,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Icon
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -60,7 +59,6 @@ import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.identity.DeviceIdentityStore
 import dev.essencia.mobile.theme.EssenciaPalette
-import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -306,13 +304,18 @@ class CaptureComposerActivity : ComponentActivity() {
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = bottomInset)
-                    .clip(
-                        RoundedCornerShape(
-                            topStart = EssenciaRadius.medium,
-                            topEnd = EssenciaRadius.medium,
-                        ),
+                    // Floating dock margins (ADR-0046), mirroring the
+                    // search dock: detached from the screen edges by
+                    // token margins — md sides, sm below the sheet
+                    // (on top of the IME/nav clearance above).
+                    .padding(
+                        start = EssenciaSpacing.md,
+                        end = EssenciaSpacing.md,
+                        bottom = EssenciaSpacing.sm,
                     )
-                    .background(colors.background)
+                    .clip(CircleShape)
+                    .background(colors.surfaceRaised, CircleShape)
+                    .border(1.dp, colors.essentialYellow, CircleShape)
                     // The sheet consumes its own taps so touches on
                     // non-button parts (labels, field) never leak to
                     // the app behind the window.
@@ -472,10 +475,11 @@ class CaptureComposerActivity : ComponentActivity() {
     }
 
     /**
-     * Yellow send icon (ADR-0042): solid Essential Yellow circle —
-     * the sheet's one Execute — with the ink plane glyph. Disabled
-     * (nothing to send / save in flight) it falls back to the raised
-     * surface with a muted glyph.
+     * Yellow send icon (ADR-0042, always yellow per ADR-0046):
+     * solid Essential Yellow circle — the sheet's one Execute —
+     * with the ink plane glyph. Disabled (nothing to send / save
+     * in flight) the fill stays yellow and only the glyph fades
+     * to translucent ink.
      */
     @Composable
     private fun ComposerSendButton(
@@ -487,10 +491,7 @@ class CaptureComposerActivity : ComponentActivity() {
             modifier = Modifier
                 .size(EssenciaSpacing.xxl)
                 .clip(CircleShape)
-                .background(
-                    if (enabled) colors.essentialYellow
-                    else colors.surfaceRaised,
-                )
+                .background(colors.essentialYellow)
                 .semantics { contentDescription = "Send" }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -502,10 +503,13 @@ class CaptureComposerActivity : ComponentActivity() {
             Icon(
                 painter = painterResource(R.drawable.ic_send),
                 contentDescription = null,
+                // Disabled: translucent ink glyph on the same yellow
+                // fill (essentialYellowText would vanish into the
+                // fill in the Dark palettes, where both are #FFD400).
                 tint = if (enabled) {
                     colors.essentialYellowInk
                 } else {
-                    colors.textMuted
+                    colors.essentialYellowInk.copy(alpha = 0.4f)
                 },
                 modifier = Modifier.size(EssenciaSpacing.lg),
             )

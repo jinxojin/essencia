@@ -356,7 +356,10 @@ class EssentialKeyService : AccessibilityService() {
                 } else if (AutoProcessQueue.isEnabled(this@EssentialKeyService)) {
                     AutoProcessQueue.enqueue(this@EssentialKeyService, saved.id)
                 }
-                toast("Screenshot saved")
+                // No success toast (ADR-0046): the composer opening
+                // (or the capture landing in Library) is feedback
+                // enough — the user pressed the key. Error toasts
+                // above remain.
             } catch (e: Exception) {
                 toast("Screenshot could not be saved")
             }
