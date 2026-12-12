@@ -77,12 +77,16 @@
         <!-- Standalone screenshot+text/voice composer (ADR-0039):
              opened by hotkey/notification/assistant after the
              screenshot; own task, excluded from recents, finishes
-             itself on save/cancel so the full app never opens. -->
+             itself on save/cancel so the full app never opens.
+             Translucent bottom-sheet presentation (ADR-0040): the
+             app behind stays visible above the sheet. -->
         <activity
             android:name=".capture.CaptureComposerActivity"
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity="${applicationId}.composer"
+            android:theme="@style/Theme.Essencia.Composer"
+            android:windowDisablePreview="true"
             android:windowSoftInputMode="adjustResize" />
 
         <!-- Quick Settings tile → compose screen (M1). Manual add from

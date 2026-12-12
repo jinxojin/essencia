@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Keyboard: stroked body, filled key dots and spacebar
+         (system tints both). -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.75"
+        android:strokeLineJoin="round"
+        android:pathData="M3.2,6.4 L20.8,6.4 L20.8,17.6 L3.2,17.6 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M6.2,9.3 A1.05,1.05 0 1,1 6.21,9.3 Z M10,9.3 A1.05,1.05 0 1,1 10.01,9.3 Z M13.8,9.3 A1.05,1.05 0 1,1 13.81,9.3 Z M17.6,9.3 A1.05,1.05 0 1,1 17.61,9.3 Z M6.2,12.7 A1.05,1.05 0 1,1 6.21,12.7 Z M17.6,12.7 A1.05,1.05 0 1,1 17.61,12.7 Z M7.6,16 A0.95,0.95 0 1,1 7.61,16 Z M16.4,16 A0.95,0.95 0 1,1 16.41,16 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M9.2,15.4 L14.8,15.4 L14.8,16.6 L9.2,16.6 Z" />
+</vector>

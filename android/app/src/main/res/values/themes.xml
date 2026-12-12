@@ -2,4 +2,52 @@
 <resources>
     <!-- Compose provides its own theming; this is only the host window theme. -->
     <style name="Theme.Essencia" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!-- Screenshot composer (ADR-0039, presentation ADR-0040): a
+         translucent, undimmed window so the app behind stays visible.
+         Only the bottom-anchored sheet inside is opaque; the rest of
+         the window is transparent.
+
+         No launch theatre (ADR-0043): the default splash/starting
+         window and activity enter/exit animations render as a black
+         surface sliding up over the app behind while the sheet
+         appears. A transparent splash with no icon and a near-zero
+         exit, plus null window animations, makes the sheet simply
+         appear over whatever is on screen. -->
+    <style name="Theme.Essencia.Composer" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <!-- Bottom sheet window (ADR-0045): bounds hug the sheet
+             (setLayout WRAP_CONTENT in code) instead of covering
+             the display, so SystemUI takes bar appearance from the
+             app behind and never paints its translucent-window
+             black bar scrim. Not windowIsFloating: that adds large
+             system side margins on this OEM. -->
+        <item name="android:windowAnimationStyle">@style/Theme.Essencia.ComposerWindowAnimation</item>
+        <item name="android:windowSplashScreenBackground">@android:color/transparent</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@null</item>
+        <item name="android:windowSplashScreenAnimationDuration">1</item>
+        <!-- Transparent system bars (ADR-0044): the translucent
+             parent's black bar colors otherwise paint black bars
+             over light apps behind the sheet. Icon appearance is
+             set per-palette in CaptureComposerActivity. -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="Theme.Essencia.ComposerWindowAnimation">
+        <item name="android:activityOpenEnterAnimation">@null</item>
+        <item name="android:activityOpenExitAnimation">@null</item>
+        <item name="android:activityCloseEnterAnimation">@null</item>
+        <item name="android:activityCloseExitAnimation">@null</item>
+        <item name="android:taskOpenEnterAnimation">@null</item>
+        <item name="android:taskOpenExitAnimation">@null</item>
+        <item name="android:taskCloseEnterAnimation">@null</item>
+        <item name="android:taskCloseExitAnimation">@null</item>
+        <item name="android:taskToFrontEnterAnimation">@null</item>
+        <item name="android:taskToFrontExitAnimation">@null</item>
+        <item name="android:taskToBackEnterAnimation">@null</item>
+        <item name="android:taskToBackExitAnimation">@null</item>
+    </style>
 </resources>

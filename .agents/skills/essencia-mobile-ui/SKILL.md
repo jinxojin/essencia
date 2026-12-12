@@ -227,7 +227,26 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   None, single also "Assistant action". Selector labels omit
   "Screenshot" (Text/Voice/Open) to save space; functions still
   screenshot first. Text/Voice open the composer activity directly
-  (ADR-0039) — never the full app. There is no plain-screenshot or
+  (ADR-0039) — never the full app — presented as a bottom sheet
+  over a translucent window (ADR-0040): the app behind stays visible
+  above the sheet, tapping the visible area cancels like
+  Cancel/Back, and there is no screenshot preview inside the sheet
+  (the visible screen is the preview; Text/Voice sheets are the same
+  height, ADR-0041). Inside, it is a message row (ADR-0042): no
+  header, no Cancel — mode toggle (mic/keyboard glyph) at the left
+  switching text ↔ voice in-sheet (draft text survives the round
+  trip; leaving voice discards the recording), field/timer in the
+  middle, one yellow send icon button at the right (text: save;
+  voice: stop + attach). It appears instantly and as a
+  partial-height bottom window (ADR-0045): FLAG_ACTIVITY_NO_ANIMATION
+  stops OEM shell transitions (e.g. Nothing's AppZoomOut) animating
+  the window's black pre-first-frame surface, and the wrap-content
+  frame stops SystemUI painting its black translucent-window bar
+  scrim over light apps (bar colours/appearance are ignored for
+  fullscreen translucent windows — the frame must not cover the
+  display; tap-outside arrives as ACTION_OUTSIDE via
+  FLAG_NOT_TOUCH_MODAL | FLAG_WATCH_OUTSIDE_TOUCH). There is no
+  plain-screenshot or
   plain-voice gesture action; single row disabled until Essential
   Space is freed. Legacy stored values normalize on read.
   Destructive/unpair actions isolated at the group's end or in a confirm

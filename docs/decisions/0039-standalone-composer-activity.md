@@ -1,6 +1,7 @@
 # ADR-0039: Standalone composer activity for screenshot+input
 
 Status: Accepted (2026-12-12). Amends ADR-0038 (combo flows).
+Presentation amended by ADR-0040 (bottom sheet, not full-screen).
 
 ## Context
 
