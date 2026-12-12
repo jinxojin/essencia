@@ -22,6 +22,14 @@ import kotlin.math.ceil
 const val RECORDING_SEGMENT_COUNT = 12
 
 /**
+ * Display sensitivity gain (ADR-0055): the meter lights at
+ * `level × 2` (clamped) — raw RMS sits low for normal speech, so
+ * the recorder keeps its honest no-gain value (ADR-0048) and the
+ * gain lives only here, at the display layer.
+ */
+const val RECORDING_LEVEL_GAIN = 2f
+
+/**
  * Lit segment count for a normalised RMS level: `ceil(level × count)`
  * with the level clamped to `0.0..=1.0` (silence lights none, any
  * signal lights at least one). Mirrors the desktop meter's pure
@@ -34,7 +42,8 @@ fun litRecordingSegments(level: Float, count: Int = RECORDING_SEGMENT_COUNT): In
  * Live microphone level as a row of yellow square segments
  * (ADR-0048, squared per ADR-0053): Essential Yellow lit squares
  * (sharp corners, like the desktop cells) over `dividerStrong`,
- * driven by the recorder's normalised RMS. The level is smoothed
+ * driven by the recorder's normalised RMS at 2× display gain
+ * (ADR-0055). The level is smoothed
  * with a critically-damped spring (desktop token stiffness range,
  * no overshoot per the mobile motion law; system reduced-motion
  * duration scale snaps it instantly).
@@ -43,7 +52,7 @@ fun litRecordingSegments(level: Float, count: Int = RECORDING_SEGMENT_COUNT): In
 fun RecordingLevelMeter(level: Float) {
     val colors = EssenciaTheme.colors
     val smoothed by animateFloatAsState(
-        targetValue = level.coerceIn(0f, 1f),
+        targetValue = (level * RECORDING_LEVEL_GAIN).coerceIn(0f, 1f),
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMedium,

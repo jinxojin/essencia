@@ -7,6 +7,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -21,7 +27,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -37,8 +42,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,27 +50,35 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.Icon
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -77,25 +88,41 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import dev.essencia.mobile.R
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.library.decodeSampled
 import dev.essencia.mobile.theme.EssenciaPalette
 import dev.essencia.mobile.theme.EssenciaTokens
-import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CoreHandle
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.roundToInt
+
+/**
+ * Entrance/cancel spring (ADR-0051/0052, gentler per ADR-0055):
+ * critically damped (no overshoot, mobile motion law) at
+ * MediumLow stiffness — slightly smoother than the original
+ * Medium. The exact same spec drives the cancel reversal, so
+ * dismiss is the entry played backwards.
+ */
+private val ENTRY_SPRING = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = Spring.StiffnessMediumLow,
+)
 
 /**
  * Standalone screenshot-input composer (ADR-0039): opened directly
@@ -146,6 +173,14 @@ class CaptureComposerActivity : ComponentActivity() {
 
     private var recorder: VoiceRecorder? = null
 
+    /** Insets controller kept for the focus-time hide (ADR-0058). */
+    private var insetsController: WindowInsetsControllerCompat? = null
+
+    /** Cancel handler registered by the composer content (ADR-0055):
+     *  Back runs the reverse-entry animation through it; null before
+     *  composition / after dispose falls back to an instant finish. */
+    private var cancelRequest: (() -> Unit)? = null
+
     /** Temp screenshot handed over by the service (ADR-0052);
      *  deleted on destroy — the core copies its bytes on save. */
     private var tempImagePath: String? = null
@@ -163,7 +198,11 @@ class CaptureComposerActivity : ComponentActivity() {
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    finishNoAnimation()
+                    // Cancel runs the entry animation backwards
+                    // (ADR-0055) inside the content; only an
+                    // uncomposed content finishes instantly.
+                    val cancel = cancelRequest
+                    if (cancel != null) cancel() else finishNoAnimation()
                 }
             },
         )
@@ -173,9 +212,29 @@ class CaptureComposerActivity : ComponentActivity() {
         // restored; icons are always light because the surround is
         // always black (ExtraDark token), whatever the palette.
         enableEdgeToEdge()
-        WindowInsetsControllerCompat(window, window.decorView).apply {
+        val insetsController =
+            WindowInsetsControllerCompat(window, window.decorView)
+        this.insetsController = insetsController
+        insetsController.apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
+            // Hide the live status bar for the whole presentation
+            // (ADR-0058): the screenshot already contains its own
+            // frozen status bar aligned to the screen rect, so a
+            // visible live bar doubles it during shrink/expand and
+            // its black window background swaps jankily against the
+            // screenshot's bar at finish. Transient swipe reveals
+            // it; the system restores it when this window finishes.
+            // Posted so the hide lands before the first frame.
+            systemBarsBehavior =
+                WindowInsetsControllerCompat
+                    .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        window.decorView.post {
+            insetsController.hide(
+                WindowInsetsCompat.Type.statusBars() or
+                    WindowInsetsCompat.Type.navigationBars(),
+            )
         }
         val themePrefs = getSharedPreferences("essencia_theme", MODE_PRIVATE)
         val themeMode = themePrefs.getString("theme_mode", "system") ?: "system"
@@ -196,16 +255,65 @@ class CaptureComposerActivity : ComponentActivity() {
         val imagePath = intent.getStringExtra(EXTRA_IMAGE_PATH).orEmpty()
         val sourceTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         tempImagePath = imagePath.takeIf { it.isNotBlank() }
+        // Pre-decode at full resolution BEFORE the first frame
+        // (ADR-0060): the async produceState decode landed
+        // mid-entry, popping the image in after several black
+        // frames and hitching the spring start. The decode runs
+        // on IO while this window is still the black starting
+        // window (windowBackground == the black surround), so
+        // the wait is invisible. Null (missing/undecodable)
+        // falls back to the async path in CropImageArea.
+        val preloadBitmap: ImageBitmap? = if (imagePath.isBlank()) {
+            null
+        } else {
+            runBlocking(Dispatchers.IO) {
+                decodeSampled(File(imagePath), targetPx = 4096)
+            }
+        }
         setContent {
             EssenciaTheme(palette) {
                 ComposerContent(
                     initialMode = mode,
                     imagePath = imagePath,
                     sourceTitle = sourceTitle,
+                    initialBitmap = preloadBitmap,
                     onRecorderReady = { recorder = it },
                     onFinish = { finishNoAnimation() },
+                    onRegisterCancel = { cancelRequest = it },
+                    onWindowAlpha = { setWindowAlpha(it) },
                 )
             }
+        }
+    }
+
+    /**
+     * Window-level alpha for the cancel exit fade (ADR-0060
+     * follow-up): WM blends the whole window (incl. the bitmap
+     * surface) over the activity below, so the aligned handoff
+     * is a crossfade and the surface teardown frame is masked.
+     * Only driven during the last quarter of the reverse.
+     */
+    private fun setWindowAlpha(alpha: Float) {
+        val lp = window.attributes
+        if (lp.alpha != alpha) {
+            lp.alpha = alpha
+            window.attributes = lp
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // The pre-attach post{} hide is a no-op (controller needs an
+        // attached window — verified on device, ADR-0058): re-hide
+        // on every focus gain, which is also after any transient
+        // swipe reveal settles. Guarded to focus gained only.
+        if (hasFocus) {
+            // Both bars: status-only hide was ignored on this OEM
+            // (verified on device) — full immersive hide is honored.
+            insetsController?.hide(
+                WindowInsetsCompat.Type.statusBars() or
+                    WindowInsetsCompat.Type.navigationBars(),
+            )
         }
     }
 
@@ -289,8 +397,11 @@ class CaptureComposerActivity : ComponentActivity() {
         initialMode: String,
         imagePath: String,
         sourceTitle: String,
+        initialBitmap: ImageBitmap?,
         onRecorderReady: (VoiceRecorder) -> Unit,
         onFinish: () -> Unit,
+        onRegisterCancel: ((() -> Unit)?) -> Unit,
+        onWindowAlpha: (Float) -> Unit,
     ) {
         val colors = EssenciaTheme.colors
         val context = LocalContext.current
@@ -320,16 +431,16 @@ class CaptureComposerActivity : ComponentActivity() {
             }
         }
 
-        // Bottom inset the sheet must clear: whichever is taller, the
-        // IME when it is up or the navigation bar when it is not. This
-        // replaces the old full-screen windowInsetsPadding/imePadding
-        // pair now that only the sheet is laid out (ADR-0040).
+        // Bottom clearance: IME only (ADR-0059). The navigation
+        // bar is hidden for the presentation (ADR-0058) and its
+        // inset animates to zero during entry — deriving layout
+        // from it resized the crop container mid-shrink (visible
+        // jank). With the bar hidden the settled nav inset is 0
+        // anyway; the dock is invisible until the shrink midpoint,
+        // by which the hide has landed.
         val density = LocalDensity.current
         val bottomInset = with(density) {
-            maxOf(
-                WindowInsets.ime.getBottom(density),
-                WindowInsets.navigationBars.getBottom(density),
-            ).toDp()
+            WindowInsets.ime.getBottom(density).toDp()
         }
         val sheetSource = remember { MutableInteractionSource() }
 
@@ -337,18 +448,20 @@ class CaptureComposerActivity : ComponentActivity() {
         // entry; on send the whole presentation (image + dock)
         // slides right off-screen, then the activity finishes.
         // Animatable-driven (ADR-0052): guaranteed to start at 0 on
-        // first frame and animate on entry.
+        // first frame and animate on entry. ENTRY_SPRING is the
+        // gentler MediumLow spec (ADR-0055).
         val dockAnim = remember { Animatable(0f) }
+        // Dock entry is sequenced AFTER the shrink (ADR-0057): the
+        // screenshot starts shrinking first, and the dock glides
+        // in once the shrink passes its midpoint (CropImageArea
+        // reports via onShrinkMidway). The 900ms fallback covers
+        // the bitmap-never-arrives path (error state), where no
+        // shrink ever runs but the dock/Close must still show.
+        var dockEntryReady by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
-            dockAnim.animateTo(
-                1f,
-                spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMedium,
-                ),
-            )
+            delay(900)
+            dockEntryReady = true
         }
-        val dockProgress = dockAnim.value
         var exiting by remember { mutableStateOf(false) }
         val exitAnim = remember { Animatable(0f) }
         LaunchedEffect(exiting) {
@@ -358,6 +471,56 @@ class CaptureComposerActivity : ComponentActivity() {
                     tween(300, easing = FastOutSlowInEasing),
                 )
                 onFinish()
+            }
+        }
+
+        // Cancel motion (ADR-0055): dismiss plays the entry
+        // backwards with the same spring — the dock glides back
+        // down (dockAnim 1 → 0, reusing its entry graphicsLayer)
+        // while CropImageArea expands the screenshot back to
+        // full-coverage scale. The activity finishes once both
+        // legs land (with a fallback timeout for the no-bitmap
+        // case, where the image leg never runs). Back arrives via
+        // onRegisterCancel (re-registered every recomposition so
+        // the handler always sees current busy/exiting state);
+        // Back while saving or already exiting/cancelling is
+        // ignored.
+        var cancelling by remember { mutableStateOf(false) }
+        var dockReversed by remember { mutableStateOf(false) }
+        var imageReversed by remember { mutableStateOf(false) }
+        var cancelFinished by remember { mutableStateOf(false) }
+        fun finishCancelOnce() {
+            if (!cancelFinished) {
+                cancelFinished = true
+                onFinish()
+            }
+        }
+        SideEffect {
+            onRegisterCancel {
+                if (!busy && !exiting && !cancelling) cancelling = true
+            }
+        }
+        DisposableEffect(Unit) {
+            onDispose { onRegisterCancel(null) }
+        }
+        LaunchedEffect(dockEntryReady) {
+            if (dockEntryReady && !cancelling) {
+                dockAnim.animateTo(1f, ENTRY_SPRING)
+            }
+        }
+        LaunchedEffect(cancelling) {
+            if (cancelling) {
+                dockAnim.animateTo(0f, ENTRY_SPRING)
+                dockReversed = true
+            }
+        }
+        LaunchedEffect(dockReversed, imageReversed) {
+            if (dockReversed && imageReversed) finishCancelOnce()
+        }
+        LaunchedEffect(cancelling) {
+            if (cancelling) {
+                delay(1200)
+                finishCancelOnce()
             }
         }
         val screenWPx = with(density) {
@@ -379,8 +542,13 @@ class CaptureComposerActivity : ComponentActivity() {
         ) {
             CropImageArea(
                 imageFile = imageFile,
+                initialBitmap = initialBitmap,
                 crop = crop,
                 onCropChange = { crop = it },
+                reverseShrink = cancelling,
+                onShrinkReversed = { imageReversed = true },
+                onShrinkMidway = { dockEntryReady = true },
+                onReverseAlpha = onWindowAlpha,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
@@ -388,7 +556,12 @@ class CaptureComposerActivity : ComponentActivity() {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    // dockAnim.value read HERE (draw phase, ADR-0056):
+                    // reading it in composition recomposed the whole
+                    // dock — text field included — on every frame of
+                    // the glide, which is what made entry lag.
                     .graphicsLayer {
+                        val dockProgress = dockAnim.value
                         translationY =
                             (1f - dockProgress) * EssenciaSpacing.xxl.toPx()
                         alpha = dockProgress
@@ -436,7 +609,10 @@ class CaptureComposerActivity : ComponentActivity() {
                         label = "Close",
                         variant = EssenciaButtonVariant.Primary,
                         modifier = Modifier.fillMaxWidth(),
-                        onClick = onFinish,
+                        // Same reverse-entry exit as Back (ADR-0055);
+                        // with no bitmap loaded the fallback timeout
+                        // finishes after the dock leg.
+                        onClick = { if (!cancelling) cancelling = true },
                     )
                     return@Column
                 }
@@ -447,8 +623,10 @@ class CaptureComposerActivity : ComponentActivity() {
                         // Send success exits via the slide-right
                         // animation (ADR-0051), busy guards the dock.
                         onFinish = {
-                            busy = true
-                            exiting = true
+                            if (!cancelling) {
+                                busy = true
+                                exiting = true
+                            }
                         },
                         onSwitchToText = { composerMode = MODE_TEXT },
                         onSave = { file, durationMs, done ->
@@ -504,7 +682,7 @@ class CaptureComposerActivity : ComponentActivity() {
                         ComposerModeToggle(
                             iconRes = R.drawable.ic_microphone,
                             description = "Voice input",
-                            enabled = !busy,
+                            enabled = !busy && !cancelling,
                             onClick = { composerMode = MODE_VOICE },
                         )
                         Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
@@ -533,7 +711,7 @@ class CaptureComposerActivity : ComponentActivity() {
                             // Empty text is submittable (ADR-0052): a
                             // blank send saves the (possibly cropped)
                             // screenshot capture with no text attached.
-                            enabled = !busy,
+                            enabled = !busy && !cancelling,
                             onClick = {
                                 busy = true
                                 scope.launch {
@@ -597,28 +775,44 @@ class CaptureComposerActivity : ComponentActivity() {
     @Composable
     private fun CropImageArea(
         imageFile: File?,
+        initialBitmap: ImageBitmap?,
         crop: NormRect,
         onCropChange: (NormRect) -> Unit,
         modifier: Modifier = Modifier,
+        reverseShrink: Boolean = false,
+        onShrinkReversed: () -> Unit = {},
+        onShrinkMidway: () -> Unit = {},
+        onReverseAlpha: (Float) -> Unit = {},
     ) {
         val colors = EssenciaTheme.colors
         val density = LocalDensity.current
         val configuration = LocalConfiguration.current
-        val statusTop = with(density) {
-            WindowInsets.statusBars.getTop(density).toDp()
-        }
+        // No status-bar inset term (ADR-0059): the bar is hidden
+        // for the presentation and its inset animates during
+        // entry — feeding it into the top padding resized the
+        // fit rect mid-shrink. Fixed token padding (ADR-0061);
+        // geometry is stable from the first frame.
         var containerSize by remember { mutableStateOf(IntSize.Zero) }
-        val bitmap = dev.essencia.mobile.library.rememberCaptureBitmap(
-            imageFile,
+        // Pre-decoded bitmap wins (ADR-0060); the async decode is
+        // skipped entirely on that path (file=null) so the image
+        // exists on the first frame.
+        val asyncBitmap = dev.essencia.mobile.library.rememberCaptureBitmap(
+            if (initialBitmap != null) null else imageFile,
             "full",
         )
+        val bitmap = initialBitmap ?: asyncBitmap
+        // Generous black margin around the shrunk image
+        // (ADR-0061): xl sides / lg top+bottom — the image sits
+        // smaller with breathing room instead of crowding the
+        // screen edges and dock. padStartPx/padTopPx below must
+        // match these tokens for the alignment math.
         Box(
             modifier = modifier
                 .padding(
-                    start = EssenciaSpacing.md,
-                    top = statusTop + EssenciaSpacing.sm,
-                    end = EssenciaSpacing.md,
-                    bottom = EssenciaSpacing.sm,
+                    start = EssenciaSpacing.xl,
+                    top = EssenciaSpacing.lg,
+                    end = EssenciaSpacing.xl,
+                    bottom = EssenciaSpacing.lg,
                 )
                 .onSizeChanged { containerSize = it },
         ) {
@@ -645,21 +839,95 @@ class CaptureComposerActivity : ComponentActivity() {
                             configuration.screenHeightDp.dp.toPx()
                         } / fit.height,
                     ).coerceAtLeast(1f)
-                    LaunchedEffect(fit.width, fit.height) {
-                        if (!shrinkPrimed) {
+                    // One effect owns the scale in both directions
+                    // (ADR-0055): keying on reverseShrink cancels an
+                    // in-flight entry, and the cancel leg animates
+                    // from the current value back to full-coverage
+                    // scale with the same ENTRY_SPRING — the entry
+                    // played backwards — then reports completion so
+                    // the caller can finish once the dock leg lands.
+                    LaunchedEffect(fit.width, fit.height, reverseShrink) {
+                        if (reverseShrink) {
+                            shrinkAnim.animateTo(startScale, ENTRY_SPRING)
+                            onShrinkReversed()
+                        } else if (!shrinkPrimed) {
                             shrinkPrimed = true
                             shrinkAnim.snapTo(startScale)
-                            shrinkAnim.animateTo(
-                                1f,
-                                spring(
-                                    dampingRatio =
-                                        Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMedium,
-                                ),
-                            )
+                            shrinkAnim.animateTo(1f, ENTRY_SPRING)
+                        } else if (shrinkAnim.value != 1f) {
+                            // Fit changed mid-entry (the status-bar
+                            // inset animating to zero when the bar
+                            // hides, ADR-0058): this effect restart
+                            // cancelled the spring mid-flight with
+                            // the primed flag already set, stranding
+                            // the image expanded. Resume toward the
+                            // settled fit from the current value.
+                            shrinkAnim.animateTo(1f, ENTRY_SPRING)
                         }
                     }
-                    val imageScale = shrinkAnim.value
+                    // Dock sequencing (ADR-0057): report once the
+                    // entry shrink passes its midpoint so the dock
+                    // glides in during the shrink's second half, not
+                    // simultaneously at t=0. Keyed on shrinkPrimed so
+                    // the flow starts after the snap-to-coverage
+                    // (the primed flag flips in the same synchronous
+                    // block as the snap, before the spring runs).
+                    val midScale = 1f + (startScale - 1f) * 0.5f
+                    LaunchedEffect(
+                        fit.width, fit.height, shrinkPrimed, reverseShrink,
+                    ) {
+                        if (shrinkPrimed && !reverseShrink) {
+                            snapshotFlow { shrinkAnim.value }
+                                .first { it <= midScale }
+                            onShrinkMidway()
+                        }
+                    }
+                    // Exit window-alpha reporter (ADR-0060
+                    // follow-up): while cancelling, map the
+                    // shrink fraction to a window alpha that
+                    // reaches 0 over the last 10% of the reverse.
+                    // Narrow on purpose: earlier fades double-image
+                    // (surface still travelling); by f=0.9 the
+                    // surface is within a few px of final, so the
+                    // crossfade is invisible and still masks the
+                    // teardown frame. Runs until the activity
+                    // finishes (effect cancelled on dispose).
+                    LaunchedEffect(reverseShrink) {
+                        if (reverseShrink && startScale > 1f) {
+                            snapshotFlow { shrinkAnim.value }.collect { s ->
+                                val f = ((s - 1f) / (startScale - 1f))
+                                    .coerceIn(0f, 1f)
+                                onReverseAlpha(
+                                    ((1f - f) / 0.10f).coerceIn(0f, 1f),
+                                )
+                            }
+                        }
+                    }
+                    // Alignment correction (ADR-0056): scaling about
+                    // the fit centre alone lands the expanded image
+                    // offset from the real screen (fit centre sits
+                    // above screen centre — the dock takes the
+                    // bottom), so cancel snapped/slid on finish.
+                    // Interpolating this translation alongside the
+                    // scale maps the expanded fit rect exactly onto
+                    // the full screen rect, making entry start and
+                    // cancel end pixel-aligned with the live screen.
+                    val screenWPxLocal = with(density) {
+                        configuration.screenWidthDp.dp.toPx()
+                    }
+                    val screenHPxLocal = with(density) {
+                        configuration.screenHeightDp.dp.toPx()
+                    }
+                    val padStartPx = with(density) {
+                        EssenciaSpacing.xl.toPx()
+                    }
+                    val padTopPx = with(density) {
+                        EssenciaSpacing.lg.toPx()
+                    }
+                    val alignDx = screenWPxLocal / 2f -
+                        (padStartPx + fit.left + fit.width / 2f)
+                    val alignDy = screenHPxLocal / 2f -
+                        (padTopPx + fit.top + fit.height / 2f)
                     val latestCrop by rememberUpdatedState(crop)
                     var activeCorner by remember {
                         mutableStateOf<CropCorner?>(null)
@@ -681,6 +949,36 @@ class CaptureComposerActivity : ComponentActivity() {
                     }
                     val fitWidthDp = with(density) { fit.width.toDp() }
                     val fitHeightDp = with(density) { fit.height.toDp() }
+                    // Crop frame corner radius (ADR-0061): display
+                    // radius at full-frame, gentler for partials.
+                    val frameRadiusDp = if (crop.isFull()) 38.dp else 24.dp
+                    // Shared shrink/alignment transform (ADR-0056,
+                    // applied to BOTH the bitmap surface and the
+                    // crop overlay, ADR-0060): shrinkAnim.value is
+                    // read in the draw phase, so in composition it
+                    // never recomposes. Applied to the SurfaceView
+                    // it becomes a compositor surface transform —
+                    // the bitmap is drawn once and scaled by
+                    // SurfaceFlinger, no app redraw per frame.
+                    val layerBlock: GraphicsLayerScope.() -> Unit = {
+                        val s = shrinkAnim.value
+                        scaleX = s
+                        scaleY = s
+                        val alignFraction =
+                            if (startScale > 1f) {
+                                ((s - 1f) / (startScale - 1f))
+                                    .coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            }
+                        translationX = alignFraction * alignDx
+                        translationY = alignFraction * alignDy
+                        // No layer alpha here: the exit fade is the
+                        // WINDOW's alpha (ADR-0060 follow-up) — a
+                        // layer fade only exposes this window's
+                        // black background, since WM hides the
+                        // window below a fullscreen opaque one.
+                    }
                     Box(
                         modifier = Modifier
                             .offset {
@@ -693,15 +991,169 @@ class CaptureComposerActivity : ComponentActivity() {
                                 width = fitWidthDp,
                                 height = fitHeightDp,
                             )
-                            .graphicsLayer {
-                                scaleX = imageScale
-                                scaleY = imageScale
-                            }
-                            .clip(RoundedCornerShape(EssenciaRadius.medium))
                             .semantics {
                                 contentDescription =
                                     "Screenshot. Drag corners or inside to crop."
                             }
+
+                    ) {
+                        // Bitmap surface (ADR-0060): drawn once into
+                        // a SurfaceView; the shared layerBlock
+                        // transform scales the surface in the
+                        // compositor. Keyed on the bitmap so the
+                        // async-fallback path redraws on arrival.
+                        key(bitmap) {
+                            BitmapSurfaceView(
+                                bitmap = bitmap.asAndroidBitmap(),
+                                cornerRadiusPx = with(density) {
+                                    // Display corner radius (100px
+                                    // @420dpi ≈ 38dp): the a11y
+                                    // screenshot fills its corner
+                                    // triangles (outside the display
+                                    // curve) with SysUI grey — only a
+                                    // clip at the display radius
+                                    // hides it fully (ADR-0060).
+                                    38.dp.toPx()
+                                },
+                                // Translation via layout offset, NOT
+                                // graphicsLayer (ADR-0060 follow-up):
+                                // SurfaceView surface placement does
+                                // not honor graphicsLayer translation
+                                // reliably (exit landing slid), but
+                                // follows layout position exactly.
+                                // Scale stays in the layer (that part
+                                // the surface honors). The offset
+                                // lambda reads the animatable in the
+                                // layout phase — no recomposition.
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .offset {
+                                        val s = shrinkAnim.value
+                                        val f = if (startScale > 1f) {
+                                            ((s - 1f) / (startScale - 1f))
+                                                .coerceIn(0f, 1f)
+                                        } else {
+                                            0f
+                                        }
+                                        IntOffset(
+                                            (f * alignDx).roundToInt(),
+                                            (f * alignDy).roundToInt(),
+                                        )
+                                    }
+                                    .graphicsLayer {
+                                        val s = shrinkAnim.value
+                                        scaleX = s
+                                        scaleY = s
+                                    },
+                            )
+                        }
+                        // Crop overlay (dims/frame/handles below),
+                        // transformed identically to the surface.
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(38.dp))
+                                .graphicsLayer(layerBlock),
+                        ) {
+                        if (!crop.isFull()) {
+                            // Four dim regions partitioning the area
+                            // outside the crop (ADR-0050): top/bottom
+                            // span the full width; left/right are
+                            // explicitly offset to the crop's vertical
+                            // band only. (Centre-aligned left/right
+                            // overlapped top/bottom whenever the crop
+                            // wasn't vertically centred, double-
+                            // darkening the corners.)
+                            val dim = Color.Black.copy(alpha = 0.55f)
+                            val cropHeightDp = cropBottomDp - cropTopDp
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopStart)
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(crop.top)
+                                    .background(dim),
+                            )
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(1f - crop.bottom)
+                                    .background(dim),
+                            )
+                            Box(
+                                Modifier
+                                    .offset(x = 0.dp, y = cropTopDp)
+                                    .size(
+                                        width = cropLeftDp,
+                                        height = cropHeightDp,
+                                    )
+                                    .background(dim),
+                            )
+                            Box(
+                                Modifier
+                                    .offset(x = cropRightDp, y = cropTopDp)
+                                    .size(
+                                        width = fitWidthDp - cropRightDp,
+                                        height = cropHeightDp,
+                                    )
+                                    .background(dim),
+                            )
+                        }
+                        // Crop frame. Drawn in the draw phase with a
+                        // width that thins to zero as the image
+                        // expands to the screen rect (ADR-0057):
+                        // displayed width = stroke × layer scale, so
+                        // divide the ramp by the scale — the border
+                        // dissolves into the screen edge instead of
+                        // thickening with the expansion and popping
+                        // off when the activity finishes. (Entry is
+                        // the mirror: no border at full-screen start,
+                        // full 1dp once settled.)
+                        Box(
+                            Modifier
+                                .offset(x = cropLeftDp, y = cropTopDp)
+                                .size(
+                                    width = cropRightDp - cropLeftDp,
+                                    height = cropBottomDp - cropTopDp,
+                                )
+                                .drawBehind {
+                                    val s = shrinkAnim.value
+                                    val f = if (startScale > 1f) {
+                                        ((s - 1f) / (startScale - 1f))
+                                            .coerceIn(0f, 1f)
+                                    } else {
+                                        0f
+                                    }
+                                    val w = (1.dp.toPx() * (1f - f) / s)
+                                        .coerceAtLeast(0f)
+                                    if (w > 0f) {
+                                        // Rounded frame corners
+                                        // (ADR-0061): display radius
+                                        // at full-frame, gentler
+                                        // radius for partial crops.
+                                        val radiusPx = frameRadiusDp.toPx()
+                                            .coerceAtMost(
+                                                minOf(size.width, size.height) / 2f,
+                                            )
+                                        drawRoundRect(
+                                            color = colors.essentialYellow,
+                                            topLeft = Offset.Zero,
+                                            size = size,
+                                            cornerRadius = CornerRadius(
+                                                radiusPx, radiusPx,
+                                            ),
+                                            style = Stroke(width = w),
+                                        )
+                                    }
+                                },
+                        )
+                        }
+                        // Corner handles (outside the clipped
+                        // overlay so the 38dp display-radius clip
+                        // doesn't swallow them, ADR-0060).
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
                             .pointerInput(fit.width, fit.height) {
                                 detectDragGestures(
                                     onDragStart = { offset ->
@@ -809,75 +1261,29 @@ class CaptureComposerActivity : ComponentActivity() {
                                         creating = false
                                     },
                                 )
-                            },
-                    ) {
-                        Image(
-                            bitmap = bitmap,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                        if (!crop.isFull()) {
-                            // Four dim regions partitioning the area
-                            // outside the crop (ADR-0050): top/bottom
-                            // span the full width; left/right are
-                            // explicitly offset to the crop's vertical
-                            // band only. (Centre-aligned left/right
-                            // overlapped top/bottom whenever the crop
-                            // wasn't vertically centred, double-
-                            // darkening the corners.)
-                            val dim = Color.Black.copy(alpha = 0.55f)
-                            val cropHeightDp = cropBottomDp - cropTopDp
-                            Box(
-                                Modifier
-                                    .align(Alignment.TopStart)
-                                    .fillMaxWidth()
-                                    .fillMaxHeight(crop.top)
-                                    .background(dim),
-                            )
-                            Box(
-                                Modifier
-                                    .align(Alignment.BottomStart)
-                                    .fillMaxWidth()
-                                    .fillMaxHeight(1f - crop.bottom)
-                                    .background(dim),
-                            )
-                            Box(
-                                Modifier
-                                    .offset(x = 0.dp, y = cropTopDp)
-                                    .size(
-                                        width = cropLeftDp,
-                                        height = cropHeightDp,
-                                    )
-                                    .background(dim),
-                            )
-                            Box(
-                                Modifier
-                                    .offset(x = cropRightDp, y = cropTopDp)
-                                    .size(
-                                        width = fitWidthDp - cropRightDp,
-                                        height = cropHeightDp,
-                                    )
-                                    .background(dim),
-                            )
-                        }
-                        // Crop frame.
-                        Box(
-                            Modifier
-                                .offset(x = cropLeftDp, y = cropTopDp)
-                                .size(
-                                    width = cropRightDp - cropLeftDp,
-                                    height = cropBottomDp - cropTopDp,
-                                )
-                                .border(1.dp, colors.essentialYellow),
-                        )
-                        // Corner handles.
+                            }
+                                .graphicsLayer(layerBlock),
+                        ) {
                         val half = EssenciaSpacing.smd / 2
+                        // Handle centers sit ON the frame's corner
+                        // arcs (ADR-0061): inset from the square
+                        // corner along the diagonal to the arc
+                        // midpoint, r·(1 − 1/√2) — dots ride the
+                        // border instead of floating off-curve.
+                        // Effective radius mirrors the drawBehind
+                        // clamp (≤ half the smaller dimension).
+                        val arcInset = minOf(
+                            frameRadiusDp,
+                            minOf(
+                                cropRightDp - cropLeftDp,
+                                cropBottomDp - cropTopDp,
+                            ) / 2,
+                        ) * (1f - 0.7071f)
                         listOf(
-                            cropLeftDp to cropTopDp,
-                            cropRightDp to cropTopDp,
-                            cropLeftDp to cropBottomDp,
-                            cropRightDp to cropBottomDp,
+                            (cropLeftDp + arcInset) to (cropTopDp + arcInset),
+                            (cropRightDp - arcInset) to (cropTopDp + arcInset),
+                            (cropLeftDp + arcInset) to (cropBottomDp - arcInset),
+                            (cropRightDp - arcInset) to (cropBottomDp - arcInset),
                         ).forEach { (hx, hy) ->
                             Box(
                                 Modifier
@@ -891,6 +1297,7 @@ class CaptureComposerActivity : ComponentActivity() {
                                         CircleShape,
                                     ),
                             )
+                        }
                         }
                     }
                 }
@@ -1132,5 +1539,91 @@ class CaptureComposerActivity : ComponentActivity() {
                 runOnUiThread { onStarted(file) }
             }
         }.start()
+    }
+}
+
+/**
+ * The screenshot as a drawn-once surface (ADR-0060): the bitmap is
+ * rasterized into a [SurfaceView] on surface creation/resize only.
+ * The shrink/cancel springs transform this view, so SurfaceFlinger
+ * scales the surface texture per frame with zero app redraws —
+ * the in-app equivalent of Nothing's shell-transition surface
+ * animation. Rounded corners are clipped in the canvas at draw
+ * time (a Compose clip cannot reach a child surface).
+ */
+@Composable
+private fun BitmapSurfaceView(
+    bitmap: Bitmap,
+    cornerRadiusPx: Float,
+    modifier: Modifier = Modifier,
+) {
+    val currentBitmap by rememberUpdatedState(bitmap)
+    val currentRadius by rememberUpdatedState(cornerRadiusPx)
+    AndroidView(
+        factory = { context ->
+            SurfaceView(context).apply {
+                // Opaque (default): corners are filled black in
+                // the canvas (drawBitmapSurface), so nothing from
+                // the window behind can leak through the rounded
+                // clip — with a transparent format + transparent
+                // window bg, the underlying app showed through.
+                holder.setFormat(android.graphics.PixelFormat.OPAQUE)
+                holder.addCallback(
+                    object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) {
+                            drawBitmapSurface(
+                                holder, currentBitmap, currentRadius,
+                            )
+                        }
+
+                        override fun surfaceChanged(
+                            holder: SurfaceHolder,
+                            format: Int,
+                            width: Int,
+                            height: Int,
+                        ) {
+                            drawBitmapSurface(
+                                holder, currentBitmap, currentRadius,
+                            )
+                        }
+
+                        override fun surfaceDestroyed(holder: SurfaceHolder) =
+                            Unit
+                    },
+                )
+            }
+        },
+        modifier = modifier,
+    )
+}
+
+private fun drawBitmapSurface(
+    holder: SurfaceHolder,
+    bitmap: Bitmap,
+    cornerRadiusPx: Float,
+) {
+    val canvas = holder.lockCanvas() ?: return
+    try {
+        if (canvas.width <= 0 || canvas.height <= 0) return
+        canvas.drawColor(android.graphics.Color.BLACK)
+        val clip = Path().apply {
+            addRoundRect(
+                RectF(
+                    0f, 0f,
+                    canvas.width.toFloat(), canvas.height.toFloat(),
+                ),
+                cornerRadiusPx, cornerRadiusPx,
+                Path.Direction.CW,
+            )
+        }
+        canvas.clipPath(clip)
+        canvas.drawBitmap(
+            bitmap,
+            null,
+            Rect(0, 0, canvas.width, canvas.height),
+            Paint(Paint.FILTER_BITMAP_FLAG),
+        )
+    } finally {
+        holder.unlockCanvasAndPost(canvas)
     }
 }

@@ -15,10 +15,15 @@
          exit, plus null window animations, makes the sheet simply
          appear over whatever is on screen. -->
     <style name="Theme.Essencia.Composer" parent="android:Theme.Translucent.NoTitleBar">
-        <!-- Opaque black surround (ADR-0049): the fullscreen window
-             is the Nothing capture presentation — shrunk screenshot
-             on black with the dock below. -->
-        <item name="android:windowBackground">@android:color/black</item>
+        <!-- Transparent window background (ADR-0060 follow-up):
+             the black surround is drawn by the content Column
+             (ExtraDark token, ADR-0049), NOT the window. An opaque
+             black window background turned the cancel exit-fade
+             into a ~200ms black blink before finish; transparent
+             lets the fade hand directly to the aligned screen
+             behind, and the entry starting window shows the app
+             (identical to the aligned screenshot) during decode. -->
+        <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowContentOverlay">@null</item>
         <item name="android:backgroundDimEnabled">false</item>
         <!-- Bottom sheet window (ADR-0045): bounds hug the sheet

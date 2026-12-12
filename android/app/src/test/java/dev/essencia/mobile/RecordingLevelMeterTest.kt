@@ -1,5 +1,6 @@
 package dev.essencia.mobile
 
+import dev.essencia.mobile.capture.RECORDING_LEVEL_GAIN
 import dev.essencia.mobile.capture.litRecordingSegments
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -28,6 +29,16 @@ class RecordingLevelMeterTest {
     fun fullScaleLightsEveryDotAndClamps() {
         assertEquals(12, litRecordingSegments(1f))
         assertEquals(12, litRecordingSegments(1.5f))
+    }
+
+    @Test
+    fun displayGainDoublesSensitivity() {
+        // ADR-0055: level 0.25 lights 6 segments through the 2x gain,
+        // and anything at/above half-scale saturates the meter.
+        assertEquals(2f, RECORDING_LEVEL_GAIN, 0f)
+        assertEquals(6, litRecordingSegments(0.25f * RECORDING_LEVEL_GAIN))
+        assertEquals(12, litRecordingSegments(0.5f * RECORDING_LEVEL_GAIN))
+        assertEquals(12, litRecordingSegments(0.9f * RECORDING_LEVEL_GAIN))
     }
 
     @Test

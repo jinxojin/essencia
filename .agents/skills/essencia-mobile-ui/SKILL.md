@@ -229,10 +229,40 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   screenshot first. Text/Voice open the composer activity directly
   (ADR-0039) — never the full app — presented Nothing-style
   (ADR-0049): a fullscreen black window (ExtraDark token in every
-  palette) where the captured screen shrinks in (Animatable spring
-  from full-coverage scale to its inset fit, dock gliding up alongside;
+  palette; the screenshot is pre-decoded before frame 1 and
+  drawn ONCE into a SurfaceView that the springs transform —
+  SurfaceFlinger scales the surface (the in-app equivalent of
+  Nothing's shell-transition leash), crop overlay as a sibling
+  layer under the same transform; never animate a full-res
+  Compose Image per frame; surface translation goes through
+  layout offset (graphicsLayer translation is unreliable for
+  SurfaceView placement), corners clip at the 38dp display
+  radius (screenshot corner-fill), and the cancel handoff fades
+  via WINDOW alpha over the last 10% (layer fades only expose
+  the black window bg; the surface otherwise flashes a doubled
+  teardown frame) — ADR-0060. The live system bars are hidden for the whole
+  presentation (both — Nothing OS ignores a status-only hide;
+  applied on window-focus gain, pre-attach hides are no-ops) —
+  the screenshot carries its own frozen bar, so a visible live
+  bar doubles it and swaps jankily at finish; transient swipe
+  reveals them, system restores them on finish; composer layout
+  ignores live bar insets entirely (fixed sm top, IME-only
+  bottom) so the hide animation can't resize the fit rect
+  mid-shrink — ADR-0058/0059)
+  where the captured screen shrinks in (Animatable spring
+  from full-coverage scale to its inset fit; the dock glides up
+  only once the shrink passes its midpoint, not at t=0, and the
+  yellow crop border thins to zero as the image expands back to
+  the screen rect on cancel — ADR-0057;
   on send the whole presentation slides right off-screen before
-  finishing — ADR-0051) to a croppable image on black — drag corners/inside/
+  finishing — ADR-0051; on cancel the SAME spring plays the entry
+  backwards — image expands with a translation correction so it
+  lands pixel-aligned on the live screen (no end-of-cancel snap),
+  dock glides down, then finish; Back is routed into the content
+  for this and ignored while saving — ADR-0055/0056; animatables
+  are read in the draw phase (graphicsLayer), never in
+  composition, or entry recomposes per frame and lags — ADR-0056)
+  to a croppable image on black — drag corners/inside/
   outside to crop (dim regions partition without overlap; dragged
   edges stick at image/minimum limits, ADR-0050); the capture is
   saved only on send from the service's temp file (dismiss
@@ -255,7 +285,8 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   voice: stop + attach). While recording, the middle shows the
   desktop-pattern level meter (ADR-0048/0053): mono timer + 12
   yellow square segments (sharp corners, desktop-style) lit by
-  normalised RMS (`ceil(level × 12)`), spring-smoothed, no hint label,
+  normalised RMS at 2× display gain (`ceil(min(level×2,1) × 12)`;
+  recorder itself stays no-gain, ADR-0055), spring-smoothed, no hint label,
   replacing the old red dot (the scaffold's standalone-voice chrome
   keeps its red dot — recorded divergence). The window itself
   appears instantly (FLAG_ACTIVITY_NO_ANIMATION stops OEM shell
