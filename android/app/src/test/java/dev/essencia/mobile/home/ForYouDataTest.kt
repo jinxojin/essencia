@@ -1,7 +1,10 @@
 package dev.essencia.mobile.home
 
 import java.time.LocalDate
+import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 import uniffi.essencia_core.TaskFfi
@@ -34,12 +37,13 @@ class ForYouDataTest {
     fun pendingCountsUpcomingAndOverdueOnly() {
         val tasks = listOf(
             task("a"),
-            task("b", status = "overdue"),
+            task("b", status = "overdue", dueAt = "2026-12-10T09:00:00"),
             task("c", status = "completed"),
             task("d", deleted = true),
         )
         assertEquals(2, pendingTaskCount(tasks))
-        assertEquals(1, overdueTaskCount(tasks))
+        // Hero overdue count = OVERDUE TASKS section size (ADR-0070).
+        assertEquals(1, overdueTaskCount(tasks, today))
         assertEquals(listOf("a", "b"), pendingTasks(tasks).map { it.id })
     }
 
@@ -61,6 +65,33 @@ class ForYouDataTest {
     }
 
     @Test
+    fun overdueAndUpcomingPartitionPendingTasksByDueDate() {
+        // today = 2026-12-11 (ADR-0070): overdue is yesterday and
+        // earlier, upcoming is tomorrow and later, each earliest
+        // first; completed/deleted/undated/freeform never section.
+        val tasks = listOf(
+            task("in-3-days", dueAt = "2026-12-14T09:00:00"),
+            task("yesterday", dueAt = "2026-12-10T18:00:00"),
+            task("done-yesterday", status = "completed", dueAt = "2026-12-10T09:00:00"),
+            task("tomorrow", dueAt = "2026-12-12T09:00:00"),
+            task("last-week", dueAt = "2026-12-04T09:00:00"),
+            task("deleted-tomorrow", deleted = true, dueAt = "2026-12-12T10:00:00"),
+            task("today-task", dueAt = "2026-12-11T09:00:00"),
+            task("undated"),
+            task("freeform", dueLabel = "someday"),
+        )
+        assertEquals(
+            listOf("last-week", "yesterday"),
+            overdueTasks(tasks, today).map { it.id },
+        )
+        assertEquals(listOf("today-task"), todaysTasks(tasks, today).map { it.id })
+        assertEquals(
+            listOf("tomorrow", "in-3-days"),
+            upcomingTasks(tasks, today).map { it.id },
+        )
+    }
+
+    @Test
     fun dueDateParsesWireShapesAndRejectsFreeform() {
         assertEquals(today, taskDueDate(task("x", dueAt = "2026-12-11T18:00:00")))
         assertEquals(today, taskDueDate(task("x", dueAt = "2026-12-11 18:00")))
@@ -69,5 +100,49 @@ class ForYouDataTest {
         assertNull(taskDueDate(task("x", dueAt = null)))
         assertNull(taskDueDate(task("x", dueAt = "")))
         assertNull(taskDueDate(task("x", dueAt = "2026-13-40T99:99:99")))
+    }
+
+    @Test
+    fun dueLabelIsDerivedLiveFromDueAtNotTheStoredSnapshot() {
+        // Captured yesterday: the stored label said "Tomorrow 09:00"
+        // and froze. Display must re-derive against `now` (ADR-0069).
+        val stale = task("x", dueAt = "2026-12-11T09:00:00", dueLabel = "Tomorrow 09:00")
+        assertEquals(
+            "Today 09:00",
+            taskDueLabel(stale, LocalDateTime.of(2026, 12, 11, 10, 0)),
+        )
+        assertEquals(
+            "Yesterday 09:00",
+            taskDueLabel(stale, LocalDateTime.of(2026, 12, 12, 10, 0)),
+        )
+        assertEquals(
+            "Friday 09:00",
+            taskDueLabel(stale, LocalDateTime.of(2026, 12, 6, 10, 0)),
+        )
+        assertEquals(
+            "2027-01-02 08:00",
+            taskDueLabel(
+                task("y", dueAt = "2027-01-02T08:00:00", dueLabel = "Holiday"),
+                LocalDateTime.of(2026, 12, 11, 10, 0),
+            ),
+        )
+        // Freeform dues keep their stored label verbatim.
+        assertEquals(
+            "someday",
+            taskDueLabel(
+                task("z", dueLabel = "someday"),
+                LocalDateTime.of(2026, 12, 11, 10, 0),
+            ),
+        )
+    }
+
+    @Test
+    fun overdueTurnsTrueWhenTheDueTimePasses() {
+        val task = task("x", dueAt = "2026-12-11T09:00:00")
+        assertFalse(taskIsOverdue(task, LocalDateTime.of(2026, 12, 11, 8, 0)))
+        assertTrue(taskIsOverdue(task, LocalDateTime.of(2026, 12, 11, 10, 0)))
+        // …but a task due today is not in the OVERDUE section/count
+        // (date partition, ADR-0070) — it renders red in TODAY'S.
+        assertEquals(0, overdueTaskCount(listOf(task), today))
     }
 }

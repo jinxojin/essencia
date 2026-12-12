@@ -73,7 +73,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CoreHandle
-import uniffi.essencia_core.SpaceEventFfi
 import uniffi.essencia_core.TaskFfi
 import uniffi.essencia_core.generateDeviceIdentity
 import uniffi.essencia_core.generateVaultKey
@@ -329,11 +328,10 @@ private fun EssenciaScaffoldScreen(
     var settingsPageName by remember { mutableStateOf<String?>(null) }
     var inspectorId by remember { mutableStateOf<String?>(null) }
     var notes by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
-    // For You home data (ADR-0017): tasks/events reload whenever the
+    // For You home data (ADR-0017): tasks reload whenever the
     // capture list refreshes (startup, processing, resume), so counts
     // and lists always derive from the workspace store, never hardcode.
     var tasks by remember { mutableStateOf<List<TaskFfi>>(emptyList()) }
-    var events by remember { mutableStateOf<List<SpaceEventFfi>>(emptyList()) }
     var startupError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -437,16 +435,14 @@ private fun EssenciaScaffoldScreen(
         pendingImageUrisState = pendingImageUrisState,
     )
 
-    // Reload For You tasks/events whenever captures refresh (startup,
-    // processing — which extracts tasks/events — resume, share intake).
+    // Reload For You tasks whenever captures refresh (startup,
+    // processing — which extracts tasks — resume, share intake).
     LaunchedEffect(notes, handle) {
         val current = handle ?: return@LaunchedEffect
         try {
-            val loaded = withContext(Dispatchers.IO) {
-                current.listTasks(100u) to current.listSpaceEvents(100u)
+            tasks = withContext(Dispatchers.IO) {
+                current.listTasks(100u)
             }
-            tasks = loaded.first
-            events = loaded.second
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -655,7 +651,6 @@ private fun EssenciaScaffoldScreen(
             EssenciaDestination.ForYou -> {
                 dev.essencia.mobile.home.ForYouScreen(
                     tasks = tasks,
-                    events = events,
                     onToggleTask = toggleTask,
                     onOpenCapture = { captureId ->
                         notes.firstOrNull { it.id == captureId }?.let {

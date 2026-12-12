@@ -1,6 +1,8 @@
 # ADR-0017: For You becomes a home screen (no in-app capture)
 
-- **Status:** Accepted (2026-12-11, maintainer direction)
+- **Status:** Accepted (2026-12-11, maintainer direction), amended
+  by ADR-0069 (dynamic due labels) and ADR-0070 (overdue/today/
+  upcoming sections; EVENTS discarded; hero label removed)
 - **Supersedes:** the For You feed+compose design from ADR-0013 (quick
   capture, voice row, RECENT CAPTURES on the For You tab). Capture
   itself is unchanged: every capture enters through the

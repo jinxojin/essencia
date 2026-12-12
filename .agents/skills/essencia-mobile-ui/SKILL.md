@@ -162,11 +162,16 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   (never scrub-through — transforming mid-drag would kill the gesture),
   and leaving the tab / back-arrow / system Back restores the pinned tab
   dock. Every other tab and field keeps the pinned, IME-ignoring dock.
-- **For You (home).** One job: the welcoming summary — exactly three
-  sections in order and nothing else (ADR-0017): pending-tasks hero
-  (live open count; overdue line when any) → EVENTS (`LazyRow` cards:
-  time label · title · location) → TODAY'S TASKS (open tasks due today:
-  checkbox toggle + title → source-capture inspector + due label).
+- **For You (home).** One job: the welcoming summary — hero, then
+  pending tasks partitioned by due date and nothing else (ADR-0017,
+  ADR-0070): pending-tasks hero (big count + "pending tasks" once —
+  no duplicate label above it; overdue line when any) → OVERDUE
+  TASKS (due yesterday and earlier; only when any) → TODAY'S TASKS
+  (open tasks due today, always rendered with its empty state) →
+  UPCOMING TASKS (due tomorrow and later; only when any). EVENTS is
+  discarded — no events surface on this tab. Rows: checkbox toggle +
+  title → source-capture inspector + live-derived due label
+  (ADR-0069).
   There is NO in-app capture on this tab — capturing is only via the
   ADR-0012 shortcut/hotkey accessibles and share intents, whose intake
   and recorder are scaffold-owned (`home/CaptureProcessor.kt`); while

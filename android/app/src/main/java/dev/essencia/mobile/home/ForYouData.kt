@@ -1,27 +1,65 @@
 package dev.essencia.mobile.home
 
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.time.temporal.ChronoUnit
+import java.util.Locale
 import uniffi.essencia_core.TaskFfi
 
+private val dueClockFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
+private val dueStampFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ENGLISH)
+
 /**
- * Pure derivations for the For You home tab (ADR-0017): pending-task
- * counts and today's task list, mirroring the desktop definitions
+ * Pure derivations for the For You home tab (ADR-0017, amended by
+ * ADR-0070): pending-task counts and the overdue / today / upcoming
+ * partitions, mirroring the desktop definitions
  * (`open_task_count` / `todays_schedule` in the desktop app layer):
- * pending = upcoming or overdue (not completed, not deleted); today's
- * tasks = pending tasks whose structured `due_at` falls on the local
- * date, earliest first. Freeform/unparseable due values never count
- * as due today — the structured timestamp is the only authority.
+ * pending = upcoming or overdue (not completed, not deleted); the
+ * three sections partition pending tasks by their structured
+ * `due_at` local date relative to today — before (overdue, yesterday
+ * and earlier), on (today), after (upcoming, tomorrow and later) —
+ * earliest due timestamp first within each. Freeform/unparseable due
+ * values never count as due on any date — the structured timestamp
+ * is the only authority (undated pending tasks count in the hero
+ * only).
  */
 fun pendingTasks(tasks: List<TaskFfi>): List<TaskFfi> =
     tasks.filter { !it.deleted && it.status != "completed" }
 
 fun pendingTaskCount(tasks: List<TaskFfi>): Int = pendingTasks(tasks).size
 
-fun overdueTaskCount(tasks: List<TaskFfi>): Int =
-    pendingTasks(tasks).count { it.status == "overdue" }
+/**
+ * Pending tasks in the OVERDUE TASKS section (ADR-0070): due date
+ * before [today]. This is the hero's overdue count, so the number
+ * and the section always agree. (Row redness is the finer-grained
+ * [taskIsOverdue] at `now` — a task due earlier today renders red
+ * in TODAY'S TASKS without joining this count.)
+ */
+fun overdueTaskCount(tasks: List<TaskFfi>, today: LocalDate): Int =
+    overdueTasks(tasks, today).size
+
+/** The structured due timestamp, per [taskDueDate]'s parsing rules. */
+fun taskDueDateTime(task: TaskFfi): LocalDateTime? {
+    val raw = task.dueAt?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (raw.contains('T') && (raw.endsWith("Z") || Regex(".*[+-]\\d{2}:\\d{2}$").matches(raw))) {
+        return runCatching {
+            OffsetDateTime.parse(raw)
+                .toInstant()
+                .atZone(ZoneId.systemDefault())
+                .toLocalDateTime()
+        }.getOrNull()
+    }
+    val normalized = raw.replace(' ', 'T')
+    return runCatching { LocalDateTime.parse(normalized) }
+        .recoverCatching { LocalDate.parse(normalized.take(10)).atStartOfDay() }
+        .getOrNull()
+}
 
 /**
  * The local date a task is due, from its structured `due_at`
@@ -29,23 +67,59 @@ fun overdueTaskCount(tasks: List<TaskFfi>): Int =
  * see core `datetime::parse_local_iso`), or null when absent or
  * unparseable. RFC 3339 offsets convert to the device-local date.
  */
-fun taskDueDate(task: TaskFfi): LocalDate? {
-    val raw = task.dueAt?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    if (raw.contains('T') && (raw.endsWith("Z") || Regex(".*[+-]\\d{2}:\\d{2}$").matches(raw))) {
-        return runCatching {
-            OffsetDateTime.parse(raw)
-                .toInstant()
-                .atZone(ZoneId.systemDefault())
-                .toLocalDate()
-        }.getOrNull()
+fun taskDueDate(task: TaskFfi): LocalDate? = taskDueDateTime(task)?.toLocalDate()
+
+/**
+ * The due label to *display* at [now] (ADR-0069), derived live from
+ * the structured `due_at` — mirroring core `format_relative_label`
+ * (`Today 18:00`, `Tomorrow 14:00`, `Yesterday 15:00`, weekday within
+ * the week, else `YYYY-MM-DD HH:mm`). The stored `due_label` is a
+ * snapshot taken at extraction time: a task captured yesterday as
+ * "Tomorrow 09:00" and due today would otherwise keep saying
+ * "Tomorrow" forever. The stored string is only the fallback for
+ * freeform dues that carry no structured timestamp. Nothing here
+ * writes back — display derivation only, the synced record is
+ * untouched.
+ */
+fun taskDueLabel(task: TaskFfi, now: LocalDateTime): String {
+    val due = taskDueDateTime(task) ?: return task.dueLabel
+    val clock = due.format(dueClockFormatter)
+    return when (val days = ChronoUnit.DAYS.between(now.toLocalDate(), due.toLocalDate())) {
+        0L -> "Today $clock"
+        1L -> "Tomorrow $clock"
+        -1L -> "Yesterday $clock"
+        in 2L..6L -> "${due.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)} $clock"
+        else -> due.format(dueStampFormatter)
     }
-    return runCatching {
-        LocalDate.parse(raw.take(10), DateTimeFormatter.ISO_LOCAL_DATE)
-    }.getOrNull()
+}
+
+/** True when [task] is overdue at [now]: stored status, or due time passed. */
+fun taskIsOverdue(task: TaskFfi, now: LocalDateTime): Boolean {
+    if (task.status == "overdue") return true
+    val due = taskDueDateTime(task) ?: return false
+    return due < now
 }
 
 /** Pending tasks due on [today], earliest due timestamp first. */
 fun todaysTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
     pendingTasks(tasks)
         .filter { taskDueDate(it) == today }
+        .sortedBy { it.dueAt.orEmpty() }
+
+/**
+ * Pending tasks due before [today] (yesterday and earlier),
+ * earliest (most overdue) first.
+ */
+fun overdueTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
+    pendingTasks(tasks)
+        .filter { taskDueDate(it)?.isBefore(today) == true }
+        .sortedBy { it.dueAt.orEmpty() }
+
+/**
+ * Pending tasks due after [today] (tomorrow and later),
+ * earliest due timestamp first.
+ */
+fun upcomingTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
+    pendingTasks(tasks)
+        .filter { taskDueDate(it)?.isAfter(today) == true }
         .sortedBy { it.dueAt.orEmpty() }

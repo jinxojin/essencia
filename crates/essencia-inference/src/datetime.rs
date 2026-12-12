@@ -1,6 +1,8 @@
-//! Pure chrono timestamp helpers, ported verbatim from Essencia
-//! Desktop `src/services/datetime.rs` (same project, GPL-3.0) so due-date
-//! parsing/labels behave identically on mobile (ADR-0008).
+//! Pure chrono timestamp helpers, ported from Essencia Desktop
+//! `src/services/datetime.rs` (same project, GPL-3.0) so due-date
+//! parsing/labels behave identically on mobile (ADR-0008) — with one
+//! deliberate divergence: untimed "today" dues take the next future
+//! predefined slot instead of a fixed 09:00 (ADR-0069).
 //!
 //! Natural local due-date parsing (both word orders), dynamic overdue
 //! evaluation, and relative label formatting. Imports only `chrono` —
@@ -13,8 +15,38 @@
 
 use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 
-/// Default clock time for a bare day word such as "Tomorrow" (no time given).
+/// Default clock time for a bare future day word such as "Tomorrow"
+/// (no time given): always 09:00, which is necessarily in the future.
 const DEFAULT_HOUR: u32 = 9;
+
+/// Predefined slot hours for an untimed "today" due (ADR-0069): the
+/// first slot strictly after `now` wins. Once 23:00 has passed, the
+/// cycle rolls to tomorrow 09:00.
+const TODAY_SLOT_HOURS: [u32; 5] = [9, 12, 17, 20, 23];
+
+/// The next predefined slot for an untimed due on `date` relative to
+/// `now` (ADR-0069): today takes the first slot strictly after `now`,
+/// or tomorrow 09:00 when every slot has passed; any other resolved
+/// day keeps the plain 09:00 default.
+fn untimed_due(date: NaiveDate, now: NaiveDateTime) -> Option<NaiveDateTime> {
+    if date != now.date() {
+        return Some(NaiveDateTime::new(
+            date,
+            NaiveTime::from_hms_opt(DEFAULT_HOUR, 0, 0)?,
+        ));
+    }
+    for hour in TODAY_SLOT_HOURS {
+        let slot = NaiveDateTime::new(date, NaiveTime::from_hms_opt(hour, 0, 0)?);
+        if slot > now {
+            return Some(slot);
+        }
+    }
+    let tomorrow = date.checked_add_signed(chrono::Duration::days(1))?;
+    Some(NaiveDateTime::new(
+        tomorrow,
+        NaiveTime::from_hms_opt(DEFAULT_HOUR, 0, 0)?,
+    ))
+}
 
 /// Current local wall-clock time, floating (no offset).
 pub fn now_local() -> NaiveDateTime {
@@ -102,10 +134,25 @@ pub fn format_created_label(created: NaiveDateTime, now: NaiveDateTime) -> Strin
 /// `Today/Tomorrow/Yesterday`, weekday (with optional `next`) + time,
 /// 24h and 12h AM/PM times, bare times (rolled forward when already past),
 /// and ISO dates/datetimes. Freeform text returns `None`.
+///
+/// An untimed due on today (bare "today" or today's bare ISO date)
+/// takes the next predefined slot strictly after `now` — 09:00, 12:00,
+/// 17:00, 20:00, 23:00, else tomorrow 09:00 (ADR-0069) — so it never
+/// lands in the past the way a fixed 09:00 default did. Explicit
+/// times are always respected as stated.
 pub fn parse_due_input(input: &str, now: NaiveDateTime) -> Option<NaiveDateTime> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
         return None;
+    }
+    // A bare ISO date naming today carries no explicit time either:
+    // it takes the next predefined slot (ADR-0069) instead of the
+    // midnight `parse_local_iso` would otherwise assign. Other bare
+    // dates keep their midnight meaning.
+    if let Ok(date) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
+        && date == now.date()
+    {
+        return untimed_due(date, now);
     }
     if let Some(dt) = parse_local_iso(trimmed) {
         return Some(dt);
@@ -149,10 +196,7 @@ pub fn parse_due_input(input: &str, now: NaiveDateTime) -> Option<NaiveDateTime>
 
     match (day, time) {
         (Some(word), Some(clock)) => Some(NaiveDateTime::new(resolve_day(word, now)?, clock)),
-        (Some(word), None) => {
-            let default = NaiveTime::from_hms_opt(DEFAULT_HOUR, 0, 0)?;
-            Some(NaiveDateTime::new(resolve_day(word, now)?, default))
-        }
+        (Some(word), None) => untimed_due(resolve_day(word, now)?, now),
         (None, Some(clock)) => {
             let today = NaiveDateTime::new(now.date(), clock);
             if today > now {
@@ -305,8 +349,63 @@ mod tests {
             parse_due_input("Tomorrow", now()),
             Some(iso(2026, 12, 8, 9, 0))
         );
+        // now() is 11:00 — past the 09:00 slot, so untimed "today"
+        // takes the next predefined slot (12:00), never a past time.
         assert_eq!(
             parse_due_input("today", now()),
+            Some(iso(2026, 12, 7, 12, 0))
+        );
+    }
+
+    #[test]
+    fn untimed_today_takes_next_predefined_slot_after_now() {
+        // Slots: 09:00, 12:00, 17:00, 20:00, 23:00, then tomorrow 09:00.
+        let at = |h: u32, m: u32| iso(2026, 12, 7, h, m);
+        assert_eq!(
+            parse_due_input("today", at(8, 0)),
+            Some(iso(2026, 12, 7, 9, 0))
+        );
+        assert_eq!(
+            parse_due_input("today", at(9, 0)),
+            Some(iso(2026, 12, 7, 12, 0))
+        );
+        assert_eq!(
+            parse_due_input("today", at(11, 59)),
+            Some(iso(2026, 12, 7, 12, 0))
+        );
+        assert_eq!(
+            parse_due_input("today", at(12, 0)),
+            Some(iso(2026, 12, 7, 17, 0))
+        );
+        assert_eq!(
+            parse_due_input("today", at(15, 14)),
+            Some(iso(2026, 12, 7, 17, 0))
+        );
+        assert_eq!(
+            parse_due_input("today", at(18, 30)),
+            Some(iso(2026, 12, 7, 20, 0))
+        );
+        assert_eq!(
+            parse_due_input("today", at(21, 5)),
+            Some(iso(2026, 12, 7, 23, 0))
+        );
+        assert_eq!(
+            parse_due_input("today", at(23, 30)),
+            Some(iso(2026, 12, 8, 9, 0))
+        );
+        // A bare ISO date for today is untimed too; future dates keep
+        // their midnight meaning.
+        assert_eq!(
+            parse_due_input("2026-12-07", at(11, 0)),
+            Some(iso(2026, 12, 7, 12, 0))
+        );
+        assert_eq!(
+            parse_due_input("2026-12-10", at(11, 0)),
+            Some(iso(2026, 12, 10, 0, 0))
+        );
+        // Explicit times are respected as stated, even in the past.
+        assert_eq!(
+            parse_due_input("Today 09:00", at(11, 0)),
             Some(iso(2026, 12, 7, 9, 0))
         );
     }
