@@ -12,6 +12,22 @@ import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.sqrt
+
+/**
+ * Normalised RMS loudness (`0.0..=1.0`, silence `0.0`) of the first
+ * [count] PCM16 samples (ADR-0048, mirroring the desktop's live
+ * meter semantics): sqrt(mean(square(sample / 32768))), clamped.
+ */
+fun frameRmsLevel(samples: ShortArray, count: Int): Float {
+    if (count <= 0) return 0f
+    var sumSq = 0.0
+    for (i in 0 until count) {
+        val s = samples[i].toDouble() / 32768.0
+        sumSq += s * s
+    }
+    return sqrt(sumSq / count).toFloat().coerceIn(0f, 1f)
+}
 
 /** Recorder contract (ADR-0008 §7): 16 kHz mono PCM16 WAV. */
 const val VOICE_SAMPLE_RATE = 16_000
@@ -68,6 +84,13 @@ class VoiceRecorder(context: Context) {
 
     val isRecording: Boolean get() = recording.get()
 
+    /** Live normalised RMS level of the latest buffer (`0.0` when
+     *  idle) — drives the recording meter (ADR-0048). */
+    @Volatile
+    private var levelInternal: Float = 0f
+
+    val inputLevel: Float get() = levelInternal
+
     fun elapsedMs(): Long =
         if (recording.get()) System.currentTimeMillis() - startedAtMs else 0L
 
@@ -123,12 +146,14 @@ class VoiceRecorder(context: Context) {
             stopInternal()
             return false
         }
+        levelInternal = 0f
         thread = Thread {
             val buffer = ShortArray(1024)
             val bytes = ByteArray(2048)
             while (recording.get()) {
                 val read = recorder.read(buffer, 0, buffer.size)
                 if (read <= 0) continue
+                levelInternal = frameRmsLevel(buffer, read)
                 for (i in 0 until read) {
                     val sample = buffer[i].toInt()
                     bytes[i * 2] = (sample and 0xff).toByte()
@@ -183,6 +208,7 @@ class VoiceRecorder(context: Context) {
         audioRecord?.release()
         audioRecord = null
         currentFile = null
+        levelInternal = 0f
         return if (wasRecording) {
             (dataSize.toLong() * 1_000L) / (VOICE_SAMPLE_RATE * 2)
         } else {
@@ -192,6 +218,7 @@ class VoiceRecorder(context: Context) {
 
     private fun stopInternal() {
         recording.set(false)
+        levelInternal = 0f
         try {
             audioRecord?.stop()
         } catch (e: Exception) {

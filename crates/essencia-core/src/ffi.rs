@@ -818,6 +818,63 @@ impl CoreHandle {
         Ok(CaptureFfi::from(&capture))
     }
 
+    /// Replaces a capture's image blob with a new image file
+    /// (ADR-0049 screenshot crop: the composer crops the saved
+    /// screenshot and swaps the asset before enqueueing, so phone
+    /// and desktop AI both process the cropped region). Hashes and
+    /// stores the new bytes exactly like `save_image_capture`;
+    /// the previous blob file is removed when no live capture
+    /// references it any more.
+    pub fn replace_capture_image(
+        &self,
+        id: String,
+        image_path: String,
+        blob_dir: String,
+    ) -> Result<CaptureFfi, CoreError> {
+        if image_path.trim().is_empty() || blob_dir.trim().is_empty() {
+            return Err(failure("image path and blob directory required"));
+        }
+        let bytes =
+            std::fs::read(&image_path).map_err(|e| failure(&format!("image read failed: {e}")))?;
+        if bytes.is_empty() {
+            return Err(failure("image file is empty"));
+        }
+        let hash = crate::crypto::content_hash(&bytes);
+        std::fs::create_dir_all(&blob_dir)
+            .map_err(|e| failure(&format!("blob directory create failed: {e}")))?;
+        let dest = std::path::Path::new(&blob_dir).join(&hash);
+        if !dest.is_file() {
+            std::fs::write(&dest, &bytes)
+                .map_err(|e| failure(&format!("image blob write failed: {e}")))?;
+        }
+        let entity = EntityId::parse(id)?;
+        let (record, stale_blob) = {
+            let mut inner = self.lock()?;
+            let mut capture = inner
+                .db
+                .capture(&entity)?
+                .ok_or_else(|| failure("capture not found"))?;
+            let old = capture.image_asset.take();
+            capture.image_asset = Some(hash.clone());
+            let CoreInner { db, engine } = &mut *inner;
+            engine.save_capture(db, &mut capture)?;
+            let stale = match &old {
+                Some(old_hash) if *old_hash != hash => {
+                    let refs = db.captures_with_image_asset(old_hash)?;
+                    (refs == 0).then(|| old_hash.clone())
+                }
+                _ => None,
+            };
+            (CaptureFfi::from(&capture), stale)
+        };
+        if let Some(old_hash) = stale_blob {
+            // Best effort: an orphaned blob is harmless storage
+            // waste; a failed delete must not fail the crop.
+            let _ = std::fs::remove_file(std::path::Path::new(&blob_dir).join(old_hash));
+        }
+        Ok(record)
+    }
+
     /// One active capture by id (`None` when absent or tombstoned).
     pub fn get_capture(&self, id: String) -> Result<Option<CaptureFfi>, CoreError> {
         let entity = EntityId::parse(id)?;
@@ -1151,6 +1208,90 @@ mod tests {
                 .attach_audio_to_capture(missing, "/tmp/v.wav".to_string(), 1)
                 .is_err()
         );
+    }
+
+    /// ADR-0049: replacing a capture's image swaps the blob, removes
+    /// the unreferenced old blob file, and keeps a shared blob.
+    #[test]
+    fn ffi_replace_capture_image_swaps_blob_and_collects_stale() {
+        let device = generate_device_identity();
+        let vault = generate_vault_key();
+        let handle = CoreHandle::open_in_memory(device.device_id.clone(), vault.clone()).unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "essencia-replace-image-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let blobs = dir.join("blobs");
+        let full = dir.join("full.jpg");
+        let cropped = dir.join("cropped.jpg");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&full, b"full-frame-bytes").unwrap();
+        std::fs::write(&cropped, b"cropped-bytes").unwrap();
+
+        let saved = handle
+            .save_image_capture(
+                full.to_string_lossy().into_owned(),
+                "Screenshot".to_string(),
+                blobs.to_string_lossy().into_owned(),
+            )
+            .unwrap();
+        let old_hash = saved.image_asset.clone().expect("asset after save");
+        let shared = handle
+            .save_image_capture(
+                full.to_string_lossy().into_owned(),
+                "Screenshot again".to_string(),
+                blobs.to_string_lossy().into_owned(),
+            )
+            .unwrap();
+        assert_eq!(shared.image_asset.as_deref(), Some(old_hash.as_str()));
+
+        let replaced = handle
+            .replace_capture_image(
+                saved.id.clone(),
+                cropped.to_string_lossy().into_owned(),
+                blobs.to_string_lossy().into_owned(),
+            )
+            .unwrap();
+        let new_hash = replaced.image_asset.clone().expect("asset after replace");
+        assert_ne!(new_hash, old_hash);
+        assert!(blobs.join(&new_hash).is_file());
+        // Still referenced by the second capture: old blob survives.
+        assert!(blobs.join(&old_hash).is_file());
+
+        // Replacing the last reference collects the old blob.
+        let _ = handle
+            .replace_capture_image(
+                shared.id.clone(),
+                cropped.to_string_lossy().into_owned(),
+                blobs.to_string_lossy().into_owned(),
+            )
+            .unwrap();
+        assert!(!blobs.join(&old_hash).exists());
+
+        // Unknown id and missing file fail honestly.
+        let missing = EntityId::new().to_string();
+        assert!(
+            handle
+                .replace_capture_image(
+                    missing,
+                    cropped.to_string_lossy().into_owned(),
+                    blobs.to_string_lossy().into_owned(),
+                )
+                .is_err()
+        );
+        assert!(
+            handle
+                .replace_capture_image(
+                    saved.id.clone(),
+                    dir.join("does-not-exist.jpg")
+                        .to_string_lossy()
+                        .into_owned(),
+                    blobs.to_string_lossy().into_owned(),
+                )
+                .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

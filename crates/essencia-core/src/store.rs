@@ -288,6 +288,17 @@ impl Database {
         }
     }
 
+    /// Number of live captures referencing `hash` as their image blob
+    /// (ADR-0049: blob replacement deletes the old file only at zero).
+    pub fn captures_with_image_asset(&self, hash: &str) -> Result<usize, StoreError> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM captures WHERE image_asset = ?1 AND deleted = 0",
+            params![hash],
+            |row| row.get(0),
+        )?;
+        Ok(count.max(0) as usize)
+    }
+
     /// Fills tags, links, and manual collection memberships from their
     /// tables (row mappers leave them empty for `query_map` efficiency).
     fn hydrate(&self, capture: &mut Capture) -> Result<(), StoreError> {

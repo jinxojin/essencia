@@ -227,28 +227,34 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   None, single also "Assistant action". Selector labels omit
   "Screenshot" (Text/Voice/Open) to save space; functions still
   screenshot first. Text/Voice open the composer activity directly
-  (ADR-0039) — never the full app — presented as a floating dock
-  over a translucent window (ADR-0040/0046): a surfaceRaised stadium
+  (ADR-0039) — never the full app — presented Nothing-style
+  (ADR-0049): a fullscreen black window (ExtraDark token in every
+  palette) where the captured screen shrinks in (spring inset
+  animation) to a croppable image on black — drag corners/inside/
+  outside to crop; on send a touched crop replaces the blob via
+  core `replace_capture_image` so AI processes just that region —
+  with the floating dock (ADR-0046) underneath it: a surfaceRaised stadium
   detached by the search dock's token margins (md sides, sm below)
-  with a 1.dp essential-yellow border; the app behind stays visible
-  above the sheet, tapping the visible area cancels like
-  Cancel/Back, and there is no screenshot preview inside the sheet.
-  No "Screenshot saved" toast on capture (error toasts remain)
-  (the visible screen is the preview; Text/Voice sheets are the same
-  height, ADR-0041). Inside, it is a message row (ADR-0042): no
+  with a 1.dp essential-yellow border. The shrunk image IS the
+  preview (superseding ADR-0041's no-preview sheet over the live
+  app); dismissal is Back/send (fullscreen window, no tap-outside).
+  No "Screenshot saved" toast on capture (error toasts remain).
+  Text/Voice sheets are the same height (ADR-0041) — and the same
+  64dp height as the search dock, single centred 56dp row
+  (ADR-0047). Inside, it is a message row (ADR-0042): no
   header, no Cancel — mode toggle (mic/keyboard glyph) at the left
   switching text ↔ voice in-sheet (draft text survives the round
   trip; leaving voice discards the recording), field/timer in the
   middle, one yellow send icon button at the right (text: save;
-  voice: stop + attach). It appears instantly and as a
-  partial-height bottom window (ADR-0045): FLAG_ACTIVITY_NO_ANIMATION
-  stops OEM shell transitions (e.g. Nothing's AppZoomOut) animating
-  the window's black pre-first-frame surface, and the wrap-content
-  frame stops SystemUI painting its black translucent-window bar
-  scrim over light apps (bar colours/appearance are ignored for
-  fullscreen translucent windows — the frame must not cover the
-  display; tap-outside arrives as ACTION_OUTSIDE via
-  FLAG_NOT_TOUCH_MODAL | FLAG_WATCH_OUTSIDE_TOUCH). There is no
+  voice: stop + attach). While recording, the middle shows the
+  desktop-pattern level meter (ADR-0048): mono timer + 12 yellow
+  dots lit by normalised RMS (`ceil(level × 12)`), spring-smoothed,
+  replacing the old red dot (the scaffold's standalone-voice chrome
+  keeps its red dot — recorded divergence). The window itself
+  appears instantly (FLAG_ACTIVITY_NO_ANIMATION stops OEM shell
+  transitions like Nothing's AppZoomOut animating the window's
+  black pre-first-frame surface — ADR-0044); the shrink is an
+  in-window spring, not a window transition. There is no
   plain-screenshot or
   plain-voice gesture action; single row disabled until Essential
   Space is freed. Legacy stored values normalize on read.

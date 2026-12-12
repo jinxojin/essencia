@@ -1,5 +1,6 @@
 package dev.essencia.mobile
 
+import dev.essencia.mobile.capture.frameRmsLevel
 import dev.essencia.mobile.capture.wavHeader
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -33,6 +34,31 @@ class VoiceRecorderTest {
         assertEquals(16, shortLe(header, 34)) // bits
         assertArrayEquals("data".encodeToByteArray(), header.copyOfRange(36, 40))
         assertEquals(32_000, intLe(header, 40))
+    }
+
+    @Test
+    fun frameRmsLevelOfSilenceIsZero() {
+        val samples = ShortArray(16)
+        assertEquals(0f, frameRmsLevel(samples, samples.size), 1e-6f)
+        assertEquals(0f, frameRmsLevel(samples, 0), 1e-6f)
+    }
+
+    @Test
+    fun frameRmsLevelNormalisesFullScaleAndHalfScale() {
+        val full = ShortArray(8) { Short.MAX_VALUE }
+        assertEquals(1f, frameRmsLevel(full, full.size), 1e-3f)
+        val half = ShortArray(8) { 16384 }
+        assertEquals(0.5f, frameRmsLevel(half, half.size), 1e-3f)
+        // Sign does not matter: negative full-scale is still full loudness.
+        val neg = ShortArray(8) { (-32768).toShort() }
+        assertEquals(1f, frameRmsLevel(neg, neg.size), 1e-3f)
+    }
+
+    @Test
+    fun frameRmsLevelOnlyCountsGivenSamples() {
+        val samples = shortArrayOf(16384, 16384, 32767, 32767)
+        // First two samples only: half scale, the loud tail is ignored.
+        assertEquals(0.5f, frameRmsLevel(samples, 2), 1e-3f)
     }
 
     @Test

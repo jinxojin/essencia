@@ -5,32 +5,43 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Bundle
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -39,26 +50,39 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.Icon
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import dev.essencia.mobile.R
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.identity.DeviceIdentityStore
 import dev.essencia.mobile.theme.EssenciaPalette
+import dev.essencia.mobile.theme.EssenciaTokens
+import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -67,6 +91,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CoreHandle
 import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.roundToInt
+
+/** Which crop-rectangle corner a drag is resizing (ADR-0049). */
+private enum class CropDragCorner { TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT }
 
 /**
  * Standalone screenshot-input composer (ADR-0039): opened directly
@@ -109,21 +138,6 @@ class CaptureComposerActivity : ComponentActivity() {
 
     private var recorder: VoiceRecorder? = null
 
-    /** True while a save is in flight (mirrored from Compose): an
-     *  outside tap must not finish mid-save (ADR-0045). */
-    private var savingComposer = false
-
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        // Partial-height window (ADR-0045): touches outside the
-        // sheet are delivered here as ACTION_OUTSIDE thanks to
-        // FLAG_WATCH_OUTSIDE_TOUCH. They cancel, like Back.
-        if (ev.action == MotionEvent.ACTION_OUTSIDE && !savingComposer) {
-            finishNoAnimation()
-            return true
-        }
-        return super.dispatchTouchEvent(ev)
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Belt-and-braces with FLAG_ACTIVITY_NO_ANIMATION (ADR-0044):
@@ -141,26 +155,16 @@ class CaptureComposerActivity : ComponentActivity() {
                 }
             },
         )
-        // Partial-height bottom window (ADR-0045): bounds hug the
-        // sheet (layout sizes it here; gravity pins it bottom), so
-        // SystemUI leaves bar appearance to the app behind instead
-        // of painting its black translucent-window bar scrim over
-        // this window. Deliberately NOT enableEdgeToEdge() and NOT
-        // windowIsFloating (system side margins on this OEM).
-        window.setLayout(
-            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-        )
-        window.setGravity(Gravity.BOTTOM)
-        // Taps outside the sheet arrive as ACTION_OUTSIDE (handled
-        // in dispatchTouchEvent) instead of a full-screen scrim.
-        // NOT_TOUCH_MODAL is required alongside it (the dialog
-        // pairing): without it this window captures outside touches
-        // itself and no OUTSIDE event is ever delivered.
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-        )
+        // Fullscreen opaque black window (ADR-0049): the Nothing
+        // Essential capture presentation — the shrunk screenshot
+        // floats on black with the dock below it. Edge-to-edge
+        // restored; icons are always light because the surround is
+        // always black (ExtraDark token), whatever the palette.
+        enableEdgeToEdge()
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
         val themePrefs = getSharedPreferences("essencia_theme", MODE_PRIVATE)
         val themeMode = themePrefs.getString("theme_mode", "system") ?: "system"
         val extraDark = themePrefs.getBoolean("extra_dark", false)
@@ -180,17 +184,12 @@ class CaptureComposerActivity : ComponentActivity() {
         val captureId = intent.getStringExtra(EXTRA_CAPTURE_ID).orEmpty()
         setContent {
             EssenciaTheme(palette) {
-                // Partial-height window hugs the sheet (ADR-0045): wrap
-                // height so the window never covers the display.
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    ComposerContent(
-                        initialMode = mode,
-                        captureId = captureId,
-                        onRecorderReady = { recorder = it },
-                        onBusyChanged = { savingComposer = it },
-                        onFinish = { finishNoAnimation() },
-                    )
-                }
+                ComposerContent(
+                    initialMode = mode,
+                    captureId = captureId,
+                    onRecorderReady = { recorder = it },
+                    onFinish = { finishNoAnimation() },
+                )
             }
         }
     }
@@ -210,6 +209,44 @@ class CaptureComposerActivity : ComponentActivity() {
         // (never attached); the bare screenshot stays unprocessed.
         runCatching { recorder?.stop() }
         super.onDestroy()
+    }
+
+    /**
+     * Crops the saved screenshot to the user's selection (ADR-0049)
+     * into a temp JPEG, or `null` when the crop is the full frame
+     * (keep the original blob untouched). Caller owns cleanup;
+     * the core copies the bytes into the blob store on replace.
+     */
+    private suspend fun cropScreenshotFile(
+        source: File?,
+        crop: NormRect,
+    ): File? {
+        if (source == null || crop.isFull()) return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val bmp = BitmapFactory.decodeFile(source.absolutePath)
+                    ?: return@runCatching null
+                try {
+                    val px = cropToPixels(crop, bmp.width, bmp.height)
+                    val croppedBmp = Bitmap.createBitmap(
+                        bmp, px.left, px.top, px.width, px.height,
+                    )
+                    val out = File(
+                        cacheDir,
+                        "crop-${System.currentTimeMillis()}.jpg",
+                    )
+                    FileOutputStream(out).use { stream ->
+                        croppedBmp.compress(
+                            Bitmap.CompressFormat.JPEG, 90, stream,
+                        )
+                    }
+                    if (croppedBmp !== bmp) croppedBmp.recycle()
+                    out
+                } finally {
+                    bmp.recycle()
+                }
+            }.getOrNull()
+        }
     }
 
     /** Opens the workspace core for one save, then closes it. */
@@ -235,7 +272,6 @@ class CaptureComposerActivity : ComponentActivity() {
         initialMode: String,
         captureId: String,
         onRecorderReady: (VoiceRecorder) -> Unit,
-        onBusyChanged: (Boolean) -> Unit,
         onFinish: () -> Unit,
     ) {
         val colors = EssenciaTheme.colors
@@ -243,18 +279,20 @@ class CaptureComposerActivity : ComponentActivity() {
         val scope = rememberCoroutineScope()
         var loadError by remember { mutableStateOf<String?>(null) }
         var busy by remember { mutableStateOf(false) }
+        var imageFile by remember { mutableStateOf<File?>(null) }
+        // Screenshot crop (ADR-0049): normalised rect over the
+        // captured image, full frame until the user drags it.
+        var crop by remember { mutableStateOf(NormRect.FULL) }
         // Switchable in-sheet (ADR-0042): the gesture chooses the
         // starting mode; the left icon flips between text and voice
         // without finishing. The draft text is hoisted so a
         // text -> voice -> text round trip keeps it.
         var composerMode by remember { mutableStateOf(initialMode) }
         var text by remember { mutableStateOf("") }
-        LaunchedEffect(busy) { onBusyChanged(busy) }
 
         // Resolve the target capture (one short core open; closed
-        // again immediately). No image preview is shown (ADR-0041):
-        // the bottom sheet leaves the real screen visible above it,
-        // which is the screenshot's own context.
+        // again immediately) and its screenshot blob for the crop
+        // presentation (ADR-0049).
         LaunchedEffect(captureId) {
             if (captureId.isBlank()) {
                 loadError = "Missing capture."
@@ -279,6 +317,10 @@ class CaptureComposerActivity : ComponentActivity() {
             }
             if (capture == null) {
                 loadError = "Capture not found."
+            } else {
+                imageFile = capture.imageAsset
+                    ?.let { File(context.filesDir, "blobs/$it") }
+                    ?.takeIf { it.isFile }
             }
         }
 
@@ -295,11 +337,23 @@ class CaptureComposerActivity : ComponentActivity() {
         }
         val sheetSource = remember { MutableInteractionSource() }
 
-        // Partial-height window (ADR-0045): this Box wraps the sheet, so
-        // the window bounds hug it. Taps outside arrive as
-        // ACTION_OUTSIDE on the activity (see dispatchTouchEvent)
-        // and cancel the same way; there is no full-screen scrim.
-        Box(modifier = Modifier.fillMaxWidth()) {
+        // Fullscreen black presentation (ADR-0049): the captured
+        // screen shrinks into a croppable image on black, with the
+        // floating dock underneath it. The surround is always the
+        // ExtraDark token (pure black) in every palette.
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(EssenciaTokens.ExtraDark.background),
+        ) {
+            CropImageArea(
+                imageFile = imageFile,
+                crop = crop,
+                onCropChange = { crop = it },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -323,11 +377,16 @@ class CaptureComposerActivity : ComponentActivity() {
                         interactionSource = sheetSource,
                         indication = null,
                     ) { }
+                    // Inner padding (ADR-0047): xs vertically like the
+                    // search dock's row, so dock height = 56dp row +
+                    // 4 + 4 = 64dp — the search input dock's height.
+                    // Horizontal stays md (the stadium ends leave
+                    // little room at the corners).
                     .padding(
                         start = EssenciaSpacing.md,
                         end = EssenciaSpacing.md,
-                        top = EssenciaSpacing.md,
-                        bottom = EssenciaSpacing.md,
+                        top = EssenciaSpacing.xs,
+                        bottom = EssenciaSpacing.xs,
                     ),
             ) {
                 if (loadError != null) {
@@ -355,8 +414,21 @@ class CaptureComposerActivity : ComponentActivity() {
                         onSave = { file, durationMs, done ->
                             scope.launch {
                                 busy = true
+                                val cropped = cropScreenshotFile(
+                                    imageFile, crop,
+                                )
                                 val ok = runCatching {
                                     withCore { core ->
+                                        if (cropped != null) {
+                                            core.replaceCaptureImage(
+                                                captureId,
+                                                cropped.absolutePath,
+                                                File(
+                                                    context.filesDir,
+                                                    "blobs",
+                                                ).absolutePath,
+                                            )
+                                        }
                                         core.attachAudioToCapture(
                                             captureId,
                                             file.absolutePath,
@@ -364,6 +436,7 @@ class CaptureComposerActivity : ComponentActivity() {
                                         )
                                     }
                                 }.getOrDefault(false)
+                                cropped?.delete()
                                 if (ok) {
                                     AutoProcessQueue.enqueue(context, captureId)
                                 }
@@ -397,7 +470,13 @@ class CaptureComposerActivity : ComponentActivity() {
                             // two lines when empty, growing the sheet
                             // vs. its typed/voice heights.
                             singleLine = true,
-                            modifier = Modifier.weight(1f),
+                            // Capped at 56.dp like the search field
+                            // (ADR-0047): uncapped, the placeholder's
+                            // line height measures ~60dp, making the
+                            // text dock taller than voice/search.
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(max = 56.dp),
                         )
                         Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
                         ComposerSendButton(
@@ -405,8 +484,21 @@ class CaptureComposerActivity : ComponentActivity() {
                             onClick = {
                                 busy = true
                                 scope.launch {
+                                    val cropped = cropScreenshotFile(
+                                        imageFile, crop,
+                                    )
                                     val ok = runCatching {
                                         withCore { core ->
+                                            if (cropped != null) {
+                                                core.replaceCaptureImage(
+                                                    captureId,
+                                                    cropped.absolutePath,
+                                                    File(
+                                                        context.filesDir,
+                                                        "blobs",
+                                                    ).absolutePath,
+                                                )
+                                            }
                                             core.setCaptureText(
                                                 captureId,
                                                 sharedTextTitle(text),
@@ -414,6 +506,7 @@ class CaptureComposerActivity : ComponentActivity() {
                                             )
                                         }
                                     }.getOrDefault(false)
+                                    cropped?.delete()
                                     if (ok) {
                                         AutoProcessQueue.enqueue(context, captureId)
                                         onFinish()
@@ -424,16 +517,320 @@ class CaptureComposerActivity : ComponentActivity() {
                             },
                         )
                     }
-                    // Equaliser (ADR-0042): voice mode's hint line
-                    // below its row makes that sheet taller; this
-                    // spacer gives text mode the same height (tuned
-                    // on device). Kept last so the toggle/field row
-                    // sits at the same y in both modes.
-                    Spacer(
-                        modifier = Modifier.height(
-                            EssenciaSpacing.md + EssenciaSpacing.xs,
-                        ),
-                    )
+                    // No equaliser (ADR-0047): both modes are a single
+                    // centred 56dp row (field height in text mode;
+                    // explicit row height in voice mode), so the
+                    // dock is 64dp in both and every element sits on
+                    // the dock's vertical centre.
+                }
+            }
+        }
+    }
+
+    /**
+     * The shrunk, croppable screenshot (ADR-0049): the captured
+     * screen inset on black (animated shrink-in from full-bleed),
+     * with a draggable crop rectangle — corners resize, inside
+     * moves, dragging outside starts a new selection. The dock
+     * below collects text/voice; on send the crop (if touched)
+     * replaces the saved blob so AI processes just that region.
+     */
+    @Composable
+    private fun CropImageArea(
+        imageFile: File?,
+        crop: NormRect,
+        onCropChange: (NormRect) -> Unit,
+        modifier: Modifier = Modifier,
+    ) {
+        val colors = EssenciaTheme.colors
+        val density = LocalDensity.current
+        var entered by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { entered = true }
+        val sideInset by animateDpAsState(
+            targetValue = if (entered) EssenciaSpacing.md else 0.dp,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMedium,
+            ),
+            label = "cropSideInset",
+        )
+        val statusTop = with(density) {
+            WindowInsets.statusBars.getTop(density).toDp()
+        }
+        val topInset by animateDpAsState(
+            targetValue = if (entered) statusTop + EssenciaSpacing.sm else 0.dp,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMedium,
+            ),
+            label = "cropTopInset",
+        )
+        var containerSize by remember { mutableStateOf(IntSize.Zero) }
+        val bitmap = dev.essencia.mobile.library.rememberCaptureBitmap(
+            imageFile,
+            "full",
+        )
+        Box(
+            modifier = modifier
+                .padding(
+                    start = sideInset,
+                    top = topInset,
+                    end = sideInset,
+                    bottom = EssenciaSpacing.sm,
+                )
+                .onSizeChanged { containerSize = it },
+        ) {
+            if (bitmap != null && containerSize.width > 0 && containerSize.height > 0) {
+                val fit = fitImageRect(
+                    containerSize.width.toFloat(),
+                    containerSize.height.toFloat(),
+                    bitmap.width.toFloat() / bitmap.height.toFloat(),
+                )
+                if (fit.width > 0f && fit.height > 0f) {
+                    val latestCrop by rememberUpdatedState(crop)
+                    var activeCorner by remember {
+                        mutableStateOf<CropDragCorner?>(null)
+                    }
+                    var moving by remember { mutableStateOf(false) }
+                    var creating by remember { mutableStateOf(false) }
+                    var anchor by remember { mutableStateOf(Offset.Zero) }
+                    val cropLeftDp = with(density) {
+                        (fit.width * crop.left).toDp()
+                    }
+                    val cropTopDp = with(density) {
+                        (fit.height * crop.top).toDp()
+                    }
+                    val cropRightDp = with(density) {
+                        (fit.width * crop.right).toDp()
+                    }
+                    val cropBottomDp = with(density) {
+                        (fit.height * crop.bottom).toDp()
+                    }
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    fit.left.roundToInt(),
+                                    fit.top.roundToInt(),
+                                )
+                            }
+                            .size(
+                                width = with(density) { fit.width.toDp() },
+                                height = with(density) { fit.height.toDp() },
+                            )
+                            .clip(RoundedCornerShape(EssenciaRadius.medium))
+                            .semantics {
+                                contentDescription =
+                                    "Screenshot. Drag corners or inside to crop."
+                            }
+                            .pointerInput(fit.width, fit.height) {
+                                detectDragGestures(
+                                    onDragStart = { offset ->
+                                        val c = latestCrop
+                                        val corners = listOf(
+                                            CropDragCorner.TOP_LEFT to Offset(
+                                                fit.width * c.left,
+                                                fit.height * c.top,
+                                            ),
+                                            CropDragCorner.TOP_RIGHT to Offset(
+                                                fit.width * c.right,
+                                                fit.height * c.top,
+                                            ),
+                                            CropDragCorner.BOTTOM_LEFT to Offset(
+                                                fit.width * c.left,
+                                                fit.height * c.bottom,
+                                            ),
+                                            CropDragCorner.BOTTOM_RIGHT to Offset(
+                                                fit.width * c.right,
+                                                fit.height * c.bottom,
+                                            ),
+                                        )
+                                        val nearest = corners.minByOrNull {
+                                            (it.second - offset).getDistance()
+                                        }
+                                        when {
+                                            nearest != null &&
+                                                (nearest.second - offset)
+                                                    .getDistance() < 56.dp.toPx() -> {
+                                                activeCorner = nearest.first
+                                                moving = false
+                                                creating = false
+                                            }
+                                            offset.x in
+                                                (fit.width * c.left)..(fit.width * c.right) &&
+                                                offset.y in
+                                                    (fit.height * c.top)..(fit.height * c.bottom) -> {
+                                                moving = true
+                                                activeCorner = null
+                                                creating = false
+                                            }
+                                            else -> {
+                                                creating = true
+                                                moving = false
+                                                activeCorner = null
+                                                anchor = offset
+                                            }
+                                        }
+                                    },
+                                    onDrag = { change, dragAmount ->
+                                        change.consume()
+                                        val c = latestCrop
+                                        val fw = fit.width
+                                        val fh = fit.height
+                                        val pos = change.position
+                                        when {
+                                            creating -> {
+                                                val l = minOf(anchor.x, pos.x) / fw
+                                                val t = minOf(anchor.y, pos.y) / fh
+                                                val r = maxOf(anchor.x, pos.x) / fw
+                                                val b = maxOf(anchor.y, pos.y) / fh
+                                                onCropChange(
+                                                    clampNormRect(
+                                                        NormRect(l, t, r, b),
+                                                    ),
+                                                )
+                                            }
+                                            moving -> {
+                                                val nl = c.left + dragAmount.x / fw
+                                                val nt = c.top + dragAmount.y / fh
+                                                onCropChange(
+                                                    clampNormRect(
+                                                        NormRect(
+                                                            nl, nt,
+                                                            nl + c.width,
+                                                            nt + c.height,
+                                                        ),
+                                                    ),
+                                                )
+                                            }
+                                            activeCorner == CropDragCorner.TOP_LEFT ->
+                                                onCropChange(
+                                                    clampNormRect(
+                                                        NormRect(
+                                                            pos.x / fw,
+                                                            pos.y / fh,
+                                                            c.right,
+                                                            c.bottom,
+                                                        ),
+                                                    ),
+                                                )
+                                            activeCorner == CropDragCorner.TOP_RIGHT ->
+                                                onCropChange(
+                                                    clampNormRect(
+                                                        NormRect(
+                                                            c.left,
+                                                            pos.y / fh,
+                                                            pos.x / fw,
+                                                            c.bottom,
+                                                        ),
+                                                    ),
+                                                )
+                                            activeCorner == CropDragCorner.BOTTOM_LEFT ->
+                                                onCropChange(
+                                                    clampNormRect(
+                                                        NormRect(
+                                                            pos.x / fw,
+                                                            c.top,
+                                                            c.right,
+                                                            pos.y / fh,
+                                                        ),
+                                                    ),
+                                                )
+                                            activeCorner == CropDragCorner.BOTTOM_RIGHT ->
+                                                onCropChange(
+                                                    clampNormRect(
+                                                        NormRect(
+                                                            c.left,
+                                                            c.top,
+                                                            pos.x / fw,
+                                                            pos.y / fh,
+                                                        ),
+                                                    ),
+                                                )
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        activeCorner = null
+                                        moving = false
+                                        creating = false
+                                    },
+                                    onDragCancel = {
+                                        activeCorner = null
+                                        moving = false
+                                        creating = false
+                                    },
+                                )
+                            },
+                    ) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        if (!crop.isFull()) {
+                            val dim = Color.Black.copy(alpha = 0.55f)
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopStart)
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(crop.top)
+                                    .background(dim),
+                            )
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomStart)
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(1f - crop.bottom)
+                                    .background(dim),
+                            )
+                            Box(
+                                Modifier
+                                    .align(Alignment.CenterStart)
+                                    .fillMaxWidth(crop.left)
+                                    .fillMaxHeight(crop.height)
+                                    .background(dim),
+                            )
+                            Box(
+                                Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .fillMaxWidth(1f - crop.right)
+                                    .fillMaxHeight(crop.height)
+                                    .background(dim),
+                            )
+                        }
+                        // Crop frame.
+                        Box(
+                            Modifier
+                                .offset(x = cropLeftDp, y = cropTopDp)
+                                .size(
+                                    width = cropRightDp - cropLeftDp,
+                                    height = cropBottomDp - cropTopDp,
+                                )
+                                .border(1.dp, colors.essentialYellow),
+                        )
+                        // Corner handles.
+                        val half = EssenciaSpacing.smd / 2
+                        listOf(
+                            cropLeftDp to cropTopDp,
+                            cropRightDp to cropTopDp,
+                            cropLeftDp to cropBottomDp,
+                            cropRightDp to cropBottomDp,
+                        ).forEach { (hx, hy) ->
+                            Box(
+                                Modifier
+                                    .offset(x = hx - half, y = hy - half)
+                                    .size(EssenciaSpacing.smd)
+                                    .clip(CircleShape)
+                                    .background(colors.essentialYellow)
+                                    .border(
+                                        1.dp,
+                                        colors.essentialYellowInk,
+                                        CircleShape,
+                                    ),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -477,9 +874,9 @@ class CaptureComposerActivity : ComponentActivity() {
     /**
      * Yellow send icon (ADR-0042, always yellow per ADR-0046):
      * solid Essential Yellow circle — the sheet's one Execute —
-     * with the ink plane glyph. Disabled (nothing to send / save
-     * in flight) the fill stays yellow and only the glyph fades
-     * to translucent ink.
+     * with the solid-ink plane glyph in both states (ADR-0047).
+     * Disabled (nothing to send / save in flight) is conveyed by
+     * the glyph alone being inert — the fill stays yellow.
      */
     @Composable
     private fun ComposerSendButton(
@@ -503,14 +900,9 @@ class CaptureComposerActivity : ComponentActivity() {
             Icon(
                 painter = painterResource(R.drawable.ic_send),
                 contentDescription = null,
-                // Disabled: translucent ink glyph on the same yellow
-                // fill (essentialYellowText would vanish into the
-                // fill in the Dark palettes, where both are #FFD400).
-                tint = if (enabled) {
-                    colors.essentialYellowInk
-                } else {
-                    colors.essentialYellowInk.copy(alpha = 0.4f)
-                },
+                // Solid ink glyph in both states (ADR-0047): the
+                // disabled fade tested too faint.
+                tint = colors.essentialYellowInk,
                 modifier = Modifier.size(EssenciaSpacing.lg),
             )
         }
@@ -532,6 +924,7 @@ class CaptureComposerActivity : ComponentActivity() {
         }
         var recording by remember { mutableStateOf(false) }
         var elapsedMs by remember { mutableStateOf(0L) }
+        var level by remember { mutableStateOf(0f) }
         var denied by remember { mutableStateOf(false) }
         var saving by remember { mutableStateOf(false) }
         var recordingFile by remember { mutableStateOf<File?>(null) }
@@ -567,7 +960,8 @@ class CaptureComposerActivity : ComponentActivity() {
         LaunchedEffect(recording) {
             while (recording) {
                 elapsedMs = recorder.elapsedMs()
-                kotlinx.coroutines.delay(200)
+                level = recorder.inputLevel
+                kotlinx.coroutines.delay(50)
             }
         }
 
@@ -583,7 +977,9 @@ class CaptureComposerActivity : ComponentActivity() {
             // No header/Cancel (ADR-0042): the keyboard toggle on the
             // left is the way back to a working mode.
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ComposerModeToggle(
@@ -600,16 +996,11 @@ class CaptureComposerActivity : ComponentActivity() {
                     modifier = Modifier.weight(1f),
                 )
             }
-            // Same height as the normal voice sheet (hint row omitted
-            // here, so pad to the text-mode equaliser instead).
-            Spacer(
-                modifier = Modifier.height(
-                    EssenciaSpacing.lg + EssenciaSpacing.md,
-                ),
-            )
         } else {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ComposerModeToggle(
@@ -619,21 +1010,34 @@ class CaptureComposerActivity : ComponentActivity() {
                     onClick = onSwitchToText,
                 )
                 Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = EssenciaSpacing.sm)
-                        .size(EssenciaSpacing.sm)
-                        .clip(CircleShape)
-                        .background(colors.error),
-                )
-                Text(
-                    text = dev.essencia.mobile.home.formatElapsed(elapsedMs),
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.body,
-                    fontFamily = FontFamily.Monospace,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
-                Spacer(modifier = Modifier.weight(1f))
+                // Timer + hint stacked in the middle column
+                // (ADR-0047): the dock is a single 56dp row like
+                // text mode's field row, centred as a block; the
+                // hint ellipsizes to one line in the space left.
+                Column(modifier = Modifier.weight(1f)) {
+                    // Live timer + yellow-dots level meter (ADR-0048,
+                    // desktop recording strip order), replacing the
+                    // old single red dot.
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = dev.essencia.mobile.home.formatElapsed(elapsedMs),
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.body,
+                            fontFamily = FontFamily.Monospace,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                        Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                        RecordingLevelDots(level)
+                    }
+                    Text(
+                        "Recording attaches to this screenshot when you send.",
+                        color = colors.textMuted,
+                        fontSize = EssenciaTypeSizes.small,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = EssenciaSpacing.xs),
+                    )
+                }
                 // Yellow send = stop + attach (ADR-0042); it takes the
                 // Stop button's old place and action.
                 ComposerSendButton(
@@ -658,12 +1062,6 @@ class CaptureComposerActivity : ComponentActivity() {
                     },
                 )
             }
-            Text(
-                "Recording attaches to this screenshot when you send.",
-                color = colors.textMuted,
-                fontSize = EssenciaTypeSizes.small,
-                modifier = Modifier.padding(top = EssenciaSpacing.sm),
-            )
         }
     }
 
