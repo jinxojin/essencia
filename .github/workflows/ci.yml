@@ -29,5 +29,16 @@ jobs:
         run: cargo test -p essencia-transport --features iroh
       - name: Test (LAN discovery feature)
         run: cargo test -p essencia-transport --features lan-discovery
+      # Pure-core isolation (ADR-0077): desktop depends on
+      # essencia-core with --no-default-features and zero
+      # SQLite/UniFFI baggage; that shape must stay green in CI.
+      - name: Check (core, no default features)
+        run: cargo check -p essencia-core --no-default-features
+      - name: Clippy (core, no default features)
+        run: cargo clippy -p essencia-core --no-default-features --all-targets -- -D warnings
+      - name: Clippy (mobile FFI bridge)
+        run: cargo clippy -p essencia-mobile-ffi --all-targets -- -D warnings
+      - name: Test (core, no default features)
+        run: cargo test -p essencia-core --no-default-features
       - name: Release build
         run: cargo build --release

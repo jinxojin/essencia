@@ -75,11 +75,13 @@ jobs:
           key: gradle-${{ hashFiles('android/**/*.kts', 'android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-
 
-      - name: Build debug APK + run JVM unit tests
+      - name: Build debug APK + lint + JVM unit tests + Paparazzi goldens
         working-directory: android
         env:
           ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
-        run: ./gradlew :app:assembleDebug :app:testDebugUnitTest -PessenciaAbis=arm64-v8a
+        # Full local gate parity (ADR-0077): lint and the screenshot
+        # goldens must pass in CI, not only on the maintainer machine.
+        run: ./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :app:verifyPaparazziDebug -PessenciaAbis=arm64-v8a
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
