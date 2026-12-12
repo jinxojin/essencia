@@ -1,26 +1,33 @@
 # Essencia Mobile — Android shell
 
 Kotlin + Compose shell over the shared Rust core (`essencia-core` via
-UniFFI). Status: **scaffold builds** — debug + release APKs assemble with
-`libessencia_mobile.so` (the `essencia-mobile-ffi` bridge over core +
-transport, ADR-0006 slice 1) for arm64-v8a + x86_64, lint and JVM unit
-tests pass.
+UniFFI). Status: **shipping shell, exercised daily on a physical
+phone** — debug and (minified, optionally signed, ADR-0077) release
+APKs assemble with `libessencia_mobile.so` (the `essencia-mobile-ffi`
+bridge over core + transport, ADR-0006) for arm64-v8a + x86_64; lint,
+JVM unit tests, and Paparazzi goldens gate every change locally and
+in CI (ADR-0077).
 The activity persists identity (device secret + vault key + endpoint
 secret AES-GCM-wrapped under an Android Keystore key, see
 `identity/DeviceIdentityStore.kt`) and opens the on-disk workspace DB
-(`filesDir/essencia.db`). "Pair device" opens the QR pairing screen
-(show our `ESSA1:` code / scan theirs via ZXing, fingerprint confirm,
-peer list + unpair — ADR-0007); "Sync now" starts the foreground
+(`filesDir/essencia.db`). The shell is the desktop-IA app (For You /
+Library / Search / Settings, ADR-0013) with on-device AI processing
+(model packs in Settings > Local AI, automatic foreground queue —
+ADR-0008/0010). "Pair device" opens the QR pairing screen (show our
+`ESSA1:` code / scan theirs via ZXing, fingerprint confirm, peer list
++ unpair — ADR-0007); "Sync now" starts the foreground
 `sync/SyncService` (notification + Cancel + multicast lock) against
-the first paired device. Share-sheet text capture (`ACTION_SEND`) and
-a Quick Settings tile (`capture/EssenciaTileService`, add it from the
-QS tile editor) open straight into compose.
-**Real-device verification (2026-12-11, physical Android phone via the
-GitHub Actions debug APK):** app launches, note capture persists across
-restart (Keystore identity + on-disk DB), QR scanner opens. Sync
-sessions and tile/share are compile/lint/unit-verified and await their
-first on-device exercise (sync needs a paired desktop). No KVM on this
-machine, so no emulator verification.
+the first paired device. Share-sheet text/image capture, a Quick
+Settings tile, the Essential Key / volume / power gestures all feed
+the capture pipelines (gesture screenshot combos open the standalone
+composer activity directly, ADR-0039).
+**Real-device verification:** performed repeatedly on the
+maintainer's Nothing phone since 2026-12-11 (launch/persistence,
+capture accessibles, composer motion, on-device processing, pairing
+UI). Rows that physically cannot be automated are tracked in
+`docs/DEVICE_VERIFICATION.md`; there is no KVM on this machine, so no
+emulator verification, and a real phone↔desktop sync session is
+still gated on desktop peer-sync maturity (M3/M4 in `TASKS.md`).
 
 ## Verified toolchain (this machine, 2026-12-10)
 

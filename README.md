@@ -24,10 +24,16 @@ crates/essencia-core/          shared Rust core (uniffi-exposed)
   src/sync.rs                  append-only events, LWW conflict rules
   src/store.rs                 rusqlite schema + FTS5 (shared .sql migrations)
   src/pairing.rs               ESSA1: QR pairing payload + fingerprint
-  src/ffi.rs                   UniFFI boundary for Kotlin
+  src/ffi/                     UniFFI boundary for Kotlin (mod/identity/records/handle)
   migrations/                  0001..0007 copied verbatim from desktop, 0008 sync
-android/                       Kotlin + Compose shell (not yet created — M1)
+crates/essencia-transport/     sealed-byte transports (iroh P2P, mDNS LAN, blobs)
+crates/essencia-inference/     on-device AI (llama/whisper native, pure pipeline)
+crates/essencia-mobile-ffi/    Android bridge cdylib (UniFFI TransportHandle)
+crates/essencia-whisper-ffi/   whisper.cpp facade cdylib (dlopened, ADR-0008)
+android/                       Kotlin + Compose shell (desktop-IA tabs, capture
+                               accessibles, standalone composer, Settings)
 docs/                          principles, architecture, sync protocol, ADRs
+                               (index: docs/decisions/README.md)
 .agents/skills/                agent rules for this repo
 ```
 
@@ -39,14 +45,26 @@ docs/                          principles, architecture, sync protocol, ADRs
   and generated Kotlin bindings all exercised by tests.
 - **Framework — adopted** (`docs/PRINCIPLES.md`, ADR-0003): P2P-first sync
   with optional self-hosted `essencia-node` mailbox; internet relay opt-in.
-- **M1 Android shell — scaffold builds**: `android/` exists (Gradle 8.13 /
-  AGP 8.13.2 / Kotlin 2.2.20, SDK 36, NDK r28c, rustup + cargo-ndk);
-  debug+release APKs assemble with the Rust core for arm64-v8a/x86_64.
-  In-memory proof-of-path activity only — persistent identity, capture
-  entry points, pairing, and sync sessions are next (see `android/README.md`).
-- **M3 transport — in progress**: `EventBatch`/`Ack` framing and the
-  role-symmetric `iroh` session are implemented and tested behind the
-  `iroh` feature; LAN discovery, blob frames, and the node are not built.
+- **M1/M2 Android shell + capture accessibles — done**: desktop-IA shell
+  (For You / Library / Search / Settings, ADR-0013), Keystore-wrapped
+  persistent identity, share/tile/assistant intake, Essential Key /
+  volume / power gestures opening the standalone screenshot composer
+  (ADR-0039–0065), QR pairing UI (ADR-0007/0035), foreground sync
+  service, and on-device AI processing (Lite/Standard packs, automatic
+  foreground queue, ADR-0008/0010) — all exercised on a physical phone.
+  Remaining: Vulkan A/B, thermal/battery validation.
+- **M3 transport — in progress**: `EventBatch`/`Ack` framing, the
+  role-symmetric `iroh` session, mDNS LAN discovery, and framed blob
+  transfer are implemented and tested; desktop has adopted the shared
+  core and shipped peer-sync ingress/UI (open-essential Phases A/B).
+  Open: the real phone↔desktop LAN/NAT gate (ADR-0003 §5), the
+  self-hosted `essencia-node` mailbox (spec ADR pending).
+- **Releases**: signed/tag-driven release workflow (ADR-0077);
+  physical-only verification rows live in
+  `docs/DEVICE_VERIFICATION.md` (ADR-0078).
+
+See `TASKS.md` for the milestone ledger and `docs/decisions/README.md`
+for the ADR index.
 
 ## Verify
 
@@ -61,8 +79,11 @@ cargo build --release
 Binding generation (validated; `.so` is produced by the `cdylib` crate type):
 
 ```sh
-cargo build
-cargo run --bin uniffi-bindgen -- generate \
-  --library target/debug/libessencia_core.so \
+cargo build -p essencia-mobile-ffi
+cargo run -p essencia-mobile-ffi --bin uniffi-bindgen -- generate \
+  --library target/debug/libessencia_mobile.so \
   --language kotlin --out-dir /tmp/essencia-bindings
 ```
+
+(Android builds regenerate bindings automatically — see
+`android/README.md` for the full gate.)

@@ -135,8 +135,10 @@ crates/
   essencia-whisper-ffi/      whisper.cpp facade cdylib, dlopened by the
                              bridge (separate ggml copy — ADR-0008 slice 4)
 android/app/src/main/java/dev/essencia/mobile/
-  MainActivity.kt            thin Compose host (workspace open + tab shell);
-                             keep screen composables in their packages below
+  MainActivity.kt            thin Compose host (activity, theme, intent
+                             extraction); ScaffoldScreen.kt holds the
+                             workspace-open + tab shell — keep screen
+                             composables in their packages below
   theme/                     Tokens.kt (synced to desktop TOKENS.toml), EssenciaTheme.kt
   components/                Reusable Essencia Compose primitives (docs/COMPONENTS.md)
   capture/                   QuickSettings tile, share sheet, VoiceRecorder

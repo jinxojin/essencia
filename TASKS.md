@@ -24,12 +24,12 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   implemented (`created_label`/`priority` local-only, links +
   `collection_ids` + `trashed_at` in core payload, SQLx-version floor
   recognition in core migrate). Tag union-merge dropped (desktop D7).
-- [ ] **Pre-M1 decisions remaining**: confirm desktop 0005–0007 landing
-  with desktop team (coordination, §M4); capture relations sync-vs-derive
-  (D2 core ranker relocation pending desktop); `audio_asset` core field
-  for D9 (blob transport done, payload field pending desktop migration);
-  vault-key recovery UX (§6); MPL-2.0 `uniffi` license review (§10);
-  Compose token generation from desktop `TOKENS.toml`.
+- [ ] **Pre-M1 decisions remaining**: desktop 0005–0007 landing
+  confirmed via the Phase A core adoption (§M4); capture relations
+  sync-vs-derive still awaits a desktop ADR (D2); `audio_asset` core
+  field landed (domain + store, desktop Phase B3 blob store);
+  vault-key recovery UX (§6), MPL-2.0 `uniffi` license review (§10),
+  and Compose token generation from desktop `TOKENS.toml` remain open.
 - [ ] `essencia-node` spec + dependency ADR (storage, retention, token
   provisioning) — separate from client work.
 
@@ -52,7 +52,7 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   parity); clippy clean with `-D warnings`; release `cdylib` builds.
   (Counts intentionally not restated — see CI.)
 
-## M1 — Android shell — ◐ scaffold builds (2026-12-10)
+## M1 — Android shell — ✅ done (2026-12-12; Vulkan A/B remains open under the processing item)
 - [x] Install Android SDK + NDK, `cargo-ndk`, JDK 21 (user-local; no sudo);
   versions documented in `android/README.md`.
 - [x] FFI `CoreHandle`: open DB, capture/task/collection/event save+list,
@@ -148,7 +148,7 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   merge a `backup.json` through the peer-apply path (export was
   ADR-0036).
 
-## M2 — Capture accessibles — ◐ in progress (ADR-0012)
+## M2 — Capture accessibles — ✅ done (ADR-0012; per-change physical checks continue, see docs/DEVICE_VERIFICATION.md)
 - [x] `AccessibilityService` (`canRequestFilterKeyEvents`, no window
   content) + pure gesture classifier (JVM-tested): Essential Key
   (scanCode 250) double→screenshot, triple→note, long→voice; volume-down
@@ -196,34 +196,45 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   endpoint secret in Keystore store, foreground SyncService with
   notification/Cancel/MulticastLock, Sync now button). File-backed
   blob sender ✅ (slice 7: reader-based streaming offers; bridge
-  offers files without buffering). Remaining in M3: QR pairing UI +
-  real-device LAN gate. Slices in ADR.
+  offers files without buffering). Remaining in M3: the real-device
+  LAN gate (with §M4), `essencia-node`, battery/thermal validation.
+  Slices in ADR.
 - [ ] Real phone↔desktop LAN/NAT test as go/no-go gate (ADR-0003 §5) —
   needs Android shell + hardware; same-host test is not sufficient proof.
 - [x] QR pairing ✅ (ADR-0007): show-our-QR (ESSA1 payload incl. stable
   node id) + camera scan via ZXing, fingerprint confirm before
   persisting, vault-adoption rule for empty devices, paired-device
-  list + unpair (core `remove_paired_device`). Runtime camera flow
-  unverified (no device/KVM here) — compile/lint/JVM round-trip only.
+  list + unpair (core `remove_paired_device`). Scanner/pairing UI
+  exercised on the maintainer phone (ADR-0035 session); a real
+  two-device pairing waits on the LAN gate below.
 - [ ] Self-hosted `essencia-node` client (HTTPS mailbox, ADR-0003 §2) with
   offline outbox; pairing payload gains `vault_id` (pre-release ESSA1).
 - [ ] Battery/thermal validation: sync session budget, no polling.
 
-## M4 — Desktop interop — ☐ (coordination with desktop team)
+## M4 — Desktop interop — ◐ in progress (coordination with desktop team)
 Coordination protocol: `docs/PRINCIPLES.md` §Coordination. Mobile lead does
-not edit the desktop repo; items below are requests for its maintainer.
-Full detail with touchpoints/acceptance tests: `docs/DESKTOP_HANDOFF.md`
-(D1 core adoption … D12 backup/vectors).
-- [ ] Desktop ADR adopting `essencia-core` (pure domain/HLC/crypto/sync
-  parts) + `0008_sync_columns.sql`; confirm `0005..0007` landing there.
-- [ ] Desktop dual-write: entity + sealed event in one SQLx transaction
-  (PRINCIPLES §4); media blob files to shared content-addressed store.
-- [ ] Desktop ingress: apply `EventBatch` through the same `should_apply`,
-  respecting AI field-group ownership (PRINCIPLES §5).
-- [ ] Note ADR-0006: mobile session entry points are moving to
-  Workspace-based signatures (lock-per-operation); target those (or the
-  unchanged pure `next_batch`/`handle_message`) for desktop ingress —
-  wire format/golden vectors unaffected.
-- [ ] Domain mapping decisions: capture relations, trash↔tombstone,
-  extracted links, MCP-sourced rows in sync scope (desktop ADR).
+not edit the desktop repo; items below record the desktop side's
+landed phases (open-essential commits, read-only observed) and what
+remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
+- [x] Desktop adopting `essencia-core` (pure domain/HLC/crypto/sync
+  parts) + `0008_sync_columns.sql`. ✅ Desktop Phase A (`2b378df`):
+  `open-essential` depends on `../essencia-mobile/crates/essencia-core`
+  (`--no-default-features`) with shared sync vectors; 0005–0007 landed.
+- [x] Desktop dual-write: entity + sealed event in one SQLx transaction
+  (PRINCIPLES §4). ✅ Phase A3+B1 (`8ba76c0`). Media blob files to a
+  shared content-addressed store ✅ Phase B3 (`a3701f4`, BLAKE3 store,
+  hash-only wire sync, `audio_asset`).
+- [x] Desktop ingress: apply `EventBatch` through the same `should_apply`,
+  respecting AI field-group ownership (PRINCIPLES §5). ✅ Phase B2
+  (`cae3ca0` PeerSyncService ingress, AI dual-stamp enrichment, D8
+  tombstones) + Phase B4a (`2250e1e`) Settings Peer Sync UI, ESSA1
+  pairing, paired devices.
+- [x] ADR-0006 session entry points: desktop targets the Workspace-based
+  signatures / pure `next_batch`/`handle_message`; wire format and
+  golden vectors unaffected (recorded for the desktop maintainer).
+- [ ] Domain mapping decisions remaining: capture relations
+  (sync-vs-derive), extracted links and MCP-sourced rows in sync scope
+  (desktop ADR). Trash↔tombstone is settled (Phase B2/D8).
 - [ ] End-to-end test: phone capture → desktop AI tags → phone sees tags.
+  Desktop side is ready; blocked on the real phone↔desktop LAN gate
+  (§M3, ADR-0003 §5).

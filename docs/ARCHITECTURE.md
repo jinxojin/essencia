@@ -90,19 +90,31 @@ peer batch → dedupe by event_id (UNIQUE)
 The vault key never leaves the device except inside a QR code. A transport peer
 sees only `(event_id, kind, id, op, hlc, device, nonce, ciphertext)`.
 
-## Android shell (M1, not yet built here)
+## Android shell (M1/M2 — built)
 
-* Single `MainActivity`, Compose; no fragments, no XML layouts beyond the manifest.
-* Five capture entry points, all producing the same `NewCapture` intent:
-  Quick Settings `TileService`, `ACTION_SEND` share target, whole-screen
-  `AccessibilityService.takeScreenshot()` (Android 11+), the Essential Key, and
-  an in-app compose screen.
-* Capture writes only to the local DB and enqueues an event; sync runs in a
-  user-visible foreground session (or on demand) and is cancellable.
-* `AccessibilityService` (`canRequestFilterKeyEvents="true"`) runs a key state
-  machine (single/double/triple/long) with debounce. Shizuku is an *optional*
-  one-tap escape hatch for the single-press conflict on Nothing OS, with a
-  restore button that is always equally reachable.
+* Thin host, single activity: `MainActivity` (lifecycle, theme state,
+  intent extraction) + `ScaffoldScreen` (workspace open, tabs, dock,
+  inspector hosting) + per-feature packages (`home/`, `library/`,
+  `search/`, `setup/`, `capture/`, `pairing/`, `models/`, `sync/`, …);
+  see the shell map in `AGENTS.md`. No fragments; no XML layouts beyond
+  the manifest. Tabs mirror desktop (For You / Library / Search /
+  Settings, ADR-0013).
+* Capture entry points: Quick Settings `TileService` (opens the app),
+  `ACTION_SEND`/`SEND_MULTIPLE` share targets (text/image),
+  `AccessibilityService.takeScreenshot()` (Android 11+), Essential Key
+  scanCode 250 and volume-down gestures, notification actions, and the
+  VoiceInteraction assistant. Screenshot combos open the standalone
+  composer activity directly (ADR-0039); saving is deferred to send
+  (ADR-0052) and processing runs automatically in the foreground
+  (ADR-0010) via on-device llama/whisper packs (ADR-0008).
+* Capture writes only to the local DB and enqueues an event; sync runs
+  in a user-visible foreground session (or on demand) and is cancellable.
+* `AccessibilityService` (`canRequestFilterKeyEvents="true"`) runs a
+  configurable key state machine (single/hold/double/triple =
+  Text/Voice/Open/None, ADR-0037/0038) with hold-to-talk submit on key
+  lift (ADR-0065). Shizuku automation is deliberately not shipped;
+  freeing single-press is a guided, user-confirmed flow with a
+  one-tap restore (ADR-0012).
 
 ## Platform / license constraints
 
