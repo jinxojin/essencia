@@ -144,7 +144,11 @@ fun CaptureInspectorSheet(
                     fontSize = EssenciaTypeSizes.body,
                 )
             }
-            if (note.kind == "voice" && audioFile != null) {
+            // Any capture with locally playable audio shows the player
+            // (ADR-0052): screenshot+voice combos are kind "screenshot"
+            // with attached audio — gating on kind=="voice" hid their
+            // player entirely.
+            if (audioFile != null) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 VoiceMemoPlayer(
                     file = audioFile,

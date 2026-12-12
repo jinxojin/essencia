@@ -229,16 +229,19 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   screenshot first. Text/Voice open the composer activity directly
   (ADR-0039) — never the full app — presented Nothing-style
   (ADR-0049): a fullscreen black window (ExtraDark token in every
-  palette) where the captured screen shrinks in (spring scale
-  from full width to its inset fit, dock gliding up alongside;
+  palette) where the captured screen shrinks in (Animatable spring
+  from full-coverage scale to its inset fit, dock gliding up alongside;
   on send the whole presentation slides right off-screen before
   finishing — ADR-0051) to a croppable image on black — drag corners/inside/
   outside to crop (dim regions partition without overlap; dragged
-  edges stick at image/minimum limits, ADR-0050); on send a touched crop replaces the blob via
-  core `replace_capture_image` so AI processes just that region —
+  edges stick at image/minimum limits, ADR-0050); the capture is
+  saved only on send from the service's temp file (dismiss
+  discards it; blank-text send saves the image alone — ADR-0052); a touched crop is baked into that first save so AI processes just that region —
   with the floating dock (ADR-0046) underneath it: a surfaceRaised stadium
   detached by the search dock's token margins (md sides, sm below)
-  with a 1.dp essential-yellow border. The shrunk image IS the
+  with a 1.dp essential-yellow border. The field's focus state is
+  a monochrome strong hairline — never the blue focus ring — and
+  selection colours are tokenised everywhere (ADR-0054). The shrunk image IS the
   preview (superseding ADR-0041's no-preview sheet over the live
   app); dismissal is Back/send (fullscreen window, no tap-outside).
   No "Screenshot saved" toast on capture (error toasts remain).
@@ -250,8 +253,9 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   trip; leaving voice discards the recording), field/timer in the
   middle, one yellow send icon button at the right (text: save;
   voice: stop + attach). While recording, the middle shows the
-  desktop-pattern level meter (ADR-0048): mono timer + 12 yellow
-  dots lit by normalised RMS (`ceil(level × 12)`), spring-smoothed,
+  desktop-pattern level meter (ADR-0048/0053): mono timer + 12
+  yellow square segments (sharp corners, desktop-style) lit by
+  normalised RMS (`ceil(level × 12)`), spring-smoothed, no hint label,
   replacing the old red dot (the scaffold's standalone-voice chrome
   keeps its red dot — recorded divergence). The window itself
   appears instantly (FLAG_ACTIVITY_NO_ANIMATION stops OEM shell
@@ -310,7 +314,10 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   below the summary text with grey play/pause icon flush-left + mono
   `MM:SS / MM:SS` hugging the right corner, clustered tight above
   the desktop-geometry yellow seek bar when a file resolves
-  locally, no cue line, ADR-0022/0025/0026/0027),
+  locally — for ANY capture kind with playable audio, incl.
+  screenshot+voice combos (ADR-0052; was gated on kind=="voice"
+  and hid combo players entirely), no cue line,
+  ADR-0022/0025/0026/0027),
   summary text (no header, ADR-0027),
   body-or-transcript text (no header),
   tag chips (wrapping FlowRow, no header, ADR-0027), then a

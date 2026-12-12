@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -230,6 +231,11 @@ fun EssenciaTextField(
     containerColor: Color? = null,
     focusedBorderColor: Color? = null,
     unfocusedBorderColor: Color? = null,
+    // Selection overrides (ADR-0054): null keeps the token defaults
+    // (textPrimary handle / essentialYellowSurface background) —
+    // the Material purple/blue defaults are never used.
+    selectionHandleColor: Color? = null,
+    selectionBackgroundColor: Color? = null,
 ) {
     val colors = EssenciaTheme.colors
     OutlinedTextField(
@@ -263,6 +269,11 @@ fun EssenciaTextField(
             unfocusedTextColor = colors.textPrimary,
             focusedLabelColor = colors.textSecondary,
             unfocusedLabelColor = colors.textMuted,
+            selectionColors = TextSelectionColors(
+                handleColor = selectionHandleColor ?: colors.textPrimary,
+                backgroundColor = selectionBackgroundColor
+                    ?: colors.essentialYellowSurface,
+            ),
         ),
     )
 }

@@ -17,7 +17,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -77,7 +76,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import dev.essencia.mobile.R
@@ -103,27 +101,34 @@ import kotlin.math.roundToInt
  * Standalone screenshot-input composer (ADR-0039): opened directly
  * by the Essential Key service / notification / assistant after a
  * screenshot+text or screenshot+voice gesture — the full app never
- * opens. Presented as a bottom sheet over a translucent window
- * (ADR-0040): the app behind stays visible above the sheet, and
- * tapping that visible area cancels, like Back. Its own task
- * (see manifest), excluded from recents; Back cancels (the bare
- * screenshot stays in Library). Inside it is a message row
- * (ADR-0042): mode toggle left, field/timer middle, yellow send
- * right; modes switch in-sheet. Text mode attaches
- * typed input via `setCaptureText`; voice mode records and attaches
- * via `attach_audio_to_capture`; either then enqueues auto-processing
- * (drained next time the app is foreground). The workspace core is
- * opened just for the save and closed again — no transport needed.
+ * opens. Nothing-style capture presentation (ADR-0049/0051): the
+ * screenshot shrinks into a croppable image on black above the
+ * dock; the dock glides in, and send slides everything right.
+ * Its own task (see manifest), excluded from recents. The
+ * capture is NOT saved until send (ADR-0052): the service hands
+ * over a temp screenshot file + title; dismissing discards it,
+ * sending saves the (possibly cropped) image as a new capture,
+ * then attaches text (`setCaptureText`, skipped when blank) or
+ * voice (`attach_audio_to_capture`) and enqueues auto-processing
+ * (drained next time the app is foreground). The workspace core
+ * is opened just for the save and closed again — no transport
+ * needed.
  */
 class CaptureComposerActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_MODE = "dev.essencia.mobile.extra.COMPOSER_MODE"
-        const val EXTRA_CAPTURE_ID = "dev.essencia.mobile.extra.COMPOSER_CAPTURE_ID"
+        const val EXTRA_IMAGE_PATH = "dev.essencia.mobile.extra.COMPOSER_IMAGE_PATH"
+        const val EXTRA_TITLE = "dev.essencia.mobile.extra.COMPOSER_TITLE"
         const val MODE_TEXT = "text"
         const val MODE_VOICE = "voice"
 
-        fun intent(context: Context, mode: String, captureId: String): Intent =
+        fun intent(
+            context: Context,
+            mode: String,
+            imagePath: String,
+            title: String,
+        ): Intent =
             Intent(context, CaptureComposerActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -134,11 +139,16 @@ class CaptureComposerActivity : ComponentActivity() {
                         Intent.FLAG_ACTIVITY_NO_ANIMATION,
                 )
                 putExtra(EXTRA_MODE, mode)
-                putExtra(EXTRA_CAPTURE_ID, captureId)
+                putExtra(EXTRA_IMAGE_PATH, imagePath)
+                putExtra(EXTRA_TITLE, title)
             }
     }
 
     private var recorder: VoiceRecorder? = null
+
+    /** Temp screenshot handed over by the service (ADR-0052);
+     *  deleted on destroy — the core copies its bytes on save. */
+    private var tempImagePath: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -183,12 +193,15 @@ class CaptureComposerActivity : ComponentActivity() {
             }
         }
         val mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_TEXT
-        val captureId = intent.getStringExtra(EXTRA_CAPTURE_ID).orEmpty()
+        val imagePath = intent.getStringExtra(EXTRA_IMAGE_PATH).orEmpty()
+        val sourceTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+        tempImagePath = imagePath.takeIf { it.isNotBlank() }
         setContent {
             EssenciaTheme(palette) {
                 ComposerContent(
                     initialMode = mode,
-                    captureId = captureId,
+                    imagePath = imagePath,
+                    sourceTitle = sourceTitle,
                     onRecorderReady = { recorder = it },
                     onFinish = { finishNoAnimation() },
                 )
@@ -208,8 +221,10 @@ class CaptureComposerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         // Leaving without Stop discards the in-progress recording
-        // (never attached); the bare screenshot stays unprocessed.
+        // (never attached); the temp screenshot is deleted either
+        // way (saved captures own their blob copy by now — ADR-0052).
         runCatching { recorder?.stop() }
+        tempImagePath?.let { runCatching { File(it).delete() } }
         super.onDestroy()
     }
 
@@ -272,7 +287,8 @@ class CaptureComposerActivity : ComponentActivity() {
     @Composable
     private fun ComposerContent(
         initialMode: String,
-        captureId: String,
+        imagePath: String,
+        sourceTitle: String,
         onRecorderReady: (VoiceRecorder) -> Unit,
         onFinish: () -> Unit,
     ) {
@@ -292,37 +308,15 @@ class CaptureComposerActivity : ComponentActivity() {
         var composerMode by remember { mutableStateOf(initialMode) }
         var text by remember { mutableStateOf("") }
 
-        // Resolve the target capture (one short core open; closed
-        // again immediately) and its screenshot blob for the crop
-        // presentation (ADR-0049).
-        LaunchedEffect(captureId) {
-            if (captureId.isBlank()) {
-                loadError = "Missing capture."
-                return@LaunchedEffect
-            }
-            val capture = withContext(Dispatchers.IO) {
-                val stored = DeviceIdentityStore(context).load()
-                if (stored == null) {
-                    null
-                } else {
-                    val core = CoreHandle.open(
-                        File(context.filesDir, "essencia.db").absolutePath,
-                        stored.deviceId,
-                        stored.vaultKeyBase64,
-                    )
-                    try {
-                        core.getCapture(captureId)
-                    } finally {
-                        core.close()
-                    }
-                }
-            }
-            if (capture == null) {
-                loadError = "Capture not found."
+        // The temp screenshot rides in the intent (ADR-0052): no
+        // capture exists until send, so presenting it needs no
+        // core open at all.
+        LaunchedEffect(imagePath) {
+            val f = File(imagePath)
+            if (imagePath.isBlank() || !f.isFile) {
+                loadError = "Screenshot not found."
             } else {
-                imageFile = capture.imageAsset
-                    ?.let { File(context.filesDir, "blobs/$it") }
-                    ?.takeIf { it.isFile }
+                imageFile = f
             }
         }
 
@@ -342,16 +336,19 @@ class CaptureComposerActivity : ComponentActivity() {
         // Entrance + exit motion (ADR-0051): the dock glides up on
         // entry; on send the whole presentation (image + dock)
         // slides right off-screen, then the activity finishes.
-        var dockEntered by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { dockEntered = true }
-        val dockProgress by animateFloatAsState(
-            targetValue = if (dockEntered) 1f else 0f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMedium,
-            ),
-            label = "dockGlide",
-        )
+        // Animatable-driven (ADR-0052): guaranteed to start at 0 on
+        // first frame and animate on entry.
+        val dockAnim = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            dockAnim.animateTo(
+                1f,
+                spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium,
+                ),
+            )
+        }
+        val dockProgress = dockAnim.value
         var exiting by remember { mutableStateOf(false) }
         val exitAnim = remember { Animatable(0f) }
         LaunchedEffect(exiting) {
@@ -446,7 +443,6 @@ class CaptureComposerActivity : ComponentActivity() {
 
                 if (composerMode == MODE_VOICE) {
                     VoiceComposer(
-                        captureId = captureId,
                         onRecorderReady = onRecorderReady,
                         // Send success exits via the slide-right
                         // animation (ADR-0051), busy guards the dock.
@@ -461,31 +457,38 @@ class CaptureComposerActivity : ComponentActivity() {
                                 val cropped = cropScreenshotFile(
                                     imageFile, crop,
                                 )
+                                var newCaptureId: String? = null
                                 val ok = runCatching {
                                     withCore { core ->
-                                        if (cropped != null) {
-                                            core.replaceCaptureImage(
-                                                captureId,
-                                                cropped.absolutePath,
-                                                File(
-                                                    context.filesDir,
-                                                    "blobs",
-                                                ).absolutePath,
-                                            )
-                                        }
+                                        // Deferred save (ADR-0052): the
+                                        // capture is created now, from
+                                        // the (possibly cropped) temp.
+                                        val saved = core.saveImageCapture(
+                                            (cropped ?: imageFile)!!
+                                                .absolutePath,
+                                            sourceTitle,
+                                            File(
+                                                context.filesDir,
+                                                "blobs",
+                                            ).absolutePath,
+                                        )
+                                        newCaptureId = saved.id
                                         core.attachAudioToCapture(
-                                            captureId,
+                                            saved.id,
                                             file.absolutePath,
                                             durationMs.toULong(),
                                         )
                                     }
                                 }.getOrDefault(false)
                                 cropped?.delete()
-                                if (ok) {
-                                    AutoProcessQueue.enqueue(context, captureId)
+                                val doneId = newCaptureId
+                                if (ok && doneId != null) {
+                                    AutoProcessQueue.enqueue(
+                                        context, doneId,
+                                    )
                                 }
                                 busy = false
-                                done(ok)
+                                done(ok && doneId != null)
                             }
                         },
                     )
@@ -509,6 +512,9 @@ class CaptureComposerActivity : ComponentActivity() {
                             value = text,
                             onValueChange = { text = it },
                             placeholder = "Add text about this screenshot…",
+                            // No blue focus ring (ADR-0054): focused
+                            // border is the strong divider hairline.
+                            focusedBorderColor = colors.dividerStrong,
                             // Single line (ADR-0042): the narrower field
                             // would otherwise wrap the placeholder to
                             // two lines when empty, growing the sheet
@@ -524,35 +530,44 @@ class CaptureComposerActivity : ComponentActivity() {
                         )
                         Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
                         ComposerSendButton(
-                            enabled = text.isNotBlank() && !busy,
+                            // Empty text is submittable (ADR-0052): a
+                            // blank send saves the (possibly cropped)
+                            // screenshot capture with no text attached.
+                            enabled = !busy,
                             onClick = {
                                 busy = true
                                 scope.launch {
                                     val cropped = cropScreenshotFile(
                                         imageFile, crop,
                                     )
+                                    var newCaptureId: String? = null
                                     val ok = runCatching {
                                         withCore { core ->
-                                            if (cropped != null) {
-                                                core.replaceCaptureImage(
-                                                    captureId,
-                                                    cropped.absolutePath,
-                                                    File(
-                                                        context.filesDir,
-                                                        "blobs",
-                                                    ).absolutePath,
+                                            val saved = core.saveImageCapture(
+                                                (cropped ?: imageFile)!!
+                                                    .absolutePath,
+                                                sourceTitle,
+                                                File(
+                                                    context.filesDir,
+                                                    "blobs",
+                                                ).absolutePath,
+                                            )
+                                            newCaptureId = saved.id
+                                            if (text.isNotBlank()) {
+                                                core.setCaptureText(
+                                                    saved.id,
+                                                    sharedTextTitle(text),
+                                                    sharedTextBody(text),
                                                 )
                                             }
-                                            core.setCaptureText(
-                                                captureId,
-                                                sharedTextTitle(text),
-                                                sharedTextBody(text),
-                                            )
                                         }
                                     }.getOrDefault(false)
                                     cropped?.delete()
-                                    if (ok) {
-                                        AutoProcessQueue.enqueue(context, captureId)
+                                    val doneId = newCaptureId
+                                    if (ok && doneId != null) {
+                                        AutoProcessQueue.enqueue(
+                                            context, doneId,
+                                        )
                                         exiting = true
                                     } else {
                                         busy = false
@@ -589,8 +604,6 @@ class CaptureComposerActivity : ComponentActivity() {
         val colors = EssenciaTheme.colors
         val density = LocalDensity.current
         val configuration = LocalConfiguration.current
-        var entered by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { entered = true }
         val statusTop = with(density) {
             WindowInsets.statusBars.getTop(density).toDp()
         }
@@ -616,23 +629,37 @@ class CaptureComposerActivity : ComponentActivity() {
                     bitmap.width.toFloat() / bitmap.height.toFloat(),
                 )
                 if (fit.width > 0f && fit.height > 0f) {
-                    // Shrink-in (ADR-0051): the fitted image starts
-                    // scaled to full screen width and springs down
-                    // to its inset fit — the screen visibly shrinks
-                    // into the black frame on entry.
-                    val startScale = (
+                    // Shrink-in (ADR-0051/0052): the fitted image
+                    // starts scaled to cover the whole screen and
+                    // springs down to its inset fit. Driven by an
+                    // Animatable primed on first layout (the
+                    // animateFloatAsState version raced the async
+                    // bitmap load and never visibly ran).
+                    val shrinkAnim = remember { Animatable(1f) }
+                    var shrinkPrimed by remember { mutableStateOf(false) }
+                    val startScale = maxOf(
                         with(density) {
                             configuration.screenWidthDp.dp.toPx()
-                        } / fit.width
-                        ).coerceAtLeast(1f)
-                    val imageScale by animateFloatAsState(
-                        targetValue = if (entered) 1f else startScale,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMedium,
-                        ),
-                        label = "cropShrink",
-                    )
+                        } / fit.width,
+                        with(density) {
+                            configuration.screenHeightDp.dp.toPx()
+                        } / fit.height,
+                    ).coerceAtLeast(1f)
+                    LaunchedEffect(fit.width, fit.height) {
+                        if (!shrinkPrimed) {
+                            shrinkPrimed = true
+                            shrinkAnim.snapTo(startScale)
+                            shrinkAnim.animateTo(
+                                1f,
+                                spring(
+                                    dampingRatio =
+                                        Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMedium,
+                                ),
+                            )
+                        }
+                    }
+                    val imageScale = shrinkAnim.value
                     val latestCrop by rememberUpdatedState(crop)
                     var activeCorner by remember {
                         mutableStateOf<CropCorner?>(null)
@@ -945,7 +972,6 @@ class CaptureComposerActivity : ComponentActivity() {
 
     @Composable
     private fun VoiceComposer(
-        captureId: String,
         onRecorderReady: (VoiceRecorder) -> Unit,
         onFinish: () -> Unit,
         onSwitchToText: () -> Unit,
@@ -1045,33 +1071,23 @@ class CaptureComposerActivity : ComponentActivity() {
                     onClick = onSwitchToText,
                 )
                 Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                // Timer + hint stacked in the middle column
-                // (ADR-0047): the dock is a single 56dp row like
-                // text mode's field row, centred as a block; the
-                // hint ellipsizes to one line in the space left.
-                Column(modifier = Modifier.weight(1f)) {
-                    // Live timer + yellow-dots level meter (ADR-0048,
-                    // desktop recording strip order), replacing the
-                    // old single red dot.
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = dev.essencia.mobile.home.formatElapsed(elapsedMs),
-                            color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.body,
-                            fontFamily = FontFamily.Monospace,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                        )
-                        Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                        RecordingLevelDots(level)
-                    }
+                // Live timer + yellow square-segment level meter in
+                // the middle (ADR-0048/0053, desktop recording strip
+                // order), replacing the old single red dot. No hint
+                // label (ADR-0053): timer + meter + send say it all.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f),
+                ) {
                     Text(
-                        "Recording attaches to this screenshot when you send.",
-                        color = colors.textMuted,
-                        fontSize = EssenciaTypeSizes.small,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = EssenciaSpacing.xs),
+                        text = dev.essencia.mobile.home.formatElapsed(elapsedMs),
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
                     )
+                    Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                    RecordingLevelMeter(level)
                 }
                 // Yellow send = stop + attach (ADR-0042); it takes the
                 // Stop button's old place and action.

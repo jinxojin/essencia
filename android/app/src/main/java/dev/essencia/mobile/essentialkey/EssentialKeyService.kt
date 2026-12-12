@@ -328,9 +328,29 @@ class EssentialKeyService : AccessibilityService() {
                     bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
                 }
                 bitmap.recycle()
+                if (composerMode != null) {
+                    // Combo flow (ADR-0038/0039, deferred save ADR-0052):
+                    // the screenshot is NOT saved yet — the composer
+                    // receives the temp file + title and saves the
+                    // (possibly cropped) capture only on send.
+                    // Dismissing the composer discards the temp file
+                    // and leaves nothing in Library.
+                    handler.post {
+                        startActivity(
+                            CaptureComposerActivity.intent(
+                                this@EssentialKeyService,
+                                composerMode,
+                                file.absolutePath,
+                                title,
+                            ),
+                        )
+                    }
+                    return@Thread
+                }
                 val core = SyncStateHolder.core
                 if (core == null) {
                     toast("Essencia workspace is not open yet — open the app once")
+                    file.delete()
                     return@Thread
                 }
                 val saved = core.saveImageCapture(
@@ -338,22 +358,8 @@ class EssentialKeyService : AccessibilityService() {
                     title,
                     File(filesDir, "blobs").absolutePath,
                 )
-                if (composerMode != null) {
-                    // Combo flow (ADR-0038/0039): open the standalone
-                    // composer directly (the full app never opens);
-                    // processing enqueues only after text/voice lands
-                    // (or not at all if the user dismisses the input —
-                    // manual Process from the inspector remains).
-                    handler.post {
-                        startActivity(
-                            CaptureComposerActivity.intent(
-                                this@EssentialKeyService,
-                                composerMode,
-                                saved.id,
-                            ),
-                        )
-                    }
-                } else if (AutoProcessQueue.isEnabled(this@EssentialKeyService)) {
+                file.delete()
+                if (AutoProcessQueue.isEnabled(this@EssentialKeyService)) {
                     AutoProcessQueue.enqueue(this@EssentialKeyService, saved.id)
                 }
                 // No success toast (ADR-0046): the composer opening
