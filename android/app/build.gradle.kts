@@ -1,4 +1,24 @@
 import java.io.File
+import java.util.Properties
+
+// Optional release signing (ADR-0077): when android/keystore.properties
+// exists (git-ignored; CI materialises it from secrets) the release
+// build is signed with it. Without it the release build stays
+// unsigned — building never requires secrets.
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+}
+val releaseSigningAvailable =
+    listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+        .all { keystoreProperties.getProperty(it) != null }
+
+// Tag-driven versioning (ADR-0077): the release workflow passes
+// -PversionCode/-PversionName derived from the git tag; local
+// builds default to 1 / 0.1.0.
+val releaseVersionCode = (findProperty("versionCode") as? String)?.toIntOrNull() ?: 1
+val releaseVersionName = (findProperty("versionName") as? String) ?: "0.1.0"
 
 plugins {
     id("com.android.application")
@@ -18,17 +38,32 @@ android {
         applicationId = "dev.essencia.mobile"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = releaseVersionCode
+        versionName = releaseVersionName
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
     }
 
+    signingConfigs {
+        create("release") {
+            if (releaseSigningAvailable) {
+                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (releaseSigningAvailable) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

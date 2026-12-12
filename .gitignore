@@ -8,3 +8,7 @@ local.properties
 .DS_Store
 android/app/src/main/jniLibs/
 android/app/src/main/java/uniffi/
+# Release signing material (ADR-0077): never in the repo.
+android/keystore.properties
+*.keystore
+*.jks

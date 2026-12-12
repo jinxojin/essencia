@@ -1,0 +1,164 @@
+name: Release APK
+
+# Tag-driven signed release (ADR-0077): push a `v*.*.*` tag to build
+# the arm64 release APK and publish it as a GitHub prerelease.
+# Signing is optional-by-secret: when ESSENCIA_KEYSTORE_BASE64 and
+# friends are configured the APK is signed with them; otherwise the
+# (unsigned) release APK is published so the pipeline is exercised
+# either way. Manual dispatch only uploads a workflow artifact.
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: assembleRelease (arm64) + publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Runner disks are small; dual-ABI Rust + SDK/NDK overflow them
+      # (same reclaim as android.yml), then build arm64-v8a only.
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          preinstalled-runtimes: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - name: Recreate Android SDK parent directory
+        run: |
+          sudo mkdir -p /usr/local/lib/android
+          sudo chown -R "$(whoami)" /usr/local/lib/android
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK + NDK r28c
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358'
+
+      - name: Set up Rust (Android targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('android/**/*.kts', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-
+
+      - name: Derive version from tag
+        id: version
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="v0.0.0-dev.${{ github.run_number }}"
+          fi
+          VERSION="${TAG#v}"
+          CORE="${VERSION%%-*}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$CORE"
+          CODE=$(( ${MAJOR:-0} * 10000 + ${MINOR:-0} * 100 + ${PATCH:-0} ))
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Materialise signing keystore (when secrets configured)
+        id: signing
+        env:
+          ESSENCIA_KEYSTORE_BASE64: ${{ secrets.ESSENCIA_KEYSTORE_BASE64 }}
+          ESSENCIA_KEY_ALIAS: ${{ secrets.ESSENCIA_KEY_ALIAS }}
+          ESSENCIA_STORE_PASSWORD: ${{ secrets.ESSENCIA_STORE_PASSWORD }}
+          ESSENCIA_KEY_PASSWORD: ${{ secrets.ESSENCIA_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ESSENCIA_KEYSTORE_BASE64" ]; then
+            echo "$ESSENCIA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/essencia.keystore"
+            {
+              echo "storeFile=$RUNNER_TEMP/essencia.keystore"
+              echo "storePassword=$ESSENCIA_STORE_PASSWORD"
+              echo "keyAlias=$ESSENCIA_KEY_ALIAS"
+              echo "keyPassword=$ESSENCIA_KEY_PASSWORD"
+            } > android/keystore.properties
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "No signing secrets configured; publishing unsigned release APK."
+          fi
+
+      - name: Build signed/unsigned release APK
+        working-directory: android
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
+        run: ./gradlew :app:assembleRelease -PessenciaAbis=arm64-v8a -PversionCode=${{ steps.version.outputs.code }} -PversionName=${{ steps.version.outputs.version }}
+
+      - name: Collect APK + checksum
+        id: apk
+        run: |
+          mkdir -p dist
+          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
+            SRC=android/app/build/outputs/apk/release/app-release.apk
+          else
+            SRC=android/app/build/outputs/apk/release/app-release-unsigned.apk
+          fi
+          NAME="essencia-${{ steps.version.outputs.version }}-arm64.apk"
+          cp "$SRC" "dist/$NAME"
+          (cd dist && sha256sum "$NAME" > "$NAME.sha256")
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          cat "dist/$NAME.sha256"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.name }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub prerelease (tag pushes only)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          NAME: ${{ steps.apk.outputs.name }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ "$SIGNED" = "true" ]; then SIGNING="signed release build"; else SIGNING="unsigned release build (no signing secrets configured)"; fi
+          NOTES="Essencia Android $VERSION ($TAG), arm64-v8a, $SIGNING.
+          SHA-256: $(cut -d' ' -f1 dist/$NAME.sha256)
+          Built by the tag-driven release workflow (ADR-0077) from $(git rev-parse --short HEAD)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "dist/$NAME" "dist/$NAME.sha256" --clobber
+          else
+            gh release create "$TAG" "dist/$NAME" "dist/$NAME.sha256" \
+              --prerelease --title "Essencia Android $VERSION (arm64)" --notes "$NOTES"
+          fi
