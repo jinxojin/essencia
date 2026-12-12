@@ -103,9 +103,12 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
     var downloadingId by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableStateOf(0f) }
     var benchRunning by remember { mutableStateOf(false) }
-    // Pack ingredient lists start collapsed (ADR-0031); the chevron
-    // expands a pack to manage its models.
-    var expandedPacks by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // Pack ingredient lists start collapsed (ADR-0031); the single
+    // chevron expands both packs' models in two columns (ADR-0082).
+    var packsExpanded by remember { mutableStateOf(false) }
+    // Imported-file list inside the Custom models card starts
+    // collapsed behind "Manage imported files" (ADR-0082).
+    var showImportedFiles by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
     val cancelFlag = remember { AtomicBoolean(false) }
@@ -113,6 +116,34 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
     fun isInstalled(model: CatalogModel): Boolean {
         val file = File(modelsDir, model.fileName)
         return file.isFile && file.length() == model.sizeBytes
+    }
+
+    /**
+     * Snapshot of catalog model ids present on disk right now (file
+     * exists at the catalog size). The pack grid's Download/Delete
+     * buttons read this snapshot — never a stale composition-time
+     * guess — and it is re-probed at every existence check point:
+     * engine-check completion, download completion, per-model
+     * delete, pack selection, and expanding the pack box, so a
+     * file removed outside the app flips its button back to
+     * Download at the next check (ADR-0082 amendment). Action-time
+     * decisions (usePack's missing list) still probe live.
+     */
+    fun probeInstalledModels(): Set<String> =
+        ModelCatalog.PACKS.asSequence()
+            .flatMap { it.models.asSequence() }
+            .filter { isInstalled(it) }
+            .map { it.id }
+            .toSet()
+
+    var installedIds by remember { mutableStateOf(probeInstalledModels()) }
+
+    fun refreshInstalledModels() {
+        installedIds = probeInstalledModels()
+        // Also bump refreshTick so scopes that read existence live
+        // (Active models' "(missing)" labels) recompose at the same
+        // check points instead of keeping a pre-check snapshot.
+        refreshTick++
     }
 
     /** Runs the engine check against the active config's text model. */
@@ -136,6 +167,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                 messageIsError = true
             } finally {
                 benchRunning = false
+                refreshInstalledModels()
                 refreshTick++
             }
         }
@@ -273,6 +305,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                 messageIsError = true
             } finally {
                 downloadingId = null
+                refreshInstalledModels()
                 refreshTick++
             }
         }
@@ -295,11 +328,12 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
         activeConfigKey = registry.activeConfigKey
         val missing = pack.models.filter { !isInstalled(it) }
         if (missing.isNotEmpty()) {
-            expandedPacks = expandedPacks + pack.id
+            packsExpanded = true
             startDownloads(missing, "${pack.displayName} pack is ready.")
         } else {
             maybeAutoBench()
         }
+        refreshInstalledModels()
         refreshTick++
     }
 
@@ -623,192 +657,257 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
             fontSize = EssenciaTypeSizes.small,
         )
 
-        for (eachPack in ModelCatalog.PACKS) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-            // Tighter pack box (ADR-0036): md padding, not the lg
-            // detail-card air — collapsed packs should stay small.
-            EssenciaCard(padding = EssenciaSpacing.md) {
-                val packExpanded = eachPack.id in expandedPacks
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "${eachPack.displayName} pack",
-                        color = colors.textPrimary,
-                        fontSize = EssenciaTypeSizes.body,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        formatModelSize(eachPack.totalSizeBytes),
-                        color = colors.textMuted,
-                        fontSize = EssenciaTypeSizes.caption,
-                        fontFamily = FontFamily.Monospace,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        maxLines = 1,
-                    )
-                    // Expand/collapse the ingredient models (ADR-0031):
-                    // packs start collapsed so the card stays small.
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .semantics {
-                                role = Role.Button
-                                contentDescription = if (packExpanded) {
-                                    "Hide models in ${eachPack.displayName} pack"
-                                } else {
-                                    "Show models in ${eachPack.displayName} pack"
-                                }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        // Lite + Standard share one box (ADR-0082, replacing the
+        // per-pack cards of ADR-0031): one header with a single
+        // chevron, the two pack actions side by side, and — expanded
+        // — both packs' ingredient models in two columns
+        // (Lite | Standard). Tighter pack box (ADR-0036): md padding,
+        // not the lg detail-card air — collapsed packs stay small.
+        EssenciaCard(padding = EssenciaSpacing.md) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Model packs",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                // The single expand/collapse toggle (ADR-0031/0082):
+                // packs start collapsed so the card stays small.
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = if (packsExpanded) {
+                                "Hide models in Lite and Standard packs"
+                            } else {
+                                "Show models in Lite and Standard packs"
                             }
-                            .clickable {
-                                expandedPacks = if (packExpanded) {
-                                    expandedPacks - eachPack.id
-                                } else {
-                                    expandedPacks + eachPack.id
-                                }
+                        }
+                        .clickable {
+                            packsExpanded = !packsExpanded
+                            if (packsExpanded) refreshInstalledModels()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(
+                            dev.essencia.mobile.R.drawable.ic_chevron_down,
+                        ),
+                        contentDescription = null,
+                        tint = colors.textMuted,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .graphicsLayer {
+                                rotationZ = if (packsExpanded) 180f else 0f
                             },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(
-                                dev.essencia.mobile.R.drawable.ic_chevron_down,
-                            ),
-                            contentDescription = null,
-                            tint = colors.textMuted,
-                            modifier = Modifier
-                                .size(24.dp)
-                                .graphicsLayer {
-                                    rotationZ = if (packExpanded) 180f else 0f
-                                },
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            // Two pack actions side by side (ADR-0082): the pack name
+            // rides in the label because each button only owns half
+            // the row. Selecting auto-downloads missing ingredients
+            // (ADR-0032); the selected pack shows greyed-out and
+            // unclickable in its slot (ADR-0031).
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+            ) {
+                ModelCatalog.PACKS.forEach { pack ->
+                    if (registry.isPackActive(pack.id)) {
+                        EssenciaButton(
+                            label = "${pack.displayName} selected",
+                            modifier = Modifier.weight(1f),
+                            variant = EssenciaButtonVariant.Secondary,
+                            enabled = false,
+                            onClick = {},
+                        )
+                    } else {
+                        EssenciaButton(
+                            label = "Use ${pack.displayName}",
+                            modifier = Modifier.weight(1f),
+                            variant = EssenciaButtonVariant.Primary,
+                            enabled = downloadingId == null,
+                            onClick = { usePack(pack) },
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                if (registry.isPackActive(eachPack.id)) {
-                    // Selected state as a greyed-out, unclickable button,
-                    // full-width in the same slot as "Use this pack"
-                    // (ADR-0031/0032; replaces the SELECTED PACK chip).
-                    EssenciaButton(
-                        label = "Selected pack",
-                        modifier = Modifier.fillMaxWidth(),
-                        variant = EssenciaButtonVariant.Secondary,
-                        enabled = false,
-                        onClick = {},
-                    )
-                } else {
-                    // The pack's one primary action (ADR-0032): selects
-                    // the pack and auto-downloads any ingredient models
-                    // not already detected as installed. Per-model
-                    // downloads in the expanded list stay Secondary.
-                    EssenciaButton(
-                        label = "Use this pack",
-                        modifier = Modifier.fillMaxWidth(),
-                        variant = EssenciaButtonVariant.Primary,
-                        enabled = downloadingId == null,
-                        onClick = { usePack(eachPack) },
-                    )
-                }
+            }
 
-                if (packExpanded) {
-                eachPack.models.forEachIndexed { modelIndex, model ->
-                    val installed = isInstalled(model)
-                    val isDownloading = downloadingId == model.id
+            if (packsExpanded) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                EssenciaDivider()
+                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                // Ingredient models as aligned grid rows (ADR-0082
+                // amendment): both packs share the task order
+                // (text, vision, speech), so each model slot renders
+                // as ONE row-group with a name row, two meta rows,
+                // and a single action row — the Download/Delete
+                // buttons therefore line up across the Lite |
+                // Standard columns instead of staggering with each
+                // column's text height. Installed state comes from
+                // the disk-probe snapshot (refreshInstalledModels),
+                // re-checked at engine-check completion; a missing
+                // file flips its cell back to Download, and an
+                // installed one shows Delete alone — no separate
+                // "Installed" label.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                ) {
+                    ModelCatalog.PACKS.forEach { pack ->
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                pack.displayName,
+                                color = colors.textPrimary,
+                                fontSize = EssenciaTypeSizes.body,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                            Text(
+                                formatModelSize(pack.totalSizeBytes),
+                                color = colors.textMuted,
+                                fontSize = EssenciaTypeSizes.caption,
+                                fontFamily = FontFamily.Monospace,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                ModelCatalog.PACKS.first().models.indices.forEach { modelIndex ->
                     Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                     EssenciaDivider()
                     Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            model.displayName,
-                            color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.body,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                        Text(
-                            "${model.task.name} · ${formatModelSize(model.sizeBytes)} · ${model.licenseLabel}",
-                            color = colors.textMuted,
-                            fontSize = EssenciaTypeSizes.caption,
-                            fontFamily = FontFamily.Monospace,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        when {
-                            isDownloading -> {
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                                EssenciaAiBadge("DOWNLOADING")
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                                EssenciaProgressBar(progress = downloadProgress)
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        "Downloading… ${(downloadProgress * 100).toInt()}%",
-                                        color = colors.textSecondary,
-                                        fontSize = EssenciaTypeSizes.small,
-                                        fontFamily = FontFamily.Monospace,
-                                        style = TextStyle(fontFeatureSettings = "tnum"),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    EssenciaButton(
-                                        label = "Cancel download",
-                                        variant = EssenciaButtonVariant.Ghost,
-                                        onClick = { cancelFlag.set(true) },
-                                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                    ) {
+                        ModelCatalog.PACKS.forEach { pack ->
+                            val model = pack.models[modelIndex]
+                            Text(
+                                model.displayName,
+                                color = colors.textPrimary,
+                                fontSize = EssenciaTypeSizes.body,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                    ) {
+                        ModelCatalog.PACKS.forEach { pack ->
+                            val model = pack.models[modelIndex]
+                            Text(
+                                "${model.task.name} · ${formatModelSize(model.sizeBytes)}",
+                                color = colors.textMuted,
+                                fontSize = EssenciaTypeSizes.caption,
+                                fontFamily = FontFamily.Monospace,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                    ) {
+                        ModelCatalog.PACKS.forEach { pack ->
+                            val model = pack.models[modelIndex]
+                            Text(
+                                model.licenseLabel,
+                                color = colors.textMuted,
+                                fontSize = EssenciaTypeSizes.caption,
+                                fontFamily = FontFamily.Monospace,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                    ) {
+                        ModelCatalog.PACKS.forEach { pack ->
+                            val model = pack.models[modelIndex]
+                            val installed = model.id in installedIds
+                            val isDownloading = downloadingId == model.id
+                            when {
+                                isDownloading -> {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        EssenciaAiBadge("DOWNLOADING")
+                                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                        EssenciaProgressBar(progress = downloadProgress)
+                                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                        Text(
+                                            "Downloading… ${(downloadProgress * 100).toInt()}%",
+                                            color = colors.textSecondary,
+                                            fontSize = EssenciaTypeSizes.small,
+                                            fontFamily = FontFamily.Monospace,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                        EssenciaButton(
+                                            label = "Cancel download",
+                                            modifier = Modifier.fillMaxWidth(),
+                                            variant = EssenciaButtonVariant.Ghost,
+                                            onClick = { cancelFlag.set(true) },
+                                        )
+                                    }
                                 }
-                            }
-                            installed -> {
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        "Installed",
-                                        color = colors.textSecondary,
-                                        fontSize = EssenciaTypeSizes.small,
-                                        fontFamily = FontFamily.Monospace,
-                                        style = TextStyle(fontFeatureSettings = "tnum"),
-                                        maxLines = 1,
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                installed -> {
                                     EssenciaButton(
                                         label = "Delete",
+                                        modifier = Modifier.weight(1f),
                                         variant = EssenciaButtonVariant.Destructive,
                                         onClick = {
                                             scope.launch {
                                                 withContext(Dispatchers.IO) {
                                                     File(modelsDir, model.fileName).delete()
                                                 }
+                                                refreshInstalledModels()
                                                 refreshTick++
                                             }
                                         },
                                     )
                                 }
-                            }
-                            else -> {
-                                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                                EssenciaButton(
-                                    label = "Download",
-                                    modifier = Modifier.fillMaxWidth(),
-                                    variant = EssenciaButtonVariant.Secondary,
-                                    enabled = downloadingId == null,
-                                    onClick = { startDownload(model) },
-                                )
+                                else -> {
+                                    EssenciaButton(
+                                        label = "Download",
+                                        modifier = Modifier.weight(1f),
+                                        variant = EssenciaButtonVariant.Secondary,
+                                        enabled = downloadingId == null,
+                                        onClick = { startDownload(model) },
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                }
             }
         }
+
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
         EssenciaCard(padding = EssenciaSpacing.lg) {
@@ -838,68 +937,125 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     showPresetNameSheet = true
                 },
             )
-            if (customs.isEmpty()) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            EssenciaDivider()
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            // "Manage imported files" (ADR-0082): the imported-models
+            // list (used-by line + Delete per file) collapses behind
+            // this toggle so the Custom models card stays a compact
+            // import/new-preset box until the user manages files.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    "No custom models imported yet.",
-                    color = colors.textMuted,
-                    fontSize = EssenciaTypeSizes.small,
-                )
-            }
-            customs.forEachIndexed { index, custom ->
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
-                EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
-                Text(
-                    custom.displayName,
+                    "Manage imported files",
                     color = colors.textPrimary,
                     fontSize = EssenciaTypeSizes.body,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
                 )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Text(
-                    "${custom.kind.name} · ${formatModelSize(custom.sizeBytes)}",
+                    "${customs.size}",
                     color = colors.textMuted,
                     fontSize = EssenciaTypeSizes.caption,
                     fontFamily = FontFamily.Monospace,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                Text(
-                    usedByLine(custom),
-                    color = colors.textMuted,
-                    fontSize = EssenciaTypeSizes.caption,
-                    fontFamily = FontFamily.Monospace,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                EssenciaButton(
-                    label = "Delete",
-                    variant = EssenciaButtonVariant.Destructive,
-                    onClick = {
-                        val ref = ModelRegistry.customRef(custom.fileName)
-                        val referenced = presets.any { preset ->
-                            ModelTask.entries.any { preset.refFor(it) == ref }
-                        }
-                        if (referenced) {
-                            pendingDeleteCustom = custom
-                        } else {
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    File(customDir, custom.fileName).delete()
-                                }
-                                registry.removeCustom(custom.fileName)
-                                customs = registry.customs()
-                                refreshTick++
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = if (showImportedFiles) {
+                                "Hide imported files"
+                            } else {
+                                "Show imported files"
                             }
                         }
-                    },
-                )
+                        .clickable { showImportedFiles = !showImportedFiles },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(
+                            dev.essencia.mobile.R.drawable.ic_chevron_down,
+                        ),
+                        contentDescription = null,
+                        tint = colors.textMuted,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .graphicsLayer {
+                                rotationZ = if (showImportedFiles) 180f else 0f
+                            },
+                    )
+                }
+            }
+            if (showImportedFiles) {
+                if (customs.isEmpty()) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    Text(
+                        "No custom models imported yet.",
+                        color = colors.textMuted,
+                        fontSize = EssenciaTypeSizes.small,
+                    )
+                }
+                customs.forEachIndexed { index, custom ->
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                    EssenciaDivider()
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                    Text(
+                        custom.displayName,
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    Text(
+                        "${custom.kind.name} · ${formatModelSize(custom.sizeBytes)}",
+                        color = colors.textMuted,
+                        fontSize = EssenciaTypeSizes.caption,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    Text(
+                        usedByLine(custom),
+                        color = colors.textMuted,
+                        fontSize = EssenciaTypeSizes.caption,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    EssenciaButton(
+                        label = "Delete",
+                        variant = EssenciaButtonVariant.Destructive,
+                        onClick = {
+                            val ref = ModelRegistry.customRef(custom.fileName)
+                            val referenced = presets.any { preset ->
+                                ModelTask.entries.any { preset.refFor(it) == ref }
+                            }
+                            if (referenced) {
+                                pendingDeleteCustom = custom
+                            } else {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        File(customDir, custom.fileName).delete()
+                                    }
+                                    registry.removeCustom(custom.fileName)
+                                    customs = registry.customs()
+                                    refreshTick++
+                                }
+                            }
+                        },
+                    )
+                }
             }
         }
     }

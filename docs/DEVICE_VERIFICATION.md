@@ -69,7 +69,23 @@ the maintainer's eyeball/ear verdict, dated, against a build
 - [ ] **Collections**: create a collection, add/remove captures
   from the inspector, filter Library by it; sync carries membership.
 
-## Models & presets (ADR-0081)
+## Models & presets (ADR-0081/0082)
+
+- [ ] **Combined pack box (ADR-0082)**: one "Model packs" card —
+  "Lite selected" greyed beside "Use Standard"; the single chevron
+  expands both packs' models in two columns (Lite | Standard) as
+  aligned grid rows — Download/Delete buttons line up across the
+  columns, installed models show Delete only (no "Installed"
+  label); "Use Standard" auto-expands and downloads sequentially
+  (do not trigger the 2.1 GB live unless intended).
+- [ ] **Existence re-check (ADR-0082)**: delete a pack model file
+  outside the app (or via its Delete button), then run the engine
+  check / collapse+expand the pack box — the cell flips to
+  Download at the next check.
+- [ ] **Manage imported files (ADR-0082)**: Custom models card shows
+  "Manage imported files" + count collapsed; expanding lists each
+  imported file (kind · size, used-by line, Delete); empty state
+  shows only when expanded with zero files.
 
 - [ ] **Create preset**: slots start empty; Change → picker lists
   only installed files for that task (vision shows the match hint);

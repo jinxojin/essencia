@@ -157,6 +157,11 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   (pack or preset) with one-time migration from loose overrides;
   per-config bench with auto-run on activation; custom-model delete
   confirms and clears referencing slots.
+- [x] Combined pack box + Manage imported files ✅ 2026-12-12
+  (ADR-0082): Lite/Standard in one card — side-by-side "Use Lite" /
+  "Use Standard" halves (greyed "… selected" when active), single
+  chevron, ingredient models in two columns when expanded; Custom
+  models list behind a "Manage imported files" toggle with count.
 
 ## M2 — Capture accessibles — ✅ done (ADR-0012; per-change physical checks continue, see docs/DEVICE_VERIFICATION.md)
 - [x] `AccessibilityService` (`canRequestFilterKeyEvents`, no window

@@ -16,12 +16,12 @@ Reading guidance:
 - `0037`–`0065` — the standalone composer saga (gesture vocabulary,
   deferred save, motion, crop, hold-to-talk); each ADR amends the
   previous, so read the latest in any chain you touch.
-- `0066`–`0081` — processing/For-You/backup hardening: orbit border
+- `0066`–`0082` — processing/For-You/backup hardening: orbit border
   (0066), dynamic due labels + sections (0069/0070), highlights
   (0071–0074), backup import + trash retention (0075), paging
   (0076), CI/release engineering (0077), device verification (0078),
   collections UI (0079), Light bars + accessibility (0080),
-  model presets (0081).
+  model presets (0081), combined pack box (0082).
 
 | ADR | Title | Status |
 | --- | --- | --- |
@@ -106,3 +106,4 @@ Reading guidance:
 | [0079](0079-collections-ui.md) | Collections on mobile — filter pills, create/manage sheet, inspector membership | accepted (2026-12-12) |
 | [0080](0080-light-status-bars-accessibility.md) | System-bar icon appearance follows the app palette; accessibility pass | accepted (2026-12-12) |
 | [0081](0081-model-presets.md) | Named model presets replace loose per-task overrides | accepted (2026-12-12) |
+| [0082](0082-combined-packs-manage-imported-files.md) | Lite + Standard combined into one pack box; imported files behind a manage toggle | accepted (2026-12-12) |

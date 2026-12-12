@@ -329,19 +329,28 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   back/scroll chrome): engine-check card (title + description + mono
   bench panel + full-width Run), "Active models" card (stacked rows:
   mono TEXT/SPEECH/VISION label over the resolved model's human display
-  name, ADR-0031), then one card per pack, collapsed by default behind
-  a 48dp chevron toggle in the header (name + total size; no description
-  text, ADR-0032; greyed-out disabled full-width "Selected pack" button
-  or full-width Primary "Use this pack" — never side-by-side halves,
-  the label wraps; no separate Download-missing button: Use this pack
-  selects the pack and auto-downloads every ingredient model not
-  already detected installed, sequentially, auto-expanding the card
-  to show progress; expanding manually reveals the ingredient
-  per-model rows hairline-separated: name, task · size · license mono
-  caption, Download / Downloading… N% with real progress bar /
-  Installed + red-outline Delete — per-model Download is also the
-  retry path for a deleted/failed model on the selected pack), then a
-  Custom models card (full-width Import, wrapping Use-for-* actions).
+  name, ADR-0031), then ONE combined pack box (ADR-0082): a "Model
+  packs" header with a single 48dp chevron, the two pack actions
+  side by side as weighted halves with the pack name in the label
+  ("Use Lite"/"Use Standard" Primary, or greyed-out disabled
+  "Lite selected"/"Standard selected"; no separate Download-missing
+  button: Use selects the pack and auto-downloads every ingredient
+  model not already detected installed, sequentially, auto-expanding
+  the box to show progress), and expanded both packs' ingredient
+  models in two columns (Lite | Standard) as aligned grid rows per
+  model slot: header row (pack name + total size), then name row,
+  mono meta rows (task · size, license), and ONE shared action row
+  so Download/Delete line up across columns (Download /
+  Downloading… N% with real progress bar + Cancel / red-outline
+  Delete — no "Installed" label, Delete presence is the signal;
+  per-model Download is also the retry path for a deleted/failed
+  model on the selected pack). Installed state is a disk-probe
+  snapshot re-checked at engine-check completion, download/delete,
+  pack selection, and box expansion — a file removed outside the
+  app flips back to Download at the next check), then
+  a Custom models card (full-width Import + New preset, then a
+  "Manage imported files" toggle row with mono count gating the
+  imported-file list: name, kind · size, used-by line, Delete).
   One primary action per pack; progress is real bytes.
 - **Pairing (wizard; full-screen swap from Settings > Sync,
   ADR-0035).** Settings back header (`EssenciaBackHeader`, "SYNC") +
