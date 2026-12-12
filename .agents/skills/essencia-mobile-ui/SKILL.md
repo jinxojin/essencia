@@ -269,23 +269,32 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   discards it; blank-text send saves the image alone — ADR-0052); a touched crop is baked into that first save so AI processes just that region —
   with the floating dock (ADR-0046) underneath it: a surfaceRaised stadium
   detached by the search dock's token margins (md sides, sm below)
-  with a 1.dp essential-yellow border. The field's focus state is
-  a monochrome strong hairline — never the blue focus ring — and
-  selection colours are tokenised everywhere (ADR-0054). The shrunk image IS the
+  with a 1.dp essential-yellow border. The field blends into the
+  dock (same surfaceRaised fill and border in EVERY state — no
+  grey highlight while typing, never the blue focus ring;
+  ADR-0062/0063, superseding ADR-0054's focus hairline) and its
+  placeholder baseline matches typed text (trimmed line-height/
+  font-padding in EssenciaTextField, ADR-0063); selection
+  colours are tokenised everywhere (ADR-0054). Keyboard-open and
+  -closed leave the image area pixel-identical (fixed
+  configuration-derived height, top-anchored overlay; the dock
+  alone rides the resized window bottom up — ADR-0063). The shrunk image IS the
   preview (superseding ADR-0041's no-preview sheet over the live
   app); dismissal is Back/send (fullscreen window, no tap-outside).
   No "Screenshot saved" toast on capture (error toasts remain).
   Text/Voice sheets are the same height (ADR-0041) — and the same
   64dp height as the search dock, single centred 56dp row
   (ADR-0047). Inside, it is a message row (ADR-0042): no
-  header, no Cancel — mode toggle (mic/keyboard glyph) at the left
+  header, no Cancel — mode toggle (mic glyph / chunky-key
+  keyboard glyph, ADR-0064) at the left
   switching text ↔ voice in-sheet (draft text survives the round
   trip; leaving voice discards the recording), field/timer in the
   middle, one yellow send icon button at the right (text: save;
   voice: stop + attach). While recording, the middle shows the
   desktop-pattern level meter (ADR-0048/0053): mono timer + 12
   yellow square segments (sharp corners, desktop-style) lit by
-  normalised RMS at 2× display gain (`ceil(min(level×2,1) × 12)`;
+  normalised RMS at 3× display gain (`ceil(min(level×3,1) × 12)`,
+  ADR-0064;
   recorder itself stays no-gain, ADR-0055), spring-smoothed, no hint label,
   replacing the old red dot (the scaffold's standalone-voice chrome
   keeps its red dot — recorded divergence). The window itself

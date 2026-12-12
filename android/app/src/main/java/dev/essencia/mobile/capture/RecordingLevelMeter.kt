@@ -22,12 +22,13 @@ import kotlin.math.ceil
 const val RECORDING_SEGMENT_COUNT = 12
 
 /**
- * Display sensitivity gain (ADR-0055): the meter lights at
- * `level × 2` (clamped) — raw RMS sits low for normal speech, so
- * the recorder keeps its honest no-gain value (ADR-0048) and the
- * gain lives only here, at the display layer.
+ * Display sensitivity gain (ADR-0055, raised 2× → 3× in
+ * ADR-0064): the meter lights at `level × 3` (clamped) — raw RMS
+ * sits low for normal speech, so the recorder keeps its honest
+ * no-gain value (ADR-0048) and the gain lives only here, at the
+ * display layer.
  */
-const val RECORDING_LEVEL_GAIN = 2f
+const val RECORDING_LEVEL_GAIN = 3f
 
 /**
  * Lit segment count for a normalised RMS level: `ceil(level × count)`
@@ -42,8 +43,8 @@ fun litRecordingSegments(level: Float, count: Int = RECORDING_SEGMENT_COUNT): In
  * Live microphone level as a row of yellow square segments
  * (ADR-0048, squared per ADR-0053): Essential Yellow lit squares
  * (sharp corners, like the desktop cells) over `dividerStrong`,
- * driven by the recorder's normalised RMS at 2× display gain
- * (ADR-0055). The level is smoothed
+ * driven by the recorder's normalised RMS at 3× display gain
+ * (ADR-0055/0064). The level is smoothed
  * with a critically-damped spring (desktop token stiffness range,
  * no overshoot per the mobile motion law; system reduced-motion
  * duration scale snaps it instantly).

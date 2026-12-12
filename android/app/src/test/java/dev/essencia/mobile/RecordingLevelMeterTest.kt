@@ -32,11 +32,11 @@ class RecordingLevelMeterTest {
     }
 
     @Test
-    fun displayGainDoublesSensitivity() {
-        // ADR-0055: level 0.25 lights 6 segments through the 2x gain,
-        // and anything at/above half-scale saturates the meter.
-        assertEquals(2f, RECORDING_LEVEL_GAIN, 0f)
-        assertEquals(6, litRecordingSegments(0.25f * RECORDING_LEVEL_GAIN))
+    fun displayGainTriplesSensitivity() {
+        // ADR-0055/0064: level 0.25 lights 9 segments through the 3x
+        // gain, and anything at/above a third-scale saturates.
+        assertEquals(3f, RECORDING_LEVEL_GAIN, 0f)
+        assertEquals(9, litRecordingSegments(0.25f * RECORDING_LEVEL_GAIN))
         assertEquals(12, litRecordingSegments(0.5f * RECORDING_LEVEL_GAIN))
         assertEquals(12, litRecordingSegments(0.9f * RECORDING_LEVEL_GAIN))
     }

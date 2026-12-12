@@ -526,12 +526,30 @@ class CaptureComposerActivity : ComponentActivity() {
         val screenWPx = with(density) {
             LocalConfiguration.current.screenWidthDp.dp.toPx()
         }
+        // Fixed crop-area height (ADR-0063): full screen height
+        // minus the dock's at-rest reserve (56dp row + xs inner
+        // vertical padding + sm stadium bottom margin = 72dp).
+        // Derived from the CONFIGURATION screen height, not the
+        // window/layout height: this window is adjustResize, so
+        // opening the keyboard shrinks the window — a weight(1f)
+        // crop area shrank/shifted with it (the reported image
+        // jump). Anchored at the top with this fixed height, the
+        // image area is identical keyboard-open or -closed; the
+        // dock overlaid below simply rides the resized window's
+        // bottom edge (plus its IME inset padding) up over the
+        // image's bottom margin.
+        val cropHeightDp =
+            LocalConfiguration.current.screenHeightDp.dp -
+                (56.dp + EssenciaSpacing.xs * 2 + EssenciaSpacing.sm)
 
         // Fullscreen black presentation (ADR-0049): the captured
         // screen shrinks into a croppable image on black, with the
         // floating dock underneath it. The surround is always the
-        // ExtraDark token (pure black) in every palette.
-        Column(
+        // ExtraDark token (pure black) in every palette. Overlay
+        // layout (ADR-0063): crop area top-anchored at fixed
+        // height, dock bottom-anchored over it — the two no longer
+        // share a weighted column.
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -550,11 +568,13 @@ class CaptureComposerActivity : ComponentActivity() {
                 onShrinkMidway = { dockEntryReady = true },
                 onReverseAlpha = onWindowAlpha,
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .height(cropHeightDp),
             )
             Column(
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     // dockAnim.value read HERE (draw phase, ADR-0056):
                     // reading it in composition recomposed the whole
@@ -690,9 +710,15 @@ class CaptureComposerActivity : ComponentActivity() {
                             value = text,
                             onValueChange = { text = it },
                             placeholder = "Add text about this screenshot…",
-                            // No blue focus ring (ADR-0054): focused
-                            // border is the strong divider hairline.
-                            focusedBorderColor = colors.dividerStrong,
+                            // Blend into the dock (ADR-0062/0063): same
+                            // fill AND border as the dock's
+                            // surfaceRaised in every state — no grey
+                            // highlight box while typing/focused (the
+                            // ADR-0054 strong hairline drew one), and
+                            // never the blue focus ring.
+                            containerColor = colors.surfaceRaised,
+                            focusedBorderColor = colors.surfaceRaised,
+                            unfocusedBorderColor = colors.surfaceRaised,
                             // Single line (ADR-0042): the narrower field
                             // would otherwise wrap the placeholder to
                             // two lines when empty, growing the sheet

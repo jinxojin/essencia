@@ -34,6 +34,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.theme.EssenciaRadius
@@ -249,9 +252,22 @@ fun EssenciaTextField(
         // it: wrapping would grow the field (and any dock/bar hosting it)
         // by a line when the input is empty vs. typed into.
         placeholder = {
+            // Same baseline as typed text (ADR-0063): the field's
+            // inner text trims line-height/font padding, but a bare
+            // Text keeps them, dropping the placeholder ~2dp below
+            // where typed glyphs sit. Mirror the inner trim here.
             Text(
                 placeholder,
                 color = colors.textMuted,
+                style = LocalTextStyle.current.copy(
+                    platformStyle = PlatformTextStyle(
+                        includeFontPadding = false,
+                    ),
+                    lineHeightStyle = LineHeightStyle(
+                        LineHeightStyle.Alignment.Proportional,
+                        LineHeightStyle.Trim.Both,
+                    ),
+                ),
                 maxLines = if (singleLine) 1 else Int.MAX_VALUE,
                 overflow = TextOverflow.Ellipsis,
             )
