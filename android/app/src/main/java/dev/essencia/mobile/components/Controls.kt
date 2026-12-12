@@ -119,12 +119,14 @@ fun EssenciaButton(
         EssenciaButtonVariant.Secondary -> {
             val container = when (variant) {
                 EssenciaButtonVariant.Execute -> colors.essentialYellow
-                EssenciaButtonVariant.Primary -> colors.textDisplay
+                // Highlight fill (ADR-0071): grey in Light, light fill
+                // in Dark/ExtraDark — never a black block in Light.
+                EssenciaButtonVariant.Primary -> colors.highlightFill
                 else -> colors.surfaceRaised
             }
             val content = when (variant) {
                 EssenciaButtonVariant.Execute -> colors.essentialYellowInk
-                EssenciaButtonVariant.Primary -> colors.background
+                EssenciaButtonVariant.Primary -> colors.highlightInk
                 else -> colors.textPrimary
             }
             Button(
@@ -179,7 +181,7 @@ fun EssenciaPill(
         ) {
             Text(
                 text = label,
-                color = if (selected) colors.background else colors.textPrimary,
+                color = if (selected) colors.highlightInk else colors.textPrimary,
                 fontSize = if (compact) EssenciaTypeSizes.small else EssenciaTypeSizes.body,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -197,7 +199,7 @@ fun EssenciaPill(
         ) {
             Surface(
                 shape = CircleShape,
-                color = if (selected) colors.textDisplay else colors.surfaceRaised,
+                color = if (selected) colors.highlightFill else colors.surfaceRaised,
                 modifier = Modifier.heightIn(min = 36.dp),
                 content = content,
             )
@@ -205,7 +207,7 @@ fun EssenciaPill(
     } else {
         Surface(
             shape = CircleShape,
-            color = if (selected) colors.textDisplay else colors.surfaceRaised,
+            color = if (selected) colors.highlightFill else colors.surfaceRaised,
             modifier = modifier
                 .clip(CircleShape)
                 .heightIn(min = 48.dp)
@@ -329,7 +331,7 @@ fun EssenciaSwitch(
             modifier = Modifier
                 .size(width = 44.dp, height = 24.dp)
                 .clip(CircleShape)
-                .background(if (checked) colors.textPrimary else colors.surfaceRaised)
+                .background(if (checked) colors.highlightFill else colors.surfaceRaised)
                 .border(1.dp, colors.dividerStrong, CircleShape),
             contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
         ) {

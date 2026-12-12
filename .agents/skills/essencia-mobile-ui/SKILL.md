@@ -176,8 +176,9 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   ADR-0012 shortcut/hotkey accessibles and share intents, whose intake
   and recorder are scaffold-owned (`home/CaptureProcessor.kt`); while
   recording, the scaffold shows global dot + timer + Stop chrome on
-  every tab. Derivation rules (pending/today) mirror desktop in
-  `home/ForYouData.kt`. Auto-processing (ADR-0010) still drains in the
+  every tab. Derivation rules (pending + overdue/today/upcoming date
+  partitions, ADR-0070) live in `home/ForYouData.kt`; due labels
+  derive live from `due_at` (ADR-0069). Auto-processing (ADR-0010) still drains in the
   foreground; engine pre-warm/unload (ADR-0011) keys on processing/
   recording activity, not tab composition.
 - **Library.** Compact filter pills with live counts (All / NOTE / IMAGE /

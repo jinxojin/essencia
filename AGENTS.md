@@ -109,7 +109,9 @@ capabilities — record unknowns as unknown and stop.
    vision) while the app is open. Engines pre-warm on capture
    engagement and stay resident across processes (single-entry cache,
    ADR-0011), unloading after 120 s without processing/recording
-   activity. A Models-screen switch opts out back to
+   activity — unless the user enables "Keep AI engine always on"
+   (ADR-0034), which disables idle unload for the process lifetime
+   (still no background service). A Models-screen switch opts out back to
    manual per-capture Process (the button stays for reprocessing).
    Never a background service or wake lock. Phone and desktop AI
    results are interchangeable through the dual-stamp AI field group
@@ -141,10 +143,12 @@ android/app/src/main/java/dev/essencia/mobile/
   identity/                  Keystore-wrapped device identity/vault cipher
   models/                    model packs, downloader, registry, CpuFeatureGate
   pairing/                   QR show/scan/fingerprint confirm (ADR-0007)
-  home/                      ForYouScreen home tab (pending hero + events row
-                             + today's tasks, ADR-0017; no in-app capture) +
-                             ForYouData derivations + scaffold-owned
-                             CaptureProcessor (intake/recorder/processing)
+  home/                      ForYouScreen home tab (pending hero + overdue /
+                             today / upcoming due-date sections, ADR-0017
+                             as amended by ADR-0069/0070; no in-app capture,
+                             no events surface) + ForYouData derivations +
+                             scaffold-owned CaptureProcessor
+                             (intake/recorder/processing)
   library/                   LibraryScreen (filter pills + 2-col masonry
                              DesktopCaptureCard) + CaptureInspectorSheet
   search/                    SearchScreen (result rows for the scaffold-owned

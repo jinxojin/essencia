@@ -63,8 +63,10 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   `libessencia_core.so` (arm64-v8a + x86_64); lint + unit tests pass.
 - [x] `cargo-ndk` + `uniffi-bindgen` Gradle tasks wiring `essencia-core`
   (generated bindings/jniLibs git-ignored, regenerated per build).
-- [ ] Single-activity Compose shell mirroring the desktop's monochrome design
-  tokens and six-tab settings drill-down. (First-run activity exists with
+- [x] Single-activity Compose shell mirroring the desktop's monochrome design
+  tokens and six-tab settings drill-down. ✅ Implemented through the
+  desktop-IA adoption and refinement passes (ADR-0013–0018, 0028–0036;
+  see the mobile-ui skill for current anatomy). (First-run activity exists with
   Keystore-wrapped persistent identity + on-disk DB; bottom-bar shell
   Capture/Trash/Settings + settings drill-down ✅ 2026-12-11 — sections
   Sync/Models/Storage/Trash/About; desktop six-tab parity still open.
@@ -78,7 +80,8 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   the search input and rises with the keyboard (ADR-0016);
   Settings itself is a grouped menu with per-group drill-down
   detail pages. For You later became a capture-free home screen
-  (pending hero / events / today's tasks; ADR-0017). The scaffold's
+  (pending hero / overdue / today's / upcoming tasks; ADR-0017,
+  amended ADR-0069/0070 — EVENTS discarded). The scaffold's
   Essencia/device-id header and the per-tab title headers were then
   removed, Setup was renamed Settings, and Library's filter pills shrank
   to the compact form (ADR-0018).)
@@ -86,8 +89,10 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   note, singleTop + intent state) and Quick Settings `TileService`
   (opens compose; PendingIntent collapse on API 34+, legacy branch
   below with scoped lint ignore in `lint.xml`); in-app compose exists.
-  Remaining: `AccessibilityService.takeScreenshot()` (Android 11+)
-  and Essential Key remapper (M2). Verified basics on a physical
+  `AccessibilityService.takeScreenshot()` (Android 11+) and the
+  Essential Key remapper shipped under M2 (gesture combos opening the
+  standalone composer activity, ADR-0038/0039; Nothing-style composer
+  presentation ADR-0049–0065). Verified basics on a physical
   device 2026-12-11 (launch, persistence, scanner opens).
 - [x] Foreground voice recorder (WAV) → event enqueue; no upload without a
   visible session. ✅ 2026-12-11: `VoiceRecorder` (16 kHz mono PCM16,
@@ -124,9 +129,9 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   switch; manual Process retained. Pre-warm ✅ 2026-12-11 (ADR-0011):
   single-entry resident caches (llama model + whisper context), warm
   on engagement (workspace ready/field focus/record), unload after
-  120 s idle or tab dispose; host spike proves warm→generate×2→unload.
-  Remaining: on-device text run + Vulkan A/B (maintainer phone);
-  voice recorder UI is the separate M1 item above.
+  120 s idle or tab dispose (idle unload disabled by the "Keep AI
+  engine always on" toggle, ADR-0034); host spike proves
+  warm→generate×2→unload. Remaining: Vulkan A/B (maintainer phone).
   Parity study: `docs/AI_PROCESSING.md`. Slices in the ADR.
 - [x] Persistent identity: device secret + vault key AES-GCM-wrapped under
   Android Keystore key (`DeviceIdentityStore`), on-disk `essencia.db`;
@@ -151,10 +156,15 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [x] Default assistant: VoiceInteractionService trio + ACTION_ASSIST;
   recognition honestly declines. Settings CAPTURE section hub.
 - [x] Image share-sheet (SEND/SEND_MULTIPLE image/* → screenshot captures).
-- [ ] Single-press remap (system-reserved; needs Shizuku or wireless-adb
-  disable of Nothing Essential Space packages + restore — separate ADR).
-- [ ] On-device verification of a11y flows (enable service, key gestures,
-  assistant selection) — maintainer phone.
+- [x] Single-press remap (system-reserved): freed via guided package-disable
+  of the Nothing Essential Space packages (+ one-tap restore), gated on
+  the handlers being verifiably freed (ADR-0012); per-gesture action
+  assignment is configurable in Settings (ADR-0037/0038). In-app Shizuku
+  automation deliberately not shipped.
+- [x] On-device verification of a11y flows (enable service, key gestures,
+  assistant selection) — maintainer phone, exercised repeatedly since
+  2026-12-11; per-change physical checks (e.g. hold-to-talk key lift,
+  ADR-0065) remain maintainer-side where adb cannot inject the events.
 
 ## M3 — Transport & pairing UI — ◐ in progress (ADR-0002, ADR-0003)
 - [x] `essencia-transport` crate: `EventBatch`/`Ack` framing (length-prefixed

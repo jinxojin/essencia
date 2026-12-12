@@ -171,9 +171,11 @@ fun EssenciaBottomBar(
                         .heightIn(min = 48.dp)
                         .clip(CircleShape)
                         .background(
-                            // Monochrome inversion marks the active tab
-                            // (tokens: active controls invert, never accent).
-                            if (selected) colors.textPrimary else Color.Transparent,
+                            // Highlight fill marks the active tab
+                            // (ADR-0071: grey in Light, light fill in
+                            // Dark/ExtraDark — never accent, never a
+                            // black block in Light).
+                            if (selected) colors.highlightFill else Color.Transparent,
                             CircleShape,
                         )
                         .clickable {
@@ -196,12 +198,12 @@ fun EssenciaBottomBar(
                     Icon(
                         painter = painterResource(tab.iconRes),
                         contentDescription = tab.label,
-                        tint = if (selected) colors.background else colors.textMuted,
+                        tint = if (selected) colors.highlightInk else colors.textMuted,
                         modifier = Modifier.size(24.dp),
                     )
                     Text(
                         text = tab.label,
-                        color = if (selected) colors.background else colors.textMuted,
+                        color = if (selected) colors.highlightInk else colors.textMuted,
                         fontSize = EssenciaTypeSizes.caption,
                     )
                 }

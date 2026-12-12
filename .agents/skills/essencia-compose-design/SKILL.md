@@ -29,14 +29,19 @@ of truth** for every color hex, spacing step, radius, and type size.
    - Depth comes **strictly** from solid surface tiers (`canvas` → `surface` →
      `surfaceRaised` → `surfaceSubtle`) plus `1.dp` hairline `BorderStroke`
      using `EssenciaTheme.colors.borderSubtle` or `borderStrong`.
+   - One recorded exception, confined to a single indicator: the processing
+     orbit border (`components/ProcessingBorder.kt`, ADR-0066) layers alpha
+     strokes for its glow — it uses no shadow/gradient/blur APIs, and the
+     mechanical grep below still applies to it. Do not generalise it.
 
 3. **Execute Yellow vs. Signal Red (do NOT confuse these).**
    - **`EssenciaButtonVariant.Execute`** = **Essential Yellow fill**
      (`#F5C400` light / `#FFD400` dark & extra dark, ink `#111111`):
      **MAX 1 per screen, per modal, per bottom sheet.** Reserved for primary
      capture ("Capture"), AI-proceed, or one irreversible-forward action.
-   - **`EssenciaButtonVariant.Primary`** = monochrome high-contrast fill
-     (`accentPrimary` / `textInverse`) for routine saves, creates, edits,
+   - **`EssenciaButtonVariant.Primary`** = highlight fill
+     (`highlightFill` / `highlightInk`: Essential Yellow in Light,
+     light fill in Dark/ExtraDark — ADR-0071/0074) for routine saves, creates, edits,
      exports, and sync-now actions.
    - **`EssenciaButtonVariant.Secondary` / `Ghost`** = alternates and secondary
      actions.

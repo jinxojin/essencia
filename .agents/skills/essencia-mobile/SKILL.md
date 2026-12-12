@@ -45,7 +45,10 @@ Loaded for Rust core, transport, FFI, and Android platform work in
    After changing `src/ffi.rs`, regenerate bindings and rebuild Android `.so`
    libraries cleanly.
 7. **Capture never waits on AI or network.** The phone captures and enqueues
-   instantly; desktop runs heavy AI.
+   instantly; desktop runs heavy AI. `essencia-inference`'s `datetime.rs`
+   is a port of the desktop module with one recorded divergence: untimed
+   "today" dues take the next predefined slot (ADR-0069) — do not
+   "re-sync" it back to verbatim without a new ADR.
 8. **No telemetry, no cloud SDK, no `allowBackup`.** Privacy hardening is
    mandatory; any dependency that phones home fails review.
 9. **Battery honesty.** No polling loops, no alarms/wakelocks without an
@@ -78,7 +81,8 @@ Loaded for Rust core, transport, FFI, and Android platform work in
 - `docs/DESIGN_SYSTEM.md` & `docs/COMPONENTS.md` — mobile visual language and
   Compose component catalog (synced to desktop `design/TOKENS.toml`).
 - `docs/DESKTOP_HANDOFF.md` — itemized desktop coordination list (D1–D12).
-- `docs/decisions/` — accepted ADRs (`0001`–`0007`; `0006` FFI transport
-  surface slices 1–7 done, `0007` QR pairing dependencies).
+- `docs/decisions/` — accepted ADRs (`0001`–`0070`; latest: `0069` dynamic
+  due labels + today slots, `0070` For You due-date sections; `0006` FFI
+  transport surface slices 1–7 done, `0007` QR pairing dependencies).
 - `../open-essential/design/TOKENS.toml` — canonical visual tokens (read-only
   reference; never edit desktop files from this repo).

@@ -13,6 +13,15 @@ import androidx.compose.ui.unit.sp
  * Source of truth: desktop `design/TOKENS.toml`. Values are mirrored 1:1
  * and verified by TokensParityTest against that file. Change tokens in
  * TOKENS.toml first, then mirror them here.
+ *
+ * Mobile-only additions, pending desktop TOKENS.toml entries:
+ * `highlightFill` / `highlightInk` (ADR-0071, Light values amended
+ * by ADR-0074) — the selected-state fill and the ink drawn on it;
+ * Light takes Essential Yellow + ink, Dark/ExtraDark keep the light
+ * fill. And `greyStrong` (ADR-0072) — one grey level darker than
+ * `dividerStrong`, retained as the strongest grey fill tier.
+ * ParityTest only checks fields present in the TOML, so these do
+ * not drift it.
  */
 data class EssenciaColorPalette(
     val background: Color,
@@ -35,6 +44,16 @@ data class EssenciaColorPalette(
     val essentialYellowInk: Color,
     val essentialYellowText: Color,
     val essentialYellowSurface: Color,
+    /** Selected-state fill (Primary buttons, selected pills/tabs, switch-on). */
+    val highlightFill: Color,
+    /** Text/icon ink on [highlightFill]. */
+    val highlightInk: Color,
+    /**
+     * One neutral grey level darker than [dividerStrong] (ADR-0072):
+     * the strongest grey fill tier. Light's [highlightFill] takes this
+     * level; Dark/ExtraDark define it for palette completeness.
+     */
+    val greyStrong: Color,
 )
 
 object EssenciaTokens {
@@ -59,6 +78,12 @@ object EssenciaTokens {
         essentialYellowInk = Color(0xFF111111),
         essentialYellowText = Color(0xFF7A5900),
         essentialYellowSurface = Color(0xFFFDF6D8),
+        // Essential Yellow fill with ink-black text (ADR-0074):
+        // white ink measured 1.64:1 (illegible); ink on yellow is
+        // 11.49:1. Same values as essentialYellow/essentialYellowInk.
+        highlightFill = Color(0xFFF5C400),
+        highlightInk = Color(0xFF111111),
+        greyStrong = Color(0xFF999999),
     )
 
     val Dark: EssenciaColorPalette = EssenciaColorPalette(
@@ -82,6 +107,9 @@ object EssenciaTokens {
         essentialYellowInk = Color(0xFF111111),
         essentialYellowText = Color(0xFFFFD400),
         essentialYellowSurface = Color(0xFF2B2510),
+        highlightFill = Color(0xFFEDEDED),
+        highlightInk = Color(0xFF111111),
+        greyStrong = Color(0xFF555555),
     )
 
     val ExtraDark: EssenciaColorPalette = EssenciaColorPalette(
@@ -105,6 +133,9 @@ object EssenciaTokens {
         essentialYellowInk = Color(0xFF111111),
         essentialYellowText = Color(0xFFFFD400),
         essentialYellowSurface = Color(0xFF221D0A),
+        highlightFill = Color(0xFFEDEDED),
+        highlightInk = Color(0xFF000000),
+        greyStrong = Color(0xFF4D4D4D),
     )
 }
 

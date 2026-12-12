@@ -23,7 +23,9 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   `1.dp` `dividerSubtle` hairline, `EssenciaSpacing.md` (`16.dp`) padding
   by default (optional `padding` parameter; Settings detail cards pass
   `lg`/24dp for airier section cards, ADR-0028), zero shadow/tonal
-  elevation.
+  elevation. Optional `borderColor` overrides the hairline — used to
+  tint a processing card's border Essential Yellow at 55% alpha under
+  the orbiting comet (ADR-0066).
 - **`EssenciaSectionLabel`** — Uppercase `1–3` plain words (`"SYNC"`,
   `"PAIRING"`, `"STORAGE"`), `MonoFont`, `11.sp`, `textMuted`, wide tracking.
 - **`EssenciaDivider`** — `1.dp` `HorizontalDivider` using `dividerSubtle`.
@@ -46,9 +48,9 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   margins (`md` sides aligned with the content margins, `sm` top/bottom).
   Each tab is a `Modifier.weight(1f)` icon + label `Column` (equal quarters
   of the dock, ≥48dp target, `Role.Tab` + selected semantics); the selected
-  tab inverts monochrome — `textPrimary` `CircleShape` fill stretching its
-  full segment, with `background`-colored icon/label — never an accent
-  color. Selection works by tap or by pressing and dragging across the
+  tab takes the highlight fill — `highlightFill` `CircleShape` fill
+  stretching its full segment, with `highlightInk` icon/label — never an
+  accent color (ADR-0071). Selection works by tap or by pressing and dragging across the
   dock — finger X position scrubs across the equal quarters, selecting
   live (`detectHorizontalDragGestures` keyed on `Unit` + updated state so
   the gesture survives mid-drag selection changes). The scaffold overlays
@@ -83,7 +85,8 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 - **`EssenciaButton(label, variant, onClick, enabled, icon?)`** — `CircleShape`,
   minimum `48.dp` touch target, `EssenciaSpacing.lg` horizontal padding:
   - `Execute` — Essential Yellow fill + `#111111` ink (**max 1 per screen/sheet**).
-  - `Primary` — Monochrome high-contrast fill (`accentPrimary` / `textInverse`).
+  - `Primary` — Highlight fill (`highlightFill` / `highlightInk`, ADR-0071):
+    Essential Yellow in Light, light fill in Dark/ExtraDark (ADR-0074).
   - `Secondary` — `surfaceRaised` fill + `1.dp` `dividerStrong` hairline.
   - `Ghost` — Transparent fill + subtle press state, used for soft actions
     including "Move to Trash".
@@ -93,7 +96,7 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   `48.dp × 48.dp` touch target rendering a bundled monochrome vector drawable
   (`24.dp` icon, `1.75.dp` rounded stroke).
 - **`EssenciaPill(label, selected, onClick, compact = false)`** — `CircleShape`
-  filter/tag chip (`surfaceRaised` unselected, high-contrast selected; min
+  filter/tag chip (`surfaceRaised` unselected, `highlightFill` selected; min
   48.dp tall), wrapped with `FlowRow` or horizontal scroll with clean bottom
   breathing room. `EssenciaPillRow`'s content is `RowScope`-typed, so pills
   can take `Modifier.weight(1f)` for equal widths (Settings theme modes,
@@ -108,16 +111,27 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   no Material filled-underline box. Optional `containerColor` /
   `focusedBorderColor` / `unfocusedBorderColor` overrides (default: the
   tokens above) let a field blend borderless into a container that
-  provides its own chrome — used by the search dock input, which passes
-  the dock's `surfaceRaised` for all three (no focus-ring outline).
-  Single-line fields ellipsize the placeholder (never wrap-grow).
+  provides its own chrome — used by the search dock input and the
+  capture composer field, which pass the dock's `surfaceRaised` for all
+  three (no blue/grey focus outline in any state, ADR-0062/0063).
+  Selection colours are tokenised for every field — `textPrimary`
+  handle, `essentialYellowSurface` background (ADR-0054); never the
+  Material purple/blue defaults. The placeholder's text style trims
+  font padding/line-height so its baseline matches typed text
+  (ADR-0063). Single-line fields ellipsize the placeholder (never
+  wrap-grow).
 
 ## 4. Feedback & sync (`components/Feedback.kt`)
 
-- **`EssenciaBanner(tone, title, detail, copyText?)`** — Honest status/error
-  banner (`Neutral`, `Warning`, `Error`). Body wrapped in `SelectionContainer`
-  with an optional one-tap Copy button so users can always copy errors or
-  pairing fingerprints.
+- **`EssenciaBanner(message, tone = Neutral, copyText?, onDismiss?)`** —
+  Honest status/error banner (`Neutral`, `Warning`, `Error`). Body wrapped
+  in `SelectionContainer` with an optional one-tap Copy button so users can
+  always copy errors or pairing fingerprints. When `onDismiss` is set, a
+  muted close × (48dp hit area, "Dismiss" semantics) renders at the
+  message row's right end — wired only on the scaffold banner, whose
+  notices are never auto-cleared (ADR-0068); in-screen banners omit it
+  and leave with their screen. Processing completion never uses this
+  banner (silent, ADR-0067).
 - **`EssenciaStatusChip(label, activeDotColor?)`** — Compact tabular-mono
   status pill (`"LOCAL"`, `"SYNCING"`, `"PAIRED"`). Peer-sync status stays
   visually distinct from local capture state.
@@ -127,8 +141,20 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 - **`EssenciaAiBadge(label)`** — Essential Yellow AI-activity pill
   (desktop `ai_processing_badge`): `essentialYellowSurface` fill,
   `essentialYellowText` hairline + semibold label, solid
-  `essentialYellow` dot. Transient busy states only ("AI PROCESSING",
-  "DOWNLOADING") — never a standing status chip.
+  `essentialYellow` dot. Transient busy states only ("DOWNLOADING",
+  "EXPORTING") — never a standing status chip. Capture *processing*
+  no longer uses it (the orbiting border carries that state,
+  ADR-0066).
+- **`Modifier.processingOrbitBorder(active, fixedPhase?)`** —
+  (`components/ProcessingBorder.kt`, ADR-0066) Glowing Essential Yellow
+  comet orbiting a card's border clockwise over 3s/rev, speed-warped by
+  position (`1 − k·cos` over the cycle: slow along the top, fast falling
+  down the right flank). Pure arc-length rounded-rect perimeter math
+  (`roundedRectPerimeterPoint`) and the sine warp are unit-tested; the
+  phase is read in the draw phase only (no per-frame recomposition).
+  `fixedPhase` exists solely for deterministic Paparazzi goldens. The
+  layered-alpha glow is the one recorded exception to the flat-effects
+  rule (no shadow/gradient/blur APIs; see the compose-design skill).
 - **`EssenciaProgressBar(progress)`** — Determinate 2dp hairline progress:
   `surfaceRaised` track + Essential Yellow fill (desktop
   `download_progress_fill_style`) at the real fraction, with
