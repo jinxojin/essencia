@@ -15,7 +15,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -55,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -62,6 +66,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.Icon
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -93,9 +98,6 @@ import uniffi.essencia_core.CoreHandle
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.roundToInt
-
-/** Which crop-rectangle corner a drag is resizing (ADR-0049). */
-private enum class CropDragCorner { TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT }
 
 /**
  * Standalone screenshot-input composer (ADR-0039): opened directly
@@ -337,6 +339,34 @@ class CaptureComposerActivity : ComponentActivity() {
         }
         val sheetSource = remember { MutableInteractionSource() }
 
+        // Entrance + exit motion (ADR-0051): the dock glides up on
+        // entry; on send the whole presentation (image + dock)
+        // slides right off-screen, then the activity finishes.
+        var dockEntered by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { dockEntered = true }
+        val dockProgress by animateFloatAsState(
+            targetValue = if (dockEntered) 1f else 0f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMedium,
+            ),
+            label = "dockGlide",
+        )
+        var exiting by remember { mutableStateOf(false) }
+        val exitAnim = remember { Animatable(0f) }
+        LaunchedEffect(exiting) {
+            if (exiting) {
+                exitAnim.animateTo(
+                    1f,
+                    tween(300, easing = FastOutSlowInEasing),
+                )
+                onFinish()
+            }
+        }
+        val screenWPx = with(density) {
+            LocalConfiguration.current.screenWidthDp.dp.toPx()
+        }
+
         // Fullscreen black presentation (ADR-0049): the captured
         // screen shrinks into a croppable image on black, with the
         // floating dock underneath it. The surround is always the
@@ -344,6 +374,10 @@ class CaptureComposerActivity : ComponentActivity() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    translationX = exitAnim.value * screenWPx
+                    alpha = 1f - exitAnim.value * 0.4f
+                }
                 .background(EssenciaTokens.ExtraDark.background),
         ) {
             CropImageArea(
@@ -357,6 +391,11 @@ class CaptureComposerActivity : ComponentActivity() {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        translationY =
+                            (1f - dockProgress) * EssenciaSpacing.xxl.toPx()
+                        alpha = dockProgress
+                    }
                     .padding(bottom = bottomInset)
                     // Floating dock margins (ADR-0046), mirroring the
                     // search dock: detached from the screen edges by
@@ -409,7 +448,12 @@ class CaptureComposerActivity : ComponentActivity() {
                     VoiceComposer(
                         captureId = captureId,
                         onRecorderReady = onRecorderReady,
-                        onFinish = onFinish,
+                        // Send success exits via the slide-right
+                        // animation (ADR-0051), busy guards the dock.
+                        onFinish = {
+                            busy = true
+                            exiting = true
+                        },
                         onSwitchToText = { composerMode = MODE_TEXT },
                         onSave = { file, durationMs, done ->
                             scope.launch {
@@ -509,7 +553,7 @@ class CaptureComposerActivity : ComponentActivity() {
                                     cropped?.delete()
                                     if (ok) {
                                         AutoProcessQueue.enqueue(context, captureId)
-                                        onFinish()
+                                        exiting = true
                                     } else {
                                         busy = false
                                     }
@@ -544,27 +588,12 @@ class CaptureComposerActivity : ComponentActivity() {
     ) {
         val colors = EssenciaTheme.colors
         val density = LocalDensity.current
+        val configuration = LocalConfiguration.current
         var entered by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { entered = true }
-        val sideInset by animateDpAsState(
-            targetValue = if (entered) EssenciaSpacing.md else 0.dp,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMedium,
-            ),
-            label = "cropSideInset",
-        )
         val statusTop = with(density) {
             WindowInsets.statusBars.getTop(density).toDp()
         }
-        val topInset by animateDpAsState(
-            targetValue = if (entered) statusTop + EssenciaSpacing.sm else 0.dp,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMedium,
-            ),
-            label = "cropTopInset",
-        )
         var containerSize by remember { mutableStateOf(IntSize.Zero) }
         val bitmap = dev.essencia.mobile.library.rememberCaptureBitmap(
             imageFile,
@@ -573,9 +602,9 @@ class CaptureComposerActivity : ComponentActivity() {
         Box(
             modifier = modifier
                 .padding(
-                    start = sideInset,
-                    top = topInset,
-                    end = sideInset,
+                    start = EssenciaSpacing.md,
+                    top = statusTop + EssenciaSpacing.sm,
+                    end = EssenciaSpacing.md,
                     bottom = EssenciaSpacing.sm,
                 )
                 .onSizeChanged { containerSize = it },
@@ -587,9 +616,26 @@ class CaptureComposerActivity : ComponentActivity() {
                     bitmap.width.toFloat() / bitmap.height.toFloat(),
                 )
                 if (fit.width > 0f && fit.height > 0f) {
+                    // Shrink-in (ADR-0051): the fitted image starts
+                    // scaled to full screen width and springs down
+                    // to its inset fit — the screen visibly shrinks
+                    // into the black frame on entry.
+                    val startScale = (
+                        with(density) {
+                            configuration.screenWidthDp.dp.toPx()
+                        } / fit.width
+                        ).coerceAtLeast(1f)
+                    val imageScale by animateFloatAsState(
+                        targetValue = if (entered) 1f else startScale,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
+                        label = "cropShrink",
+                    )
                     val latestCrop by rememberUpdatedState(crop)
                     var activeCorner by remember {
-                        mutableStateOf<CropDragCorner?>(null)
+                        mutableStateOf<CropCorner?>(null)
                     }
                     var moving by remember { mutableStateOf(false) }
                     var creating by remember { mutableStateOf(false) }
@@ -606,6 +652,8 @@ class CaptureComposerActivity : ComponentActivity() {
                     val cropBottomDp = with(density) {
                         (fit.height * crop.bottom).toDp()
                     }
+                    val fitWidthDp = with(density) { fit.width.toDp() }
+                    val fitHeightDp = with(density) { fit.height.toDp() }
                     Box(
                         modifier = Modifier
                             .offset {
@@ -615,9 +663,13 @@ class CaptureComposerActivity : ComponentActivity() {
                                 )
                             }
                             .size(
-                                width = with(density) { fit.width.toDp() },
-                                height = with(density) { fit.height.toDp() },
+                                width = fitWidthDp,
+                                height = fitHeightDp,
                             )
+                            .graphicsLayer {
+                                scaleX = imageScale
+                                scaleY = imageScale
+                            }
                             .clip(RoundedCornerShape(EssenciaRadius.medium))
                             .semantics {
                                 contentDescription =
@@ -628,19 +680,19 @@ class CaptureComposerActivity : ComponentActivity() {
                                     onDragStart = { offset ->
                                         val c = latestCrop
                                         val corners = listOf(
-                                            CropDragCorner.TOP_LEFT to Offset(
+                                            CropCorner.TOP_LEFT to Offset(
                                                 fit.width * c.left,
                                                 fit.height * c.top,
                                             ),
-                                            CropDragCorner.TOP_RIGHT to Offset(
+                                            CropCorner.TOP_RIGHT to Offset(
                                                 fit.width * c.right,
                                                 fit.height * c.top,
                                             ),
-                                            CropDragCorner.BOTTOM_LEFT to Offset(
+                                            CropCorner.BOTTOM_LEFT to Offset(
                                                 fit.width * c.left,
                                                 fit.height * c.bottom,
                                             ),
-                                            CropDragCorner.BOTTOM_RIGHT to Offset(
+                                            CropCorner.BOTTOM_RIGHT to Offset(
                                                 fit.width * c.right,
                                                 fit.height * c.bottom,
                                             ),
@@ -703,48 +755,18 @@ class CaptureComposerActivity : ComponentActivity() {
                                                     ),
                                                 )
                                             }
-                                            activeCorner == CropDragCorner.TOP_LEFT ->
+                                            activeCorner != null ->
+                                                // resizeCropRect sticks the
+                                                // dragged edge at the image
+                                                // bounds / opposite edge
+                                                // instead of flipping the
+                                                // crop across (ADR-0050).
                                                 onCropChange(
-                                                    clampNormRect(
-                                                        NormRect(
-                                                            pos.x / fw,
-                                                            pos.y / fh,
-                                                            c.right,
-                                                            c.bottom,
-                                                        ),
-                                                    ),
-                                                )
-                                            activeCorner == CropDragCorner.TOP_RIGHT ->
-                                                onCropChange(
-                                                    clampNormRect(
-                                                        NormRect(
-                                                            c.left,
-                                                            pos.y / fh,
-                                                            pos.x / fw,
-                                                            c.bottom,
-                                                        ),
-                                                    ),
-                                                )
-                                            activeCorner == CropDragCorner.BOTTOM_LEFT ->
-                                                onCropChange(
-                                                    clampNormRect(
-                                                        NormRect(
-                                                            pos.x / fw,
-                                                            c.top,
-                                                            c.right,
-                                                            pos.y / fh,
-                                                        ),
-                                                    ),
-                                                )
-                                            activeCorner == CropDragCorner.BOTTOM_RIGHT ->
-                                                onCropChange(
-                                                    clampNormRect(
-                                                        NormRect(
-                                                            c.left,
-                                                            c.top,
-                                                            pos.x / fw,
-                                                            pos.y / fh,
-                                                        ),
+                                                    resizeCropRect(
+                                                        c,
+                                                        activeCorner!!,
+                                                        pos.x / fw,
+                                                        pos.y / fh,
                                                     ),
                                                 )
                                         }
@@ -769,7 +791,16 @@ class CaptureComposerActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxSize(),
                         )
                         if (!crop.isFull()) {
+                            // Four dim regions partitioning the area
+                            // outside the crop (ADR-0050): top/bottom
+                            // span the full width; left/right are
+                            // explicitly offset to the crop's vertical
+                            // band only. (Centre-aligned left/right
+                            // overlapped top/bottom whenever the crop
+                            // wasn't vertically centred, double-
+                            // darkening the corners.)
                             val dim = Color.Black.copy(alpha = 0.55f)
+                            val cropHeightDp = cropBottomDp - cropTopDp
                             Box(
                                 Modifier
                                     .align(Alignment.TopStart)
@@ -786,16 +817,20 @@ class CaptureComposerActivity : ComponentActivity() {
                             )
                             Box(
                                 Modifier
-                                    .align(Alignment.CenterStart)
-                                    .fillMaxWidth(crop.left)
-                                    .fillMaxHeight(crop.height)
+                                    .offset(x = 0.dp, y = cropTopDp)
+                                    .size(
+                                        width = cropLeftDp,
+                                        height = cropHeightDp,
+                                    )
                                     .background(dim),
                             )
                             Box(
                                 Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .fillMaxWidth(1f - crop.right)
-                                    .fillMaxHeight(crop.height)
+                                    .offset(x = cropRightDp, y = cropTopDp)
+                                    .size(
+                                        width = fitWidthDp - cropRightDp,
+                                        height = cropHeightDp,
+                                    )
                                     .background(dim),
                             )
                         }

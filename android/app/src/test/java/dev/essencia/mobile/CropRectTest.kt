@@ -1,10 +1,12 @@
 package dev.essencia.mobile
 
+import dev.essencia.mobile.capture.CropCorner
 import dev.essencia.mobile.capture.NormRect
 import dev.essencia.mobile.capture.PixelRect
 import dev.essencia.mobile.capture.clampNormRect
 import dev.essencia.mobile.capture.cropToPixels
 import dev.essencia.mobile.capture.fitImageRect
+import dev.essencia.mobile.capture.resizeCropRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,6 +60,50 @@ class CropRectTest {
         assertEquals(0.10f, tiny.width, 0.001f)
         assertEquals(0.10f, tiny.height, 0.001f)
         assertEquals(0.5f, tiny.left, 0.001f)
+    }
+
+    @Test
+    fun clampSwapsInvertedEdgesInsteadOfFlippingSide() {
+        // A corner dragged past the opposite edge inverts the rect;
+        // clamping swaps the edges back (same span, same side).
+        val r = clampNormRect(NormRect(0.8f, 0.7f, 0.2f, 0.3f))
+        assertEquals(0.2f, r.left, 0.001f)
+        assertEquals(0.8f, r.right, 0.001f)
+        assertEquals(0.3f, r.top, 0.001f)
+        assertEquals(0.7f, r.bottom, 0.001f)
+    }
+
+    @Test
+    fun resizeCornerPastOppositeEdgeSticksAtMinimum() {
+        val crop = NormRect(0.2f, 0.2f, 0.8f, 0.8f)
+        // Top-left dragged beyond the bottom-right corner: sticks at
+        // min-size distance from the opposite edges, no flip.
+        val r = resizeCropRect(crop, CropCorner.TOP_LEFT, 0.95f, 0.95f)
+        assertEquals(0.7f, r.left, 0.001f)
+        assertEquals(0.7f, r.top, 0.001f)
+        assertEquals(0.8f, r.right, 0.001f)
+        assertEquals(0.8f, r.bottom, 0.001f)
+        // Bottom-right dragged outside the image clamps to the bounds.
+        val r2 = resizeCropRect(crop, CropCorner.BOTTOM_RIGHT, 1.5f, -0.5f)
+        assertEquals(0.2f, r2.left, 0.001f)
+        assertEquals(0.2f, r2.top, 0.001f)
+        assertEquals(1f, r2.right, 0.001f)
+        assertEquals(0.3f, r2.bottom, 0.001f)
+    }
+
+    @Test
+    fun resizeCornerNormalDrag() {
+        val crop = NormRect(0.2f, 0.2f, 0.8f, 0.8f)
+        val r = resizeCropRect(crop, CropCorner.TOP_LEFT, 0.1f, 0.3f)
+        assertEquals(0.1f, r.left, 0.001f)
+        assertEquals(0.3f, r.top, 0.001f)
+        assertEquals(0.8f, r.right, 0.001f)
+        assertEquals(0.8f, r.bottom, 0.001f)
+        val r2 = resizeCropRect(crop, CropCorner.BOTTOM_RIGHT, 0.9f, 0.6f)
+        assertEquals(0.2f, r2.left, 0.001f)
+        assertEquals(0.2f, r2.top, 0.001f)
+        assertEquals(0.9f, r2.right, 0.001f)
+        assertEquals(0.6f, r2.bottom, 0.001f)
     }
 
     @Test

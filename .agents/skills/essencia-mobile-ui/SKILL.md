@@ -229,9 +229,12 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   screenshot first. Text/Voice open the composer activity directly
   (ADR-0039) — never the full app — presented Nothing-style
   (ADR-0049): a fullscreen black window (ExtraDark token in every
-  palette) where the captured screen shrinks in (spring inset
-  animation) to a croppable image on black — drag corners/inside/
-  outside to crop; on send a touched crop replaces the blob via
+  palette) where the captured screen shrinks in (spring scale
+  from full width to its inset fit, dock gliding up alongside;
+  on send the whole presentation slides right off-screen before
+  finishing — ADR-0051) to a croppable image on black — drag corners/inside/
+  outside to crop (dim regions partition without overlap; dragged
+  edges stick at image/minimum limits, ADR-0050); on send a touched crop replaces the blob via
   core `replace_capture_image` so AI processes just that region —
   with the floating dock (ADR-0046) underneath it: a surfaceRaised stadium
   detached by the search dock's token margins (md sides, sm below)
