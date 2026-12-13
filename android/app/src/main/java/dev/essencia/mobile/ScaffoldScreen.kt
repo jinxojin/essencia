@@ -342,45 +342,70 @@ internal fun EssenciaScaffoldScreen(
             currentHandle != null && currentSecret != null && currentVault != null &&
             currentEndpointSecret != null && currentDeviceId != null
         ) {
+            // Shared vault-adoption reopen (ADR-0090): plain adopt
+            // keeps the DB file (empty phone); erase closes the
+            // handle first, deletes DB+WAL, then reopens fresh
+            // under the peer vault.
+            val adoptVault: (String, Boolean) -> Unit = { newVault, wipe ->
+                scope.launch {
+                    try {
+                        val reopened = withContext(Dispatchers.IO) {
+                            val store = DeviceIdentityStore(context)
+                            val current = store.load()
+                                ?: error("identity missing")
+                            store.save(current.copy(vaultKeyBase64 = newVault))
+                            SyncStateHolder.transport?.shutdown()
+                            val dbPath = java.io.File(
+                                context.filesDir,
+                                "essencia.db",
+                            ).absolutePath
+                            if (wipe) {
+                                currentHandle.close()
+                                listOf(dbPath, "$dbPath-wal", "$dbPath-shm").forEach { path ->
+                                    java.io.File(path).delete()
+                                }
+                            }
+                            val newCore = CoreHandle.open(
+                                dbPath,
+                                current.deviceId,
+                                newVault,
+                            )
+                            val newTransport = newTransportHandle(
+                                newCore,
+                                current.endpointSecretBase64,
+                            )
+                            SyncStateHolder.core = newCore
+                            SyncStateHolder.transport = newTransport
+                            if (!wipe) currentHandle.close()
+                            newCore to newTransport
+                        }
+                        handle = reopened.first
+                        transport = reopened.second
+                        vaultKeyBase64 = newVault
+                        processor.refreshNotes()
+                    } catch (e: Exception) {
+                        startupError = e.message ?: "vault adoption failed"
+                    }
+                }
+            }
             PairingScreen(
                 core = currentHandle,
                 deviceId = currentDeviceId,
                 secretKeyBase64 = currentSecret,
                 vaultKeyBase64 = currentVault,
                 endpointSecretBase64 = currentEndpointSecret,
-                onVaultAdopted = { newVault ->
+                onVaultAdopted = { newVault -> adoptVault(newVault, false) },
+                onVaultEraseAdopted = { newVault -> adoptVault(newVault, true) },
+                onVaultMerged = { newVault ->
+                    // In-place re-seal already switched the live
+                    // engine (same handle); persist the vault key
+                    // for next launch and refresh the QR state.
+                    vaultKeyBase64 = newVault
                     scope.launch {
-                        try {
-                            val reopened = withContext(Dispatchers.IO) {
-                                val store = DeviceIdentityStore(context)
-                                val current = store.load()
-                                    ?: error("identity missing")
-                                store.save(current.copy(vaultKeyBase64 = newVault))
-                                SyncStateHolder.transport?.shutdown()
-                                val dbPath = java.io.File(
-                                    context.filesDir,
-                                    "essencia.db",
-                                ).absolutePath
-                                val newCore = CoreHandle.open(
-                                    dbPath,
-                                    current.deviceId,
-                                    newVault,
-                                )
-                                val newTransport = newTransportHandle(
-                                    newCore,
-                                    current.endpointSecretBase64,
-                                )
-                                SyncStateHolder.core = newCore
-                                SyncStateHolder.transport = newTransport
-                                currentHandle.close()
-                                newCore to newTransport
-                            }
-                            handle = reopened.first
-                            transport = reopened.second
-                            vaultKeyBase64 = newVault
-                            processor.refreshNotes()
-                        } catch (e: Exception) {
-                            startupError = e.message ?: "vault adoption failed"
+                        withContext(Dispatchers.IO) {
+                            val store = DeviceIdentityStore(context)
+                            val current = store.load() ?: return@withContext
+                            store.save(current.copy(vaultKeyBase64 = newVault))
                         }
                     }
                 },

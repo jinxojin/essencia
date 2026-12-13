@@ -16,7 +16,7 @@ Reading guidance:
 - `0037`–`0065` — the standalone composer saga (gesture vocabulary,
   deferred save, motion, crop, hold-to-talk); each ADR amends the
   previous, so read the latest in any chain you touch.
-- `0066`–`0089` — processing/For-You/backup hardening: orbit border
+- `0066`–`0091` — processing/For-You/backup hardening: orbit border
   (0066), dynamic due labels + sections (0069/0070), highlights
   (0071–0074), backup import + trash retention (0075), paging
   (0076), CI/release engineering (0077), device verification (0078),
@@ -25,7 +25,7 @@ Reading guidance:
   spacing density (0083), Capture organisation + Engine
   configuration (0084), Engine configuration advanced dropdown
   (0085), inspector parity (0086), design-sync register (0087),
-  pairing text transfer (0088), clipboard capture (0089).
+  pairing text transfer (0088), clipboard capture (0089),\n  vault merge on pairing (0090), pairing payload v2 (0091).
 
 | ADR | Title | Status |
 | --- | --- | --- |
@@ -118,3 +118,5 @@ Reading guidance:
 | [0087](0087-design-sync-register.md) | Living mobile↔desktop parity register (`docs/DESIGN_SYNC.md`): same / different-form / open-gap / divergence / platform-only classifications + decision checklist | accepted (2026-12-13) |
 | [0088](0088-pairing-code-text-transfer.md) | Pairing code as copyable text + paste entry on mobile (desktop↔phone code transfer for the LAN gate) | accepted (2026-12-13) |
 | [0089](0089-clipboard-capture.md) | Clipboard capture: foreground suggestion probe + banner (text + image), desktop parity in mobile form | accepted (2026-12-13) |
+| [0090](0090-vault-merge-on-pairing.md) | Vault conflict on pairing: merge (re-seal log to peer vault) or erase phone, user chooses | accepted (2026-12-13) |
+| [0091](0091-pairing-payload-v2-compact.md) | Pairing payload v2: compact binary ESSA2 (v1 decode retained) for scan reliability | accepted (2026-12-13) |

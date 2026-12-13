@@ -93,6 +93,35 @@ impl SyncEngine {
         })
     }
 
+    /// Re-seals the whole sync log from this engine's vault to
+    /// `new_vault` and adopts `new_vault` (vault merge, ADR-0090).
+    ///
+    /// Local entity rows are plaintext columns and need no
+    /// migration; only sealed event payloads change (event ids,
+    /// headers, and seq order are preserved, so peer cursors stay
+    /// valid). Every payload is opened under the current vault
+    /// before anything is written: one unopenable event aborts
+    /// the merge with the log untouched. Returns the number of
+    /// events re-sealed (0 when already on `new_vault`).
+    pub fn rewrap_vault(
+        &mut self,
+        db: &mut Database,
+        new_vault: VaultKey,
+    ) -> Result<usize, EngineError> {
+        if new_vault.as_bytes() == self.vault.as_bytes() {
+            return Ok(0);
+        }
+        let events = db.all_events()?;
+        let mut updates = Vec::with_capacity(events.len());
+        for event in &events {
+            let resealed = event.reseal(&self.vault, &new_vault)?;
+            updates.push((resealed.event_id, resealed.payload));
+        }
+        db.reseal_event_payloads(&updates)?;
+        self.vault = new_vault;
+        Ok(updates.len())
+    }
+
     /// This device's id.
     pub fn device(&self) -> &DeviceId {
         &self.device
@@ -586,6 +615,39 @@ mod tests {
         assert_eq!(db.last_event_seq().unwrap(), 1);
         assert_eq!(db.meta(META_LAST_HLC).unwrap().unwrap(), event.hlc.encode());
         assert_eq!(db.capture(&capture.id).unwrap().unwrap().title, "Idea");
+    }
+
+    #[test]
+    fn rewrap_vault_reseals_log_and_keeps_records() {
+        let mut db = Database::open_in_memory().unwrap();
+        let vault_a = VaultKey::generate();
+        let vault_b = VaultKey::generate();
+        let mut engine = node_with(&mut db, &vault_a);
+        let mut one = Capture::note("one", "first", SyncStamp::legacy());
+        let mut two = Capture::note("two", "second", SyncStamp::legacy());
+        engine.save_capture(&mut db, &mut one).unwrap();
+        engine.save_capture(&mut db, &mut two).unwrap();
+
+        // Same-vault rewrap is a no-op.
+        assert_eq!(engine.rewrap_vault(&mut db, vault_a.clone()).unwrap(), 0);
+
+        let resealed = engine.rewrap_vault(&mut db, vault_b.clone()).unwrap();
+        assert_eq!(resealed, 2);
+
+        // Every logged payload now opens under B (and not A);
+        // plaintext entity rows are untouched.
+        for event in db.all_events().unwrap() {
+            let opened: Capture = event.open(&vault_b).unwrap();
+            assert!(event.open::<Capture>(&vault_a).is_err());
+            assert!(opened.title == "one" || opened.title == "two");
+        }
+        assert_eq!(db.capture(&one.id).unwrap().unwrap().body, "first");
+
+        // New writes seal under the adopted vault.
+        let mut three = Capture::note("three", "third", SyncStamp::legacy());
+        let event = engine.save_capture(&mut db, &mut three).unwrap();
+        let opened: Capture = event.open(&vault_b).unwrap();
+        assert_eq!(opened.title, "three");
     }
 
     #[test]

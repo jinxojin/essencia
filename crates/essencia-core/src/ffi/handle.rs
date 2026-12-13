@@ -83,6 +83,20 @@ impl CoreHandle {
         Ok(self.lock()?.engine.last_hlc().encode())
     }
 
+    /// Re-seals the sync log under a new vault key and adopts it
+    /// (vault merge, ADR-0090): local records, ids, stamps, and
+    /// peer cursors are preserved; only event envelopes change.
+    /// Returns the number of events re-sealed (0 when already on
+    /// the given vault). The caller must persist the same key
+    /// (identity store) so the next launch opens under it.
+    pub fn rewrap_vault(&self, new_vault_key_base64: String) -> Result<u32, CoreError> {
+        let new_vault = VaultKey::from_base64(&new_vault_key_base64)?;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        let count = engine.rewrap_vault(db, new_vault)?;
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
     /// Stamps, writes, and logs a capture. Returns the stamped record.
     pub fn save_capture(&self, capture: CaptureFfi) -> Result<CaptureFfi, CoreError> {
         let mut capture = capture.into_capture()?;

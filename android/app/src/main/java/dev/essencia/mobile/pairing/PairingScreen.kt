@@ -63,13 +63,21 @@ import uniffi.essencia_mobile.endpointIdFromSecret
 /**
  * QR pairing (M3, ADR-0007): show our `ESSA1:` code (QR + copyable
  * text, ADR-0088), scan a peer's or paste it, compare
- * fingerprints, then persist the pairing (and adopt the peer's
- * vault when this device is still empty — see the confirm dialog
- * rules). Peer list with unpair below.
+ * fingerprints, then persist the pairing. Vault rules
+ * (ADR-0090): same vault pairs directly; a different vault on an
+ * empty phone adopts it; when both sides hold data the user
+ * chooses **merge** (re-seal this phone's sync log under the
+ * peer vault, keep everything) or **erase this phone** (wipe
+ * and adopt). Peer list with unpair below.
  *
  * [onVaultAdopted] is called after a successful adopt-pairing with
  * the new vault key; the owner reopens the workspace under it, which
  * recomposes this screen with the fresh [CoreHandle].
+ * [onVaultMerged] fires after an in-place re-seal merge so the
+ * owner persists the new vault key; [onVaultEraseAdopted] asks
+ * the owner to wipe the workspace DB and reopen under the peer
+ * vault (the pairing record is then written on the fresh
+ * workspace by this screen).
  */
 @Composable
 fun PairingScreen(
@@ -79,6 +87,8 @@ fun PairingScreen(
     vaultKeyBase64: String,
     endpointSecretBase64: String,
     onVaultAdopted: (String) -> Unit,
+    onVaultMerged: (String) -> Unit = {},
+    onVaultEraseAdopted: (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -92,6 +102,12 @@ fun PairingScreen(
     var pending by remember { mutableStateOf<PairingPayloadFfi?>(null) }
     var pendingAdoptsVault by remember { mutableStateOf(false) }
     var pendingHasLocalData by remember { mutableStateOf(false) }
+    // Erase path armed in the vault-conflict dialog (ADR-0090):
+    // first tap arms the warning, the dialog's confirm erases.
+    var pendingEraseArmed by remember { mutableStateOf(false) }
+    // Pairing to record once an erase-adopt reopens the workspace
+    // under the peer vault (the fresh DB has no pair row yet).
+    var pendingErasePair by remember { mutableStateOf<PairingPayloadFfi?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
 
@@ -118,6 +134,7 @@ fun PairingScreen(
                     core.listCaptures(1u).isNotEmpty()
                 }
                 pasteDraft = ""
+                pendingEraseArmed = false
                 pending = decoded
             } catch (e: Exception) {
                 message = "That is not a valid Essencia pairing code."
@@ -137,9 +154,33 @@ fun PairingScreen(
     }
 
     // (Re)generate our QR + peer list whenever the workspace handle
-    // changes (vault adoption swaps it) or on first composition.
-    LaunchedEffect(core) {
+    // or vault changes (adoption swaps the handle; merge re-seals
+    // in place under the same handle) or on first composition.
+    LaunchedEffect(core, vaultKeyBase64) {
         reloadPeers()
+        // Erase-adopt: the owner wiped and reopened the workspace
+        // under the peer vault — record the pairing on the fresh
+        // DB now that this effect reran with the new handle.
+        pendingErasePair?.let { toPair ->
+            pendingErasePair = null
+            try {
+                withContext(Dispatchers.IO) {
+                    core.upsertPairedDevice(
+                        toPair.deviceId,
+                        toPair.label,
+                        toPair.publicKeyBase64,
+                        toPair.nodeId,
+                        toPair.serverUrl,
+                    )
+                }
+                reloadPeers()
+                message = "Paired with ${toPair.label} (phone erased, vault adopted)."
+                messageIsError = false
+            } catch (e: Exception) {
+                message = e.message ?: "pairing failed"
+                messageIsError = true
+            }
+        }
         try {
             val generated = withContext(Dispatchers.IO) {
                 val nodeId = endpointIdFromSecret(endpointSecretBase64)
@@ -257,7 +298,13 @@ fun PairingScreen(
                 variant = EssenciaButtonVariant.Primary,
                 onClick = {
                     val options = ScanOptions()
+                        .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                         .setPrompt("Scan the other device's Essencia pairing QR")
+                        // Custom activity: portrait (library default
+                        // is sensorLandscape) + negative exposure
+                        // compensation for bright-screen QRs, with
+                        // live -/+ adjustment (PairingCaptureActivity).
+                        .setCaptureActivity(PairingCaptureActivity::class.java)
                         .setOrientationLocked(true)
                     scanLauncher.launch(options)
                 },
@@ -367,9 +414,14 @@ fun PairingScreen(
     }
 
     pending?.let { candidate ->
+        // Both sides hold data under different vaults: the user
+        // chooses merge (keep everything) or erase (ADR-0090).
         val blocked = pendingAdoptsVault && pendingHasLocalData
         AlertDialog(
-            onDismissRequest = { pending = null },
+            onDismissRequest = {
+                pending = null
+                pendingEraseArmed = false
+            },
             containerColor = colors.surface,
             title = {
                 Text(
@@ -398,10 +450,18 @@ fun PairingScreen(
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     Text(
                         when {
+                            blocked && pendingEraseArmed ->
+                                "Erase this phone's local workspace and adopt " +
+                                    "${candidate.label}'s vault? Captures and tasks " +
+                                    "that exist only on this phone will be lost. " +
+                                    "This cannot be undone."
                             blocked ->
-                                "This phone already has local captures under its current vault. " +
-                                    "Pairing with a different vault is blocked until local data " +
-                                    "can be cleared (reset arrives in a later step)."
+                                "Both devices hold data under different vaults. " +
+                                    "Merge keeps this phone's captures and tasks: " +
+                                    "its sync history is re-sealed under " +
+                                    "${candidate.label}'s vault, then sync " +
+                                    "combines both histories. Erase instead " +
+                                    "wipes this phone and adopts that vault."
                             pendingAdoptsVault ->
                                 "This phone is empty, so pairing will adopt this device's vault " +
                                     "and reopen the workspace under it."
@@ -409,8 +469,20 @@ fun PairingScreen(
                                 "Same vault. Pairing records this device for sync; nothing else changes."
                         },
                         fontSize = EssenciaTypeSizes.small,
-                        color = if (blocked) colors.error else colors.textSecondary,
+                        color = if (blocked && pendingEraseArmed) {
+                            colors.error
+                        } else {
+                            colors.textSecondary
+                        },
                     )
+                    if (blocked && !pendingEraseArmed) {
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        EssenciaButton(
+                            label = "Erase this phone instead",
+                            variant = EssenciaButtonVariant.Secondary,
+                            onClick = { pendingEraseArmed = true },
+                        )
+                    }
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     Text(
                         "Only confirm if the fingerprint matches the other device's screen.",
@@ -423,14 +495,62 @@ fun PairingScreen(
                 EssenciaButton(
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Ghost,
-                    onClick = { pending = null },
+                    onClick = {
+                        pending = null
+                        pendingEraseArmed = false
+                    },
                 )
             },
             confirmButton = {
-                EssenciaButton(
+                when {
+                    blocked && pendingEraseArmed -> EssenciaButton(
+                        label = "Erase & pair",
+                        variant = EssenciaButtonVariant.Destructive,
+                        onClick = {
+                            val toPair = candidate
+                            pending = null
+                            pendingEraseArmed = false
+                            // Recorded now, written by this screen
+                            // once the owner reopens the wiped
+                            // workspace under the peer vault.
+                            pendingErasePair = toPair
+                            onVaultEraseAdopted(toPair.vaultKeyBase64)
+                        },
+                    )
+                    blocked -> EssenciaButton(
+                        label = "Merge & pair",
+                        variant = EssenciaButtonVariant.Execute,
+                        onClick = {
+                            val toPair = candidate
+                            pending = null
+                            scope.launch {
+                                try {
+                                    val resealed = withContext(Dispatchers.IO) {
+                                        val count = core.rewrapVault(toPair.vaultKeyBase64)
+                                        core.upsertPairedDevice(
+                                            toPair.deviceId,
+                                            toPair.label,
+                                            toPair.publicKeyBase64,
+                                            toPair.nodeId,
+                                            toPair.serverUrl,
+                                        )
+                                        count
+                                    }
+                                    onVaultMerged(toPair.vaultKeyBase64)
+                                    reloadPeers()
+                                    message = "Paired with ${toPair.label} — vaults merged " +
+                                        "($resealed events re-sealed). Sync will combine both histories."
+                                    messageIsError = false
+                                } catch (e: Exception) {
+                                    message = e.message ?: "merge failed"
+                                    messageIsError = true
+                                }
+                            }
+                        },
+                    )
+                    else -> EssenciaButton(
                     label = "Pair",
                     variant = EssenciaButtonVariant.Execute,
-                    enabled = !blocked,
                     onClick = {
                         val toPair = candidate
                         val adopt = pendingAdoptsVault
@@ -463,7 +583,8 @@ fun PairingScreen(
                             }
                         }
                     },
-                )
+                    )
+                }
             },
         )
     }

@@ -151,9 +151,23 @@ the maintainer's eyeball/ear verdict, dated, against a build
   confirm. Paste entry: invalid code errors inline/banner, valid
   code opens the same confirm dialog as a scan (fingerprint
   compare, vault-adoption/blocked copy), draft clears on success.
+  The scanner itself opens **vertical** (portrait manifest
+  override on ZXing's CaptureActivity — the library defaults to
+  sensorLandscape; fixed 2026-12-13).
 - [ ] **LAN gate (ADR-0003 §5)**: real phone↔desktop pairing +
   sync convergence on the same LAN (see TASKS §M3 blockers:
   desktop session wiring + QR display pending desktop-side).
+- [ ] **Vault conflict — merge (ADR-0090)**: with local data on
+  the phone, pair against a different-vault code. Expected:
+  dialog offers Merge & pair / Erase choice (not blocked); Merge
+  re-seals the log (message reports event count), all captures
+  remain, identity persists the peer vault across restart, and
+  the shown QR now carries the merged vault.
+- [ ] **Vault conflict — erase (ADR-0090)**: same setup, choose
+  Erase (two-step arm, Destructive confirm). Expected: phone
+  workspace empty under the peer vault, device recorded as
+  paired on the fresh DB. (Destructive — run only against a
+  disposable/backup-backed workspace.)
 
 ## Themes & system bars
 

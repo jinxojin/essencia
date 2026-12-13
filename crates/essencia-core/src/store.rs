@@ -12,6 +12,7 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::crypto::SealedEnvelope;
 use crate::domain::{
     AiStamp, Capture, CaptureKind, CaptureLink, Collection, CollectionKind, SpaceEvent, SyncStamp,
     Task, TaskStatus, normalize_tags,
@@ -793,6 +794,31 @@ impl Database {
             });
         }
         Ok(events)
+    }
+
+    /// Every event in the log, oldest first (vault merge reads the
+    /// whole log to re-seal it; workspace logs are device-scale).
+    pub fn all_events(&self) -> Result<Vec<SyncEvent>, StoreError> {
+        self.events_after(0, None, 1_000_000_000)
+    }
+
+    /// Replaces sealed payloads in place by event id, in one
+    /// transaction (vault merge). Only `payload_json` changes —
+    /// ids, stamps, seq order, and peer cursors are untouched.
+    pub fn reseal_event_payloads(
+        &mut self,
+        updates: &[(EntityId, SealedEnvelope)],
+    ) -> Result<(), StoreError> {
+        let tx = self.conn.transaction()?;
+        for (event_id, payload) in updates {
+            let encoded = serde_json::to_string(payload).map_err(|_| StoreError::Encoding)?;
+            tx.execute(
+                "UPDATE sync_events SET payload_json = ?1 WHERE event_id = ?2",
+                params![encoded, event_id.to_string()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// The log `seq` of one event id, or `None` if it is not in the log.

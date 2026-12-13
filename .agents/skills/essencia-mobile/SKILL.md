@@ -84,9 +84,9 @@ Loaded for Rust core, transport, FFI, and Android platform work in
 - `docs/DESIGN_SYNC.md` — living mobile↔desktop parity register
   (same / different-form / open-gap / divergence / platform-only);
   update its row in the same commit as any feature crossing platforms.
-- `docs/decisions/` — accepted ADRs (`0001`–`0089`, index:
-  `docs/decisions/README.md`; latest: `0088` pairing text transfer,
-  `0089` clipboard capture;
+- `docs/decisions/` — accepted ADRs (`0001`–`0091`, index:
+  `docs/decisions/README.md`; latest: `0090` vault merge on pairing,
+  `0091` pairing payload v2;
   `0006` FFI transport surface slices 1–7 done, `0007` QR pairing
   dependencies).
 - `../open-essential/design/TOKENS.toml` — canonical visual tokens (read-only

@@ -297,6 +297,18 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
 - [ ] End-to-end test: phone capture → desktop AI tags → phone sees tags.
   Desktop side is ready; blocked on the real phone↔desktop LAN gate
   (§M3, ADR-0003 §5).
+- [ ] Desktop mirror of vault-conflict choice (ADR-0090): when
+  desktop pairs with a phone holding a different vault and both
+  sides have data, offer merge (core `rewrap_vault` now exists in
+  `essencia-core` — re-seal desktop log to the phone vault) or
+  erase-desktop/adopt-phone-vault. Mobile side shipped 2026-12-13
+  (merge into peer vault + erase-phone). Desktop coordination.
+  Pairing payload v2 (ADR-0091) also landed desktop-side
+  2026-12-13 in the desktop working tree (uncommitted, maintainer
+  permission): encoding is automatic via shared core; stale
+  `ESSA1:` test assertions/messages updated to `ESSA2:`, QR
+  render size 200px. Desktop test binaries still can't link on
+  this host (aws-lc env issue); `cargo check` + clippy green.
 - [x] Design-sync register ✅ 2026-12-13 (ADR-0087):
   `docs/DESIGN_SYNC.md` classifies every area Same / Different
   form / Open gap / Deliberate divergence / Desktop- or

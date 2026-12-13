@@ -89,6 +89,20 @@
             android:windowDisablePreview="true"
             android:windowSoftInputMode="adjustResize" />
 
+        <!-- ZXing scanner, portrait (2026-12-13): the library
+             manifest declares CaptureActivity sensorLandscape, and
+             its orientation lock then locks that landscape rotation
+             — the scan UI rendered horizontal. Our subclass
+             (PairingCaptureActivity, selected via
+             ScanOptions.setCaptureActivity) therefore declares
+             portrait here so the scanner starts and locks
+             vertical; it also applies negative exposure
+             compensation for scanning QRs off bright screens. -->
+        <activity
+            android:name=".pairing.PairingCaptureActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
+
         <!-- Quick Settings tile → compose screen (M1). Manual add from
              the QS tile editor; no background work, no sync trigger. -->
         <service

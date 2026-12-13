@@ -88,6 +88,8 @@ read there, never restate from memory).
 | Local AI delivery | Managed localhost servers, auto-installed binaries, External mode, GPU/CPU target, hardware probe + 4 preset tiers | Embedded engines, Lite/Standard packs, custom imports/presets, CPU engine-check, Engine configuration | **Different form**; same outcomes (local extraction, honest fallback) |
 | Nothing Essential MCP | Full OAuth client, pending-change queue | None; `mcp:*` rows never sync (D6) | **Desktop-only** |
 | Peer-sync UI | Settings peer-sync surface (D11); code as text, QR render service-side only | Settings > Sync + pairing; QR + copyable text + paste entry (ADR-0088) | Same content; transfer paths complementary — desktop QR display is a coordination item |
+| Pairing payload format | ESSA1 JSON via shared core | ESSA2 compact binary via shared core; v1 decode retained (ADR-0091) | **Same codec** (core-owned); desktop picks up v2 on rebuild — coordination note in TASKS §M4 |
+| Vault adoption on conflict | Adopt-on-empty gate (blocks when both sides hold data) | Merge (core `rewrap_vault` re-seals phone log to peer vault) or erase-phone choice (ADR-0090) | **Open gap (desktop-side)**: desktop needs the mirror `rewrap_vault` offer to adopt the phone vault / converge both-hold-data pairings |
 | Settings IA | Drill-down tabs (Appearance/Local AI/Hotkeys/Storage/Integrations/About) | Drill-down pages (Appearance/Local AI/Capture/Storage/Sync/About) | **Different form**; groups mirror jobs |
 | Navigation IA | Sidebar (For you/Library/Collections) + Search overlay | Dock tabs (For You/Library/Search/Settings) | **Different form** |
 | Design tokens, palettes, Execute/red rules, type budgets | Canonical `TOKENS.toml` | Mirrored + verified by test | **Same** |

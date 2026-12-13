@@ -151,6 +151,20 @@ impl SyncEvent {
         serde_json::from_slice(&plaintext).map_err(|_| SyncError::Decode)
     }
 
+    /// Re-seals this event's payload from `old` vault to `new`
+    /// vault (vault merge, ADR-0090): the event id, header stamps,
+    /// and plaintext payload are unchanged — only the envelope
+    /// (fresh nonce + ciphertext) differs, so peer cursors against
+    /// log positions stay valid. Fails without side effects when
+    /// the payload does not open under `old`.
+    pub fn reseal(&self, old: &VaultKey, new: &VaultKey) -> Result<Self, SyncError> {
+        let aad = event_aad(&self.device_id, &self.event_id);
+        let plaintext = self.payload.open(old, &aad)?;
+        let mut out = self.clone();
+        out.payload = SealedEnvelope::seal(new, &aad, &plaintext)?;
+        Ok(out)
+    }
+
     /// Convenience: build a capture upsert event. The header carries
     /// both stamps (user `hlc` + `ai_hlc`) so receivers merge per group.
     /// `audio_path` is stripped from the sealed payload (D9): it is a
