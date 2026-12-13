@@ -24,7 +24,7 @@ use iroh::endpoint::Endpoint;
 use iroh::endpoint::presets::Minimal;
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
 
-use crate::iroh_transport::{ALPN, IrohError, memory_lookup};
+use crate::iroh_transport::{ALPN, IrohError, PAIR_ALPN, memory_lookup};
 
 /// mDNS service type for Essencia sync peers (mdns-sd 0.22 requires the
 /// full `._tcp.local.` suffix on both register and browse).
@@ -61,7 +61,7 @@ pub async fn bind_endpoint_lan(
     let lookup = memory_lookup();
     let mut builder = Endpoint::builder(Minimal)
         .address_lookup(lookup.clone())
-        .alpns(vec![ALPN.to_vec()]);
+        .alpns(vec![ALPN.to_vec(), PAIR_ALPN.to_vec()]);
     if let Some(secret) = secret {
         builder = builder.secret_key(secret);
     }

@@ -22,9 +22,11 @@ use essencia_core::ids::DeviceId;
 use essencia_core::workspace::Workspace;
 use essencia_transport::blobs::MAX_BLOB_BYTES;
 use essencia_transport::iroh_transport::{
-    CancelToken, IrohError, SessionControl, SessionStats, sync_now_with_blobs_controlled,
+    CancelToken, IrohError, SessionControl, SessionStats, send_pair_request,
+    sync_now_with_blobs_controlled,
 };
 use essencia_transport::lan_discovery::bind_endpoint_lan;
+use essencia_transport::pairing::PairRequestPayload;
 use essencia_transport::{BlobExchange, BlobOffer};
 use iroh::SecretKey;
 use tokio::runtime::Runtime;
@@ -108,6 +110,13 @@ pub struct SyncOutcomeFfi {
     pub blob_failed: i64,
     /// The user cancelled this session (partial stats above).
     pub cancelled: bool,
+}
+
+/// Outcome of one `request_pairing` call: `accepted` is the peer's
+/// decision (`false` = declined or rejected unauthenticatable).
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct PairRequestOutcomeFfi {
+    pub accepted: bool,
 }
 
 /// Calibration outcome for one text model (ADR-0008 §6): the winning
@@ -477,6 +486,54 @@ impl TransportHandle {
         }
     }
 
+    fn request_pairing_inner(
+        &self,
+        peer_node_id: &str,
+        label: &str,
+        public_key_base64: &str,
+    ) -> Result<PairRequestOutcomeFfi, CoreError> {
+        let peer: iroh::EndpointId = peer_node_id
+            .parse()
+            .map_err(|_| failure("invalid peer node id"))?;
+        if label.trim().is_empty() {
+            return Err(failure("device label is required"));
+        }
+        let public = URL_SAFE_NO_PAD
+            .decode(public_key_base64.as_bytes())
+            .map_err(|_| failure("public key is not valid base64"))?;
+        if public.len() != 32 {
+            return Err(failure("public key must be 32 bytes"));
+        }
+        // Fresh vault + device from the live engine every call, so a
+        // vault merge performed since handle creation is honored.
+        let (device, vault) = self
+            .workspace
+            .with(|_db, engine| (engine.device().clone(), engine.vault().clone()))
+            .map_err(|e| failure(&e.to_string()))?;
+        let payload = PairRequestPayload {
+            device_id: device.clone(),
+            label: label.to_owned(),
+            public_key_b64: public_key_base64.to_owned(),
+            node_id: self.secret.public().to_string(),
+        };
+        let runtime = self.runtime()?;
+        let secret = self.secret.clone();
+        let session = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            runtime.block_on(async move {
+                let (endpoint, discovery) = bind_endpoint_lan(&device, Some(secret)).await?;
+                let out = send_pair_request(&endpoint, peer, &payload, &vault).await;
+                drop(endpoint);
+                drop(discovery);
+                out
+            })
+        }));
+        match session {
+            Err(_) => Err(failure("pair request panicked")),
+            Ok(Err(error)) => Err(failure(&error.to_string())),
+            Ok(Ok(accepted)) => Ok(PairRequestOutcomeFfi { accepted }),
+        }
+    }
+
     fn sync_peer_inner(
         &self,
         peer_node_id: &str,
@@ -600,6 +657,32 @@ impl TransportHandle {
         self.set_phase(match &result {
             Ok(outcome) if outcome.cancelled => "cancelled",
             Ok(_) => "done",
+            Err(_) => "failed",
+        });
+        result
+    }
+
+    /// Sends a vault-authenticated pair request (`essencia-pair/v1`)
+    /// to `peer_node_id` and waits for the peer's decision (dial
+    /// retry up to 20 s, decision wait up to 60 s). `label` and
+    /// `public_key_base64` identify *this* device in the peer's
+    /// prompt. The vault key is read from the live engine, never
+    /// passed in. Blocks the calling thread; call from IO.
+    pub fn request_pairing(
+        &self,
+        peer_node_id: String,
+        label: String,
+        public_key_base64: String,
+    ) -> Result<PairRequestOutcomeFfi, CoreError> {
+        if self.running.swap(true, Ordering::SeqCst) {
+            return Err(failure("pairing or sync already in progress"));
+        }
+        let _guard = RunningGuard(&self.running);
+        self.set_phase("pairing");
+        let result = self.request_pairing_inner(&peer_node_id, &label, &public_key_base64);
+        self.set_phase(match &result {
+            Ok(outcome) if outcome.accepted => "done",
+            Ok(_) => "idle",
             Err(_) => "failed",
         });
         result
@@ -1138,6 +1221,60 @@ mod tests {
         assert!(outcome.backend.is_empty());
         assert_eq!(outcome.threads, 0);
         assert!(!outcome.summary.is_empty());
+    }
+
+    #[tokio::test]
+    async fn request_pairing_accepted_by_serving_peer() {
+        let _lan_guard = LAN_LOCK.lock().await;
+        use essencia_core::crypto::VaultKey;
+        let vault = VaultKey::generate();
+        let vault_b64 = vault.to_base64();
+        let device_a = essencia_core::ids::DeviceId::generate();
+        let device_b = essencia_core::ids::DeviceId::generate();
+        let core_a = CoreHandle::open_in_memory(device_a.to_string(), vault_b64.clone()).unwrap();
+        let core_b = CoreHandle::open_in_memory(device_b.to_string(), vault_b64).unwrap();
+        let secret_a = generate_endpoint_secret();
+        let secret_b = generate_endpoint_secret();
+        let node_a = endpoint_id_from_secret(secret_a.clone()).unwrap();
+        let node_b = endpoint_id_from_secret(secret_b.clone()).unwrap();
+
+        let ws_b = core_b.workspace();
+        let device_b_engine = ws_b.with(|_db, engine| engine.device().clone()).unwrap();
+        let (endpoint_b, _disc_b) = bind_endpoint_lan(
+            &device_b_engine,
+            Some(parse_endpoint_secret(&secret_b).unwrap()),
+        )
+        .await
+        .unwrap();
+        let serve = tokio::spawn(async move {
+            let expected_node = node_a.clone();
+            essencia_transport::iroh_transport::serve_pair_request(
+                &endpoint_b,
+                &vault,
+                |seen| async move {
+                    assert_eq!(seen.node_id, expected_node);
+                    assert_eq!(seen.label, "Essencia Mobile");
+                    true
+                },
+            )
+            .await
+        });
+
+        let handle_a = new_transport_handle(core_a, secret_a).unwrap();
+        let public = URL_SAFE_NO_PAD.encode([9u8; 32]);
+        let outcome = tokio::task::spawn_blocking(move || {
+            handle_a.request_pairing(node_b, "Essencia Mobile".to_string(), public)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(outcome.accepted);
+        let served = tokio::time::timeout(std::time::Duration::from_secs(30), serve)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(served.device_id, device_a);
     }
 
     #[tokio::test]

@@ -24,7 +24,13 @@ use iroh::endpoint::{Connection, Endpoint, RecvStream};
 
 use crate::blobs::{BlobError, BlobExchange, BlobReceiver, BlobSender};
 use crate::framing::{Decoder, FrameError, Message, encode_frame};
+pub use crate::pairing::PAIR_ALPN;
+use crate::pairing::{
+    PairDecoder, PairError, PairMessage, PairRequestPayload, encode_pair_frame, open_pair_request,
+    seal_pair_request,
+};
 use crate::session::{SessionError, handle_message, next_batch};
+use essencia_core::crypto::VaultKey;
 use essencia_core::engine::{DEFAULT_BATCH_LIMIT, SyncEngine};
 use essencia_core::ids::DeviceId;
 use essencia_core::store::Database;
@@ -145,7 +151,7 @@ pub fn memory_lookup() -> MemoryLookup {
 pub async fn bind_endpoint_with(lookup: &MemoryLookup) -> Result<Endpoint, IrohError> {
     Ok(Endpoint::builder(Minimal)
         .address_lookup(lookup.clone())
-        .alpns(vec![ALPN.to_vec()])
+        .alpns(vec![ALPN.to_vec(), PAIR_ALPN.to_vec()])
         .bind()
         .await?)
 }
@@ -261,6 +267,200 @@ pub async fn serve_and_sync(
     let incoming = endpoint.accept().await.ok_or(IrohError::NoIncoming)?;
     let conn = incoming.accept()?.await?;
     run_session(conn, workspace).await
+}
+
+/// Seconds a pair dial retries while LAN discovery is still
+/// resolving the peer (same budget as sync).
+const PAIR_DIAL_SECS: u64 = 20;
+/// Seconds the requester waits for the peer's accept/decline after
+/// the request frame is delivered (a human may be deciding).
+const PAIR_DECISION_SECS: u64 = 60;
+
+/// Sends a vault-sealed pair request to `peer` on [`PAIR_ALPN`] and
+/// waits for the decision. Dials with the same discovery-retry loop
+/// as sync (up to 20 s, 2 s per attempt), then waits up to 60 s for
+/// the response. Returns `Ok(true)` accepted, `Ok(false)` declined
+/// (or rejected unauthenticatable by the peer, which answers
+/// `accepted: false` without prompting), or an error when the peer
+/// is unreachable/times out. `payload.node_id` must be this
+/// endpoint's own id — the serving side rejects mismatches.
+pub async fn send_pair_request(
+    endpoint: &Endpoint,
+    peer: EndpointId,
+    payload: &PairRequestPayload,
+    vault: &VaultKey,
+) -> Result<bool, IrohError> {
+    let sealed = seal_pair_request(payload, vault)?;
+    let frame = encode_pair_frame(&PairMessage::Request { sealed })?;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(PAIR_DIAL_SECS);
+    let conn = loop {
+        let attempt = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            endpoint.connect(peer, PAIR_ALPN),
+        );
+        match attempt.await {
+            Ok(Ok(conn)) => break conn,
+            Ok(Err(error)) => {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(error.into());
+                }
+            }
+            Err(_elapsed) => {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(IrohError::Protocol(
+                        "pair peer unreachable after discovery retries",
+                    ));
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    };
+    if conn.remote_id() != peer {
+        return Err(IrohError::Protocol(
+            "pair peer endpoint does not match the dialed node",
+        ));
+    }
+    let (mut send, mut recv) = conn.open_bi().await?;
+    send.write_all(&frame).await?;
+    // Half-close: the request is complete. The server keeps the
+    // connection alive until we have read its response (it waits
+    // for this side to go away), so the reply cannot be reset
+    // before delivery.
+    send.finish()?;
+    let waited = tokio::time::timeout(
+        std::time::Duration::from_secs(PAIR_DECISION_SECS),
+        read_one_pair_message(&mut recv),
+    )
+    .await;
+    match waited {
+        Err(_elapsed) => Err(PairError::Timeout.into()),
+        Ok(Err(error)) => Err(error),
+        Ok(Ok(Some(PairMessage::Response { accepted }))) => Ok(accepted),
+        Ok(Ok(Some(_))) => Err(PairError::UnexpectedMessage.into()),
+        Ok(Ok(None)) => Err(IrohError::Protocol("peer closed without a pair response")),
+    }
+}
+
+/// Waits for one inbound pair request, authenticates it (vault seal
+/// opens, `payload.node_id` equals the QUIC `remote_id`, ALPN is
+/// [`PAIR_ALPN`]), asks `decide` — which is only ever called for an
+/// authenticated request — and replies with the decision. An
+/// unauthenticatable request gets an `accepted: false` reply (no
+/// prompt is shown) and an `Err` here. Returns the authenticated
+/// payload once the decision has been sent (accepted or declined).
+pub async fn serve_pair_request<F, Fut>(
+    endpoint: &Endpoint,
+    vault: &VaultKey,
+    decide: F,
+) -> Result<PairRequestPayload, IrohError>
+where
+    F: FnOnce(PairRequestPayload) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let incoming = endpoint.accept().await.ok_or(IrohError::NoIncoming)?;
+    let conn = incoming.accept()?.await?;
+    handle_pair_connection(conn, vault, decide).await
+}
+
+/// [`serve_pair_request`] on an already-accepted connection (for
+/// shells that accept connections themselves). See its docs.
+pub async fn handle_pair_connection<F, Fut>(
+    conn: Connection,
+    vault: &VaultKey,
+    decide: F,
+) -> Result<PairRequestPayload, IrohError>
+where
+    F: FnOnce(PairRequestPayload) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    if conn.alpn() != PAIR_ALPN {
+        return Err(IrohError::Protocol("pair connection on the wrong ALPN"));
+    }
+    let remote = conn.remote_id();
+    let (mut send, mut recv) = conn.accept_bi().await?;
+    let message = match tokio::time::timeout(
+        std::time::Duration::from_secs(PAIR_DECISION_SECS),
+        read_one_pair_message(&mut recv),
+    )
+    .await
+    {
+        Err(_elapsed) => {
+            reply_pair(&mut send, false).await;
+            wait_peer_gone(&conn).await;
+            return Err(PairError::Timeout.into());
+        }
+        Ok(Err(error)) => return Err(error),
+        Ok(Ok(None)) => {
+            return Err(IrohError::Protocol("peer closed before its pair request"));
+        }
+        Ok(Ok(Some(message))) => message,
+    };
+    let sealed = match message {
+        PairMessage::Request { sealed } => sealed,
+        PairMessage::Response { .. } => {
+            reply_pair(&mut send, false).await;
+            wait_peer_gone(&conn).await;
+            return Err(PairError::UnexpectedMessage.into());
+        }
+    };
+    let payload = match open_pair_request(&sealed, vault) {
+        Ok(payload) => payload,
+        Err(error) => {
+            reply_pair(&mut send, false).await;
+            wait_peer_gone(&conn).await;
+            return Err(error.into());
+        }
+    };
+    // Cryptographic identity check (ADR-0003): the endpoint that
+    // sealed this request must be the endpoint that dialed us.
+    if payload.node_id != remote.to_string() {
+        reply_pair(&mut send, false).await;
+        wait_peer_gone(&conn).await;
+        return Err(PairError::SpoofedNodeId.into());
+    }
+    let accepted = decide(payload.clone()).await;
+    reply_pair(&mut send, accepted).await;
+    wait_peer_gone(&conn).await;
+    Ok(payload)
+}
+
+/// Keeps the serving connection alive until the requester goes
+/// away (it drops its connection after reading the response), so
+/// a buffered reply is never reset by an early local drop. Bounded
+/// so a vanished peer cannot hang the serve.
+async fn wait_peer_gone(conn: &Connection) {
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(10), conn.closed()).await;
+}
+
+/// Writes one pair response and finishes the send stream (best
+/// effort — the decision may already be undeliverable if the peer
+/// went away, which the requester surfaces as its own error).
+async fn reply_pair(send: &mut iroh::endpoint::SendStream, accepted: bool) {
+    if let Ok(frame) = encode_pair_frame(&PairMessage::Response { accepted }) {
+        let _ = send.write_all(&frame).await;
+    }
+    let _ = send.finish();
+}
+
+/// Reads exactly one pair message (or `None` on clean EOF).
+async fn read_one_pair_message(recv: &mut RecvStream) -> Result<Option<PairMessage>, IrohError> {
+    let mut decoder = PairDecoder::default();
+    let mut buf = vec![0u8; 8 * 1024];
+    loop {
+        match recv.read(&mut buf).await {
+            Ok(Some(n)) => {
+                let messages = decoder.push(&buf[..n])?;
+                if let Some(first) = messages.into_iter().next() {
+                    return Ok(Some(first));
+                }
+            }
+            Ok(None) => return Ok(None),
+            Err(iroh::endpoint::ReadError::ConnectionLost(
+                iroh::endpoint::ConnectionError::ApplicationClosed(_),
+            )) => return Ok(None),
+            Err(err) => return Err(err.into()),
+        }
+    }
 }
 
 /// Runs the role-symmetric session on an established connection.
@@ -730,6 +930,9 @@ pub enum IrohError {
     /// Blob state-machine failure.
     #[error(transparent)]
     Blob(#[from] BlobError),
+    /// Pairing-protocol failure (seal/open, spoofed node id, timeout).
+    #[error(transparent)]
+    Pair(#[from] PairError),
     /// `serve_and_sync` found no endpoint listening.
     #[error("no incoming connection")]
     NoIncoming,
@@ -743,4 +946,154 @@ pub enum IrohError {
     /// the stats accumulated before cancellation.
     #[error("sync cancelled")]
     Cancelled(SessionStats),
+}
+
+#[cfg(test)]
+mod pair_tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    async fn endpoints() -> (Endpoint, Endpoint) {
+        let lookup = memory_lookup();
+        let a = bind_endpoint_with(&lookup).await.unwrap();
+        let b = bind_endpoint_with(&lookup).await.unwrap();
+        advertise(&lookup, &a);
+        advertise(&lookup, &b);
+        (a, b)
+    }
+
+    fn request_payload(sender: &Endpoint) -> PairRequestPayload {
+        PairRequestPayload {
+            device_id: DeviceId::generate(),
+            label: "Essencia Mobile".to_string(),
+            public_key_b64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
+            node_id: sender.id().to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn pair_request_accept_round_trips() {
+        let (a, b) = endpoints().await;
+        let vault = VaultKey::generate();
+        let payload = request_payload(&a);
+        let expected = payload.clone();
+        let server_vault = vault.clone();
+        let b_serve = b.clone();
+        let serve = tokio::spawn(async move {
+            serve_pair_request(&b_serve, &server_vault, |seen| async move {
+                assert_eq!(seen, expected);
+                true
+            })
+            .await
+        });
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            send_pair_request(&a, b.id(), &payload, &vault),
+        )
+        .await
+        .expect("pair request must finish");
+        assert!(outcome.unwrap());
+        let served = tokio::time::timeout(std::time::Duration::from_secs(15), serve)
+            .await
+            .expect("serve must finish")
+            .unwrap()
+            .unwrap();
+        assert_eq!(served, payload);
+    }
+
+    #[tokio::test]
+    async fn pair_request_decline_round_trips() {
+        let (a, b) = endpoints().await;
+        let vault = VaultKey::generate();
+        let payload = request_payload(&a);
+        let server_vault = vault.clone();
+        let b_serve = b.clone();
+        let serve = tokio::spawn(async move {
+            serve_pair_request(&b_serve, &server_vault, |_seen| async move { false }).await
+        });
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            send_pair_request(&a, b.id(), &payload, &vault),
+        )
+        .await
+        .expect("pair request must finish");
+        assert!(!outcome.unwrap());
+        // The serving side still returns the authenticated payload.
+        let served = tokio::time::timeout(std::time::Duration::from_secs(15), serve)
+            .await
+            .expect("serve must finish")
+            .unwrap()
+            .unwrap();
+        assert_eq!(served, payload);
+    }
+
+    #[tokio::test]
+    async fn pair_request_wrong_vault_is_rejected_without_prompt() {
+        let (a, b) = endpoints().await;
+        let vault = VaultKey::generate();
+        let wrong = VaultKey::generate();
+        let payload = request_payload(&a);
+        let prompted = Arc::new(AtomicBool::new(false));
+        let prompted_seen = Arc::clone(&prompted);
+        let server_vault = vault.clone();
+        let b_serve = b.clone();
+        let serve = tokio::spawn(async move {
+            serve_pair_request(&b_serve, &server_vault, |_seen| async move {
+                prompted_seen.store(true, Ordering::SeqCst);
+                true
+            })
+            .await
+        });
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            send_pair_request(&a, b.id(), &payload, &wrong),
+        )
+        .await
+        .expect("pair request must finish");
+        // Rejection answers accepted=false; it is never Ok(true).
+        assert!(!outcome.unwrap());
+        let served = tokio::time::timeout(std::time::Duration::from_secs(15), serve)
+            .await
+            .expect("serve must finish")
+            .unwrap();
+        assert!(matches!(served, Err(IrohError::Pair(PairError::Crypto(_)))));
+        assert!(!prompted.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn pair_request_spoofed_node_id_is_rejected_without_prompt() {
+        let (a, b) = endpoints().await;
+        let vault = VaultKey::generate();
+        // Payload claims the *server's* node id, but the dial comes
+        // from `a`: remote_id != payload.node_id must reject.
+        let mut payload = request_payload(&a);
+        payload.node_id = b.id().to_string();
+        let prompted = Arc::new(AtomicBool::new(false));
+        let prompted_seen = Arc::clone(&prompted);
+        let server_vault = vault.clone();
+        let b_serve = b.clone();
+        let serve = tokio::spawn(async move {
+            serve_pair_request(&b_serve, &server_vault, |_seen| async move {
+                prompted_seen.store(true, Ordering::SeqCst);
+                true
+            })
+            .await
+        });
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            send_pair_request(&a, b.id(), &payload, &vault),
+        )
+        .await
+        .expect("pair request must finish");
+        assert!(!outcome.unwrap());
+        let served = tokio::time::timeout(std::time::Duration::from_secs(15), serve)
+            .await
+            .expect("serve must finish")
+            .unwrap();
+        assert!(matches!(
+            served,
+            Err(IrohError::Pair(PairError::SpoofedNodeId))
+        ));
+        assert!(!prompted.load(Ordering::SeqCst));
+    }
 }

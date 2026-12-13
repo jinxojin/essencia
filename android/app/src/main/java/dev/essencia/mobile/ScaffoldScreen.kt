@@ -222,6 +222,11 @@ internal fun EssenciaScaffoldScreen(
     // with a node id and starts the foreground SyncService. On
     // Android 13+ the notification permission is requested at this
     // user-initiated moment, then sync starts either way.
+    val startSyncForPeer: (String) -> Unit = { nodeId ->
+        val intent = Intent(context, SyncService::class.java)
+            .putExtra(SyncService.EXTRA_PEER_NODE_ID, nodeId)
+        ContextCompat.startForegroundService(context, intent)
+    }
     val startSyncWithFirstPaired: () -> Unit = {
         val current = handle
         if (current != null) {
@@ -234,9 +239,7 @@ internal fun EssenciaScaffoldScreen(
                     if (nodeId == null) {
                         startupError = "No paired device yet — QR pairing arrives in a later step."
                     } else {
-                        val intent = Intent(context, SyncService::class.java)
-                            .putExtra(SyncService.EXTRA_PEER_NODE_ID, nodeId)
-                        ContextCompat.startForegroundService(context, intent)
+                        startSyncForPeer(nodeId)
                     }
                 } catch (e: Exception) {
                     startupError = e.message ?: "sync failed to start"
@@ -338,6 +341,7 @@ internal fun EssenciaScaffoldScreen(
         val currentVault = vaultKeyBase64
         val currentEndpointSecret = endpointSecretBase64
         val currentDeviceId = deviceId
+        val currentTransport = transport
         if (
             currentHandle != null && currentSecret != null && currentVault != null &&
             currentEndpointSecret != null && currentDeviceId != null
@@ -409,6 +413,12 @@ internal fun EssenciaScaffoldScreen(
                         }
                     }
                 },
+                // Live mutual pairing: the screen sends the
+                // vault-authenticated pair request after QR confirm
+                // and calls onSyncNow with the peer node id the
+                // moment the peer accepts.
+                transport = currentTransport,
+                onSyncNow = { nodeId -> startSyncForPeer(nodeId) },
                 onBack = { showPairing = false },
             )
             return

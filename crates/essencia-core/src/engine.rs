@@ -127,6 +127,12 @@ impl SyncEngine {
         &self.device
     }
 
+    /// The vault key this engine seals under (pairing requests seal
+    /// with it; never logged or exported over FFI).
+    pub fn vault(&self) -> &VaultKey {
+        &self.vault
+    }
+
     /// The clock's most recent timestamp.
     pub fn last_hlc(&self) -> Hlc {
         self.clock.last()

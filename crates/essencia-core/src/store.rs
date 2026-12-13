@@ -937,11 +937,17 @@ impl Database {
     /// Removes a paired device (unpair). Already-applied sealed events
     /// from that device stay in the log (history is append-only); the
     /// device simply loses future authentication/GC-quorum standing
-    /// (ADR-0005 §5, ADR-0007 §5).
+    /// (ADR-0005 §5, ADR-0007 §5). Also clears that peer's outbound
+    /// resume cursor (`sync.cursor.<device>`) so re-pairing with a
+    /// wiped or freshly reset peer replays full history from seq 0.
     pub fn remove_device(&mut self, device_id: &DeviceId) -> Result<bool, StoreError> {
         let removed = self.conn.execute(
             "DELETE FROM paired_devices WHERE device_id = ?1",
             params![device_id.as_str()],
+        )?;
+        self.conn.execute(
+            "DELETE FROM vault_meta WHERE key = ?1",
+            params![format!("sync.cursor.{}", device_id.as_str())],
         )?;
         Ok(removed > 0)
     }

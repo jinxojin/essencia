@@ -23,6 +23,7 @@ pub mod blobs;
 #[cfg(feature = "store")]
 pub mod cursor;
 pub mod framing;
+pub mod pairing;
 #[cfg(feature = "store")]
 pub mod session;
 
@@ -38,5 +39,9 @@ pub use blobs::{
 #[cfg(feature = "store")]
 pub use cursor::{advance_cursor, cursor_key, get_cursor};
 pub use framing::{Ack, Decoder, Message, encode_frame};
+pub use pairing::{
+    MAX_PAIR_FRAME_BYTES, PAIR_AAD, PAIR_ALPN, PairDecoder, PairError, PairMessage,
+    PairRequestPayload, encode_pair_frame, open_pair_request, seal_pair_request,
+};
 #[cfg(feature = "store")]
 pub use session::{HandleResult, SessionError, default_limit, handle_message, next_batch};

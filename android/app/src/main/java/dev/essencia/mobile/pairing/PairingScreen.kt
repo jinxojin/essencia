@@ -58,6 +58,7 @@ import uniffi.essencia_core.PairedDeviceFfi
 import uniffi.essencia_core.PairingPayloadFfi
 import uniffi.essencia_core.decodePairingPayload
 import uniffi.essencia_core.encodePairingPayload
+import uniffi.essencia_mobile.TransportHandle
 import uniffi.essencia_mobile.endpointIdFromSecret
 
 /**
@@ -89,6 +90,8 @@ fun PairingScreen(
     onVaultAdopted: (String) -> Unit,
     onVaultMerged: (String) -> Unit = {},
     onVaultEraseAdopted: (String) -> Unit = {},
+    transport: TransportHandle? = null,
+    onSyncNow: (String) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -108,6 +111,11 @@ fun PairingScreen(
     // Pairing to record once an erase-adopt reopens the workspace
     // under the peer vault (the fresh DB has no pair row yet).
     var pendingErasePair by remember { mutableStateOf<PairingPayloadFfi?>(null) }
+    // Adopt-path pair request to send once the owner reopens the
+    // workspace under the peer vault (the request must be sealed
+    // under the *new* vault, which only the reopened handle holds).
+    var pendingPairRequest by remember { mutableStateOf<PairingPayloadFfi?>(null) }
+    var ownPublicKeyBase64 by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
 
@@ -117,6 +125,65 @@ fun PairingScreen(
                 peers = withContext(Dispatchers.IO) { core.pairedDevices() }
             } catch (e: Exception) {
                 message = e.message ?: "failed to load paired devices"
+                messageIsError = true
+            }
+        }
+    }
+
+    // Live mutual pairing (`essencia-pair/v1`): the QR confirm has
+    // already recorded the pairing locally (and shared the vault
+    // out-of-band); now ask the peer to accept. Accepted starts
+    // sync immediately; declined removes the just-recorded pair;
+    // unreachable/timed-out keeps the QR pairing (sync can start
+    // manually later) and says so honestly.
+    suspend fun requestPairAndSync(toPair: PairingPayloadFfi) {
+        val nodeId = toPair.nodeId
+        val handle = transport
+        val ownPublic = ownPublicKeyBase64
+        if (nodeId == null || handle == null || ownPublic == null) {
+            reloadPeers()
+            message = "Paired with ${toPair.label}."
+            messageIsError = false
+            return
+        }
+        message = "Waiting for ${toPair.label} to accept…"
+        messageIsError = false
+        var acceptedNodeId: String? = null
+        try {
+            val outcome = withContext(Dispatchers.IO) {
+                handle.requestPairing(nodeId, "Essencia Mobile", ownPublic)
+            }
+            if (outcome.accepted) {
+                reloadPeers()
+                message = "Paired with ${toPair.label} — accepted. Syncing now."
+                messageIsError = false
+                acceptedNodeId = nodeId
+            } else {
+                withContext(Dispatchers.IO) {
+                    core.removePairedDevice(toPair.deviceId)
+                }
+                reloadPeers()
+                message = "${toPair.label} declined pairing. This phone was unpaired."
+                messageIsError = true
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            reloadPeers()
+            message = "Paired with ${toPair.label}, but it could not be reached " +
+                "to confirm (${e.message ?: "network error"}). " +
+                "Sync manually when it is online."
+            messageIsError = true
+        }
+        // Start sync outside the request try/catch so a service-start
+        // failure is reported as itself, not as "unreachable".
+        acceptedNodeId?.let { node ->
+            try {
+                onSyncNow(node)
+            } catch (e: Exception) {
+                message = "Paired with ${toPair.label} — accepted, but sync " +
+                    "could not start (${e.message ?: "unknown error"}). " +
+                    "Use Sync now when ready."
                 messageIsError = true
             }
         }
@@ -176,10 +243,17 @@ fun PairingScreen(
                 reloadPeers()
                 message = "Paired with ${toPair.label} (phone erased, vault adopted)."
                 messageIsError = false
+                requestPairAndSync(toPair)
             } catch (e: Exception) {
                 message = e.message ?: "pairing failed"
                 messageIsError = true
             }
+        }
+        // Adopt-path: workspace reopened under the peer vault, so
+        // the pair request can now seal under it.
+        pendingPairRequest?.let { toPair ->
+            pendingPairRequest = null
+            requestPairAndSync(toPair)
         }
         try {
             val generated = withContext(Dispatchers.IO) {
@@ -192,10 +266,11 @@ fun PairingScreen(
                     nodeId = nodeId,
                     serverUrl = null,
                 )
-                val fp = decodePairingPayload(payload).fingerprint
-                payload to fp
+                val decodedOwn = decodePairingPayload(payload)
+                Triple(payload, decodedOwn.fingerprint, decodedOwn.publicKeyBase64)
             }
             fingerprint = generated.second
+            ownPublicKeyBase64 = generated.third
             pairingCode = generated.first
             qrBitmap = withContext(Dispatchers.IO) { qrBitmap(generated.first, QR_SIZE_PX) }
         } catch (e: Exception) {
@@ -539,8 +614,12 @@ fun PairingScreen(
                                     onVaultMerged(toPair.vaultKeyBase64)
                                     reloadPeers()
                                     message = "Paired with ${toPair.label} — vaults merged " +
-                                        "($resealed events re-sealed). Sync will combine both histories."
+                                        "($resealed events re-sealed)."
                                     messageIsError = false
+                                    // The live engine now seals under
+                                    // the peer vault, so the pair
+                                    // request can go out immediately.
+                                    requestPairAndSync(toPair)
                                 } catch (e: Exception) {
                                     message = e.message ?: "merge failed"
                                     messageIsError = true
@@ -569,14 +648,17 @@ fun PairingScreen(
                                 if (adopt) {
                                     // Owner reopens the workspace under
                                     // the new vault; LaunchedEffect(core)
-                                    // reloads peers/QR with the new handle.
+                                    // reloads peers/QR with the new
+                                    // handle and sends the pair request
+                                    // sealed under the adopted vault.
+                                    pendingPairRequest = toPair
                                     onVaultAdopted(toPair.vaultKeyBase64)
                                     message = "Paired with ${toPair.label} (vault adopted)."
+                                    messageIsError = false
                                 } else {
                                     reloadPeers()
-                                    message = "Paired with ${toPair.label}."
+                                    requestPairAndSync(toPair)
                                 }
-                                messageIsError = false
                             } catch (e: Exception) {
                                 message = e.message ?: "pairing failed"
                                 messageIsError = true
