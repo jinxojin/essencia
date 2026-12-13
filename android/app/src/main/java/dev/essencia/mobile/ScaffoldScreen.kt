@@ -55,6 +55,7 @@ import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CollectionFfi
 import uniffi.essencia_core.CoreHandle
+import uniffi.essencia_core.InspectorContextFfi
 import uniffi.essencia_core.TaskFfi
 import uniffi.essencia_core.generateDeviceIdentity
 import uniffi.essencia_core.generateVaultKey
@@ -640,6 +641,28 @@ internal fun EssenciaScaffoldScreen(
                 }
             }
         }
+        // Inspector parity context (ADR-0086): linked tasks and
+        // derived smart-collection state,
+        // resolved over the whole workspace in the core.
+        var inspectorContext by remember { mutableStateOf<InspectorContextFfi?>(null) }
+        LaunchedEffect(inspectorId, handle) {
+            val id = inspectorId
+            val current = handle
+            if (id == null || current == null) {
+                inspectorContext = null
+                return@LaunchedEffect
+            }
+            try {
+                inspectorContext = withContext(Dispatchers.IO) {
+                    current.inspectorContext(id)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                inspectorContext = null
+                processor.error = e.message ?: "could not load capture details"
+            }
+        }
         val inspectorNote = fetchedInspectorNote?.takeIf { it.id == inspectorId }
         if (inspectorNote != null) {
             dev.essencia.mobile.library.CaptureInspectorSheet(
@@ -670,6 +693,95 @@ internal fun EssenciaScaffoldScreen(
                         ids.add(collection.id)
                     }
                     processor.setCaptureCollections(inspectorNote, ids)
+                },
+                tasks = inspectorContext?.tasks ?: emptyList(),
+                smartCollections = collections.filter { it.kind == "smart" },
+                smartCounts = inspectorContext?.smartCounts?.associate {
+                    it.collectionId to it.count.toInt()
+                } ?: emptyMap(),
+                smartMembershipIds = inspectorContext?.smartCollectionIds?.toSet()
+                    ?: emptySet(),
+                onToggleTask = { task ->
+                    val current = handle
+                    if (current != null) {
+                        scope.launch {
+                            try {
+                                val updated = withContext(Dispatchers.IO) {
+                                    current.setTaskStatus(
+                                        task.id,
+                                        if (task.status == "completed") {
+                                            "upcoming"
+                                        } else {
+                                            "completed"
+                                        },
+                                    )
+                                }
+                                tasks = tasks.map {
+                                    if (it.id == updated.id) updated else it
+                                }
+                                inspectorContext = withContext(Dispatchers.IO) {
+                                    current.inspectorContext(inspectorNote.id)
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                processor.error = e.message ?: "could not update task"
+                            }
+                        }
+                    }
+                },
+                onDeleteTask = { task ->
+                    val current = handle
+                    if (current != null) {
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    current.deleteTask(task.id)
+                                }
+                                tasks = tasks.filter { it.id != task.id }
+                                inspectorContext = withContext(Dispatchers.IO) {
+                                    current.inspectorContext(inspectorNote.id)
+                                }
+                                processor.refreshNotes()
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                processor.error = e.message ?: "could not delete task"
+                            }
+                        }
+                    }
+                },
+                onOpenCapture = { inspectorId = it },
+                onSaveEdit = { title, body ->
+                    val current = handle
+                    if (current != null) {
+                        scope.launch {
+                            try {
+                                val updated = withContext(Dispatchers.IO) {
+                                    current.setCaptureText(
+                                        inspectorNote.id,
+                                        title,
+                                        body,
+                                    )
+                                }
+                                fetchedInspectorNote = updated
+                                processor.refreshNotes()
+                                inspectorContext = withContext(Dispatchers.IO) {
+                                    current.inspectorContext(inspectorNote.id)
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                processor.error = e.message ?: "could not save capture"
+                            }
+                        }
+                    }
+                },
+                onTagClick = { tag ->
+                    inspectorId = null
+                    searchQuery = tag
+                    destination = EssenciaDestination.Search
+                    searchActive = true
                 },
             )
         }

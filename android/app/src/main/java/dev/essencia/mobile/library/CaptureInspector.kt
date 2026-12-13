@@ -1,8 +1,14 @@
 package dev.essencia.mobile.library
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -10,9 +16,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,11 +32,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaButton
@@ -34,29 +48,34 @@ import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaStatusChip
+import dev.essencia.mobile.components.EssenciaTextField
+import dev.essencia.mobile.home.taskDueLabel
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CollectionFfi
+import uniffi.essencia_core.TaskFfi
 import java.io.File
+import java.time.LocalDateTime
 
 /**
  * Capture inspector sheet (desktop `inspector.rs`, mobile form):
  * title with the date stamp at its right (no kind header), image,
- * SUMMARY, voice player (below SUMMARY), body or
- * transcript text, tags, and the Process/Trash actions. No section
- * headers for the meta/body blocks, no HLC id line, and no standing
- * AI-status chip (ADR-0020): unprocessed is evident from the absence
- * of summary/tags, while actively processing shows the Essential
- * Yellow AI badge here and on the card (desktop treatment), Process
- * is the sheet's single Execute (AI-proceed), and outcomes are
- * reported by the completion banner. Process is shown only while
- * needed (see [inspectorNeedsProcess]); a completed capture shows
- * Trash alone. Voice memos with a locally playable file get the
- * inline player (see [VoiceMemoPlayer]). Opened from Library,
- * Search, and For You rows.
+ * summary, voice player (below summary), body or transcript,
+ * extracted links, tags (tap = search), linked tasks (toggle /
+ * delete — ADR-0086), manual
+ * collection pills, derived smart-collection rows, and the
+ * Edit/Trash/Process actions. Inline title/body editing mirrors
+ * desktop `StartEditCapture` (Save = Primary, Cancel = Ghost;
+ * blank title keeps the stored one via `set_capture_text`). No
+ * section headers for the meta/body blocks, no HLC id line, and
+ * no standing AI-status chip (ADR-0020). Process is the sheet's
+ * single Execute (AI-proceed), shown only while needed (see
+ * [inspectorNeedsProcess]). Voice memos with a locally playable
+ * file get the inline player (see [VoiceMemoPlayer]). Opened from
+ * Library, Search, and For You rows.
  */
 
 /**
@@ -83,10 +102,32 @@ fun CaptureInspectorSheet(
     // smart collections show read-only (membership is derived).
     collections: List<CollectionFfi> = emptyList(),
     onToggleCollection: (CollectionFfi, Boolean) -> Unit = { _, _ -> },
+    // Inspector parity (ADR-0086, desktop `inspector.rs` content in
+    // mobile form): tasks extracted from this capture and derived
+    // smart-collection state — resolved over the whole workspace
+    // by `inspectorContext` (core derive). Related captures are
+    // deliberately NOT shown (maintainer call: sheet bloat; the
+    // same captures are a tag-tap away in Search).
+    tasks: List<TaskFfi> = emptyList(),
+    smartCollections: List<CollectionFfi> = emptyList(),
+    smartCounts: Map<String, Int> = emptyMap(),
+    smartMembershipIds: Set<String> = emptySet(),
+    onToggleTask: (TaskFfi) -> Unit = {},
+    onDeleteTask: (TaskFfi) -> Unit = {},
+    onOpenCapture: (String) -> Unit = {},
+    onSaveEdit: ((String, String) -> Unit)? = null,
+    onTagClick: ((String) -> Unit)? = null,
 ) {
     val colors = EssenciaTheme.colors
+    val context = LocalContext.current
     val bitmap = rememberCaptureBitmap(imageFile)
     var showImageViewer by remember { mutableStateOf(false) }
+    // Inline title/body editing (desktop StartEditCapture parity):
+    // drafts seed from the capture and reset per capture; Save goes
+    // through `set_capture_text` (blank title keeps the stored one).
+    var editing by remember(note.id) { mutableStateOf(false) }
+    var titleDraft by remember(note.id) { mutableStateOf(note.title) }
+    var bodyDraft by remember(note.id) { mutableStateOf(note.body) }
 
     EssenciaModalSheet(onDismiss = onClose) {
         Column(
@@ -155,13 +196,88 @@ fun CaptureInspectorSheet(
             }
             val transcript = note.transcript?.takeIf { it.isNotBlank() }
             val bodyText = transcript ?: note.body
-            if (bodyText.isNotBlank()) {
+            if (editing) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                EssenciaTextField(
+                    value = titleDraft,
+                    onValueChange = { titleDraft = it },
+                    placeholder = "Title",
+                    label = "Title",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                EssenciaTextField(
+                    value = bodyDraft,
+                    onValueChange = { bodyDraft = it },
+                    placeholder = "Body",
+                    label = "Body",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else if (bodyText.isNotBlank()) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 Text(
                     text = bodyText,
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.body,
                 )
+            }
+            // Extracted links (desktop web-capture parity): mono
+            // `domain — title` over the URL; http(s) rows open.
+            if (note.links.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                note.links.forEach { link ->
+                    val heading = listOf(link.domain, link.title)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" — ")
+                        .ifBlank { link.url }
+                    val openable = link.url.startsWith("http://") ||
+                        link.url.startsWith("https://")
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (openable) {
+                                    Modifier.clickable {
+                                        try {
+                                            context.startActivity(
+                                                Intent(
+                                                    Intent.ACTION_VIEW,
+                                                    Uri.parse(link.url),
+                                                ),
+                                            )
+                                        } catch (e: ActivityNotFoundException) {
+                                            // No handler — row stays readable text.
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .padding(vertical = EssenciaSpacing.xs),
+                    ) {
+                        Text(
+                            text = heading,
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.small,
+                            fontFamily = FontFamily.Monospace,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (link.url.isNotBlank() && link.url != heading) {
+                            Text(
+                                text = link.url,
+                                color = colors.textMuted,
+                                fontSize = EssenciaTypeSizes.caption,
+                                fontFamily = FontFamily.Monospace,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
             }
             if (note.tags.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -170,7 +286,107 @@ fun CaptureInspectorSheet(
                     verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
                 ) {
                     note.tags.take(8).forEach { tag ->
-                        EssenciaStatusChip(label = tag)
+                        // Desktop parity: tapping a tag searches it.
+                        val chipModifier = if (onTagClick != null) {
+                            Modifier
+                                .semantics { contentDescription = "Search tag $tag" }
+                                .clickable { onTagClick(tag) }
+                        } else {
+                            Modifier
+                        }
+                        EssenciaStatusChip(label = tag, modifier = chipModifier)
+                    }
+                }
+            }
+            // Tasks extracted from this capture: tap toggles
+            // complete/reopen (live-derived due label, ADR-0069),
+            // × tombstones the task (ADR-0086).
+            if (tasks.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                tasks.forEach { task ->
+                    val completed = task.status == "completed"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics {
+                                    contentDescription =
+                                        (if (completed) "Reopen task: " else "Complete task: ") +
+                                            task.title
+                                }
+                                .clickable { onToggleTask(task) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(RoundedCornerShape(EssenciaRadius.small))
+                                    .background(
+                                        if (completed) colors.highlightFill else colors.surfaceRaised,
+                                    )
+                                    .border(
+                                        1.dp,
+                                        colors.dividerStrong,
+                                        RoundedCornerShape(EssenciaRadius.small),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (completed) {
+                                    Icon(
+                                        painter = painterResource(
+                                            dev.essencia.mobile.R.drawable.ic_check,
+                                        ),
+                                        contentDescription = null,
+                                        tint = colors.highlightInk,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = task.title,
+                                color = if (completed) colors.textMuted else colors.textPrimary,
+                                fontSize = EssenciaTypeSizes.body,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textDecoration = if (completed) {
+                                    TextDecoration.LineThrough
+                                } else {
+                                    TextDecoration.None
+                                },
+                            )
+                            Text(
+                                text = taskDueLabel(task, LocalDateTime.now()),
+                                color = colors.textMuted,
+                                fontSize = EssenciaTypeSizes.caption,
+                                fontFamily = FontFamily.Monospace,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics {
+                                    contentDescription = "Delete task: ${task.title}"
+                                }
+                                .clickable { onDeleteTask(task) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    dev.essencia.mobile.R.drawable.ic_close,
+                                ),
+                                contentDescription = null,
+                                tint = colors.textMuted,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -197,12 +413,80 @@ fun CaptureInspectorSheet(
                     }
                 }
             }
+            // Smart collections (ADR-0086): read-only rows with the
+            // rule and live workspace count; the capture's name is
+            // SemiBold when derived membership includes it. Counts
+            // and membership come from core `derive` over the whole
+            // workspace (inspectorContext), never a loaded page.
+            if (smartCollections.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                smartCollections.forEach { collection ->
+                    val member = smartMembershipIds.contains(collection.id)
+                    val count = smartCounts[collection.id] ?: 0
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = collection.name,
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.body,
+                            fontWeight = if (member) {
+                                FontWeight.SemiBold
+                            } else {
+                                FontWeight.Normal
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "${collection.rule?.takeIf { it.isNotBlank() } ?: "auto"} · $count live",
+                            color = colors.textMuted,
+                            fontSize = EssenciaTypeSizes.caption,
+                            fontFamily = FontFamily.Monospace,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
-                if (onTrash != null) {
+                if (editing) {
+                    // Desktop editor actions: routine saves are
+                    // monochrome Primary, never a second Execute.
+                    EssenciaButton(
+                        label = "Cancel",
+                        variant = EssenciaButtonVariant.Ghost,
+                        onClick = {
+                            editing = false
+                            titleDraft = note.title
+                            bodyDraft = note.body
+                        },
+                    )
+                    EssenciaButton(
+                        label = "Save",
+                        variant = EssenciaButtonVariant.Primary,
+                        onClick = {
+                            onSaveEdit?.invoke(titleDraft.trim(), bodyDraft)
+                            editing = false
+                        },
+                    )
+                } else if (onSaveEdit != null) {
+                    EssenciaButton(
+                        label = "Edit",
+                        variant = EssenciaButtonVariant.Ghost,
+                        enabled = !processing,
+                        onClick = { editing = true },
+                    )
+                }
+                if (!editing && onTrash != null) {
                     EssenciaButton(
                         label = "Trash",
                         variant = EssenciaButtonVariant.Ghost,
@@ -210,7 +494,7 @@ fun CaptureInspectorSheet(
                         onClick = onTrash,
                     )
                 }
-                if (inspectorNeedsProcess(note.aiStatus, processing)) {
+                if (!editing && inspectorNeedsProcess(note.aiStatus, processing)) {
                     // The sheet's single Execute (AI-proceed): Essential
                     // Yellow while processable; disabled surface while
                     // busy or another capture holds the processing slot.

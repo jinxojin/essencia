@@ -218,6 +218,28 @@ impl TaskFfi {
     }
 }
 
+/// Live member count for one smart collection (inspector parity,
+/// ADR-0086): evaluated over the whole workspace in the core via
+/// the shared smart-rule interpreter, never over a loaded page.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct CollectionCountFfi {
+    pub collection_id: String,
+    pub count: u32,
+}
+
+/// Everything the inspector sheet needs beyond the capture itself
+/// (ADR-0086): tasks extracted from this capture, this capture's
+/// derived smart-collection memberships, and every smart
+/// collection's live member count. (Related captures were cut
+/// from the mobile sheet as bloat — see ADR-0086 amendment note
+/// in the ADR; the core `derive` ranker stays for desktop.)
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct InspectorContextFfi {
+    pub tasks: Vec<TaskFfi>,
+    pub smart_collection_ids: Vec<String>,
+    pub smart_counts: Vec<CollectionCountFfi>,
+}
+
 /// Plain-data collection record. `kind` is `manual`/`smart`.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct CollectionFfi {

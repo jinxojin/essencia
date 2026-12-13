@@ -73,6 +73,13 @@ the maintainer's eyeball/ear verdict, dated, against a build
   than the first Library page; the inspector opens.
 - [ ] **Collections**: create a collection, add/remove captures
   from the inspector, filter Library by it; sync carries membership.
+- [ ] **Inspector parity (ADR-0086)**: open a capture with extracted
+  tasks/links/tags — links open in the browser, linked-task rows
+  toggle (strikethrough + live due label) and delete (×) for good,
+  smart rows show
+  `rule · N live` with the capture's own membership bold, tag tap
+  lands in Search prefilled, and Edit → Save persists title/body
+  (blank title keeps the old title; Cancel discards).
 
 ## Models & presets (ADR-0081/0082/0083/0084)
 

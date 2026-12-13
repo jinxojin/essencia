@@ -3,7 +3,8 @@
 Always-loaded rules for any agent (human or AI) working in this repository.
 This file is the mobile half of a two-repo brain: read
 `~/Projects/open-essential/AGENTS.md`, `docs/ARCHITECTURE.md`, `TASKS.md`,
-`docs/DESIGN_SYSTEM.md`, `docs/COMPONENTS.md`, and `docs/decisions/` before
+`docs/DESIGN_SYSTEM.md`, `docs/COMPONENTS.md`, `docs/DESIGN_SYNC.md`
+(mobile↔desktop parity register), and `docs/decisions/` before
 cross-cutting or UI changes. Nothing here overrides the desktop's ADRs; where
 the two disagree, the desktop ADR wins until a new ADR here records the
 divergence. The framework is `docs/PRINCIPLES.md` (canonical name **Essencia**);

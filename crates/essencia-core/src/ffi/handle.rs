@@ -6,7 +6,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use crate::crypto::VaultKey;
-use crate::domain::{Capture, SyncStamp, TaskStatus};
+use crate::derive::smart_rule_matches_capture;
+use crate::domain::{Capture, CollectionKind, SyncStamp, TaskStatus};
 use crate::ids::{DeviceId, EntityId};
 use crate::store::Database;
 use crate::sync::EventBatch;
@@ -473,6 +474,81 @@ impl CoreHandle {
             .iter()
             .map(TaskFfi::from)
             .collect())
+    }
+
+    /// Tombstones a task and logs the delete (ADR-0086 inspector
+    /// parity). Returns the stamped (deleted) record; active task
+    /// lists exclude it, and the tombstone merges on sync.
+    pub fn delete_task(&self, id: String) -> Result<TaskFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let mut inner = self.lock()?;
+        let mut task = inner
+            .db
+            .task(&entity)?
+            .ok_or_else(|| failure("task not found"))?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.delete_task(db, &mut task)?;
+        Ok(TaskFfi::from(&task))
+    }
+
+    /// Inspector context over the whole workspace (ADR-0086):
+    /// this capture's tasks, its derived smart-collection
+    /// memberships, and every smart collection's live member
+    /// count. Enumerates active captures by paging, so counts are
+    /// workspace totals — never the shell's loaded page.
+    pub fn inspector_context(&self, id: String) -> Result<InspectorContextFfi, CoreError> {
+        let entity = EntityId::parse(id)?;
+        let inner = self.lock()?;
+        let mut all: Vec<Capture> = Vec::new();
+        let mut before: Option<EntityId> = None;
+        loop {
+            let page = inner.db.list_captures_page(500, before.as_ref())?;
+            let exhausted = page.len() < 500;
+            before = page.last().map(|capture| capture.id.clone());
+            all.extend(page);
+            if exhausted {
+                break;
+            }
+        }
+        let Some(_source) = all.iter().find(|capture| capture.id == entity) else {
+            return Err(failure("capture not found"));
+        };
+        // Bounded by the workspace's task/collection counts in
+        // practice; both lists are small next to captures.
+        let tasks = inner
+            .db
+            .list_tasks(1_000_000)?
+            .into_iter()
+            .filter(|task| task.capture_id.as_ref() == Some(&entity))
+            .map(|task| TaskFfi::from(&task))
+            .collect::<Vec<_>>();
+        let collections = inner.db.list_collections(1_000_000)?;
+        let mut smart_collection_ids = Vec::new();
+        let mut smart_counts = Vec::new();
+        for collection in collections
+            .iter()
+            .filter(|collection| collection.kind == CollectionKind::Smart)
+        {
+            let rule = collection.rule.as_deref().unwrap_or("");
+            let mut count = 0u32;
+            for capture in &all {
+                if smart_rule_matches_capture(rule, capture, &all) {
+                    count += 1;
+                    if capture.id == entity {
+                        smart_collection_ids.push(collection.id.to_string());
+                    }
+                }
+            }
+            smart_counts.push(CollectionCountFfi {
+                collection_id: collection.id.to_string(),
+                count,
+            });
+        }
+        Ok(InspectorContextFfi {
+            tasks,
+            smart_collection_ids,
+            smart_counts,
+        })
     }
 
     /// Stamps, writes, and logs a collection.

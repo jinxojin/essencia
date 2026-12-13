@@ -1,0 +1,109 @@
+# DESIGN_SYNC.md — mobile ↔ desktop parity register
+
+Living register (created 2026-12-13, ADR-0087) for what must be the
+**same** on mobile and desktop, what may **differ in form**, and
+what is deliberately **platform-only**. Update the table in the
+same commit as any feature that changes a row. A sanctioned
+divergence needs an ADR; an unsanctioned one is an **open gap**
+(tracked in `TASKS.md`, not here as accepted state).
+
+Companions: `PRINCIPLES.md` (framework + coordination protocol),
+`DESIGN_SYSTEM.md`/`COMPONENTS.md` (mobile tokens/components),
+`DESKTOP_HANDOFF.md` (D1–D12 asks), `SYNC_PROTOCOL.md` (wire),
+desktop `docs/PRODUCT.md` + `TASKS.md` (desktop feature truth —
+read there, never restate from memory).
+
+## The rules
+
+1. **Data semantics are identical, always.** Same core, same
+   schema, same HLC/dual-stamp rules (ADR-0005), same migrations
+   (desktop-owned sequence), same tombstones. Anything both
+   platforms *compute* (smart rules, related ranking, tag
+   normalization, due derivation) lives **once in
+   `essencia-core::derive`/domain** and is called by both shells
+   (HANDOFF D2) — never re-implemented per platform. If the two
+   apps would visibly disagree about the same record, it's a bug,
+   not a platform choice.
+2. **Tokens and copy honesty are identical.** Desktop
+   `TOKENS.toml` is canonical; palettes, Execute-1 rule, red-as-
+   signal, type budgets, and status honesty (`LOCAL`, honest
+   degradation, copyable errors) apply verbatim on mobile.
+   Page-level density exceptions are named systems (ADR-0083),
+   not drift.
+3. **Same content, different form is the default for UI.**
+   Desktop panels/sidebar/modals ↔ mobile sheets/dock/drill-downs:
+   the *information and actions* should match; the *chrome* follows
+   platform anatomy (mobile-ui skill). Cutting a block entirely
+   on mobile is a divergence (needs ADR), not a form choice.
+4. **Platform-only features stay platform-only — and stay honest.**
+   Nothing MCP, external AI servers, CLI triggers, and compositor
+   hotkeys are desktop-only (mobile has no MCP client and never
+   syncs `mcp:*` rows, HANDOFF D6). Essential Key gestures, the
+   capture composer, hold-to-talk, QS tile/share intake, and
+   embedded packs are mobile-only forms of jobs desktop does with
+   hotkeys/modals/servers. Platform-only ≠ invented capability:
+   unknown = recorded unknown (PRINCIPLES §1).
+5. **Deliberate divergences are recorded, dated, and reversible.**
+   Each one names its ADR and the condition that would revisit
+   it. "We'll maybe do it later" without an ADR is an open gap.
+6. **Desktop ADR wins by default.** Where a desktop ADR and this
+   register disagree, the desktop ADR wins until a mobile ADR
+   records the divergence (mobile `AGENTS.md`).
+
+## Decision checklist (run before building any cross-platform feature)
+
+1. Same underlying record/data? → core change + shared tests.
+2. Same derivation? → put it in `derive`/domain **once**; both
+   shells call it (desktop may need a coordination item, §M4).
+3. Same user outcome, different chrome? → form difference, note
+   the row as DIFFERENT FORM; no ADR needed unless content drops.
+4. Content dropped on one platform? → divergence: mobile ADR +
+   this register, with revisit condition.
+5. Platform capability involved (hardware key, compositor, MCP,
+   server binaries)? → platform-only row; verify it's real on
+   that platform, never assumed from the other.
+6. Tokens/copy touched? → canonical tokens only; honesty rules
+   apply unchanged.
+
+## Parity register
+
+| Area | Desktop | Mobile | Rule |
+|---|---|---|---|
+| Domain records, schema, migrations | Owner (allocates numbers) | Byte copies + additive sync migrations | **Same** (PRINCIPLES §4) |
+| HLC, dual stamps, tag/link group ownership | ADR-0005 | ADR-0005 | **Same** |
+| Sync protocol, pairing, sealing, tombstones | Peer sync (Phase A/B) | Peer sync | **Same** wire; UI placement differs |
+| Backup format (`backup.json` + Markdown files, core-rendered) | Export | Export via SAF + **import merge** (mobile-only, ADR-0075) | **Same format**; import is mobile-ahead |
+| Trash (30-day purge + empty) | Yes | Yes | **Same** semantics |
+| AI extraction contract (built-in prompt, JSON schema, fallback honesty) | Desktop prompt | Same built-in prompt; mobile *extra instructions* append locally, unsynced (ADR-0084) | **Same** contract; additive mobile preference recorded |
+| AI field ownership on save/enrich | ADR-0005 | ADR-0005 | **Same** |
+| Smart-collection rules + related ranking | `derive` (source of policy) | Same `derive` via FFI | **Same** semantics (D2) |
+| Collections UI | Dedicated view, live counts, browse members | Manual pills/toggles + inspector smart rows; Library smart filter **not yet** | **Open gap** (ADR-0079/0086) |
+| Inspector content | Links, linked tasks, related, collections, edit | Links, linked tasks, smart rows, edit; **related cut** (ADR-0086 note) | Same content minus recorded mobile cut |
+| Inspector form | Right panel, section headers | Bottom sheet, bare blocks (ADR-0027) | **Different form** |
+| Events + Today's Schedule | Schedule merges tasks+events; deletable events | **Discarded** (ADR-0070) | **Deliberate divergence**; revisit only by ADR |
+| For You | Schedule + recent captures | Pending hero + overdue/today/upcoming; no recent strip | **Deliberate divergence** (ADR-0017/0070) |
+| Search | Captures **+ tasks** (Spotlight) | Captures only (FTS + loaded-page transcript/tags) | **Open gap**: task hits |
+| Capture entry | Hotkeys, `--trigger` CLI, in-app modal | Essential Key/volume/assistant/share/QS; **no in-app capture** (ADR-0017) | **Different form** (platform) |
+| Hold-to-talk | Hold = voice (hotkey) | Hold-to-submit latch (ADR-0065) | Same job, mobile form |
+| Local AI delivery | Managed localhost servers, auto-installed binaries, External mode, GPU/CPU target, hardware probe + 4 preset tiers | Embedded engines, Lite/Standard packs, custom imports/presets, CPU engine-check, Engine configuration | **Different form**; same outcomes (local extraction, honest fallback) |
+| Nothing Essential MCP | Full OAuth client, pending-change queue | None; `mcp:*` rows never sync (D6) | **Desktop-only** |
+| Peer-sync UI | Settings peer-sync surface (D11) | Settings > Sync + pairing | Same content, different placement |
+| Settings IA | Drill-down tabs (Appearance/Local AI/Hotkeys/Storage/Integrations/About) | Drill-down pages (Appearance/Local AI/Capture/Storage/Sync/About) | **Different form**; groups mirror jobs |
+| Navigation IA | Sidebar (For you/Library/Collections) + Search overlay | Dock tabs (For You/Library/Search/Settings) | **Different form** |
+| Design tokens, palettes, Execute/red rules, type budgets | Canonical `TOKENS.toml` | Mirrored + verified by test | **Same** |
+| Accessibility bar | WCAG target; keyboard audit tracked desktop-side | WCAG + TalkBack/48dp/reduced-motion (ADR-0080) | **Same bar**, platform mechanics differ |
+| Clipboard capture | From-clipboard card, focus auto-probe, paste ingest | Share-sheet intake only | **Open gap** |
+| Web-link captures | First-class kind + inspector links | Synced web captures render; no dedicated link intake | **Open gap** (minor) |
+| Meeting mode | — | — | **Future both** (mobile TASKS parked; needs ADR + long-audio design) |
+
+## Maintenance
+
+- Feature lands → update its row in the same commit.
+- New divergence → ADR first, then row update.
+- Desktop ships something new → check its `PRODUCT.md`/`TASKS.md`
+  and add a row (gap or divergence) rather than discovering drift
+  later. Periodic sweep belongs with release cuts.
+- This file is mobile-repo-owned (the desktop lead has its own
+  docs); cross-repo *changes* still follow the PRINCIPLES
+  coordination protocol — this register records state, it does
+  not edit desktop.

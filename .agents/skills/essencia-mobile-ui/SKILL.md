@@ -404,11 +404,19 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   and hid combo players entirely), no cue line,
   ADR-0022/0025/0026/0027),
   summary text (no header, ADR-0027),
-  body-or-transcript text (no header),
-  tag chips (wrapping FlowRow, no header, ADR-0027), then a
-  right-aligned actions row (Trash, plus
-  Process — the sheet's one Execute — only when needed: not yet
-  completed or actively processing).
+  body-or-transcript text (no header) — or, while editing
+  (ADR-0086), Title/Body fields with Save (Primary) / Cancel
+  (Ghost) replacing the actions row,
+  extracted-link rows (mono `domain — title` + URL, tap opens),
+  tag chips (wrapping FlowRow, no header, ADR-0027; tap opens
+  Search prefilled with the tag), linked-task rows (48dp
+  checkbox toggle + live due label, × deletes the tombstone),
+  manual collection
+  pills, read-only smart rows (`rule · N live`, member SemiBold;
+  all counts/memberships from core `inspector_context`, never a
+  loaded page — ADR-0086), then a right-aligned actions row
+  (Edit, Trash, plus Process — the sheet's one Execute — only
+  when needed: not yet completed or actively processing).
   No section header over the meta/body blocks, no HLC id line,
   and no standing AI-status chip (ADR-0020) — processing state shows
   as the card's orbiting yellow border (ADR-0066; the "AI PROCESSING"

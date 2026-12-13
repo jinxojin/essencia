@@ -547,6 +547,73 @@ fn set_capture_collections_and_delete_collection() {
     assert!(handle.delete_collection(collection.id.clone()).is_err());
 }
 
+/// ADR-0086: inspector context resolves linked tasks and
+/// smart memberships/counts over the whole
+/// workspace; delete_task tombstones out of active lists.
+#[test]
+fn inspector_context_and_delete_task() {
+    let (handle, _device_id, _) = handle();
+    let tag = |title: &str, tags: &[&str]| {
+        let saved = handle.save_note(title.into(), "body".into(), None).unwrap();
+        let mut tagged = saved.clone();
+        tagged.tags = tags.iter().map(|tag| (*tag).to_owned()).collect();
+        handle.save_capture(tagged).unwrap()
+    };
+    let source = tag("Source", &["ideas", "work"]);
+    let _tagged = tag("Tagged", &["ideas"]);
+    let _other = tag("Other", &["play"]);
+
+    let task = handle
+        .save_task(TaskFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            title: "Do the thing".into(),
+            due_at: None,
+            due_label: "Tomorrow".into(),
+            status: "upcoming".into(),
+            capture_id: Some(source.id.clone()),
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+    let smart = handle
+        .save_collection(CollectionFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            name: "Idea captures".into(),
+            kind: "smart".into(),
+            rule: Some("tag:ideas".into()),
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+
+    let context = handle.inspector_context(source.id.clone()).unwrap();
+    assert_eq!(context.tasks.len(), 1);
+    assert_eq!(context.tasks[0].id, task.id);
+    assert_eq!(context.smart_collection_ids, vec![smart.id.clone()]);
+    assert_eq!(context.smart_counts.len(), 1);
+    assert_eq!(context.smart_counts[0].collection_id, smart.id);
+    assert_eq!(context.smart_counts[0].count, 2);
+
+    // Unknown captures fail honestly.
+    assert!(
+        handle
+            .inspector_context(EntityId::new().to_string())
+            .is_err()
+    );
+
+    // Tombstone: stamped deleted, gone from active lists/context.
+    let deleted = handle.delete_task(task.id.clone()).unwrap();
+    assert!(deleted.deleted);
+    assert!(handle.list_tasks(10).unwrap().is_empty());
+    let context = handle.inspector_context(source.id.clone()).unwrap();
+    assert!(context.tasks.is_empty());
+    assert!(handle.delete_task(EntityId::new().to_string()).is_err());
+}
+
 #[test]
 fn handle_rejects_bad_inputs_without_panicking() {
     assert!(CoreHandle::open_in_memory("nope".into(), generate_vault_key()).is_err());

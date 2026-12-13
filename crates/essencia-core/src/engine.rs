@@ -232,6 +232,20 @@ impl SyncEngine {
         Ok(event)
     }
 
+    /// Tombstones a task and logs the delete (inspector linked-task
+    /// parity with desktop `DeleteTask`): the row stays as a deleted
+    /// stub so the tombstone syncs and older copies merge away.
+    pub fn delete_task(
+        &mut self,
+        db: &mut Database,
+        task: &mut Task,
+    ) -> Result<SyncEvent, EngineError> {
+        task.stamp = self.stamp(db, true)?;
+        let event = SyncEvent::task_upsert(&self.vault, task)?;
+        db.upsert_task_logged(task, &event, None)?;
+        Ok(event)
+    }
+
     /// Stamps, writes, and logs a space event.
     pub fn save_space_event(
         &mut self,

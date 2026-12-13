@@ -179,6 +179,13 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   (ADR-0085): the card collapses by default behind a chevron
   header (mono "Advanced", or "Customised" when values differ
   from defaults); controls unchanged when expanded.
+- [x] Inspector parity ✅ 2026-12-13 (ADR-0086): extracted links
+  (tap opens), tag-tap-to-search, linked tasks with toggle +
+  tombstone delete (new core `delete_task`), derived
+  smart-collection rows with live
+  counts, and inline title/body edit via `set_capture_text` —
+  all resolved whole-workspace by the new `inspector_context`
+  FFI. Library smart filtering still future work.
 
 ## M2 — Capture accessibles — ✅ done (ADR-0012; per-change physical checks continue, see docs/DEVICE_VERIFICATION.md)
 - [x] `AccessibilityService` (`canRequestFilterKeyEvents`, no window
@@ -270,6 +277,11 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
 - [ ] End-to-end test: phone capture → desktop AI tags → phone sees tags.
   Desktop side is ready; blocked on the real phone↔desktop LAN gate
   (§M3, ADR-0003 §5).
+- [x] Design-sync register ✅ 2026-12-13 (ADR-0087):
+  `docs/DESIGN_SYNC.md` classifies every area Same / Different
+  form / Open gap / Deliberate divergence / Desktop- or
+  mobile-only, with a pre-feature decision checklist; keep its
+  rows updated in the same commit as cross-platform features.
 
 ## Future — parked ideas (not scheduled)
 

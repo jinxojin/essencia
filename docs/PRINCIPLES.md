@@ -92,7 +92,10 @@ Every leg carries identical sealed batches and per-peer cursors.
 ## 8. Design system
 
 Desktop `design/TOKENS.toml` is canonical, mirrored in mobile
-`docs/DESIGN_SYSTEM.md`, `docs/COMPONENTS.md`, and `theme/Tokens.kt`
+`docs/DESIGN_SYSTEM.md`, `docs/COMPONENTS.md`, and `theme/Tokens.kt`;
+standing mobile↔desktop parity classifications (same / different
+form / open gap / deliberate divergence / platform-only) live in
+`docs/DESIGN_SYNC.md` (ADR-0087) and are updated with each feature
 (monochrome surface tiers, Essential Yellow Execute max 1/screen, red as signal
 only, radius ≤ 8dp cards, dot-matrix ≤ 1/screen, no shadows/gradients/glass). **No hand-mirrored hex in
 Compose:** mobile tokens are generated from, or test-verified against,
