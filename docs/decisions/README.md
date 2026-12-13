@@ -16,14 +16,15 @@ Reading guidance:
 - `0037`–`0065` — the standalone composer saga (gesture vocabulary,
   deferred save, motion, crop, hold-to-talk); each ADR amends the
   previous, so read the latest in any chain you touch.
-- `0066`–`0084` — processing/For-You/backup hardening: orbit border
+- `0066`–`0085` — processing/For-You/backup hardening: orbit border
   (0066), dynamic due labels + sections (0069/0070), highlights
   (0071–0074), backup import + trash retention (0075), paging
   (0076), CI/release engineering (0077), device verification (0078),
   collections UI (0079), Light bars + accessibility (0080),
   model presets (0081), combined pack box (0082), Local AI
   spacing density (0083), Capture organisation + Engine
-  configuration (0084).
+  configuration (0084), Engine configuration advanced dropdown
+  (0085).
 
 | ADR | Title | Status |
 | --- | --- | --- |
@@ -111,3 +112,4 @@ Reading guidance:
 | [0082](0082-combined-packs-manage-imported-files.md) | Lite + Standard combined into one pack box; imported files behind a manage toggle | accepted (2026-12-12) |
 | [0083](0083-local-ai-spacing-density.md) | Local AI spacing density: divider groups tighten to sm, page cards to md | accepted (2026-12-12) |
 | [0084](0084-capture-organisation-engine-configuration.md) | Capture settings reorganised into four blocks (Intelligence toolkit demoted to optional); basic Engine configuration card in Local AI | accepted (2026-12-12) |
+| [0085](0085-engine-configuration-advanced-dropdown.md) | Engine configuration becomes a collapsed-by-default advanced dropdown ("Advanced"/"Customised" header) | accepted (2026-12-13) |

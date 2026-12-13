@@ -230,10 +230,13 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   capture" (gesture-decision pre-warm, default on, ADR-0033), and
   "Keep AI engine always on" (disables the 120 s idle unload while
   the process lives, default off, ADR-0034), followed by the
-  "Engine configuration" card (ADR-0084: extra prompt instructions
-  appended to the built-in prompt, context Auto/8,192/16,384,
-  reply length, temperature — all defaulting to the previous
-  compiled-in values; performance stays with Engine check). The
+  "Engine configuration" advanced dropdown (ADR-0084/0085:
+  collapsed by default behind the standard chevron header with
+  mono "Advanced"/"Customised" status; expanded: extra prompt
+  instructions appended to the built-in prompt, context
+  Auto/8,192/16,384, reply length, temperature — all defaulting
+  to the previous compiled-in values; performance stays with
+  Engine check). The
   Capture detail is four ordered blocks (ADR-0084): Accessibility
   service status → "Essential Key presses" card (ADR-0037/0038) →
   one grouped "Other capture methods" card (volume shortcut,

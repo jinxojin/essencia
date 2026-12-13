@@ -175,6 +175,10 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   to the built-in prompt, context Auto/8,192/16,384, reply length,
   temperature, reset) plumbed prefs → FFI → pipeline; defaults =
   previous compiled-in behaviour.
+- [x] Engine configuration advanced dropdown ✅ 2026-12-13
+  (ADR-0085): the card collapses by default behind a chevron
+  header (mono "Advanced", or "Customised" when values differ
+  from defaults); controls unchanged when expanded.
 
 ## M2 — Capture accessibles — ✅ done (ADR-0012; per-change physical checks continue, see docs/DEVICE_VERIFICATION.md)
 - [x] `AccessibilityService` (`canRequestFilterKeyEvents`, no window
@@ -266,3 +270,16 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
 - [ ] End-to-end test: phone capture → desktop AI tags → phone sees tags.
   Desktop side is ready; blocked on the real phone↔desktop LAN gate
   (§M3, ADR-0003 §5).
+
+## Future — parked ideas (not scheduled)
+
+- [ ] **Meeting mode** (maintainer idea, 2026-12-12; deliberately
+  deferred behind more important work): a long-form recording mode
+  producing important points, a summary, and a plan/action items.
+  Needs its own design pass first: long-audio handling beyond the
+  single-pass llama context (chunked/map-reduce extraction over
+  the Whisper transcript — Whisper itself segments internally, the
+  limit is the transcript fitting the extraction context), a
+  meeting-specific prompt/schema (decisions, owners, deadlines →
+  tasks), and recording UX (duration, pause/resume, markers).
+  Likely an ADR before any code.

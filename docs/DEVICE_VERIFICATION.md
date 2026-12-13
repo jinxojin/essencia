@@ -81,10 +81,12 @@ the maintainer's eyeball/ear verdict, dated, against a build
   (switches, Active models, pack grid, imported files); nothing
   feels airy or clipped at largest font scale, chevrons/buttons
   keep 48dp targets.
-- [ ] **Engine configuration (ADR-0084)**: extra instructions visibly
-  steer a processed capture (e.g. short titles); Context 16,384 on a
-  very long note still completes; Reset to defaults restores
-  Auto/0.1/empty and processing is unchanged.
+- [ ] **Engine configuration (ADR-0084/0085)**: starts collapsed
+  ("Advanced" header; "Customised" once any value changes); extra
+  instructions visibly steer a processed capture (e.g. short
+  titles); Context 16,384 on a very long note still completes;
+  Reset to defaults restores Auto/0.1/empty and processing is
+  unchanged.
 
 - [ ] **Combined pack box (ADR-0082)**: one "Model packs" card —
   "Lite selected" greyed beside "Use Standard"; the single chevron
