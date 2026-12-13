@@ -87,12 +87,13 @@ read there, never restate from memory).
 | Hold-to-talk | Hold = voice (hotkey) | Hold-to-submit latch (ADR-0065) | Same job, mobile form |
 | Local AI delivery | Managed localhost servers, auto-installed binaries, External mode, GPU/CPU target, hardware probe + 4 preset tiers | Embedded engines, Lite/Standard packs, custom imports/presets, CPU engine-check, Engine configuration | **Different form**; same outcomes (local extraction, honest fallback) |
 | Nothing Essential MCP | Full OAuth client, pending-change queue | None; `mcp:*` rows never sync (D6) | **Desktop-only** |
-| Peer-sync UI | Settings peer-sync surface (D11) | Settings > Sync + pairing | Same content, different placement |
+| Peer-sync UI | Settings peer-sync surface (D11); code as text, QR render service-side only | Settings > Sync + pairing; QR + copyable text + paste entry (ADR-0088) | Same content; transfer paths complementary — desktop QR display is a coordination item |
 | Settings IA | Drill-down tabs (Appearance/Local AI/Hotkeys/Storage/Integrations/About) | Drill-down pages (Appearance/Local AI/Capture/Storage/Sync/About) | **Different form**; groups mirror jobs |
 | Navigation IA | Sidebar (For you/Library/Collections) + Search overlay | Dock tabs (For You/Library/Search/Settings) | **Different form** |
 | Design tokens, palettes, Execute/red rules, type budgets | Canonical `TOKENS.toml` | Mirrored + verified by test | **Same** |
 | Accessibility bar | WCAG target; keyboard audit tracked desktop-side | WCAG + TalkBack/48dp/reduced-motion (ADR-0080) | **Same bar**, platform mechanics differ |
-| Clipboard capture | From-clipboard card, focus auto-probe, paste ingest | Share-sheet intake only | **Open gap** |
+| Clipboard capture | Focus auto-probe (text, 4,096-char cap) + `CLIPBOARD DETECTED` banner; paste ingest in quick capture | Foreground-resume probe (text **+ image**) + scaffold banner; capture stores full text re-read at tap (ADR-0089) | **Same job, different form**; image probe + full-text body are mobile-ahead |
+| Capture entry (clipboard-adjacent) | Hotkeys/`--trigger` | + QS tile/notification/gesture Open foreground the app, which also probes | **Different form** (platform) |
 | Web-link captures | First-class kind + inspector links | Synced web captures render; no dedicated link intake | **Open gap** (minor) |
 | Meeting mode | — | — | **Future both** (mobile TASKS parked; needs ADR + long-audio design) |
 

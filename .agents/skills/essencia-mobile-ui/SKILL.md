@@ -116,8 +116,11 @@ These are already coded in both repos; never re-litigate them per screen:
     has an exit; reduced-motion snaps instantly. Processing completion
     is silent (ADR-0067): the orbiting border stops and the result
     lands on the card — never a "Processed (…, n task(s) created)"
-    banner restating it. Notices are reserved for direct user actions
-    (saved/trashed/shared) and invisible degradations (CPU-gate
+    banner restating it. Clipboard capture (ADR-0089) and trashing
+    a capture are likewise silent (maintainer request 2026-12-13):
+    the suggestion/card disappearing is the confirmation, errors
+    still surface. Notices are reserved for other direct user
+    actions (saved/shared) and invisible degradations (CPU-gate
     fallback); the scaffold banner carries a dismiss X because its
     notices are never auto-cleared (ADR-0068).
 11. **Restraint pass.** Nothing on screen that didn't earn its place: no
@@ -240,7 +243,10 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   Capture detail is four ordered blocks (ADR-0084): Accessibility
   service status → "Essential Key presses" card (ADR-0037/0038) →
   one grouped "Other capture methods" card (volume shortcut,
-  hold-to-talk, Assistant action, capture notification) → the
+  hold-to-talk, Clipboard suggestions (ADR-0089: foreground-only
+  probe on open, scaffold CLIPBOARD DETECTED banner with
+  Capture-to-library Secondary / Dismiss Ghost, never a second
+  Execute), Assistant action, capture notification) → the
   optional Nothing-only "Single press" section last (direct App
   info path first; Intelligence toolkit only as an explained
   optional alternative; ADB last under Advanced). Single /

@@ -113,6 +113,9 @@ fun SettingsScreen(
     // lands back on the detail page the user came from.
     pageName: String?,
     onPageChange: (String?) -> Unit,
+    // Clipboard suggestion toggle changes (ADR-0089): the scaffold
+    // owns probe/clear since the processor hosts intake there.
+    onClipboardSuggestChange: (Boolean) -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -150,6 +153,9 @@ fun SettingsScreen(
     }
     var holdToTalk by remember {
         mutableStateOf(CaptureAccessibles.holdToTalk(context))
+    }
+    var clipboardSuggest by remember {
+        mutableStateOf(CaptureAccessibles.clipboardSuggestEnabled(context))
     }
     var autoProcess by remember {
         mutableStateOf(dev.essencia.mobile.capture.AutoProcessQueue.isEnabled(context))
@@ -465,6 +471,11 @@ fun SettingsScreen(
                         onVolumeShortcutChange = { volumeShortcut = it },
                         holdToTalk = holdToTalk,
                         onHoldToTalkChange = { holdToTalk = it },
+                        clipboardSuggest = clipboardSuggest,
+                        onClipboardSuggestChange = { enabled ->
+                            clipboardSuggest = enabled
+                            onClipboardSuggestChange(enabled)
+                        },
                         captureNotif = captureNotif,
                         notifPermissionNeeded = notifPermissionNeeded,
                         onCaptureNotifChange = { setCaptureNotif(it) },

@@ -240,6 +240,26 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   Slices in ADR.
 - [ ] Real phone↔desktop LAN/NAT test as go/no-go gate (ADR-0003 §5) —
   needs Android shell + hardware; same-host test is not sufficient proof.
+  Desktop-readiness audit 2026-12-13: protocol machinery is in
+  place both sides (desktop Phase A/B1/B2/B3/B4a committed: core
+  adoption `--no-default-features`, migration 0008, atomic
+  dual-write, `PeerSyncService` ingress/batches/blobs/cursors,
+  ESSA1 pairing UI with vault-adoption gate; mobile transport
+  convergence tests green). **Not yet pairable in the running
+  apps:** (1) desktop app/UI does not yet bind/serve/dial a sync
+  session — `bind_lan_endpoint`/`sync_with_peer_endpoint`/
+  `serve_peer_once` + `peer_transport.rs` exist only in the
+  desktop agent's uncommitted WIP, uncalled from app/UI;
+  (2) human code transfer gap — desktop shows copyable ESSA1
+  text but renders no QR (service `pairing_qr_svg` unused in UI)
+  while mobile ingests scan-only and shows QR but no text;
+  Mobile side of (2) fixed 2026-12-13 (ADR-0088: copyable code
+  text + paste entry); desktop QR display + session wiring
+  remain theirs. (3) desktop binary/tests don't link on this host (aws-lc
+  symbol issue vs system libcrypto; `cargo check` passes);
+  (4) vault bootstrap for the test needs a planned empty/fresh
+  side (both workspaces currently non-empty with distinct
+  vaults). Coordination items for the desktop team via §M4.
 - [x] QR pairing ✅ (ADR-0007): show-our-QR (ESSA1 payload incl. stable
   node id) + camera scan via ZXing, fingerprint confirm before
   persisting, vault-adoption rule for empty devices, paired-device

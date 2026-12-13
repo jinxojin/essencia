@@ -37,7 +37,7 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
  * 1. Accessibility service status (the prerequisite).
  * 2. Essential Key presses (the main configuration).
  * 3. Other capture methods (volume shortcut, hold-to-talk,
- *    assistant action, notification actions).
+ *    clipboard suggestions, assistant action, notification actions).
  * 4. Freeing single press on Nothing phones (optional, last) —
  *    explained as optional because double/triple/press-and-hold
  *    already work without it.
@@ -51,6 +51,8 @@ internal fun SettingsCapturePage(
     onVolumeShortcutChange: (Boolean) -> Unit,
     holdToTalk: Boolean,
     onHoldToTalkChange: (Boolean) -> Unit,
+    clipboardSuggest: Boolean,
+    onClipboardSuggestChange: (Boolean) -> Unit,
     captureNotif: Boolean,
     notifPermissionNeeded: Boolean,
     onCaptureNotifChange: (Boolean) -> Unit,
@@ -173,7 +175,7 @@ internal fun SettingsCapturePage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
             "Volume keys, the assistant gesture, hold-to-talk, " +
-                "and notification actions.",
+                "clipboard suggestions, and notification actions.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         SettingsSwitchSection(
@@ -198,6 +200,22 @@ internal fun SettingsCapturePage(
             onCheckedChange = { enabled ->
                 onHoldToTalkChange(enabled)
                 CaptureAccessibles.setHoldToTalk(context, enabled)
+            },
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        SettingsSwitchSection(
+            title = "Clipboard suggestions",
+            description = "When you open Essencia, offer to " +
+                "capture copied text or images. Essencia reads " +
+                "the clipboard only while it is open — never in " +
+                "the background — and never reads clips marked " +
+                "sensitive.",
+            checked = clipboardSuggest,
+            onCheckedChange = { enabled ->
+                onClipboardSuggestChange(enabled)
+                CaptureAccessibles.setClipboardSuggestEnabled(context, enabled)
             },
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))

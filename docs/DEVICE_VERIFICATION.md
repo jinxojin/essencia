@@ -49,6 +49,25 @@ the maintainer's eyeball/ear verdict, dated, against a build
 - [ ] **Intelligence-toolkit freeing path**: verify the guided
   wizard's toggle actually frees single-press without the ADB
   package-disable commands.
+- [ ] **Clipboard suggestion — text (ADR-0089)**: copy text in
+  another app, open Essencia. Expected: CLIPBOARD DETECTED banner
+  (mono preview ≤240 chars) above the current tab; Capture to
+  library saves a note titled from the first line, full text as
+  body, auto-processes, and shows **no confirmation banner**
+  (silent save); the same text is not re-suggested after
+  capture/dismiss — **including after a full app restart /
+  force-stop** (persisted hashed keys) — until the clipboard
+  changes. Trashing a capture likewise shows no "Moved to Trash"
+  notice (2026-12-13).
+- [ ] **Clipboard suggestion — image (ADR-0089)**: copy an image
+  (e.g. gallery share → Copy), open Essencia. Expected: banner
+  reads "Copied image"; Capture saves an image capture that
+  renders in Library and processes like a shared image.
+- [ ] **Clipboard toggle + sensitive clips (ADR-0089)**: Settings
+  → Capture → Clipboard suggestions off → reopening Essencia
+  shows no banner and a showing one clears at once; on again →
+  probes immediately. A clip copied from a password manager
+  (sensitive flag) never suggests.
 
 ## Viewing & playback
 
@@ -123,6 +142,18 @@ the maintainer's eyeball/ear verdict, dated, against a build
   “None”, and a file deleted outside the app shows “(missing)”.
 - [ ] **Rename/delete preset**: duplicate name rejected inline;
   deleting the active preset falls back to the last builtin pack.
+
+## Pairing & sync (ADR-0007/0088)
+
+- [ ] **Code text transfer (ADR-0088)**: SHOW CODE card shows the
+  full ESSA1 string (selectable) with Copy; copying it and pasting
+  into the other device's pairing flow reaches the fingerprint
+  confirm. Paste entry: invalid code errors inline/banner, valid
+  code opens the same confirm dialog as a scan (fingerprint
+  compare, vault-adoption/blocked copy), draft clears on success.
+- [ ] **LAN gate (ADR-0003 §5)**: real phone↔desktop pairing +
+  sync convergence on the same LAN (see TASKS §M3 blockers:
+  desktop session wiring + QR display pending desktop-side).
 
 ## Themes & system bars
 

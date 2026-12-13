@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -28,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -42,6 +45,7 @@ import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaFingerprintBadge
 import dev.essencia.mobile.components.EssenciaSectionLabel
+import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -57,10 +61,11 @@ import uniffi.essencia_core.encodePairingPayload
 import uniffi.essencia_mobile.endpointIdFromSecret
 
 /**
- * QR pairing (M3, ADR-0007): show our `ESSA1:` code, scan a peer's,
- * compare fingerprints, then persist the pairing (and adopt the
- * peer's vault when this device is still empty — see the confirm
- * dialog rules). Peer list with unpair below.
+ * QR pairing (M3, ADR-0007): show our `ESSA1:` code (QR + copyable
+ * text, ADR-0088), scan a peer's or paste it, compare
+ * fingerprints, then persist the pairing (and adopt the peer's
+ * vault when this device is still empty — see the confirm dialog
+ * rules). Peer list with unpair below.
  *
  * [onVaultAdopted] is called after a successful adopt-pairing with
  * the new vault key; the owner reopens the workspace under it, which
@@ -80,6 +85,8 @@ fun PairingScreen(
     val scope = rememberCoroutineScope()
 
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pairingCode by remember { mutableStateOf<String?>(null) }
+    var pasteDraft by remember { mutableStateOf("") }
     var fingerprint by remember { mutableStateOf<String?>(null) }
     var peers by remember { mutableStateOf<List<PairedDeviceFfi>>(emptyList()) }
     var pending by remember { mutableStateOf<PairingPayloadFfi?>(null) }
@@ -99,25 +106,33 @@ fun PairingScreen(
         }
     }
 
+    // One decode path for scanned and pasted codes (ADR-0088):
+    // paste exists so a code can arrive without a camera — e.g.
+    // copied from the desktop's text display.
+    fun onCodeText(text: String) {
+        scope.launch {
+            try {
+                val decoded = withContext(Dispatchers.IO) { decodePairingPayload(text) }
+                pendingAdoptsVault = decoded.vaultKeyBase64 != vaultKeyBase64
+                pendingHasLocalData = withContext(Dispatchers.IO) {
+                    core.listCaptures(1u).isNotEmpty()
+                }
+                pasteDraft = ""
+                pending = decoded
+            } catch (e: Exception) {
+                message = "That is not a valid Essencia pairing code."
+                messageIsError = true
+            }
+        }
+    }
+
     val scanLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
         val text = result.contents
         if (text == null) {
             message = "Scan cancelled."
             messageIsError = false
         } else {
-            scope.launch {
-                try {
-                    val decoded = withContext(Dispatchers.IO) { decodePairingPayload(text) }
-                    pendingAdoptsVault = decoded.vaultKeyBase64 != vaultKeyBase64
-                    pendingHasLocalData = withContext(Dispatchers.IO) {
-                        core.listCaptures(1u).isNotEmpty()
-                    }
-                    pending = decoded
-                } catch (e: Exception) {
-                    message = "That is not a valid Essencia pairing code."
-                    messageIsError = true
-                }
-            }
+            onCodeText(text)
         }
     }
 
@@ -140,6 +155,7 @@ fun PairingScreen(
                 payload to fp
             }
             fingerprint = generated.second
+            pairingCode = generated.first
             qrBitmap = withContext(Dispatchers.IO) { qrBitmap(generated.first, QR_SIZE_PX) }
         } catch (e: Exception) {
             message = e.message ?: "failed to build pairing code"
@@ -192,6 +208,31 @@ fun PairingScreen(
                     color = colors.textMuted,
                 )
             }
+            // The same code as copyable text (ADR-0088): desktop
+            // ingests by paste, so the phone must be able to hand
+            // its code over without a camera-readable QR.
+            pairingCode?.let { code ->
+                val clipboard = LocalClipboardManager.current
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                SelectionContainer {
+                    Text(
+                        text = code,
+                        fontSize = EssenciaTypeSizes.caption,
+                        color = colors.textSecondary,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                EssenciaButton(
+                    label = "Copy pairing code",
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = {
+                        clipboard.setText(AnnotatedString(code))
+                        message = "Pairing code copied — compare fingerprints on both devices before trusting the pair."
+                        messageIsError = false
+                    },
+                )
+            }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             Text(
                 "This code contains your vault key. Only show or scan it with devices you intend to pair.",
@@ -205,7 +246,7 @@ fun PairingScreen(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaCard(padding = EssenciaSpacing.lg) {
             Text(
-                "Or scan the other device's code",
+                "Scan the other device's code, or paste it below.",
                 fontSize = EssenciaTypeSizes.small,
                 color = colors.textSecondary,
             )
@@ -220,6 +261,31 @@ fun PairingScreen(
                         .setOrientationLocked(true)
                     scanLauncher.launch(options)
                 },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            // Paste entry (ADR-0088): same decode/confirm flow as
+            // a scan. Desktop shows its code as copyable text, so
+            // this is the desktop→phone transfer path.
+            EssenciaTextField(
+                value = pasteDraft,
+                onValueChange = { pasteDraft = it },
+                placeholder = "ESSA1:…",
+                label = "Paste pairing code",
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            Text(
+                "Codes contain a vault key — only paste codes from devices you trust.",
+                fontSize = EssenciaTypeSizes.caption,
+                color = colors.textMuted,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaButton(
+                label = "Pair from code",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Secondary,
+                enabled = pasteDraft.isNotBlank(),
+                onClick = { onCodeText(pasteDraft.trim()) },
             )
         }
 

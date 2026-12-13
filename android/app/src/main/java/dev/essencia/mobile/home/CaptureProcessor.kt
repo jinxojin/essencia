@@ -26,9 +26,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.essencia.mobile.MainActivity
 import dev.essencia.mobile.capture.AutoProcessQueue
+import dev.essencia.mobile.capture.ClipboardKind
+import dev.essencia.mobile.capture.ClipboardReader
+import dev.essencia.mobile.capture.ClipboardSuggestion
 import dev.essencia.mobile.capture.VoiceRecorder
+import dev.essencia.mobile.capture.clipboardSuggestionKey
 import dev.essencia.mobile.capture.sharedTextBody
 import dev.essencia.mobile.capture.sharedTextTitle
+import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -101,6 +106,33 @@ class CaptureProcessor(
     var error by mutableStateOf<String?>(null)
     var notesLoaded by mutableStateOf(false)
 
+    // Clipboard suggestion (ADR-0089): the current probe result
+    // awaiting Capture/Dismiss. Dismissed or captured content is
+    // remembered by hashed key — persisted across restarts
+    // (recent 100, digests only) so the same clipboard content is
+    // never re-suggested; a different clip replaces the suggestion.
+    var clipboardSuggestion by mutableStateOf<ClipboardSuggestion?>(null)
+    private var clipboardHandledKeys: MutableList<String>? = null
+    private var clipboardProbeSeq = 0
+
+    /** Handled keys, loaded from prefs on first use this process. */
+    private fun handledClipboardKeys(): MutableList<String> {
+        val existing = clipboardHandledKeys
+        if (existing != null) return existing
+        val loaded = CaptureAccessibles.clipboardHandledKeys(context).toMutableList()
+        clipboardHandledKeys = loaded
+        return loaded
+    }
+
+    private fun rememberHandledClipboard(key: String) {
+        val updated = dev.essencia.mobile.capture.withHandledKey(
+            handledClipboardKeys(),
+            key,
+        )
+        clipboardHandledKeys = updated.toMutableList()
+        CaptureAccessibles.setClipboardHandledKeys(context, updated)
+    }
+
     // Library paging (ADR-0076): the scaffold list grows page by
     // page; `hasMoreNotes` starts optimistic and only an empty/short
     // page clears it. Kind totals always describe the whole
@@ -122,6 +154,114 @@ class CaptureProcessor(
     var micPermissionRequest: () -> Unit = {}
 
     fun recorderElapsedMs(): Long = voiceRecorder.elapsedMs()
+
+    /**
+     * Probe the clipboard for a capture suggestion (ADR-0089).
+     * Runs on foreground resume (the only moment Android allows
+     * the read): a text or image clip becomes a banner suggestion
+     * unless it was already dismissed/captured this session.
+     * An empty/unreadable clipboard leaves any showing suggestion
+     * alone; stale probe results are dropped by sequence.
+     */
+    fun probeClipboard() {
+        if (!CaptureAccessibles.clipboardSuggestEnabled(context)) {
+            clipboardSuggestion = null
+            return
+        }
+        val seq = ++clipboardProbeSeq
+        scope.launch {
+            val found = withContext(Dispatchers.IO) {
+                ClipboardReader.probe(context)
+            } ?: return@launch
+            if (seq != clipboardProbeSeq) return@launch
+            val key = clipboardSuggestionKey(found)
+            if (key in handledClipboardKeys()) {
+                clipboardSuggestion = null
+                return@launch
+            }
+            val current = clipboardSuggestion
+            if (current != null && clipboardSuggestionKey(current) == key) {
+                return@launch
+            }
+            clipboardSuggestion = found
+        }
+    }
+
+    /** Dismiss the suggestion; this content is remembered
+     *  (persistently) and not offered again. */
+    fun dismissClipboardSuggestion() {
+        val current = clipboardSuggestion ?: return
+        rememberHandledClipboard(clipboardSuggestionKey(current))
+        clipboardSuggestion = null
+    }
+
+    /** Clear a showing suggestion without marking it handled
+     *  (suggestions turned off in Settings, ADR-0089). */
+    fun clearClipboardSuggestion() {
+        clipboardSuggestion = null
+    }
+
+    /**
+     * Capture the showing suggestion: text saves as a note through
+     * the same intake as share-sheet text (title derived from the
+     * first line; body is the *full* clipboard text re-read at tap
+     * time, falling back to the probe-capped preview), an image
+     * streams into the blob store like a shared image. Saving
+     * marks the content handled; a failed save restores the
+     * suggestion so nothing is silently lost.
+     */
+    fun captureClipboardSuggestion() {
+        val suggestion = clipboardSuggestion ?: return
+        val current = getHandle() ?: return
+        clipboardSuggestion = null
+        val key = clipboardSuggestionKey(suggestion)
+        scope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) {
+                    when (suggestion.kind) {
+                        ClipboardKind.TEXT -> {
+                            val full = ClipboardReader.readFullText(context)
+                                ?: suggestion.text.orEmpty()
+                            current.saveNote(
+                                title = sharedTextTitle(full, fallback = "Clipboard note"),
+                                body = sharedTextBody(full),
+                                createdAt = null,
+                            )
+                        }
+                        ClipboardKind.IMAGE -> {
+                            val uri = Uri.parse(suggestion.imageUriString)
+                            val file = java.io.File(
+                                context.cacheDir,
+                                "clipboard-${System.currentTimeMillis()}.img",
+                            )
+                            val input = context.contentResolver.openInputStream(uri)
+                                ?: throw IllegalStateException("could not read clipboard image")
+                            input.use { stream ->
+                                file.outputStream().use { stream.copyTo(it) }
+                            }
+                            current.saveImageCapture(
+                                file.absolutePath,
+                                sharedImageTitle(context, uri),
+                                java.io.File(context.filesDir, "blobs").absolutePath,
+                            )
+                        }
+                    }
+                }
+                rememberHandledClipboard(key)
+                refreshNotes()
+                // Silent success (ADR-0067 pattern, requested
+                // 2026-12-13): no notice banner — the suggestion
+                // disappearing is the confirmation. Errors above
+                // still surface.
+                maybeAutoProcess(saved.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                clipboardSuggestion = suggestion
+                error = e.message ?: "failed to save clipboard capture"
+            }
+        }
+    }
 
     /** Entry point for hotkey/assistant voice requests (ADR-0012). */
     fun requestVoiceCapture() {
@@ -238,7 +378,8 @@ class CaptureProcessor(
                 withContext(Dispatchers.IO) { current.trashCapture(note.id) }
                 refreshNotes()
                 onTrashed()
-                notice = "Moved to Trash."
+                // Silent (requested 2026-12-13): the card leaving
+                // the list is the confirmation; no notice banner.
             } catch (e: Exception) {
                 error = e.message ?: "could not trash note"
             }
@@ -609,6 +750,11 @@ fun rememberCaptureProcessor(
     DisposableEffect(lifecycleOwner, handle) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                // Foreground resume is the only moment Android
+                // allows clipboard reads (ADR-0089), and the
+                // observer replays ON_RESUME to late subscribers,
+                // so cold starts probe too.
+                processor.probeClipboard()
                 scope.launch {
                     processor.refreshNotes()
                     processor.drainQueue()

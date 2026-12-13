@@ -41,6 +41,10 @@ import dev.essencia.mobile.components.EssenciaDestination
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaSectionLabel
+import dev.essencia.mobile.capture.ClipboardKind
+import dev.essencia.mobile.capture.clipboardPreviewDisplay
 import dev.essencia.mobile.identity.DeviceIdentityStore
 import dev.essencia.mobile.identity.StoredIdentity
 import dev.essencia.mobile.pairing.PairingScreen
@@ -492,6 +496,54 @@ internal fun EssenciaScaffoldScreen(
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         }
 
+        // Clipboard suggestion (ADR-0089): the foreground probe
+        // found copied content on opening Essencia. Scaffold-level
+        // (like the recording chrome), so it offers capture on
+        // whichever tab the user lands on; Capture/Dismiss own
+        // the handled-state dedup in the processor.
+        processor.clipboardSuggestion?.let { suggestion ->
+            EssenciaCard(padding = EssenciaSpacing.md) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    EssenciaSectionLabel("CLIPBOARD DETECTED")
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = "Clipboard",
+                        color = colors.textMuted,
+                        fontSize = EssenciaTypeSizes.caption,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                    )
+                }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Text(
+                    text = when (suggestion.kind) {
+                        ClipboardKind.TEXT ->
+                            clipboardPreviewDisplay(suggestion.text.orEmpty())
+                        ClipboardKind.IMAGE -> "Copied image"
+                    },
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontFamily = FontFamily.Monospace,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Row {
+                    EssenciaButton(
+                        label = "Capture to library",
+                        variant = EssenciaButtonVariant.Secondary,
+                        onClick = { processor.captureClipboardSuggestion() },
+                    )
+                    EssenciaButton(
+                        label = "Dismiss",
+                        modifier = Modifier.padding(start = EssenciaSpacing.sm),
+                        variant = EssenciaButtonVariant.Ghost,
+                        onClick = { processor.dismissClipboardSuggestion() },
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        }
+
         Box(modifier = Modifier.weight(1f)) {
         when (destination) {
             EssenciaDestination.ForYou -> {
@@ -619,6 +671,13 @@ internal fun EssenciaScaffoldScreen(
                     onExtraDarkChange = onExtraDarkChange,
                     pageName = settingsPageName,
                     onPageChange = { settingsPageName = it },
+                    onClipboardSuggestChange = { enabled ->
+                        if (enabled) {
+                            processor.probeClipboard()
+                        } else {
+                            processor.clearClipboardSuggestion()
+                        }
+                    },
                 )
             }
         }

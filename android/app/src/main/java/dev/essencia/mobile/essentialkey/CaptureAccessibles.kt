@@ -16,6 +16,8 @@ object CaptureAccessibles {
     private const val KEY_ASSIST_ACTION = "assist_action"
     private const val KEY_NOTIFICATION = "capture_notification"
     private const val KEY_HOLD_TO_TALK = "hold_to_talk"
+    private const val KEY_CLIPBOARD_SUGGEST = "clipboard_suggest"
+    private const val KEY_CLIPBOARD_HANDLED = "clipboard_handled"
 
     // Assistant-action vocabulary (ADR-0038): the three actions every
     // entry surface offers. Legacy stored values ("voice"/"note"/
@@ -114,6 +116,39 @@ object CaptureAccessibles {
 
     fun setHoldToTalk(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_HOLD_TO_TALK, enabled).commit()
+    }
+
+    /**
+     * Clipboard suggestion probe (ADR-0089, default on like
+     * desktop): when Essencia is opened, offer the current
+     * clipboard content as a dismissible capture suggestion. The
+     * read only happens while Essencia is in the foreground
+     * (Android 10+ platform rule); sensitive clips are never read.
+     */
+    fun clipboardSuggestEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_CLIPBOARD_SUGGEST, true)
+
+    fun setClipboardSuggestEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_CLIPBOARD_SUGGEST, enabled).commit()
+    }
+
+    /**
+     * Persisted handled-clipboard keys (ADR-0089): SHA-256 hex
+     * digests from `clipboardSuggestionKey`, newest first,
+     * comma-joined. Digests only — clipboard plaintext is never
+     * written to prefs. Captured/dismissed content is not
+     * re-suggested across app restarts.
+     */
+    fun clipboardHandledKeys(context: Context): List<String> =
+        prefs(context).getString(KEY_CLIPBOARD_HANDLED, null)
+            ?.split(",")
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
+
+    fun setClipboardHandledKeys(context: Context, keys: List<String>) {
+        prefs(context).edit()
+            .putString(KEY_CLIPBOARD_HANDLED, keys.joinToString(","))
+            .commit()
     }
 
     /** Ongoing capture notification (default off — battery/silence). */
