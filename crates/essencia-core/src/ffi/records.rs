@@ -389,6 +389,30 @@ pub struct PairedDeviceFfi {
     pub server_url: Option<String>,
 }
 
+/// Plain-data vault-synced sync preferences (singleton record).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SyncPrefsFfi {
+    /// Sync image/screenshot blobs.
+    pub sync_images: bool,
+    /// Sync voice-memo audio blobs.
+    pub sync_audio: bool,
+    pub hlc: String,
+    pub origin_device: String,
+    pub deleted: bool,
+}
+
+impl From<&crate::domain::SyncPrefs> for SyncPrefsFfi {
+    fn from(prefs: &crate::domain::SyncPrefs) -> Self {
+        Self {
+            sync_images: prefs.sync_images,
+            sync_audio: prefs.sync_audio,
+            hlc: prefs.stamp.hlc.encode(),
+            origin_device: prefs.stamp.device.as_str().to_string(),
+            deleted: prefs.stamp.deleted,
+        }
+    }
+}
+
 /// Aggregate outcome of applying one inbound batch.
 #[derive(Clone, Debug, Default, uniffi::Record)]
 pub struct BatchOutcomeFfi {

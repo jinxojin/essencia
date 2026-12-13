@@ -36,7 +36,12 @@ fn ffi_set_capture_text_and_attach_audio() {
     assert_eq!(updated.body, "more detail");
 
     let attached = handle
-        .attach_audio_to_capture(saved.id.clone(), "/tmp/voice-1.wav".to_string(), 90_000)
+        .attach_audio_to_capture(
+            saved.id.clone(),
+            "/tmp/voice-1.wav".to_string(),
+            90_000,
+            String::new(),
+        )
         .unwrap();
     assert_eq!(attached.audio_path.as_deref(), Some("/tmp/voice-1.wav"));
     assert_eq!(attached.audio_duration.as_deref(), Some("01:30"));
@@ -50,7 +55,7 @@ fn ffi_set_capture_text_and_attach_audio() {
     );
     assert!(
         handle
-            .attach_audio_to_capture(missing, "/tmp/v.wav".to_string(), 1)
+            .attach_audio_to_capture(missing, "/tmp/v.wav".to_string(), 1, String::new())
             .is_err()
     );
 }
@@ -201,6 +206,7 @@ fn handle_saves_voice_note_with_desktop_duration_format() {
             "Voice note".into(),
             "/data/audio/voice-1.wav".into(),
             65_000,
+            String::new(),
         )
         .unwrap();
     assert_eq!(saved.kind, "voice");
@@ -212,12 +218,17 @@ fn handle_saves_voice_note_with_desktop_duration_format() {
     assert_eq!(listed[0].kind, "voice");
     // Hours roll over like desktop format_duration_ms.
     let long = handle
-        .save_voice_note("Long".into(), "/data/audio/long.wav".into(), 3_909_000)
+        .save_voice_note(
+            "Long".into(),
+            "/data/audio/long.wav".into(),
+            3_909_000,
+            String::new(),
+        )
         .unwrap();
     assert_eq!(long.audio_duration.as_deref(), Some("1:05:09"));
     assert!(
         handle
-            .save_voice_note("Bad".into(), String::new(), 1000)
+            .save_voice_note("Bad".into(), String::new(), 1000, String::new())
             .is_err()
     );
 }

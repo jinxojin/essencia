@@ -22,14 +22,14 @@ use iroh::address_lookup::{EndpointData, EndpointInfo};
 use iroh::endpoint::presets::Minimal;
 use iroh::endpoint::{Connection, Endpoint, RecvStream};
 
-use crate::blobs::{BlobError, BlobExchange, BlobReceiver, BlobSender};
+use crate::blobs::{BlobError, BlobExchange, BlobOffer, BlobReceiver, BlobSender};
 use crate::framing::{Decoder, FrameError, Message, encode_frame};
 pub use crate::pairing::PAIR_ALPN;
 use crate::pairing::{
     PairDecoder, PairError, PairMessage, PairRequestPayload, encode_pair_frame, open_pair_request,
     seal_pair_request,
 };
-use crate::session::{SessionError, handle_message, next_batch};
+use crate::session::{SessionError, dynamic_blob_exchange, handle_message, next_batch};
 use essencia_core::crypto::VaultKey;
 use essencia_core::engine::{DEFAULT_BATCH_LIMIT, SyncEngine};
 use essencia_core::ids::DeviceId;
@@ -479,12 +479,18 @@ pub async fn run_session(
 
 /// Runs the role-symmetric session with a blob exchange phase.
 ///
-/// Phase order per direction: `Hello`, `BlobWant`, batches (one in flight,
-/// ACK-gated), blobs (one in flight, ACK-gated, only hashes the peer
-/// asked for), `BlobPhaseDone`, `Done`. `Done` and the ack-stream finish
-/// are gated on blob completion both ways, so a stream never closes
-/// mid-blob. Termination otherwise follows `run_session`: both EOFs mean
-/// the peer finished cleanly, and `Done`+`BlobPhaseDone` must have arrived.
+/// Phase order per direction: `Hello`, batches (one in flight,
+/// ACK-gated), `BatchesDone`, `BlobWant`, blobs (one in flight,
+/// ACK-gated, only hashes the peer asked for), `BlobPhaseDone`,
+/// `Done`. The blob phase starts only after *both* sides signal
+/// `BatchesDone`: the want list is then recomputed from the
+/// post-batch workspace (dynamic exchanges), so a capture synced in
+/// this session receives its blob in the same session and a
+/// `SyncPrefs` flip applies immediately. `Done` and the ack-stream
+/// finish are gated on blob completion both ways, so a stream never
+/// closes mid-blob. Termination otherwise follows `run_session`:
+/// both EOFs mean the peer finished cleanly, and
+/// `Done`+`BlobPhaseDone` must have arrived.
 pub async fn run_session_with_blobs(
     conn: Connection,
     workspace: &Workspace,
@@ -605,6 +611,20 @@ pub async fn run_session_with_blobs_controlled(
     let mut want_sent = false;
     let mut blob_phase_done_sent = false;
     let mut peer_blob_phase_done = false;
+    // Post-batch blob phase: `BatchesDone` both ways gates the
+    // dynamic recomputation of offers/wants from the live workspace.
+    let mut batches_done_sent = false;
+    let mut peer_batches_done = false;
+    let mut missing_marked = false;
+    let mut queue_built = false;
+    // Static exchanges keep their precomputed lists; dynamic ones
+    // fill these in once both `BatchesDone` frames have arrived.
+    let mut effective_offer: Option<Vec<BlobOffer>> = if exchange.is_dynamic() {
+        None
+    } else {
+        Some(exchange.offer.clone())
+    };
+    let mut effective_wanted: Vec<String> = exchange.wanted.clone();
 
     loop {
         control.check_cancel(stats)?;
@@ -612,6 +632,7 @@ pub async fn run_session_with_blobs_controlled(
         for message in pending.drain(..) {
             match message {
                 Message::Done => peer_done = true,
+                Message::BatchesDone => peer_batches_done = true,
                 Message::Hello { .. } => {}
                 Message::Batch { batch } => {
                     let reply = with_workspace(workspace, |db, engine| {
@@ -636,15 +657,11 @@ pub async fn run_session_with_blobs_controlled(
                     awaiting_ack = false;
                 }
                 Message::BlobWant { hashes } => {
+                    // Queue building is deferred until after the
+                    // drain: the effective offer may only become
+                    // computable once this drain's `BatchesDone`
+                    // (just ahead of this frame) is processed.
                     if peer_wanted.is_none() {
-                        for offer in &exchange.offer {
-                            if hashes.iter().any(|h| h == offer.hash()) {
-                                match offer.sender() {
-                                    Ok(sender) => send_queue.push_back(sender),
-                                    Err(_) => stats.blob_failed += 1,
-                                }
-                            }
-                        }
                         peer_wanted = Some(hashes);
                     }
                 }
@@ -674,13 +691,49 @@ pub async fn run_session_with_blobs_controlled(
                     }
                 }
                 Message::BlobPhaseDone => {
+                    // Missing-hash marking waits for the post-drain
+                    // dynamic computation (see `missing_marked`).
                     peer_blob_phase_done = true;
-                    stats.blob_failed += blob_receiver.mark_missing(&exchange.wanted);
+                }
+            }
+        }
+        // Post-batch recomputation: once both sides finished their
+        // batches, dynamic exchanges re-derive offers/wants from the
+        // live workspace (captures + SyncPrefs synced this session
+        // included). Static exchanges keep their preset lists.
+        if effective_offer.is_none()
+            && batches_done_sent
+            && peer_batches_done
+            && let Some(blob_dir) = &exchange.blob_dir
+        {
+            let computed =
+                with_workspace(workspace, |db, _engine| dynamic_blob_exchange(db, blob_dir))?;
+            effective_wanted = computed.wanted;
+            effective_offer = Some(computed.offer);
+        }
+        if peer_blob_phase_done && !missing_marked && effective_offer.is_some() {
+            stats.blob_failed += blob_receiver.mark_missing(&effective_wanted);
+            missing_marked = true;
+        }
+        // Build the send queue from the peer's want list once the
+        // effective offer is known.
+        if !queue_built
+            && let Some(wanted) = &peer_wanted
+            && let Some(offers) = &effective_offer
+        {
+            queue_built = true;
+            for offer in offers {
+                if wanted.iter().any(|h| h == offer.hash()) {
+                    match offer.sender() {
+                        Ok(sender) => send_queue.push_back(sender),
+                        Err(_) => stats.blob_failed += 1,
+                    }
                 }
             }
         }
         let inbound_blob_complete = peer_blob_phase_done
-            && exchange.wanted.iter().all(|hash| {
+            && missing_marked
+            && effective_wanted.iter().all(|hash| {
                 blob_receiver.completed().iter().any(|(h, _)| h == hash)
                     || blob_receiver.failed().contains(hash)
             });
@@ -688,19 +741,14 @@ pub async fn run_session_with_blobs_controlled(
             ack_send.finish()?;
             acks_written_back = true;
         }
-        // (Protocol-complete break is at the end of the loop body,
-        // after the outbound section has had its chance to finish.)
-        if !want_sent {
+        // BlobWant goes out only in the post-batch phase.
+        if !want_sent && batches_done_sent && peer_batches_done && effective_offer.is_some() {
             send.write_all(&encode_frame(&Message::BlobWant {
-                hashes: exchange.wanted.clone(),
+                hashes: effective_wanted.clone(),
             })?)
             .await?;
             want_sent = true;
         }
-        let blob_send_complete = peer_wanted.is_some()
-            && send_queue.is_empty()
-            && current_sender.is_none()
-            && awaiting_blob.is_none();
         if !outbound_done && !awaiting_ack {
             match with_workspace(workspace, |db, engine| {
                 next_batch(engine, db, &peer_device, DEFAULT_BATCH_LIMIT)
@@ -713,46 +761,69 @@ pub async fn run_session_with_blobs_controlled(
                     send.write_all(&encode_frame(&message)?).await?;
                     awaiting_ack = true;
                 }
-                None => {
-                    if blob_send_complete && !blob_phase_done_sent {
-                        send.write_all(&encode_frame(&Message::BlobPhaseDone)?)
-                            .await?;
-                        blob_phase_done_sent = true;
-                    }
-                    if blob_send_complete && blob_phase_done_sent {
-                        send.write_all(&encode_frame(&Message::Done)?).await?;
-                        send.finish()?;
-                        outbound_done = true;
-                    }
+                None if !batches_done_sent => {
+                    send.write_all(&encode_frame(&Message::BatchesDone)?)
+                        .await?;
+                    batches_done_sent = true;
                 }
+                None => {}
             }
         }
-        // One blob frame per iteration, one blob in flight per direction.
-        if peer_wanted.is_some() && awaiting_blob.is_none() && !blob_phase_done_sent {
+        // One blob frame per iteration, one blob in flight per
+        // direction, and only inside the post-batch blob phase.
+        let mut sent_blob_frame = false;
+        if batches_done_sent
+            && peer_batches_done
+            && peer_wanted.is_some()
+            && awaiting_blob.is_none()
+            && !blob_phase_done_sent
+        {
             if current_sender.is_none() {
                 current_sender = send_queue.pop_front();
             }
-            match &mut current_sender {
-                Some(sender) => {
-                    if let Some(message) = sender.next_message() {
-                        let is_end = matches!(message, Message::BlobEnd { .. });
-                        let hash = sender.hash().to_string();
-                        send.write_all(&encode_frame(&message)?).await?;
-                        if is_end {
-                            awaiting_blob = Some(hash);
-                            current_sender = None;
-                        }
-                    }
-                }
-                None => {
-                    send.write_all(&encode_frame(&Message::BlobPhaseDone)?)
-                        .await?;
-                    blob_phase_done_sent = true;
+            if let Some(sender) = &mut current_sender
+                && let Some(message) = sender.next_message()
+            {
+                let is_end = matches!(message, Message::BlobEnd { .. });
+                let hash = sender.hash().to_string();
+                send.write_all(&encode_frame(&message)?).await?;
+                sent_blob_frame = true;
+                if is_end {
+                    awaiting_blob = Some(hash);
+                    current_sender = None;
                 }
             }
         }
+        // Blob phase completion (both `BatchesDone` seen, peer's
+        // wants answered): signal phase end, then `Done` + FIN.
+        let blob_send_complete = batches_done_sent
+            && peer_batches_done
+            && peer_wanted.is_some()
+            && queue_built
+            && send_queue.is_empty()
+            && current_sender.is_none()
+            && awaiting_blob.is_none();
+        if blob_send_complete && !blob_phase_done_sent {
+            send.write_all(&encode_frame(&Message::BlobPhaseDone)?)
+                .await?;
+            blob_phase_done_sent = true;
+        }
+        if blob_send_complete && blob_phase_done_sent && !outbound_done {
+            send.write_all(&encode_frame(&Message::Done)?).await?;
+            send.finish()?;
+            outbound_done = true;
+        }
         if inbound_eof && acks_eof {
             break;
+        }
+        // While a blob is mid-flight (Begin sent, End not yet), the
+        // peer sends nothing until `BlobEnd`, so waiting for an
+        // inbound item here would deadlock a one-directional blob
+        // flow. A frame was just written: loop straight back to
+        // write the next one instead of receiving. (Bidirectional
+        // flows used to mask this by ping-ponging frames.)
+        if sent_blob_frame && awaiting_blob.is_none() {
+            continue;
         }
         // Protocol-complete: the peer sent everything (Done +
         // BlobPhaseDone, blobs resolved) and so did we. Stream FINs

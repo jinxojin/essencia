@@ -363,6 +363,51 @@ pub struct Collection {
     pub stamp: SyncStamp,
 }
 
+/// Singleton entity id for the vault-synced sync preferences row.
+/// There is exactly one `SyncPrefs` per vault; events for it target
+/// this fixed id so HLC LWW converges both devices to one record.
+pub const SYNC_PREFS_ENTITY_ID: &str = "sync_prefs";
+
+/// Vault-synced sync preferences: which media kinds travel with a
+/// sync session. Both default to `true` (sync everything, the
+/// pre-toggle behavior). Persisted in `vault_meta`
+/// (`sync.prefs.json` + `sync.prefs.hlc` + `sync.prefs.device`) and
+/// logged through `sync_events` as a singleton record, so a toggle
+/// on either device converges via HLC last-writer-wins.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncPrefs {
+    /// Sync image/screenshot blobs (`image_asset` hashes).
+    #[serde(default = "default_true")]
+    pub sync_images: bool,
+    /// Sync voice-memo audio blobs (`audio_asset` hashes).
+    #[serde(default = "default_true")]
+    pub sync_audio: bool,
+    /// Sync metadata for this singleton prefs record.
+    pub stamp: SyncStamp,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl SyncPrefs {
+    /// Factory defaults: sync pictures and voice memos, pinned to the
+    /// legacy stamp so any real write wins over an absent record.
+    pub fn defaults() -> Self {
+        Self {
+            sync_images: true,
+            sync_audio: true,
+            stamp: SyncStamp::legacy(),
+        }
+    }
+}
+
+impl Default for SyncPrefs {
+    fn default() -> Self {
+        Self::defaults()
+    }
+}
+
 /// Maximum tags kept per capture; matches the desktop write-path cap.
 pub const MAX_TAGS_PER_CAPTURE: usize = 8;
 

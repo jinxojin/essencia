@@ -17,7 +17,7 @@
 //!   fast clock cannot keep winning forever.
 
 use crate::crypto::VaultKey;
-use crate::domain::{Capture, Collection, SpaceEvent, SyncStamp, Task};
+use crate::domain::{Capture, Collection, SpaceEvent, SyncPrefs, SyncStamp, Task};
 use crate::hlc::{Hlc, HlcClock};
 use crate::ids::DeviceId;
 use crate::store::{Database, StoreError};
@@ -305,6 +305,53 @@ impl SyncEngine {
         Ok(event)
     }
 
+    /// The vault-synced sync preferences (both media kinds on until
+    /// a prefs write lands).
+    pub fn sync_prefs(&self, db: &Database) -> Result<SyncPrefs, EngineError> {
+        Ok(db.sync_prefs()?)
+    }
+
+    /// Stamps, writes, and logs the sync-prefs singleton. The event
+    /// targets the fixed singleton id, so peers converge on one
+    /// record by HLC last-writer-wins.
+    pub fn save_sync_prefs(
+        &mut self,
+        db: &mut Database,
+        prefs: &mut SyncPrefs,
+    ) -> Result<SyncEvent, EngineError> {
+        prefs.stamp = self.stamp(db, prefs.stamp.deleted)?;
+        let event = SyncEvent::sync_prefs_upsert(&self.vault, prefs)?;
+        db.upsert_sync_prefs_logged(prefs, &event, None)?;
+        Ok(event)
+    }
+
+    /// Hashes every local voice recording that has an `audio_path`
+    /// but no `audio_asset` yet into `blob_dir` and stamps the
+    /// capture with the resulting `audio_asset` (mirroring
+    /// `image_asset`), logging one sync event per backfilled
+    /// capture. Idempotent: backfilled captures no longer match
+    /// the query, and missing/empty audio files are skipped.
+    /// Returns how many captures were backfilled.
+    pub fn backfill_audio_blobs(
+        &mut self,
+        db: &mut Database,
+        blob_dir: &std::path::Path,
+    ) -> Result<usize, EngineError> {
+        let pending = db.captures_needing_audio_backfill()?;
+        let mut backfilled = 0usize;
+        for mut capture in pending {
+            let Some(audio_path) = capture.audio_path.clone() else {
+                continue;
+            };
+            if !ingest_audio_blob_file(&audio_path, blob_dir, &mut capture)? {
+                continue;
+            }
+            self.save_capture(db, &mut capture)?;
+            backfilled += 1;
+        }
+        Ok(backfilled)
+    }
+
     /// Applies one peer event.
     pub fn apply(
         &mut self,
@@ -369,6 +416,12 @@ impl SyncEngine {
                 record_stamp.deleted |= collection.stamp.deleted;
                 collection.stamp = record_stamp;
                 db.upsert_collection_logged(&collection, event, meta)?;
+            }
+            EntityKind::SyncPrefs => {
+                let mut prefs: SyncPrefs = event.open(&self.vault)?;
+                record_stamp.deleted |= prefs.stamp.deleted;
+                prefs.stamp = record_stamp;
+                db.upsert_sync_prefs_logged(&prefs, event, meta)?;
             }
         }
 
@@ -576,6 +629,33 @@ fn merge_capture(
     incoming
 }
 
+/// Ingests one local audio file into the blob store: hashes its
+/// bytes (BLAKE3 content address, mirroring `image_asset`), stores
+/// them under `blob_dir/<hash>` when absent, and sets the capture's
+/// `audio_asset`. Returns `Ok(false)` — without touching the
+/// capture — when the source file is missing or empty (backfill
+/// skips those; fresh saves decide their own error policy).
+pub fn ingest_audio_blob_file(
+    audio_path: &str,
+    blob_dir: &std::path::Path,
+    capture: &mut Capture,
+) -> Result<bool, EngineError> {
+    let Ok(bytes) = std::fs::read(audio_path) else {
+        return Ok(false);
+    };
+    if bytes.is_empty() {
+        return Ok(false);
+    }
+    let hash = crate::crypto::content_hash(&bytes);
+    std::fs::create_dir_all(blob_dir).map_err(|_| EngineError::Io)?;
+    let dest = blob_dir.join(&hash);
+    if !dest.is_file() {
+        std::fs::write(&dest, &bytes).map_err(|_| EngineError::Io)?;
+    }
+    capture.audio_asset = Some(hash);
+    Ok(true)
+}
+
 /// Engine failures. A `Store` error is fatal for the operation; a `Sync` error
 /// is per-event and collected in `BatchOutcome::failed`.
 #[derive(Debug, thiserror::Error)]
@@ -586,6 +666,10 @@ pub enum EngineError {
     /// Sealing, opening, or decoding one event failed.
     #[error(transparent)]
     Sync(#[from] SyncError),
+    /// A local blob file could not be read from/written to disk
+    /// (secret-free; never carries path contents).
+    #[error("blob file io failed")]
+    Io,
 }
 
 #[cfg(test)]
@@ -898,6 +982,86 @@ mod tests {
         assert_eq!(applied.stamp.hlc, event.hlc);
         assert_eq!(applied.stamp.device, event.device_id);
         assert_eq!(applied.body, "text");
+    }
+
+    #[test]
+    fn sync_prefs_default_on_and_converge_by_hlc_lww() {
+        let vault = VaultKey::generate();
+        let mut db_a = Database::open_in_memory().unwrap();
+        let mut db_b = Database::open_in_memory().unwrap();
+        let mut a = node_with(&mut db_a, &vault);
+        let mut b = node_with(&mut db_b, &vault);
+
+        // Defaults before any write, on both devices.
+        for db in [&db_a, &db_b] {
+            let prefs = db.sync_prefs().unwrap();
+            assert!(prefs.sync_images && prefs.sync_audio);
+            assert_eq!(prefs.stamp, SyncStamp::legacy());
+        }
+
+        // A flips images off; the singleton event syncs to B.
+        let mut prefs_a = SyncPrefs::defaults();
+        prefs_a.sync_images = false;
+        let event = a.save_sync_prefs(&mut db_a, &mut prefs_a).unwrap();
+        assert_eq!(event.entity_kind, EntityKind::SyncPrefs);
+        assert_eq!(event.entity_id, crate::domain::SYNC_PREFS_ENTITY_ID);
+        // The event survives the store round-trip as SyncPrefs
+        // (migration 0008's entity_kind CHECK spells it via the
+        // singleton id) and pages out to peers.
+        let paged = db_a.events_since(0, 10).unwrap();
+        assert!(paged.iter().any(|e| e.entity_kind == EntityKind::SyncPrefs));
+        assert!(matches!(
+            b.apply(&mut db_b, &event).unwrap(),
+            ApplyOutcome::Applied
+        ));
+        let prefs_b = db_b.sync_prefs().unwrap();
+        assert!(!prefs_b.sync_images && prefs_b.sync_audio);
+        assert_eq!(prefs_b.stamp, prefs_a.stamp);
+
+        // B flips a newer write back on; replaying A's older event
+        // is stale and changes nothing.
+        let mut prefs_b2 = db_b.sync_prefs().unwrap();
+        prefs_b2.sync_images = true;
+        let event_b = b.save_sync_prefs(&mut db_b, &mut prefs_b2).unwrap();
+        a.apply(&mut db_a, &event_b).unwrap();
+        b.apply(&mut db_b, &event).unwrap();
+        assert!(db_a.sync_prefs().unwrap().sync_images);
+        assert!(db_b.sync_prefs().unwrap().sync_images);
+    }
+
+    #[test]
+    fn backfill_audio_blobs_hashes_existing_recordings_once() {
+        let mut db = Database::open_in_memory().unwrap();
+        let (mut engine, _) = node(&mut db);
+        let base =
+            std::env::temp_dir().join(format!("essencia-backfill-test-{}", std::process::id()));
+        let audio_dir = base.join("audio");
+        let blob_dir = base.join("blobs");
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        let wav = audio_dir.join("memo.wav");
+        std::fs::write(&wav, b"RIFFfake-wav-bytes").unwrap();
+
+        // A pre-backfill voice capture: local path, no asset.
+        let mut capture = Capture::voice(
+            "memo",
+            wav.to_string_lossy().into_owned(),
+            SyncStamp::legacy(),
+        );
+        engine.save_capture(&mut db, &mut capture).unwrap();
+        assert!(capture.audio_asset.is_none());
+
+        let count = engine.backfill_audio_blobs(&mut db, &blob_dir).unwrap();
+        assert_eq!(count, 1);
+        let stored = db.capture(&capture.id).unwrap().unwrap();
+        let hash = stored.audio_asset.clone().expect("asset backfilled");
+        assert_eq!(hash, crate::crypto::content_hash(b"RIFFfake-wav-bytes"));
+        assert_eq!(
+            std::fs::read(blob_dir.join(&hash)).unwrap(),
+            b"RIFFfake-wav-bytes"
+        );
+        // Idempotent: a second pass backfills nothing new.
+        assert_eq!(engine.backfill_audio_blobs(&mut db, &blob_dir).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

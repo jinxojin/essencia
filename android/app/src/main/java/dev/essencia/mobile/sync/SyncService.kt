@@ -107,19 +107,16 @@ class SyncService : Service() {
         futures += executor.submit {
             val finalText = try {
                 val blobDir = File(filesDir, BLOB_DIR_NAME).apply { mkdirs() }
-                // Wanted = blob hashes referenced by local captures
-                // whose files are missing here (ADR-0006 §6). The
-                // transport re-verifies every hash on send/receive.
-                val wanted = core.listCaptures(500u)
-                    .flatMap { capture ->
-                        listOfNotNull(capture.audioAsset, capture.imageAsset)
-                    }
-                    .filter { hash -> !File(blobDir, hash).exists() }
-                    .distinct()
+                // No shell-computed wanted list: the transport runs
+                // the blob phase AFTER the batches (`BatchesDone`)
+                // and recomputes wants from the post-batch workspace
+                // filtered by the synced SyncPrefs, so media and
+                // prefs synced in this session take effect in the
+                // same session. Hashes are re-verified on transfer.
                 val outcome = transport.syncPeer(
                     peerNodeId,
                     blobDir.absolutePath,
-                    wanted,
+                    emptyList(),
                 )
                 if (outcome.cancelled) {
                     "Sync cancelled"

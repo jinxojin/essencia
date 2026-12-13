@@ -12,7 +12,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::{CryptoError, SealedEnvelope, VaultKey, event_aad};
-use crate::domain::{Capture, Collection, SpaceEvent, Task};
+use crate::domain::{Capture, Collection, SpaceEvent, SyncPrefs, Task};
 use crate::hlc::Hlc;
 use crate::ids::{DeviceId, EntityId};
 
@@ -28,6 +28,8 @@ pub enum EntityKind {
     SpaceEvent,
     /// `collections` row.
     Collection,
+    /// Vault-synced sync preferences singleton (`vault_meta` row).
+    SyncPrefs,
 }
 
 impl EntityKind {
@@ -38,6 +40,7 @@ impl EntityKind {
             Self::Task => "task",
             Self::SpaceEvent => "event",
             Self::Collection => "collection",
+            Self::SyncPrefs => "sync_prefs",
         }
     }
 
@@ -48,6 +51,7 @@ impl EntityKind {
             "task" => Some(Self::Task),
             "event" => Some(Self::SpaceEvent),
             "collection" => Some(Self::Collection),
+            "sync_prefs" => Some(Self::SyncPrefs),
             _ => None,
         }
     }
@@ -249,6 +253,23 @@ impl SyncEvent {
                 Op::Upsert
             },
             collection,
+        )
+    }
+
+    /// Convenience: build a sync-prefs singleton upsert event.
+    pub fn sync_prefs_upsert(vault: &VaultKey, prefs: &SyncPrefs) -> Result<Self, SyncError> {
+        Self::seal(
+            vault,
+            prefs.stamp.device.clone(),
+            prefs.stamp.hlc,
+            EntityKind::SyncPrefs,
+            crate::domain::SYNC_PREFS_ENTITY_ID,
+            if prefs.stamp.deleted {
+                Op::Delete
+            } else {
+                Op::Upsert
+            },
+            prefs,
         )
     }
 }

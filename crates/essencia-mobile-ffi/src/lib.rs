@@ -20,14 +20,13 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use essencia_core::ffi::{CoreError, CoreHandle};
 use essencia_core::ids::DeviceId;
 use essencia_core::workspace::Workspace;
-use essencia_transport::blobs::MAX_BLOB_BYTES;
+use essencia_transport::BlobExchange;
 use essencia_transport::iroh_transport::{
     CancelToken, IrohError, SessionControl, SessionStats, send_pair_request,
     sync_now_with_blobs_controlled,
 };
 use essencia_transport::lan_discovery::bind_endpoint_lan;
 use essencia_transport::pairing::PairRequestPayload;
-use essencia_transport::{BlobExchange, BlobOffer};
 use iroh::SecretKey;
 use tokio::runtime::Runtime;
 
@@ -562,24 +561,16 @@ impl TransportHandle {
             return Err(failure("peer is not paired"));
         }
 
-        // Offer every blob file present in blob_dir as a streaming
-        // file offer (the session only sends hashes the peer wants;
-        // the sender streams from disk — no whole-file buffering).
-        let mut offer: Vec<BlobOffer> = Vec::new();
+        // Dynamic post-batch exchange: the session recomputes
+        // offers (blob files in `blob_dir`, streamed from disk — no
+        // whole-file buffering) and wants (referenced hashes missing
+        // locally, filtered by the synced `SyncPrefs`) after both
+        // sides finish batches, so media synced in this session —
+        // and prefs flips — take effect in the same session. The
+        // legacy `wanted_hashes` argument is superseded by that
+        // recomputation and ignored.
+        let _ = &wanted_hashes;
         let dir = Path::new(blob_dir);
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let is_file = entry.file_type().map(|t| t.is_file()).unwrap_or(false);
-                let size = entry.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
-                if is_file
-                    && size <= MAX_BLOB_BYTES
-                    && let Some(hash) = path.file_name().and_then(|n| n.to_str())
-                {
-                    offer.push(BlobOffer::file(hash.to_string(), path, size));
-                }
-            }
-        }
 
         let token = Arc::new(CancelToken::new());
         if let Ok(mut slot) = self.cancel.lock() {
@@ -598,10 +589,7 @@ impl TransportHandle {
         let workspace = Arc::clone(&self.workspace);
         let device = self.device.clone();
         let secret = self.secret.clone();
-        let exchange = BlobExchange {
-            offer,
-            wanted: wanted_hashes,
-        };
+        let exchange = BlobExchange::dynamic(dir.to_path_buf());
         let session = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             runtime.block_on(async move {
                 let (endpoint, discovery) = bind_endpoint_lan(&device, Some(secret)).await?;
@@ -1124,6 +1112,7 @@ mod tests {
                 BlobExchange {
                     offer: vec![],
                     wanted: vec![hash_b_side],
+                    blob_dir: None,
                 },
             )
             .await

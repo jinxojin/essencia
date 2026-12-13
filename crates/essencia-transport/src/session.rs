@@ -88,6 +88,7 @@ pub fn handle_message(
         // the pure batch session ignores them.
         Message::Hello { .. }
         | Message::Done
+        | Message::BatchesDone
         | Message::BlobWant { .. }
         | Message::BlobBegin { .. }
         | Message::BlobChunk { .. }
@@ -103,6 +104,80 @@ pub fn handle_message(
 /// Convenience page size matching the transport contract.
 pub fn default_limit() -> usize {
     DEFAULT_BATCH_LIMIT
+}
+
+/// Recomputes a dynamic [`BlobExchange`](crate::blobs::BlobExchange)
+/// from the post-batch workspace: offers every blob file present in
+/// `blob_dir`, and wants every hash referenced by a live capture
+/// that is missing locally — `image_asset` hashes only when the
+/// synced `SyncPrefs.sync_images` is on, `audio_asset` hashes only
+/// when `sync_audio` is on. Called by the iroh session after both
+/// sides signal `BatchesDone`, so captures and prefs synced in
+/// this very session already shape the blob phase.
+pub fn dynamic_blob_exchange(
+    db: &Database,
+    blob_dir: &std::path::Path,
+) -> Result<crate::blobs::BlobExchange, SessionError> {
+    use crate::blobs::{BlobExchange, BlobOffer, MAX_BLOB_BYTES};
+
+    let prefs = db.sync_prefs()?;
+    let mut offer = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(blob_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_file = entry.file_type().map(|t| t.is_file()).unwrap_or(false);
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
+            if is_file
+                && size <= MAX_BLOB_BYTES
+                && let Some(hash) = path.file_name().and_then(|n| n.to_str())
+            {
+                offer.push(BlobOffer::file(hash.to_string(), path, size));
+            }
+        }
+    }
+
+    // Active captures page by page (stable cursor), plus trashed
+    // ones so a restore never has to wait for a later sync.
+    let mut referenced: Vec<String> = Vec::new();
+    let mut consider = |capture: &essencia_core::domain::Capture| {
+        if prefs.sync_images
+            && let Some(hash) = &capture.image_asset
+            && !referenced.contains(hash)
+        {
+            referenced.push(hash.clone());
+        }
+        if prefs.sync_audio
+            && let Some(hash) = &capture.audio_asset
+            && !referenced.contains(hash)
+        {
+            referenced.push(hash.clone());
+        }
+    };
+    let mut before: Option<essencia_core::ids::EntityId> = None;
+    loop {
+        let page = db.list_captures_page(500, before.as_ref())?;
+        let exhausted = page.len() < 500;
+        before = page.last().map(|capture| capture.id.clone());
+        for capture in &page {
+            consider(capture);
+        }
+        if exhausted {
+            break;
+        }
+    }
+    for capture in db.list_trashed_captures(1_000_000)? {
+        consider(&capture);
+    }
+
+    let wanted = referenced
+        .into_iter()
+        .filter(|hash| !blob_dir.join(hash).is_file())
+        .collect();
+    Ok(BlobExchange {
+        offer,
+        wanted,
+        blob_dir: Some(blob_dir.to_path_buf()),
+    })
 }
 
 /// Session failures: store trouble, engine trouble, or corrupt cursor state.

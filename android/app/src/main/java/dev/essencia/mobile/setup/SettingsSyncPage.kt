@@ -28,6 +28,10 @@ internal fun SettingsSyncPage(
     transportReady: Boolean,
     onSyncNow: () -> Unit,
     onOpenPairing: () -> Unit,
+    syncImages: Boolean = true,
+    syncAudio: Boolean = true,
+    onSyncImagesChange: (Boolean) -> Unit = {},
+    onSyncAudioChange: (Boolean) -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
 
@@ -75,6 +79,31 @@ internal fun SettingsSyncPage(
                 }
             }
         }
+    }
+    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+    EssenciaCard(padding = EssenciaSpacing.lg) {
+        SettingsCardTitle("Media sync")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        SettingsSwitchSection(
+            title = "Sync pictures",
+            description = "Send and receive picture blobs with " +
+                "paired devices. Turning this off keeps captures " +
+                "and lets synced pictures arrive on the next " +
+                "sync after it is back on.",
+            checked = syncImages,
+            onCheckedChange = onSyncImagesChange,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        SettingsSwitchSection(
+            title = "Sync voice memos",
+            description = "Send and receive voice memo audio " +
+                "with paired devices. Turning this off keeps " +
+                "recordings local until it is back on.",
+            checked = syncAudio,
+            onCheckedChange = onSyncAudioChange,
+        )
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
     EssenciaCard(padding = EssenciaSpacing.lg) {

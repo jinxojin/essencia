@@ -50,6 +50,7 @@ import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.theme.EssenciaTokens
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -437,6 +438,10 @@ internal fun ComposerContent(
                                         saved.id,
                                         file.absolutePath,
                                         durationMs.toULong(),
+                                        File(
+                                            context.filesDir,
+                                            "blobs",
+                                        ).absolutePath,
                                     )
                                 }
                             }.getOrDefault(false)
@@ -446,6 +451,7 @@ internal fun ComposerContent(
                                 AutoProcessQueue.enqueue(
                                     context, doneId,
                                 )
+                                AutoSync.schedule(context)
                             }
                             busy = false
                             done(ok && doneId != null)
@@ -534,6 +540,7 @@ internal fun ComposerContent(
                                     AutoProcessQueue.enqueue(
                                         context, doneId,
                                     )
+                                    AutoSync.schedule(context)
                                     exiting = true
                                 } else {
                                     busy = false

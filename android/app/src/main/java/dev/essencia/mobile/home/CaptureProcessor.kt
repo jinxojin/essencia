@@ -34,6 +34,7 @@ import dev.essencia.mobile.capture.clipboardSuggestionKey
 import dev.essencia.mobile.capture.sharedTextBody
 import dev.essencia.mobile.capture.sharedTextTitle
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
+import dev.essencia.mobile.sync.AutoSync
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -116,6 +117,11 @@ class CaptureProcessor(
     private var clipboardProbeSeq = 0
 
     /** Handled keys, loaded from prefs on first use this process. */
+    /** A local user write landed: debounce a silent LAN auto-sync. */
+    private fun noteWritten() {
+        AutoSync.schedule(context)
+    }
+
     private fun handledClipboardKeys(): MutableList<String> {
         val existing = clipboardHandledKeys
         if (existing != null) return existing
@@ -249,6 +255,7 @@ class CaptureProcessor(
                 }
                 rememberHandledClipboard(key)
                 refreshNotes()
+                noteWritten()
                 // Silent success (ADR-0067 pattern, requested
                 // 2026-12-13): no notice banner — the suggestion
                 // disappearing is the confirmation. Errors above
@@ -312,9 +319,14 @@ class CaptureProcessor(
                         title = "Voice note",
                         audioPath = file.absolutePath,
                         durationMs = durationMs.toULong(),
+                        blobDir = java.io.File(
+                            context.filesDir,
+                            "blobs",
+                        ).absolutePath,
                     )
                 }
                 refreshNotes()
+                noteWritten()
                 notice = if (AutoProcessQueue.isEnabled(context)) {
                     "Voice note saved (${saved.audioDuration ?: ""}). Processing on-device…"
                 } else {
@@ -377,6 +389,7 @@ class CaptureProcessor(
             try {
                 withContext(Dispatchers.IO) { current.trashCapture(note.id) }
                 refreshNotes()
+                noteWritten()
                 onTrashed()
                 // Silent (requested 2026-12-13): the card leaving
                 // the list is the confirmation; no notice banner.
@@ -395,6 +408,7 @@ class CaptureProcessor(
                     current.setCaptureCollections(note.id, collectionIds)
                 }
                 refreshNotes()
+                noteWritten()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -504,6 +518,7 @@ class CaptureProcessor(
                     )
                 }
                 refreshNotes()
+                noteWritten()
                 // Silent on success (ADR-0067): the orbiting border
                 // stops, the AI title/summary land on the card, and
                 // the pending count moves — the old "Processed
@@ -651,6 +666,7 @@ fun rememberCaptureProcessor(
             }
             sharedTextState.value = null
             processor.refreshNotes()
+            AutoSync.schedule(context)
             processor.maybeAutoProcess(saved.id)
             processor.notice = "Shared text saved as a note."
         } catch (e: CancellationException) {
@@ -690,6 +706,7 @@ fun rememberCaptureProcessor(
                     )
                 }
                 processor.refreshNotes()
+                AutoSync.schedule(context)
                 processor.notice = "Shared image saved."
                 processor.maybeAutoProcess(saved.id)
             } catch (e: CancellationException) {

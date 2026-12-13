@@ -342,10 +342,46 @@ fun SettingsScreen(
             Manifest.permission.POST_NOTIFICATIONS,
         ) != PackageManager.PERMISSION_GRANTED
 
+    // Vault-synced media-sync toggles (default on): loaded from the
+    // core singleton so both devices show the converged values.
+    var syncImagesPref by remember { mutableStateOf(true) }
+    var syncAudioPref by remember { mutableStateOf(true) }
+
+    fun setSyncPrefs(syncImages: Boolean, syncAudio: Boolean) {
+        val currentCore = core ?: return
+        val previousImages = syncImagesPref
+        val previousAudio = syncAudioPref
+        syncImagesPref = syncImages
+        syncAudioPref = syncAudio
+        settingsScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    currentCore.setSyncPrefs(syncImages, syncAudio)
+                }
+                // A prefs write is a user write: the scaffold's
+                // data-changed hook schedules the silent auto-sync,
+                // and the post-batch blob phase applies the new
+                // filter in that same session.
+                onDataChanged()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                syncImagesPref = previousImages
+                syncAudioPref = previousAudio
+            }
+        }
+    }
+
     LaunchedEffect(core) {
         if (core != null) {
             peers = withContext(Dispatchers.IO) {
                 runCatching { core.pairedDevices() }.getOrDefault(emptyList())
+            }
+            withContext(Dispatchers.IO) {
+                runCatching { core.getSyncPrefs() }.getOrNull()?.let { prefs ->
+                    syncImagesPref = prefs.syncImages
+                    syncAudioPref = prefs.syncAudio
+                }
             }
         }
         storage = withContext(Dispatchers.IO) {
@@ -514,6 +550,10 @@ fun SettingsScreen(
                         transportReady = transportReady,
                         onSyncNow = onSyncNow,
                         onOpenPairing = onOpenPairing,
+                        syncImages = syncImagesPref,
+                        syncAudio = syncAudioPref,
+                        onSyncImagesChange = { setSyncPrefs(it, syncAudioPref) },
+                        onSyncAudioChange = { setSyncPrefs(syncImagesPref, it) },
                     )
                     SetupPage.About -> SettingsAboutPage()
                 }

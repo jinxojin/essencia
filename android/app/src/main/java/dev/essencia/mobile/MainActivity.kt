@@ -136,6 +136,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        dev.essencia.mobile.sync.AutoSync.markForeground()
+    }
+
+    override fun onPause() {
+        dev.essencia.mobile.sync.AutoSync.markBackground()
+        super.onPause()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

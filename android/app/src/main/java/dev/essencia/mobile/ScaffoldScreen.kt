@@ -180,6 +180,14 @@ internal fun EssenciaScaffoldScreen(
                 val transportHandle = newTransportHandle(opened, identity.endpointSecretBase64)
                 SyncStateHolder.core = opened
                 SyncStateHolder.transport = transportHandle
+                // Voice backfill (idempotent): recordings saved
+                // before audio_asset hashing hash into blobs/ now,
+                // so they can sync as blobs from this session on.
+                runCatching {
+                    opened.backfillAudioBlobs(
+                        java.io.File(context.filesDir, "blobs").absolutePath,
+                    )
+                }
                 OpenWorkspace(
                     core = opened,
                     deviceId = identity.deviceId,
@@ -321,6 +329,7 @@ internal fun EssenciaScaffoldScreen(
                     )
                 }
                 tasks = tasks.map { if (it.id == updated.id) updated else it }
+                dev.essencia.mobile.sync.AutoSync.schedule(context)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -380,6 +389,11 @@ internal fun EssenciaScaffoldScreen(
                             )
                             SyncStateHolder.core = newCore
                             SyncStateHolder.transport = newTransport
+                            runCatching {
+                                newCore.backfillAudioBlobs(
+                                    java.io.File(context.filesDir, "blobs").absolutePath,
+                                )
+                            }
                             if (!wipe) currentHandle.close()
                             newCore to newTransport
                         }
@@ -434,6 +448,7 @@ internal fun EssenciaScaffoldScreen(
                 core = current,
                 onBack = { showTrash = false },
                 onChanged = {
+                    dev.essencia.mobile.sync.AutoSync.schedule(context)
                     scope.launch {
                         processor.refreshNotes()
                         trashCount = withContext(Dispatchers.IO) {
@@ -619,6 +634,7 @@ internal fun EssenciaScaffoldScreen(
                                         )
                                     }
                                     loadCollections(current)
+                                    dev.essencia.mobile.sync.AutoSync.schedule(context)
                                     processor.notice = "Collection created."
                                 } catch (e: kotlinx.coroutines.CancellationException) {
                                     throw e
@@ -639,6 +655,7 @@ internal fun EssenciaScaffoldScreen(
                                     }
                                     loadCollections(current)
                                     processor.refreshNotes()
+                                    dev.essencia.mobile.sync.AutoSync.schedule(context)
                                     processor.notice = "Collection deleted."
                                 } catch (e: kotlinx.coroutines.CancellationException) {
                                     throw e
@@ -689,6 +706,7 @@ internal fun EssenciaScaffoldScreen(
                     onOpenPairing = { showPairing = true },
                     onOpenTrash = { showTrash = true },
                     onDataChanged = {
+                        dev.essencia.mobile.sync.AutoSync.schedule(context)
                         val current = handle
                         if (current != null) {
                             scope.launch {
@@ -816,6 +834,7 @@ internal fun EssenciaScaffoldScreen(
                                 inspectorContext = withContext(Dispatchers.IO) {
                                     current.inspectorContext(inspectorNote.id)
                                 }
+                                dev.essencia.mobile.sync.AutoSync.schedule(context)
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -837,6 +856,7 @@ internal fun EssenciaScaffoldScreen(
                                     current.inspectorContext(inspectorNote.id)
                                 }
                                 processor.refreshNotes()
+                                dev.essencia.mobile.sync.AutoSync.schedule(context)
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -860,6 +880,7 @@ internal fun EssenciaScaffoldScreen(
                                 }
                                 fetchedInspectorNote = updated
                                 processor.refreshNotes()
+                                dev.essencia.mobile.sync.AutoSync.schedule(context)
                                 inspectorContext = withContext(Dispatchers.IO) {
                                     current.inspectorContext(inspectorNote.id)
                                 }

@@ -44,4 +44,6 @@ pub use pairing::{
     PairRequestPayload, encode_pair_frame, open_pair_request, seal_pair_request,
 };
 #[cfg(feature = "store")]
-pub use session::{HandleResult, SessionError, default_limit, handle_message, next_batch};
+pub use session::{
+    HandleResult, SessionError, default_limit, dynamic_blob_exchange, handle_message, next_batch,
+};

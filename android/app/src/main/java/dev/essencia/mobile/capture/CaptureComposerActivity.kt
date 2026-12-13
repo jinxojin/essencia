@@ -208,6 +208,16 @@ class CaptureComposerActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        dev.essencia.mobile.sync.AutoSync.markForeground()
+    }
+
+    override fun onPause() {
+        dev.essencia.mobile.sync.AutoSync.markBackground()
+        super.onPause()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // The pre-attach post{} hide is a no-op (controller needs an

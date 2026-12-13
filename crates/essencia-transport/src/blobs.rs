@@ -33,12 +33,37 @@ pub struct BlobExchange {
     pub offer: Vec<BlobOffer>,
     /// BLAKE3 hex digests this side is missing and wants the peer to send.
     pub wanted: Vec<String>,
+    /// When set, the exchange is *dynamic*: after both sides finish
+    /// batches (see `Message::BatchesDone`) the session recomputes
+    /// offers (every blob file in this directory) and wants (blob
+    /// hashes referenced by the post-batch workspace, filtered by
+    /// the synced `SyncPrefs`, that are missing locally) from the
+    /// live workspace instead of using the static lists above. This
+    /// is what makes a capture synced in this session receive its
+    /// blob in the same session, and a prefs flip take effect
+    /// immediately.
+    pub blob_dir: Option<PathBuf>,
 }
 
 impl BlobExchange {
     /// No blobs either way (plain sync-only session).
     pub fn empty() -> Self {
         Self::default()
+    }
+
+    /// A dynamic exchange over the shell's blob directory (files
+    /// named by their BLAKE3 hash; recomputed post-batch).
+    pub fn dynamic(blob_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            offer: Vec::new(),
+            wanted: Vec::new(),
+            blob_dir: Some(blob_dir.into()),
+        }
+    }
+
+    /// Whether this exchange is recomputed post-batch from a blob dir.
+    pub fn is_dynamic(&self) -> bool {
+        self.blob_dir.is_some()
     }
 }
 

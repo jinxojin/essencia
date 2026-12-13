@@ -36,6 +36,12 @@ pub enum Message {
     Ack { ack: Ack },
     /// Our outbound side is finished; the stream is closed right after.
     Done,
+    /// Our outbound batches are finished and ACKed by the peer. Sent
+    /// before the blob phase: both sides recompute their `BlobWant`
+    /// from the post-batch workspace only after this arrives, so a
+    /// capture synced in this very session gets its blob in the same
+    /// session (single-session media sync).
+    BatchesDone,
     /// Blob phase opening: hashes (BLAKE3 hex) the sender is missing and
     /// wants the peer to send. Sent once per session by each side.
     BlobWant { hashes: Vec<String> },
@@ -183,6 +189,7 @@ mod tests {
     #[test]
     fn blob_frames_round_trip() {
         let messages = vec![
+            Message::BatchesDone,
             Message::BlobWant {
                 hashes: vec!["a".repeat(64)],
             },

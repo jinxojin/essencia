@@ -14,8 +14,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::crypto::SealedEnvelope;
 use crate::domain::{
-    AiStamp, Capture, CaptureKind, CaptureLink, Collection, CollectionKind, SpaceEvent, SyncStamp,
-    Task, TaskStatus, normalize_tags,
+    AiStamp, Capture, CaptureKind, CaptureLink, Collection, CollectionKind, SpaceEvent, SyncPrefs,
+    SyncStamp, Task, TaskStatus, normalize_tags,
 };
 use crate::hlc::Hlc;
 use crate::ids::{DeviceId, EntityId};
@@ -287,6 +287,37 @@ impl Database {
             }
             None => Ok(None),
         }
+    }
+
+    /// Live captures that carry a local `audio_path` but no synced
+    /// `audio_asset` yet (voice backfill sources, oldest first).
+    pub fn captures_needing_audio_backfill(&self) -> Result<Vec<Capture>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT capture_id, source_id, kind, title, summary, body, audio_duration,
+                    image_caption, image_asset, created_at, audio_path, transcript,
+                    ai_status, ai_discarded_image, hlc, origin_device, deleted,
+                    deleted_at, ai_hlc, ai_origin_device, audio_asset
+             FROM captures
+             WHERE deleted = 0 AND audio_path IS NOT NULL AND audio_asset IS NULL
+             ORDER BY rowid ASC",
+        )?;
+        let rows = stmt.query_map([], row_to_capture)?;
+        let mut captures = rows.collect::<Result<Vec<_>, _>>()?;
+        for capture in &mut captures {
+            self.hydrate(capture)?;
+        }
+        Ok(captures)
+    }
+
+    /// Number of live captures referencing `hash` as their audio blob
+    /// (blob replacement deletes the old file only at zero).
+    pub fn captures_with_audio_asset(&self, hash: &str) -> Result<usize, StoreError> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM captures WHERE audio_asset = ?1 AND deleted = 0",
+            params![hash],
+            |row| row.get(0),
+        )?;
+        Ok(count.max(0) as usize)
     }
 
     /// Number of live captures referencing `hash` as their image blob
@@ -605,13 +636,24 @@ impl Database {
 
     fn append_event_on(conn: &Connection, event: &SyncEvent) -> Result<i64, StoreError> {
         let payload = serde_json::to_string(&event.payload).map_err(|_| StoreError::Encoding)?;
+        // Migration 0008 (immutable, shared with desktop) CHECKs
+        // `entity_kind` against the four table kinds, so the
+        // sync-prefs singleton — which has no table — is stored
+        // under `collection` and recognised on read by its fixed
+        // singleton entity id (see `events_after`). The wire format
+        // carries the real `sync_prefs` kind; only this local
+        // storage spelling differs.
+        let stored_kind = match event.entity_kind {
+            EntityKind::SyncPrefs => EntityKind::Collection.as_str(),
+            kind => kind.as_str(),
+        };
         conn.execute(
             "INSERT OR IGNORE INTO sync_events
                 (event_id, entity_kind, entity_id, op, hlc, ai_hlc, ai_device, device_id, payload_json, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, COALESCE(?10, datetime('now')))",
             params![
                 event.event_id.to_string(),
-                event.entity_kind.as_str(),
+                stored_kind,
                 event.entity_id,
                 event.op.as_str(),
                 event.hlc.encode(),
@@ -700,6 +742,79 @@ impl Database {
         Ok(seq)
     }
 
+    fn upsert_sync_prefs_on(conn: &Connection, prefs: &SyncPrefs) -> Result<(), StoreError> {
+        // `sync.prefs.json` carries the toggles; `.hlc`/`.device`
+        // duplicate the stamp for cheap `local_stamp` reads.
+        let toggles = serde_json::json!({
+            "sync_images": prefs.sync_images,
+            "sync_audio": prefs.sync_audio,
+        })
+        .to_string();
+        for (key, value) in [
+            ("sync.prefs.json", toggles),
+            ("sync.prefs.hlc", prefs.stamp.hlc.encode()),
+            ("sync.prefs.device", prefs.stamp.device.as_str().to_string()),
+        ] {
+            Self::set_meta_on(conn, key, &value)?;
+        }
+        Ok(())
+    }
+
+    /// Atomically upserts the sync-prefs singleton and appends its
+    /// sync event.
+    pub fn upsert_sync_prefs_logged(
+        &mut self,
+        prefs: &SyncPrefs,
+        event: &SyncEvent,
+        meta: Option<(&str, &str)>,
+    ) -> Result<i64, StoreError> {
+        let tx = self.conn.transaction()?;
+        Self::upsert_sync_prefs_on(&tx, prefs)?;
+        let seq = Self::append_event_on(&tx, event)?;
+        if let Some((key, value)) = meta {
+            Self::set_meta_on(&tx, key, value)?;
+        }
+        tx.commit()?;
+        Ok(seq)
+    }
+
+    /// The vault-synced sync preferences, or factory defaults
+    /// (both media kinds on, legacy stamp) when no prefs write has
+    /// landed on this device yet.
+    pub fn sync_prefs(&self) -> Result<SyncPrefs, StoreError> {
+        let toggles = self.meta("sync.prefs.json")?;
+        let hlc = self.meta("sync.prefs.hlc")?;
+        let device = self.meta("sync.prefs.device")?;
+        if toggles.is_none() && hlc.is_none() {
+            return Ok(SyncPrefs::defaults());
+        }
+        let mut prefs = SyncPrefs::defaults();
+        if let Some(raw) = &toggles
+            && let Ok(value) = serde_json::from_str::<serde_json::Value>(raw)
+        {
+            prefs.sync_images = value
+                .get("sync_images")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true);
+            prefs.sync_audio = value
+                .get("sync_audio")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true);
+        }
+        prefs.stamp = SyncStamp {
+            hlc: hlc
+                .as_deref()
+                .and_then(|raw| Hlc::decode(raw).ok())
+                .unwrap_or(Hlc::ZERO),
+            device: device
+                .as_deref()
+                .and_then(|raw| DeviceId::parse(raw).ok())
+                .unwrap_or_else(DeviceId::legacy),
+            deleted: false,
+        };
+        Ok(prefs)
+    }
+
     /// Atomically appends a (stale) event and optional meta — the apply
     /// path for events that lost the conflict check but must still be logged.
     pub fn append_event_logged(
@@ -771,11 +886,23 @@ impl Database {
         let mut events = Vec::new();
         for row in rows {
             let c = row?;
+            // Storage spelling for the prefs singleton (see
+            // `append_event_on`): a `collection` row whose entity
+            // id is the fixed prefs singleton id round-trips back
+            // to the real kind.
+            let stored_kind =
+                EntityKind::parse(&c[1]).ok_or(StoreError::Corrupt("sync_events.entity_kind"))?;
+            let entity_kind = if stored_kind == EntityKind::Collection
+                && c[2] == crate::domain::SYNC_PREFS_ENTITY_ID
+            {
+                EntityKind::SyncPrefs
+            } else {
+                stored_kind
+            };
             events.push(SyncEvent {
                 event_id: EntityId::parse(&c[0])
                     .map_err(|_| StoreError::Corrupt("sync_events.event_id"))?,
-                entity_kind: EntityKind::parse(&c[1])
-                    .ok_or(StoreError::Corrupt("sync_events.entity_kind"))?,
+                entity_kind,
                 entity_id: c[2].clone(),
                 op: Op::parse(&c[3]).ok_or(StoreError::Corrupt("sync_events.op"))?,
                 hlc: Hlc::decode(&c[4]).map_err(|_| StoreError::Corrupt("sync_events.hlc"))?,
@@ -852,11 +979,30 @@ impl Database {
         kind: EntityKind,
         entity_id: &str,
     ) -> Result<Option<SyncStamp>, StoreError> {
+        if kind == EntityKind::SyncPrefs {
+            // Singleton prefs live in vault_meta, not a table: the
+            // stamp is genuinely absent until a prefs event lands
+            // (legacy-stamped defaults would lose to every write).
+            let hlc = self.meta("sync.prefs.hlc")?;
+            return Ok(match hlc {
+                Some(raw) => Some(SyncStamp {
+                    hlc: Hlc::decode(&raw).unwrap_or(Hlc::ZERO),
+                    device: self
+                        .meta("sync.prefs.device")?
+                        .and_then(|device| DeviceId::parse(&device).ok())
+                        .unwrap_or_else(DeviceId::legacy),
+                    deleted: false,
+                }),
+                None => None,
+            });
+        }
         let (table, column) = match kind {
             EntityKind::Capture => ("captures", "capture_id"),
             EntityKind::Task => ("tasks", "task_id"),
             EntityKind::SpaceEvent => ("events", "event_id"),
             EntityKind::Collection => ("collections", "collection_id"),
+            // Handled above; the singleton has no table row.
+            EntityKind::SyncPrefs => unreachable!("sync prefs handled above"),
         };
         let sql = format!("SELECT hlc, origin_device, deleted FROM {table} WHERE {column} = ?1");
         let row = self

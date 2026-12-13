@@ -7,7 +7,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use crate::crypto::VaultKey;
 use crate::derive::smart_rule_matches_capture;
-use crate::domain::{Capture, CollectionKind, SyncStamp, TaskStatus};
+use crate::domain::{Capture, CollectionKind, SyncPrefs, SyncStamp, TaskStatus};
 use crate::ids::{DeviceId, EntityId};
 use crate::store::Database;
 use crate::sync::EventBatch;
@@ -170,16 +170,72 @@ impl CoreHandle {
         title: String,
         audio_path: String,
         duration_ms: u64,
+        blob_dir: String,
     ) -> Result<CaptureFfi, CoreError> {
         if audio_path.trim().is_empty() {
             return Err(failure("audio path required for a voice note"));
         }
-        let mut capture = Capture::voice(title, audio_path, SyncStamp::legacy());
+        let mut capture = Capture::voice(title, audio_path.clone(), SyncStamp::legacy());
         capture.audio_duration = Some(format_duration_mm_ss(duration_ms));
+        // Hash the recording into the blob store and point
+        // `audio_asset` at it (mirroring `image_asset`), so the
+        // audio can sync as a blob. An empty `blob_dir` keeps the
+        // capture local-only (`backfill_audio_blobs` can ingest it
+        // later); an unreadable file fails the save honestly.
+        if !blob_dir.trim().is_empty() {
+            let ingested = crate::engine::ingest_audio_blob_file(
+                &audio_path,
+                std::path::Path::new(&blob_dir),
+                &mut capture,
+            )?;
+            if !ingested {
+                return Err(failure("audio file could not be read"));
+            }
+        }
         let mut inner = self.lock()?;
         let CoreInner { db, engine } = &mut *inner;
         engine.save_capture(db, &mut capture)?;
         Ok(CaptureFfi::from(&capture))
+    }
+
+    /// Hashes every existing local voice recording that has an
+    /// `audio_path` but no `audio_asset` into `blob_dir` and logs
+    /// the updated captures (idempotent). Returns how many
+    /// captures were backfilled.
+    pub fn backfill_audio_blobs(&self, blob_dir: String) -> Result<u32, CoreError> {
+        if blob_dir.trim().is_empty() {
+            return Err(failure("blob directory required"));
+        }
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        let count = engine.backfill_audio_blobs(db, std::path::Path::new(&blob_dir))?;
+        Ok(u32::try_from(count).unwrap_or(u32::MAX))
+    }
+
+    /// The vault-synced sync preferences (both media kinds on
+    /// until a prefs write lands).
+    pub fn get_sync_prefs(&self) -> Result<SyncPrefsFfi, CoreError> {
+        let inner = self.lock()?;
+        Ok(SyncPrefsFfi::from(&inner.db.sync_prefs()?))
+    }
+
+    /// Sets and logs the vault-synced sync preferences; the write
+    /// converges on both devices by HLC last-writer-wins and takes
+    /// effect in the same sync session's post-batch blob phase.
+    pub fn set_sync_prefs(
+        &self,
+        sync_images: bool,
+        sync_audio: bool,
+    ) -> Result<SyncPrefsFfi, CoreError> {
+        let mut prefs = SyncPrefs {
+            sync_images,
+            sync_audio,
+            stamp: SyncStamp::legacy(),
+        };
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        engine.save_sync_prefs(db, &mut prefs)?;
+        Ok(SyncPrefsFfi::from(&prefs))
     }
 
     /// Saves an image file as a screenshot capture (ADR-0012): hashes
@@ -257,6 +313,7 @@ impl CoreHandle {
         id: String,
         audio_path: String,
         duration_ms: u64,
+        blob_dir: String,
     ) -> Result<CaptureFfi, CoreError> {
         if audio_path.trim().is_empty() {
             return Err(failure("audio path required"));
@@ -267,10 +324,33 @@ impl CoreHandle {
             .db
             .capture(&entity)?
             .ok_or_else(|| failure("capture not found"))?;
-        capture.audio_path = Some(audio_path);
+        capture.audio_path = Some(audio_path.clone());
         capture.audio_duration = Some(format_duration_mm_ss(duration_ms));
+        // Ingest into the blob store like `save_voice_note`; the
+        // replaced audio blob is removed when no live capture
+        // references it any more.
+        let old_audio = capture.audio_asset.clone();
+        if !blob_dir.trim().is_empty() {
+            let ingested = crate::engine::ingest_audio_blob_file(
+                &audio_path,
+                std::path::Path::new(&blob_dir),
+                &mut capture,
+            )?;
+            if !ingested {
+                return Err(failure("audio file could not be read"));
+            }
+        }
+        let new_audio = capture.audio_asset.clone();
         let CoreInner { db, engine } = &mut *inner;
         engine.save_capture(db, &mut capture)?;
+        if !blob_dir.trim().is_empty()
+            && let Some(old_hash) = &old_audio
+            && Some(old_hash) != new_audio.as_ref()
+            && db.captures_with_audio_asset(old_hash)? == 0
+        {
+            // Best effort: an orphaned blob is harmless storage waste.
+            let _ = std::fs::remove_file(std::path::Path::new(&blob_dir).join(old_hash));
+        }
         Ok(CaptureFfi::from(&capture))
     }
 

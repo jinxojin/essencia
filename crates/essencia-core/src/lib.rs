@@ -43,8 +43,8 @@ pub mod workspace;
 pub use backup::{BackupFiles, BackupSnapshot, WorkspaceBackup};
 pub use crypto::{CryptoError, DeviceIdentity, SealedEnvelope, VaultKey, content_hash};
 pub use domain::{
-    AiStamp, Capture, CaptureKind, CaptureLink, Collection, CollectionKind, SpaceEvent, SyncStamp,
-    Task, TaskStatus, normalize_tags,
+    AiStamp, Capture, CaptureKind, CaptureLink, Collection, CollectionKind, SYNC_PREFS_ENTITY_ID,
+    SpaceEvent, SyncPrefs, SyncStamp, Task, TaskStatus, normalize_tags,
 };
 pub use hlc::{Hlc, HlcClock};
 pub use ids::{DeviceId, EntityId};
