@@ -127,6 +127,19 @@ class UpdateCheckerTest {
         )
     }
 
+    @Test
+    fun newestReleaseMergesPageWinnersIgnoringNulls() {
+        // Field-reported 2026-12-14: the newest release landed past
+        // the first API page (list order is scrambled), so paging
+        // merges per-page winners — publication time decides.
+        val older = release("android-debug-2026-12-14-older", 1_000L)
+        val newer = release("android-debug-2026-12-14-newer", 2_000L)
+        assertEquals(newer, newestRelease(listOf(older, null, newer)))
+        assertEquals(newer, newestRelease(listOf(newer, older)))
+        assertEquals(null, newestRelease(listOf(null, null)))
+        assertEquals(null, newestRelease(emptyList()))
+    }
+
     // -- release JSON parsing --------------------------------------
 
     private val sampleReleaseJson = """

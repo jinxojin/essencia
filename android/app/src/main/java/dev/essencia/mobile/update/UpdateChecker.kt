@@ -194,9 +194,14 @@ internal fun parseFirstRelease(json: String): ReleaseInfo? =
  * position; take the max publication time.
  */
 internal fun parseNewestRelease(json: String): ReleaseInfo? =
-    topLevelObjects(json)
-        .mapNotNull { parseReleaseObject(it) }
-        .maxByOrNull { it.publishedAtEpochMs }
+    newestRelease(
+        topLevelObjects(json).mapNotNull { parseReleaseObject(it) },
+    )
+
+/** Newest candidate by publication time, ignoring nulls. Used to
+ *  merge per-page winners in [AppUpdater.fetchRelease]. */
+internal fun newestRelease(candidates: List<ReleaseInfo?>): ReleaseInfo? =
+    candidates.filterNotNull().maxByOrNull { it.publishedAtEpochMs }
 
 internal fun parseReleaseObject(json: String): ReleaseInfo? {
     val tag = firstStringField(json, "tag_name") ?: return null
@@ -252,7 +257,7 @@ internal fun parseReleaseObject(json: String): ReleaseInfo? {
 object AppUpdater {
     private const val REPO = "jinxojin/essencia"
     private const val STABLE_URL = "https://api.github.com/repos/$REPO/releases/latest"
-    private const val LATEST_URL = "https://api.github.com/repos/$REPO/releases?per_page=20"
+    private const val LATEST_URL = "https://api.github.com/repos/$REPO/releases?per_page=100"
     private const val PREFS_NAME = "essencia_updates"
     private const val KEY_CHANNEL = "channel"
 
@@ -293,15 +298,31 @@ object AppUpdater {
     /** Latest release on [channel]: Stable = the single latest object;
      *  Latest = max published_at over the whole list (order untrusted). */
     fun fetchRelease(channel: UpdateChannel): ReleaseInfo {
-        val json = when (channel) {
-            UpdateChannel.STABLE -> httpGet(STABLE_URL, "no stable release published yet")
-            UpdateChannel.LATEST -> httpGet(LATEST_URL, "release list unavailable")
-        }
         val parsed = when (channel) {
-            UpdateChannel.STABLE -> parseFirstRelease(json)
-            UpdateChannel.LATEST -> parseNewestRelease(json)
+            UpdateChannel.STABLE ->
+                parseFirstRelease(httpGet(STABLE_URL, "no stable release published yet"))
+            UpdateChannel.LATEST -> fetchNewestRelease()
         }
         return parsed ?: throw UpdateException("latest release has no usable metadata")
+    }
+
+    /**
+     * Pages the release list (100/page, up to 3 pages) and merges
+     * per-page winners by publication time. Pagination is
+     * load-bearing, not polish (field-reported 2026-12-14): the
+     * REST list order is scrambled — neither chronological nor
+     * id-sorted — so the newest release can land past the first
+     * page (it sat at position 23 of 33 while the OLD code read
+     * only per_page=20, making the newest cut invisible in-app).
+     */
+    private fun fetchNewestRelease(): ReleaseInfo? {
+        var best: ReleaseInfo? = null
+        for (page in 1..3) {
+            val json = httpGet("$LATEST_URL&page=$page", "release list unavailable")
+            best = newestRelease(listOf(best, parseNewestRelease(json)))
+            if (topLevelObjects(json).size < 100) break
+        }
+        return best
     }
 
     /**
