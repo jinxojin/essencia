@@ -11,6 +11,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -227,20 +229,28 @@ internal fun SettingsAboutPage() {
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        // Status groups with the button below, not the channels
+        // above (2026-12-14): generous space up, tight below.
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         // Reserved two-line slot (essencia-design-eng): status text
-        // must never grow/shrink the card as it changes.
-        SelectionContainer {
-            Text(
-                text = status,
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-                fontFamily = FontFamily.Monospace,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-                modifier = Modifier.heightIn(min = 36.dp),
-            )
+        // must never grow/shrink the card as it changes. Content is
+        // centred in the slot so a one-line status doesn't leave its
+        // dead space gathered between the text and the button.
+        Box(
+            modifier = Modifier.heightIn(min = 36.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            SelectionContainer {
+                Text(
+                    text = status,
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+            }
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         // Constant labels (essencia-design-eng): busy is the disabled
         // state + the status line above, never a text swap.
         EssenciaButton(

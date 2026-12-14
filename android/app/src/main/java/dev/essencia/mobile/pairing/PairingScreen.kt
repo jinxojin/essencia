@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,6 +46,7 @@ import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaFingerprintBadge
+import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.theme.EssenciaRadius
@@ -62,8 +65,9 @@ import uniffi.essencia_mobile.TransportHandle
 import uniffi.essencia_mobile.endpointIdFromSecret
 
 /**
- * QR pairing (M3, ADR-0007): show our `ESSA1:` code (QR + copyable
- * text, ADR-0088), scan a peer's or paste it, compare
+ * QR pairing (M3, ADR-0007): show our `ESSA2:` code (QR + copyable
+ * text, ADR-0088 — hidden behind Show buttons opening reveal
+ * modals, 2026-12-14 rework), scan a peer's or paste it, compare
  * fingerprints, then persist the pairing. Vault rules
  * (ADR-0090): same vault pairs directly; a different vault on an
  * empty phone adopts it; when both sides hold data the user
@@ -118,6 +122,11 @@ fun PairingScreen(
     var ownPublicKeyBase64 by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
+    // Reveal modals (2026-12-14 sync rework): our QR, fingerprint,
+    // and pairing code stay hidden until explicitly shown.
+    var showQrModal by remember { mutableStateOf(false) }
+    var showFingerprintModal by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
 
     fun reloadPeers() {
         scope.launch {
@@ -296,102 +305,64 @@ fun PairingScreen(
         EssenciaBackHeader(groupLabel = "Sync", onBack = onBack)
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
-        EssenciaSectionLabel("SHOW CODE")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaCard(padding = EssenciaSpacing.md) {
-            val bitmap = qrBitmap
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = "Essencia pairing QR code",
-                        modifier = Modifier.size(240.dp),
-                    )
-                } else {
-                    Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textSecondary)
-                }
-            }
-            fingerprint?.let { fp ->
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaFingerprintBadge(fingerprint = fp)
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                Text(
-                    "Compare this fingerprint with the other device before accepting.",
-                    fontSize = EssenciaTypeSizes.small,
-                    color = colors.textSecondary,
-                )
-            }
-            // The same code as copyable text (ADR-0088): desktop
-            // ingests by paste, so the phone must be able to hand
-            // its code over without a camera-readable QR.
-            pairingCode?.let { code ->
-                val clipboard = LocalClipboardManager.current
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                SelectionContainer {
-                    Text(
-                        text = code,
-                        fontSize = EssenciaTypeSizes.caption,
-                        color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaButton(
-                    label = "Copy pairing code",
-                    variant = EssenciaButtonVariant.Ghost,
-                    onClick = {
-                        clipboard.setText(AnnotatedString(code))
-                        message = "Pairing code copied — compare fingerprints on both devices before trusting the pair."
-                        messageIsError = false
-                    },
-                )
-            }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            Text(
-                "This code contains your vault key. Only show or scan it with devices you intend to pair.",
-                fontSize = EssenciaTypeSizes.small,
-                color = colors.textSecondary,
-            )
-        }
-
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-        EssenciaSectionLabel("SCAN")
+        EssenciaSectionLabel("QR")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaCard(padding = EssenciaSpacing.md) {
             Text(
-                "Scan the other device's code, or paste it below.",
+                "Show your code for the other device to scan, or scan theirs.",
                 fontSize = EssenciaTypeSizes.small,
                 color = colors.textSecondary,
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            EssenciaButton(
-                label = "Scan pairing QR",
+            // Everything sensitive stays hidden until the user asks
+            // to see it (2026-12-14 rework): the QR lives in a reveal
+            // modal, never inline. Short labels so the pair fits
+            // side-by-side without wrapping.
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Primary,
-                onClick = {
-                    val options = ScanOptions()
-                        .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                        .setPrompt("Scan the other device's Essencia pairing QR")
-                        // Custom activity: portrait (library default
-                        // is sensorLandscape) + negative exposure
-                        // compensation for bright-screen QRs, with
-                        // live -/+ adjustment (PairingCaptureActivity).
-                        .setCaptureActivity(PairingCaptureActivity::class.java)
-                        .setOrientationLocked(true)
-                    scanLauncher.launch(options)
-                },
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            // Paste entry (ADR-0088): same decode/confirm flow as
-            // a scan. Desktop shows its code as copyable text, so
-            // this is the desktop→phone transfer path.
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+            ) {
+                EssenciaButton(
+                    label = "Show QR",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = { showQrModal = true },
+                )
+                EssenciaButton(
+                    label = "Scan QR",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Primary,
+                    onClick = {
+                        val options = ScanOptions()
+                            .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                            .setPrompt("Scan the other device's Essencia pairing QR")
+                            // Custom activity: portrait (library default
+                            // is sensorLandscape) + negative exposure
+                            // compensation for bright-screen QRs, with
+                            // live -/+ adjustment (PairingCaptureActivity).
+                            .setCaptureActivity(PairingCaptureActivity::class.java)
+                            .setOrientationLocked(true)
+                        scanLauncher.launch(options)
+                    },
+                )
+            }
+        }
+
+        // The pairing-code box (renamed from PASTE CODE,
+        // 2026-12-14): both directions of text code transfer —
+        // paste a peer's code in below, or reveal/copy this
+        // phone's own fingerprint + code via the modal. Paste
+        // uses the same decode/confirm flow as a scan (ADR-0088);
+        // desktop shows its code as copyable text, so this is
+        // also the desktop→phone path.
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        EssenciaSectionLabel("PAIRING CODE")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaCard(padding = EssenciaSpacing.md) {
             EssenciaTextField(
                 value = pasteDraft,
                 onValueChange = { pasteDraft = it },
-                placeholder = "ESSA1:…",
+                placeholder = "ESSA2:…",
                 label = "Paste pairing code",
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -408,6 +379,13 @@ fun PairingScreen(
                 variant = EssenciaButtonVariant.Secondary,
                 enabled = pasteDraft.isNotBlank(),
                 onClick = { onCodeText(pasteDraft.trim()) },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            EssenciaButton(
+                label = "Show fingerprint and pairing code",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = { showFingerprintModal = true },
             )
         }
 
@@ -485,6 +463,125 @@ fun PairingScreen(
                 }
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        }
+    }
+
+    // Reveal modals (2026-12-14 rework): the QR and the
+    // fingerprint/pairing code are hidden behind their Show
+    // buttons; nothing sensitive sits inline on the screen.
+    if (showQrModal) {
+        EssenciaModalSheet(onDismiss = { showQrModal = false }) {
+            Text(
+                "Your pairing QR code",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bitmap = qrBitmap
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "Essencia pairing QR code",
+                        modifier = Modifier.size(240.dp),
+                    )
+                } else {
+                    Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textSecondary)
+                }
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                "This code contains your vault key. Only show it to devices you intend to pair.",
+                fontSize = EssenciaTypeSizes.small,
+                color = colors.textSecondary,
+            )
+        }
+    }
+
+    if (showFingerprintModal) {
+        EssenciaModalSheet(onDismiss = { showFingerprintModal = false }) {
+            Text(
+                "Fingerprint and pairing code",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            // Plain mono text + explicit copy buttons: the badge's
+            // tap-to-copy would duplicate the Copy fingerprint
+            // button below.
+            EssenciaSectionLabel("FINGERPRINT")
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            val fp = fingerprint
+            if (fp != null) {
+                SelectionContainer {
+                    Text(
+                        text = fp,
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(
+                            fontFeatureSettings = "tnum",
+                        ),
+                    )
+                }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Text(
+                    "Compare this fingerprint with the other device before accepting.",
+                    fontSize = EssenciaTypeSizes.small,
+                    color = colors.textSecondary,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                EssenciaButton(
+                    label = "Copy fingerprint",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = {
+                        clipboard.setText(AnnotatedString(fp))
+                        message = "Fingerprint copied."
+                        messageIsError = false
+                    },
+                )
+            } else {
+                Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textSecondary)
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            EssenciaSectionLabel("PAIRING CODE")
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            val code = pairingCode
+            if (code != null) {
+                SelectionContainer {
+                    Text(
+                        text = code,
+                        fontSize = EssenciaTypeSizes.caption,
+                        color = colors.textSecondary,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Text(
+                    "This code contains your vault key. Only share it with devices you intend to pair.",
+                    fontSize = EssenciaTypeSizes.caption,
+                    color = colors.textSecondary,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                EssenciaButton(
+                    label = "Copy pairing code",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = {
+                        clipboard.setText(AnnotatedString(code))
+                        message = "Pairing code copied — compare fingerprints on both devices before trusting the pair."
+                        messageIsError = false
+                    },
+                )
+            } else {
+                Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textSecondary)
+            }
         }
     }
 

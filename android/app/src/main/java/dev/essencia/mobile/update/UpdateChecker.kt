@@ -423,6 +423,18 @@ object AppUpdater {
             } catch (_: Exception) {
                 // Closing an already-committed/failed session must not crash.
             }
+            if (committed) {
+                // The APK bytes are staged in the install session, so
+                // the cache copy is dead weight once committed —
+                // delete it instead of leaving ~30-70MB behind until
+                // the next download overwrites it. On failure the
+                // file stays so the UI can retry the install.
+                try {
+                    apk.delete()
+                } catch (_: Exception) {
+                    // Best-effort; a leftover cache file is harmless.
+                }
+            }
         }
     }
 
