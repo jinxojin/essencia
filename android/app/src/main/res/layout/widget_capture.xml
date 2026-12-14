@@ -1,15 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Quick-capture homescreen widget (ADR-0097, 2x2): icon-only
-     pill buttons on a black card (reference look) — Text (white
-     pill, black keyboard icon) on top, Voice (dark raised pill,
-     white mic icon) below, sharing the cell height equally.
-     Backgrounds/tints are set by CaptureShortcutsWidgetProvider
-     on every update (ExtraDark tokens). -->
+     pill buttons on a palette card — Text (Secondary pill, black
+     keyboard icon in Light) on top, Voice (Primary pill) below,
+     sharing the cell height equally. Backgrounds/tints are set
+     per-palette by CaptureShortcutsWidgetProvider on update. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_capture_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_widget_surface_black"
+    android:background="@drawable/bg_widget_surface_light"
     android:orientation="vertical"
     android:padding="12dp">
 
@@ -18,7 +17,7 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:background="@drawable/bg_widget_button_white"
+        android:background="@drawable/bg_widget_button_secondary_light"
         android:gravity="center"
         android:orientation="horizontal">
 
@@ -36,7 +35,7 @@
         android:layout_height="0dp"
         android:layout_marginTop="12dp"
         android:layout_weight="1"
-        android:background="@drawable/bg_widget_button_raised_dark"
+        android:background="@drawable/bg_widget_button_primary_light"
         android:gravity="center"
         android:orientation="horizontal">
 

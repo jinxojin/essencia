@@ -33,16 +33,21 @@ capture shortcuts.
   blank send dismisses) used only by widget entries — every
   screenshot entry path is byte-identical to before (ADR-0051–
   0065 behavior/freeze untouched).
-- **Reference look (restyled same day)**: both widgets follow
-  the Nothing calendar widget in the maintainer's screenshot —
-  always-black cards (`#000` ExtraDark background, 28dp corners),
-  no header labels, white ink in every mode. Next-task: white
-  serif title top-left, mono due label bottom-left (error tint
-  when overdue). Capture: white pill with black keyboard icon
-  over a dark-raised pill with white mic icon. (The first cut
-  was palette-following `surfaceRaised` cards with mono headers;
-  superseded by the reference look at maintainer request. The
-  keyboard glyph is black on its white pill in all modes.)
+- **Reference geometry, palette colors (restyled same day)**:
+  both widgets adopt the Nothing calendar widget's structure
+  from the maintainer's screenshot — no header labels, serif
+  title top-left with mono due label bottom-left (error tint
+  when overdue), 28dp card corners — but an always-black
+  variant shipped the same day was **reverted at maintainer
+  request**: cards follow the active palette again
+  (`surfaceRaised` + hairline; Light colors in Light mode,
+  keyboard glyph black via `textPrimary`). Capture buttons:
+  Text = Secondary pill (surface + `dividerStrong`), Voice =
+  Primary pill (`highlightFill`/`highlightInk`).
+- **Shortcut icons are glyph-only PNGs** (transparent bg, black
+  glyph): dark-tile icons read as a box inside the launcher's
+  own circle mask (field-reported). Generated from the in-app
+  vectors by `scripts/generate-shortcut-icons.py`.
 
 ## Parity note
 
@@ -81,15 +86,19 @@ the same standalone composer, not a new capture path.
   the composer root is transparent and no crop area renders —
   the dock floats over whatever is behind the translucent
   window instead of a black void (field-reported).
-- **Launch animation parity with Essential Key**: widget taps
-  route through the same no-display trampoline as shortcuts, so
-  the launcher's tap-origin launch morph lands on an empty
-  window and the composer (already animation-free: null window
-  animations, `NO_ANIMATION`, `overrideActivityTransition(0,0)`)
-  shows only its in-content dock glide from the bottom —
-  identical to service-launched Essential Key entries
-  (field-reported: direct widget launches morphed from the
-  widget's position and read as jank).
+- **Launch animation parity with Essential Key (capture only)**:
+  capture widget taps route through the same no-display
+  trampoline as shortcuts, so the launcher's tap-origin launch
+  morph lands on an empty window and the composer (already
+  animation-free: null window animations, `NO_ANIMATION`,
+  `overrideActivityTransition(0,0)`) shows only its in-content
+  dock glide from the bottom — identical to service-launched
+  Essential Key entries (field-reported: direct widget launches
+  morphed from the widget's position and read as jank). The
+  **next-task widget keeps the tap-origin morph** (plain
+  MainActivity launch, start and return from the widget's own
+  bounds, like the reference calendar widget) — maintainer
+  request to revert the animation source for that widget only.
 
 ## Consequences
 

@@ -100,18 +100,19 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
     }
 
     private fun widgetViews(context: Context, task: TaskFfi?): RemoteViews {
-        // Reference look (ADR-0097): black card, white ink in every
-        // mode — colors are the ExtraDark tokens, not the active
-        // palette (the Nothing calendar widget this mirrors is
-        // always black).
-        val colors = dev.essencia.mobile.theme.EssenciaTokens.ExtraDark
+        // Palette colors (always-black reference cut reverted
+        // same-day: maintainer wants light-mode colors back; the
+        // reference geometry — serif title, mono due, no labels —
+        // stays). See WidgetPalette.
+        val kind = widgetPaletteKind(context)
+        val colors = kind.palette
         val views = RemoteViews(context.packageName, R.layout.widget_next_task)
         views.setInt(
             R.id.widget_next_task_root,
             "setBackgroundResource",
-            R.drawable.bg_widget_surface_black,
+            kind.surfaceBackgroundRes,
         )
-        views.setWidgetTextColor(R.id.widget_next_task_title, colors.textDisplay)
+        views.setWidgetTextColor(R.id.widget_next_task_title, colors.textPrimary)
         val now = LocalDateTime.now()
         if (task != null) {
             views.setTextViewText(
@@ -124,18 +125,24 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
             )
             views.setWidgetTextColor(
                 R.id.widget_next_task_due,
-                if (taskIsOverdue(task, now)) colors.error else colors.textDisplay,
+                if (taskIsOverdue(task, now)) colors.error else colors.textSecondary,
             )
         } else {
             views.setTextViewText(R.id.widget_next_task_title, "No upcoming tasks")
             views.setTextViewText(R.id.widget_next_task_due, "All clear")
-            views.setWidgetTextColor(R.id.widget_next_task_due, colors.textDisplay)
+            views.setWidgetTextColor(R.id.widget_next_task_due, colors.textSecondary)
         }
+        // Deliberately a PLAIN launcher launch (no trampoline, no
+        // NO_ANIMATION, no CLEAR_TOP): the system morphs the app
+        // open from this widget's own bounds, start and return —
+        // the reference calendar-widget behavior. Capture widget/
+        // shortcuts keep the trampoline bottom-glide instead
+        // (maintainer call, 2026-12-14: morph-from-source only here).
         val openApp = PendingIntent.getActivity(
             context,
             0,
             Intent(context, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
