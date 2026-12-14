@@ -469,7 +469,7 @@ fun SettingsScreen(
                 )
                 groups.forEachIndexed { groupIndex, (groupLabel, entries) ->
                     if (groupIndex > 0) {
-                        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                     }
                     EssenciaSectionLabel(groupLabel)
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
@@ -495,7 +495,7 @@ fun SettingsScreen(
                     groupLabel = current.label,
                     onBack = { onPageChange(null) },
                 )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 when (current) {
                     SetupPage.Appearance -> SettingsAppearancePage(
                         themeMode = themeMode,
@@ -615,7 +615,7 @@ fun SettingsScreen(
                 fontSize = EssenciaTypeSizes.body,
                 fontWeight = FontWeight.SemiBold,
             )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             options.forEach { action ->
                 val selected = essentialActions[gesture] == action
                 Row(

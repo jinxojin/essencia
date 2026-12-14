@@ -67,7 +67,7 @@ internal fun SettingsCapturePage(
     val singleFreed = nothingPackages.isEmpty() || singlePressFreed
 
     // 1. Prerequisite status.
-    EssenciaCard(padding = EssenciaSpacing.lg) {
+    EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Accessibility service")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
@@ -89,7 +89,7 @@ internal fun SettingsCapturePage(
             fontSize = EssenciaTypeSizes.small,
         )
         if (!accessibilityOn) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             EssenciaButton(
                 label = "Open Android Accessibility settings",
                 modifier = Modifier.fillMaxWidth(),
@@ -102,10 +102,10 @@ internal fun SettingsCapturePage(
             )
         }
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
     // 2. Main configuration: what each Essential Key press does.
-    EssenciaCard(padding = EssenciaSpacing.lg) {
+    EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Essential Key presses")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
@@ -113,7 +113,7 @@ internal fun SettingsCapturePage(
                 "Voice open the capture composer with a screenshot; " +
                 "Open opens Essencia. Changes apply immediately.",
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         EssentialGestureRow(
             label = "Single press",
             valueLabel = essentialActionLabel(
@@ -167,17 +167,17 @@ internal fun SettingsCapturePage(
             },
         )
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
     // 3. Every other way to start a capture, in one card.
-    EssenciaCard(padding = EssenciaSpacing.lg) {
+    EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Other capture methods")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
             "Volume keys, the assistant gesture, hold-to-talk, " +
                 "clipboard suggestions, and notification actions.",
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         SettingsSwitchSection(
             title = "Volume-down shortcut",
             description = "Double-press: text. Press-and-hold: " +
@@ -229,7 +229,7 @@ internal fun SettingsCapturePage(
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         EssenciaPillRow {
             listOf(
                 CaptureAccessibles.ASSIST_SCREENSHOT_TEXT to "Text",
@@ -247,7 +247,7 @@ internal fun SettingsCapturePage(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         EssenciaButton(
             label = "Choose default assistant app",
             modifier = Modifier.fillMaxWidth(),
@@ -285,8 +285,8 @@ internal fun SettingsCapturePage(
     // 4. Optional Nothing-only step, kept last and clearly optional.
     // Nothing to show on devices without Nothing's handlers.
     if (nothingPackages.isNotEmpty()) {
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-        EssenciaCard(padding = EssenciaSpacing.lg) {
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        EssenciaCard(padding = EssenciaSpacing.md) {
             SettingsCardTitle("Single press (Nothing phones)")
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
@@ -304,7 +304,7 @@ internal fun SettingsCapturePage(
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
             )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             nothingPackages.forEach { state ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -341,7 +341,7 @@ internal fun SettingsCapturePage(
                         },
                     )
                 }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             }
             if (!singlePressFreed) {
                 Text(

@@ -44,18 +44,20 @@ checkable by grep/inspection alone (see
    (`2.dp`, `6.dp`, `10.dp`, `14.dp`). `1.dp` hairlines and `2.dp` focus rings
    are strokes, not spacing. Every interactive target is `>= 48.dp × 48.dp`
    with a TalkBack `contentDescription`.
-   - **Local AI density rhythm (ADR-0083).** Settings > Local AI is a
-     dense management page, not an airy detail card: its cards pad at
-     `md`, inter-card gaps are `md`, divider-separated groups use
-     `sm` + hairline + `sm` (17dp total), header→action and
-     meta→control gaps are `smd`, switch-section title→description
-     has no spacer (font padding only; the switch centres on the
-     combined text block), and no
-     `lg`/`xl` vertical spacing appears on the page — including the
-     Engine configuration card (ADR-0084: extra instructions,
-     context/reply-length/temperature choices, reset). The global
-     token scale is unchanged — this rhythm is a named page-level
-     system other dense pages may adopt explicitly.
+   - **Spacing grouping rhythm (ADR-0083 → generalized ADR-0093).**
+     Related things sit close, unrelated things sit apart — one
+     rhythm everywhere, not per page: title↔description `xs`,
+     within-cluster gaps (summary→player→body, control→hint)
+     `sm`, divider-separated groups `sm` + hairline + `sm` (17dp),
+     header/description→first control `smd`, card padding and
+     between-card gaps `md`. `lg`/`xl` vertical spacing does not
+     appear inside cards/pages (screen-level dock clearance and
+     measured composer/dock geometry are the recorded exceptions,
+     ADR-0015/0019/0046). Origin: Settings > Local AI density
+     (ADR-0083); generalized to all settings pages, the inspector,
+     and About in the 2026-12-14 rework (ADR-0093) after an audit
+     found `lg` used uniformly regardless of relatedness. The
+     global token scale is unchanged.
 6. **Zero inline hex colors & zero stock Material3 styling.** No `Color(0x...)`
    outside `theme/Tokens.kt`; no `MaterialTheme.colorScheme` or
    `dynamicDarkColorScheme`; no `.shadow(`, `shadowElevation`,

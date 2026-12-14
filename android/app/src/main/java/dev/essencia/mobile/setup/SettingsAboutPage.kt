@@ -63,7 +63,7 @@ internal fun SettingsAboutPage() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    EssenciaCard(padding = EssenciaSpacing.lg) {
+    EssenciaCard(padding = EssenciaSpacing.md) {
         Text(
             "Essencia",
             color = colors.textPrimary,
@@ -85,7 +85,7 @@ internal fun SettingsAboutPage() {
                 "is end-to-end encrypted.",
         )
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
     var channel by remember { mutableStateOf(AppUpdater.channel(context)) }
     var busy by remember { mutableStateOf(false) }
@@ -178,7 +178,7 @@ internal fun SettingsAboutPage() {
         }
     }
 
-    EssenciaCard(padding = EssenciaSpacing.lg) {
+    EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("App update")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
@@ -186,7 +186,7 @@ internal fun SettingsAboutPage() {
                 "nothing runs in the background. Downloads are " +
                 "checksum-verified before the system installer opens.",
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         EssenciaPillRow {
             UpdateChannel.entries.forEach { option ->
                 EssenciaPill(
@@ -202,9 +202,9 @@ internal fun SettingsAboutPage() {
                 )
             }
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         // Reserved two-line slot (essencia-design-eng): status text
         // must never grow/shrink the card as it changes.
         SelectionContainer {
@@ -217,7 +217,7 @@ internal fun SettingsAboutPage() {
                 modifier = Modifier.heightIn(min = 36.dp),
             )
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         // Constant labels (essencia-design-eng): busy is the disabled
         // state + the status line above, never a text swap.
         EssenciaButton(
@@ -235,7 +235,7 @@ internal fun SettingsAboutPage() {
             exit = fadeOut(tween(150)) + shrinkVertically(tween(150)),
         ) {
             if (release != null) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 if (!canInstall) {
                     EssenciaButton(
                         label = "Allow app installs",

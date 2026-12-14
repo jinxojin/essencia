@@ -135,7 +135,7 @@ fun CaptureInspectorSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = EssenciaSpacing.lg, vertical = EssenciaSpacing.sm),
+                .padding(horizontal = EssenciaSpacing.md, vertical = EssenciaSpacing.sm),
         ) {
             // No "AI PROCESSING" label (ADR-0066): while processing,
             // the busy Process button label below carries the state;
@@ -177,7 +177,7 @@ fun CaptureInspectorSheet(
                 )
             }
             if (note.summary.isNotBlank() && note.summary != note.title) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 Text(
                     text = note.summary,
                     color = colors.textSecondary,
@@ -189,7 +189,7 @@ fun CaptureInspectorSheet(
             // with attached audio — gating on kind=="voice" hid their
             // player entirely.
             if (audioFile != null) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 VoiceMemoPlayer(
                     file = audioFile,
                     fallbackDurationLabel = note.audioDuration,
@@ -198,7 +198,7 @@ fun CaptureInspectorSheet(
             val transcript = note.transcript?.takeIf { it.isNotBlank() }
             val bodyText = transcript ?: note.body
             if (editing) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 EssenciaTextField(
                     value = titleDraft,
                     onValueChange = { titleDraft = it },
@@ -216,7 +216,7 @@ fun CaptureInspectorSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else if (bodyText.isNotBlank()) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 Text(
                     text = bodyText,
                     color = colors.textSecondary,

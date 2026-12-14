@@ -40,9 +40,9 @@ internal fun SettingsStoragePage(
     val colors = EssenciaTheme.colors
 val context = LocalContext.current
 
-    EssenciaCard(padding = EssenciaSpacing.lg) {
+    EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("On this device")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         val sizes = storage
         if (sizes == null) {
             Text(
@@ -52,18 +52,18 @@ val context = LocalContext.current
             )
         } else {
             SettingsStorageRow("Models", formatBytes(sizes.first))
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             EssenciaDivider()
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             SettingsStorageRow("Audio", formatBytes(sizes.second))
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             EssenciaDivider()
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             SettingsStorageRow("Database", formatBytes(sizes.third))
         }
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-    EssenciaCard(padding = EssenciaSpacing.lg) {
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Backup")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
@@ -78,7 +78,7 @@ val context = LocalContext.current
                 if (backupImporting) "IMPORTING" else "EXPORTING",
             )
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         // Constant label (essencia-design-eng): busy state is the
         // EXPORTING badge above + disabled, never a text swap.
         EssenciaButton(
@@ -113,9 +113,9 @@ val context = LocalContext.current
                 tone = EssenciaBannerTone.Error,
             )
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaButton(
             label = "Import backup",
             modifier = Modifier.fillMaxWidth(),
@@ -138,8 +138,8 @@ val context = LocalContext.current
             )
         }
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-    EssenciaCard(padding = EssenciaSpacing.lg) {
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Trash")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
@@ -149,7 +149,7 @@ val context = LocalContext.current
                 "$trashCount deleted captures. Restore them or delete them forever."
             },
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         EssenciaButton(
             label = if (trashCount == 1) "Open trash (1 item)" else "Open trash ($trashCount items)",
             modifier = Modifier.fillMaxWidth(),

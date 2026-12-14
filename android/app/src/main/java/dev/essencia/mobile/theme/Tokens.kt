@@ -140,6 +140,15 @@ object EssenciaTokens {
 }
 
 /** Spacing scale from TOKENS.toml [spacing] (4dp grid). */
+/**
+ * Spacing steps (values are measured geometry in places — dock,
+ * composer, search parity — never rescale casually).
+ *
+ * Grouping rhythm (ADR-0093): xs = tight pairs (title↔description),
+ * sm = within-cluster + divider groups (sm+hairline+sm), smd =
+ * header→first control, md = card padding + between-card gaps.
+ * lg/xl stay out of cards/pages; related sits close, unrelated apart.
+ */
 object EssenciaSpacing {
     val xs: Dp = 4.dp
     val sm: Dp = 8.dp

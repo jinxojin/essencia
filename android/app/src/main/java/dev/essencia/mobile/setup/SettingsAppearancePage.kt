@@ -24,14 +24,14 @@ internal fun SettingsAppearancePage(
 ) {
     val colors = EssenciaTheme.colors
 
-    EssenciaCard(padding = EssenciaSpacing.lg) {
+    EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Theme")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
             "Choose how Essencia looks. System follows your " +
                 "phone's appearance; Light and Dark are fixed.",
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         EssenciaPillRow {
             listOf(
                 "system" to "System",
@@ -47,9 +47,9 @@ internal fun SettingsAppearancePage(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Extra dark",
             description = "Pure-black OLED variant of Dark. " +

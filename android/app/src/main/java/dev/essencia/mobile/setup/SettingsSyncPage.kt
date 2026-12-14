@@ -38,14 +38,14 @@ internal fun SettingsSyncPage(
     val colors = EssenciaTheme.colors
 
     if (deviceId != null) {
-        EssenciaCard(padding = EssenciaSpacing.lg) {
+        EssenciaCard(padding = EssenciaSpacing.md) {
             SettingsCardTitle("This device")
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             SettingsMonoPanel(deviceId)
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
     }
-    EssenciaCard(padding = EssenciaSpacing.lg) {
+    EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Paired devices")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         if (peers.isEmpty()) {
@@ -58,9 +58,9 @@ internal fun SettingsSyncPage(
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             peers.forEachIndexed { index, peer ->
                 if (index > 0) {
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     EssenciaDivider()
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 }
                 Text(
                     peer.label.ifBlank { "Paired device" },
@@ -82,10 +82,10 @@ internal fun SettingsSyncPage(
             }
         }
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-    EssenciaCard(padding = EssenciaSpacing.lg) {
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Media sync")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         SettingsSwitchSection(
             title = "Sync pictures",
             description = "Send and receive picture blobs with " +
@@ -95,9 +95,9 @@ internal fun SettingsSyncPage(
             checked = syncImages,
             onCheckedChange = onSyncImagesChange,
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Sync voice memos",
             description = "Send and receive voice memo audio " +
@@ -107,10 +107,10 @@ internal fun SettingsSyncPage(
             onCheckedChange = onSyncAudioChange,
         )
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-    EssenciaCard(padding = EssenciaSpacing.lg) {
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Background sync")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         SettingsSwitchSection(
             title = "Background Wi-Fi sync",
             description = "Syncs over Wi-Fi about every 15 minutes " +
@@ -121,8 +121,8 @@ internal fun SettingsSyncPage(
             onCheckedChange = onBackgroundSyncChange,
         )
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-    EssenciaCard(padding = EssenciaSpacing.lg) {
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    EssenciaCard(padding = EssenciaSpacing.md) {
         EssenciaButton(
             label = "Sync now",
             modifier = Modifier.fillMaxWidth(),
