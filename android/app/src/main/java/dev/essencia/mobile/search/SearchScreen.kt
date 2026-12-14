@@ -85,7 +85,10 @@ fun SearchScreen(
 
     val results = remember(query, notes, ftsResults) {
         if (query.isBlank()) {
-            notes.take(5)
+            // No recent-captures list (removed 2026-12-14): it was
+            // an arbitrary take(5) duplicating the Library tab.
+            // Blank query shows the prompt below instead.
+            emptyList()
         } else {
             val seen = HashSet<String>()
             (ftsResults + notes.filter { captureMatchesQuery(it, query) })
@@ -98,16 +101,11 @@ fun SearchScreen(
         // mode already names the screen.
         when {
             query.isBlank() -> {
-                EssenciaSectionLabel("RECENT")
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                if (results.isEmpty()) {
-                    EssenciaEmptyState(
-                        title = "No captures yet",
-                        body = "Capture something and it will show up here.",
-                    )
-                } else {
-                    SearchResultList(results, onOpenNote, now, Modifier.weight(1f))
-                }
+                EssenciaEmptyState(
+                    title = "Search captures",
+                    body = "Type in the search bar to find notes by " +
+                        "title, summary, transcript or tag.",
+                )
             }
             results.isEmpty() -> {
                 EssenciaEmptyState(
