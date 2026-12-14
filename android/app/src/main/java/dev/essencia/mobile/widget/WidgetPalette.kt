@@ -18,10 +18,27 @@ import dev.essencia.mobile.theme.EssenciaTokens
 internal enum class WidgetPaletteKind(
     val palette: EssenciaColorPalette,
     val surfaceBackgroundRes: Int,
+    val secondaryButtonRes: Int,
+    val primaryButtonRes: Int,
 ) {
-    LIGHT(EssenciaTokens.Light, R.drawable.bg_widget_surface_light),
-    DARK(EssenciaTokens.Dark, R.drawable.bg_widget_surface_dark),
-    EXTRA_DARK(EssenciaTokens.ExtraDark, R.drawable.bg_widget_surface_extra),
+    LIGHT(
+        EssenciaTokens.Light,
+        R.drawable.bg_widget_surface_light,
+        R.drawable.bg_widget_button_secondary_light,
+        R.drawable.bg_widget_button_primary_light,
+    ),
+    DARK(
+        EssenciaTokens.Dark,
+        R.drawable.bg_widget_surface_dark,
+        R.drawable.bg_widget_button_secondary_dark,
+        R.drawable.bg_widget_button_primary_dark,
+    ),
+    EXTRA_DARK(
+        EssenciaTokens.ExtraDark,
+        R.drawable.bg_widget_surface_extra,
+        R.drawable.bg_widget_button_secondary_extra,
+        R.drawable.bg_widget_button_primary_extra,
+    ),
 }
 
 internal fun widgetPaletteKind(context: Context): WidgetPaletteKind {

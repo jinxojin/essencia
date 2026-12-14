@@ -99,7 +99,22 @@
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <!-- Long-press app shortcuts (ADR-0097 addendum). -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- App-shortcut trampoline (ADR-0097 addendum): exported
+             so the launcher can deliver static-shortcut intents;
+             routes to the composer / sync start and finishes.
+             Any app can start it, but it only ever opens our own
+             capture/sync surfaces — no data leaves the device. -->
+        <activity
+            android:name=".widget.ShortcutTrampolineActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <!-- Standalone screenshot+text/voice composer (ADR-0039):
              opened by hotkey/notification/assistant after the

@@ -664,6 +664,10 @@ fun rememberCaptureProcessor(
     sharedTextState: MutableState<String?>,
     captureModeState: MutableState<String?>,
     pendingImageUrisState: MutableState<List<Uri>>,
+    // App-shortcut "Sync now" (ADR-0097 addendum): scaffold-owned
+    // (permission + SyncService start live there); latest carried
+    // via rememberUpdatedState like handle/transport above.
+    onSyncRequest: () -> Unit = {},
 ): CaptureProcessor {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
@@ -673,6 +677,7 @@ fun rememberCaptureProcessor(
     // silently no-oped on device (found during ADR-0017 verification).
     val currentHandle by rememberUpdatedState(handle)
     val currentTransport by rememberUpdatedState(transport)
+    val currentOnSyncRequest by rememberUpdatedState(onSyncRequest)
     val processor = remember {
         CaptureProcessor(
             scope = scope,
@@ -784,6 +789,8 @@ fun rememberCaptureProcessor(
         captureModeState.value = null
         if (mode == MainActivity.MODE_VOICE) {
             processor.requestVoiceCapture()
+        } else if (mode == MainActivity.MODE_SYNC) {
+            currentOnSyncRequest()
         }
         // MODE_NOTE ("Open Essencia") and anything else: opening the
         // app is the whole action.

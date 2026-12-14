@@ -420,6 +420,15 @@ internal fun EssenciaScaffoldScreen(
         sharedTextState = sharedTextState,
         captureModeState = captureModeState,
         pendingImageUrisState = pendingImageUrisState,
+        // App-shortcut Sync now (ADR-0097): same permission-gated
+        // start as Settings → Sync's Sync now button.
+        onSyncRequest = {
+            if (needsNotifPermission) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                startSyncWithFirstPaired()
+            }
+        },
     )
 
     suspend fun loadCollections(current: CoreHandle) {

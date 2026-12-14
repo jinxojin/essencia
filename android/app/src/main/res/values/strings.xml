@@ -6,6 +6,12 @@
     <string name="widget_next_task_desc">Your most upcoming task</string>
     <string name="widget_capture_label">Quick capture</string>
     <string name="widget_capture_desc">Text and voice capture shortcuts</string>
+    <string name="shortcut_text_short">Text note</string>
+    <string name="shortcut_text_long">New text note</string>
+    <string name="shortcut_voice_short">Voice note</string>
+    <string name="shortcut_voice_long">New voice note</string>
+    <string name="shortcut_sync_short">Sync now</string>
+    <string name="shortcut_sync_long">Sync with paired devices now</string>
     <string name="a11y_label">Essencia Essential Key</string>
     <string name="a11y_description">Lets Essencia hear the Essential Key and volume-down hotkeys so double-press captures a screenshot, triple-press opens a note, and long-press starts a voice note. Essencia never reads screen content, messages, or typed text.</string>
 </resources>

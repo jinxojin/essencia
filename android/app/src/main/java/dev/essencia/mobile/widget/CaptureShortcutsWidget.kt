@@ -10,8 +10,9 @@ import dev.essencia.mobile.R
 import dev.essencia.mobile.capture.CaptureComposerActivity
 
 /**
- * 2x2 homescreen widget: quick Text / Voice capture shortcuts
- * (ADR-0097). Each row opens the standalone composer directly
+ * 2x2 homescreen widget: two stacked full-width pill buttons —
+ * Text (Secondary) over Voice (Primary) — quick capture shortcuts
+ * (ADR-0097). Each opens the standalone composer directly
  * (no screenshot attached — the composer's blank-image branch)
  * so capture never opens the full app.
  */
@@ -35,11 +36,23 @@ class CaptureShortcutsWidgetProvider : AppWidgetProvider() {
             "setBackgroundResource",
             kind.surfaceBackgroundRes,
         )
+        // Two stacked pill buttons: Text = Secondary surface pill,
+        // Voice = Primary highlight pill (ink on highlight).
+        views.setInt(
+            R.id.widget_capture_text_row,
+            "setBackgroundResource",
+            kind.secondaryButtonRes,
+        )
+        views.setInt(
+            R.id.widget_capture_voice_row,
+            "setBackgroundResource",
+            kind.primaryButtonRes,
+        )
         views.setWidgetTextColor(R.id.widget_capture_header, colors.textSecondary)
         views.setWidgetTextColor(R.id.widget_capture_text_label, colors.textPrimary)
-        views.setWidgetTextColor(R.id.widget_capture_voice_label, colors.textPrimary)
+        views.setWidgetTextColor(R.id.widget_capture_voice_label, colors.highlightInk)
         views.setWidgetIconTint(R.id.widget_capture_text_icon, colors.textPrimary)
-        views.setWidgetIconTint(R.id.widget_capture_voice_icon, colors.textPrimary)
+        views.setWidgetIconTint(R.id.widget_capture_voice_icon, colors.highlightInk)
         views.setOnClickPendingIntent(
             R.id.widget_capture_text_row,
             captureIntent(context, 1, CaptureComposerActivity.MODE_TEXT),

@@ -46,6 +46,25 @@ recorded in `DESIGN_SYNC.md`. Capture entry points remain the
 mobile set (ADR-0017 family) — the widget is another door into
 the same standalone composer, not a new capture path.
 
+## Addendum (2026-12-14, later same day)
+
+- **Capture widget rows became full-width pill buttons** (44dp,
+  `CircleShape`): Text on top in the Secondary style
+  (surfaceRaised + `dividerStrong`), Voice below in Primary
+  (`highlightFill`/`highlightInk`) — the earlier icon+label rows
+  measured ~24dp tall, under the 48dp-class touch target the
+  system expects of buttons.
+- **Long-press app shortcuts** (`res/xml/shortcuts.xml` on
+  MainActivity): Text note, Voice note, Sync now. Static
+  shortcuts cannot target the `exported=false` composer, so
+  they land on an exported no-display trampoline
+  (`ShortcutTrampolineActivity`) that routes to the composer
+  (blank image) or to MainActivity with a new `MODE_SYNC`
+  extra. Sync runs the exact Settings → Sync now path
+  (notification-permission gate, then foreground `SyncService`
+  for the first paired peer) via a scaffold callback threaded
+  through `rememberCaptureProcessor(onSyncRequest)`.
+
 ## Consequences
 
 - Homescreen glance + one-tap capture without opening the app.

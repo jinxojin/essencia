@@ -35,6 +35,9 @@ class MainActivity : ComponentActivity() {
 
         /** Standalone voice note (assistant fallback / legacy entries). */
         const val MODE_VOICE = "voice"
+
+        /** Sync now with the first paired peer (app shortcut, ADR-0097). */
+        const val MODE_SYNC = "sync"
     }
 
     /** Pending share-sheet text (ACTION_SEND), consumed by the scaffold
