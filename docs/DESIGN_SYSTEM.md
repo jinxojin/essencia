@@ -51,9 +51,11 @@ checkable by grep/inspection alone (see
      `sm`, divider-separated groups `sm` + hairline + `sm` (17dp),
      header/description→first control `smd`, card padding and
      between-card gaps `md`. `lg`/`xl` vertical spacing does not
-     appear inside cards/pages (screen-level dock clearance and
-     measured composer/dock geometry are the recorded exceptions,
-     ADR-0015/0019/0046). Origin: Settings > Local AI density
+     appear inside cards/pages (screen-level dock clearance,
+     measured composer/dock geometry, and the stacked full-width
+     updater button pairs in Settings → About are the recorded
+     exceptions, ADR-0015/0019/0046; updater `lg` per maintainer
+     feedback 2026-12-14, where `md` read as glued). Origin: Settings > Local AI density
      (ADR-0083); generalized to all settings pages, the inspector,
      and About in the 2026-12-14 rework (ADR-0093) after an audit
      found `lg` used uniformly regardless of relatedness. The

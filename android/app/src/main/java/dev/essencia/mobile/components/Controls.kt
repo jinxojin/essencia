@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,7 +30,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -164,92 +162,6 @@ fun EssenciaButton(
                 ),
             ) {
                 Text(label, fontSize = EssenciaTypeSizes.body)
-            }
-        }
-    }
-}
-
-/** One segment of an [EssenciaButtonGroup]: label + tap action. */
-data class EssenciaButtonGroupAction(
-    val label: String,
-    val enabled: Boolean = true,
-    val onClick: () -> Unit,
-)
-
-/**
- * Enclosed segmented button group (2026-12-14, inspector actions):
- * a single pill-shaped element — `surface` fill + `1.dp`
- * `dividerStrong` hairline, `CircleShape` — holding its actions
- * side-by-side as equal-weight segments separated by hairline
- * dividers. Each segment keeps a 48.dp touch target and announces
- * its label as a button to TalkBack; pressed segments fill with
- * `dividerStrong` (immediate, no ripple bleed). Segments carry no
- * per-button horizontal padding beyond `sm`, so three short labels
- * fit a phone-width sheet where three padded [EssenciaButton]s
- * (lg padding each) would overflow.
- */
-@Composable
-fun EssenciaButtonGroup(
-    actions: List<EssenciaButtonGroupAction>,
-    modifier: Modifier = Modifier,
-) {
-    val colors = EssenciaTheme.colors
-    Row(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .clip(CircleShape)
-            .background(colors.surface)
-            .border(1.dp, colors.dividerStrong, CircleShape),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        actions.forEachIndexed { index, action ->
-            if (index > 0) {
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .heightIn(min = 24.dp)
-                        .background(colors.dividerStrong),
-                )
-            }
-            key(action.label) {
-                val interaction = remember { MutableInteractionSource() }
-                val pressed by interaction.collectIsPressedAsState()
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = action.label
-                        }
-                        .clickable(
-                            enabled = action.enabled,
-                            interactionSource = interaction,
-                            indication = null,
-                            onClick = action.onClick,
-                        )
-                        .background(
-                            if (pressed && action.enabled) {
-                                colors.dividerStrong
-                            } else {
-                                Color.Transparent
-                            },
-                        )
-                        .padding(horizontal = EssenciaSpacing.sm),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = action.label,
-                        color = if (action.enabled) {
-                            colors.textPrimary
-                        } else {
-                            colors.textMuted
-                        },
-                        fontSize = EssenciaTypeSizes.body,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         }
     }

@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -268,9 +269,12 @@ internal fun SettingsAboutPage() {
             exit = fadeOut(tween(150)) + shrinkVertically(tween(150)),
         ) {
             if (release != null) {
-                // Wider button-pair gap (lg, maintainer feedback
-                // 2026-12-14: md read as glued between the stacked
-                // full-width Check / Download buttons).
+              Column {
+                // Stacked full-width button pairs are separated by
+                // lg (2026-12-14): md read as glued. The Column is
+                // load-bearing — bare children of AnimatedVisibility
+                // overlap instead of stacking, which silently ate
+                // every Spacer here (zero gap on device, 2026-12-14).
                 Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                 if (!canInstall) {
                     EssenciaButton(
@@ -295,9 +299,8 @@ internal fun SettingsAboutPage() {
                     onClick = { downloadAndInstall(release) },
                 )
                 if (confirmReady) {
-                    // Button-pair root rule: md between adjacent
-                    // buttons (was sm — a rule violation).
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    // Stacked-pair gap: lg, same as the pairs above.
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                     EssenciaButton(
                         label = "Confirm install",
                         modifier = Modifier.fillMaxWidth(),
@@ -313,6 +316,7 @@ internal fun SettingsAboutPage() {
                         },
                     )
                 }
+              }
             }
         }
     }

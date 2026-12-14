@@ -44,8 +44,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaButton
-import dev.essencia.mobile.components.EssenciaButtonGroup
-import dev.essencia.mobile.components.EssenciaButtonGroupAction
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
@@ -70,8 +68,8 @@ import java.time.LocalDateTime
  * extracted links, tags (tap = search), linked tasks (toggle /
  * delete — ADR-0086), manual
  * collection pills, derived smart-collection rows, the Process
- * Execute (when needed), and Share/Edit/Trash side-by-side inside
- * one enclosed button group. Inline title/body editing mirrors
+ * Execute (when needed), and Share/Edit/Trash as three regular
+ * side-by-side buttons. Inline title/body editing mirrors
  * desktop `StartEditCapture` (Save = Primary, Cancel = Ghost;
  * blank title keeps the stored one via `set_capture_text`). No
  * section headers for the meta/body blocks, no HLC id line, and
@@ -482,12 +480,11 @@ fun CaptureInspectorSheet(
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             // Process (the sheet's single Execute) keeps its own
-            // end-aligned row above the enclosed action group
-            // (2026-12-14): Share/Edit/Trash now sit side-by-side
-            // inside one button element, and squeezing the Execute
-            // into that same row would ellipsize the segments at
-            // large font scales. Hidden while editing, for trashed
-            // captures, and once processing has completed.
+            // end-aligned row above the Share/Edit/Trash button
+            // row (2026-12-14): folding the Execute into that row
+            // would overflow it at phone widths. Hidden while
+            // editing, for trashed captures, and once processing
+            // has completed.
             if (!editing && !trashed &&
                 inspectorNeedsProcess(note.aiStatus, processing)
             ) {
@@ -562,46 +559,45 @@ fun CaptureInspectorSheet(
                     }
                 }
             } else {
-                // Share / Edit / Trash side-by-side inside ONE
-                // enclosed button element (2026-12-14, maintainer
-                // request): a pill-shaped segmented group spanning
-                // the sheet width, hairline dividers between
-                // segments. Edit/Trash segments appear only when
-                // their callbacks exist; Share is hidden while
-                // editing (this branch) and for trashed captures
-                // (the branch above).
-                val actions = buildList {
-                    add(
-                        EssenciaButtonGroupAction(
-                            label = "Share",
-                            enabled = !processing,
-                            onClick = { showShare = true },
-                        ),
+                // Share / Edit / Trash side-by-side as regular
+                // buttons (2026-12-14, maintainer request — replaces
+                // the first cut's bespoke segmented component): three
+                // equal-weight Secondary EssenciaButtons (enclosed
+                // raised pills) separated by the root button-pair
+                // gap (md). Edit/Trash appear only when their
+                // callbacks exist; Share is hidden while editing
+                // (this branch) and for trashed captures (above).
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(
+                        EssenciaSpacing.md,
+                    ),
+                ) {
+                    EssenciaButton(
+                        label = "Share",
+                        modifier = Modifier.weight(1f),
+                        variant = EssenciaButtonVariant.Secondary,
+                        enabled = !processing,
+                        onClick = { showShare = true },
                     )
                     if (onSaveEdit != null) {
-                        add(
-                            EssenciaButtonGroupAction(
-                                label = "Edit",
-                                enabled = !processing,
-                                onClick = { editing = true },
-                            ),
+                        EssenciaButton(
+                            label = "Edit",
+                            modifier = Modifier.weight(1f),
+                            variant = EssenciaButtonVariant.Secondary,
+                            enabled = !processing,
+                            onClick = { editing = true },
                         )
                     }
                     if (onTrash != null) {
-                        add(
-                            EssenciaButtonGroupAction(
-                                label = "Trash",
-                                enabled = !processing,
-                                onClick = onTrash,
-                            ),
+                        EssenciaButton(
+                            label = "Trash",
+                            modifier = Modifier.weight(1f),
+                            variant = EssenciaButtonVariant.Secondary,
+                            enabled = !processing,
+                            onClick = onTrash,
                         )
                     }
-                }
-                if (actions.isNotEmpty()) {
-                    EssenciaButtonGroup(
-                        actions = actions,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                 }
             }
         }

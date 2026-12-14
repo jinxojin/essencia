@@ -70,10 +70,18 @@ of truth** for every color hex, spacing step, radius, and type size.
    - Every interactive control MUST have a minimum `48.dp × 48.dp` touch target
      and a `contentDescription` for TalkBack.
    - **Button-pair gap (root rule):** adjacent `EssenciaButton`s are
-     always separated by `EssenciaSpacing.md` — `Arrangement.spacedBy(md)`
-     (with `Alignment.End` for end-aligned action rows) or a
-     `Spacer` of `md` in stacks. Never butt-joined (2026-12-14 audit:
-     Delete-preset dialog, inspector Edit/Trash/Process row).
+     never butt-joined. Side-by-side rows use
+     `Arrangement.spacedBy(md)` (with `Alignment.End` for end-aligned
+     action rows; `Modifier.weight(1f)` per button for equal-width
+     rows — inspector Share/Edit/Trash are three regular `Secondary`
+     buttons this way, NOT a bespoke segmented component: first cut
+     2026-12-14 was rejected by the maintainer). Vertically stacked
+     full-width buttons use a `Spacer` of `lg` (Settings → About
+     updater stack; `md` read as glued, maintainer feedback
+     2026-12-14). Multi-child content inside `AnimatedVisibility`
+     MUST be wrapped in a single `Column` — bare children overlap
+     and `Spacer`s between them silently measure nothing (the actual
+     cause of the glued updater buttons, 2026-12-14).
    - **No blue focus (root rule):** text fields never use the
      `focusRing` token or Material defaults. `EssenciaTextField`
      defaults to the neutral `dividerStrong` border; fields inside
