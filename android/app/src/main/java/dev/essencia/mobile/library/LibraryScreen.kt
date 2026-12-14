@@ -109,14 +109,16 @@ fun LibraryScreen(
             horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
         ) {
             EssenciaPill(
-                label = "All (${counts.values.sum()})",
+                label = "All",
+                count = counts.values.sum(),
                 selected = filter == null,
                 onClick = { filter = null },
                 compact = true,
             )
             counts.entries.sortedBy { it.key }.forEach { (kind, count) ->
                 EssenciaPill(
-                    label = "${captureKindTitle(kind)} ($count)",
+                    label = captureKindTitle(kind),
+                    count = count,
                     selected = filter == kind,
                     onClick = { filter = kind },
                     compact = true,

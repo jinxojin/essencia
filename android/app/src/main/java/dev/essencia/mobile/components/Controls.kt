@@ -43,7 +43,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.theme.EssenciaRadius
@@ -176,6 +180,10 @@ fun EssenciaPill(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     compact: Boolean = false,
+    // Optional count rendered raised after the label, exponent-
+    // style (official Nothing filter pills, 2026-12-14): smaller
+    // and superscript, no parentheses.
+    count: Int? = null,
 ) {
     val colors = EssenciaTheme.colors
     // Press feedback (essencia-design-eng): subtle scale on the
@@ -202,10 +210,25 @@ fun EssenciaPill(
             ),
             contentAlignment = Alignment.Center,
         ) {
+            val pillFontSize =
+                if (compact) EssenciaTypeSizes.small else EssenciaTypeSizes.body
             Text(
-                text = label,
+                text = buildAnnotatedString {
+                    append(label)
+                    if (count != null) {
+                        append(" ")
+                        withStyle(
+                            SpanStyle(
+                                fontSize = pillFontSize * 0.7f,
+                                baselineShift = BaselineShift.Superscript,
+                            ),
+                        ) {
+                            append(count.toString())
+                        }
+                    }
+                },
                 color = if (selected) colors.highlightInk else colors.textPrimary,
-                fontSize = if (compact) EssenciaTypeSizes.small else EssenciaTypeSizes.body,
+                fontSize = pillFontSize,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

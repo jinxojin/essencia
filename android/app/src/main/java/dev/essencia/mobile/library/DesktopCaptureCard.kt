@@ -42,13 +42,15 @@ import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
 import java.io.File
 
-/** Uppercase mono kind label, mirroring desktop `kind_title`
- *  (screenshot shortens to IMAGE so the meta row fits two columns). */
+/** Sentence-case kind label for the Library filter pills
+ *  (screenshot shortens to Image, mirroring desktop
+ *  `kind_title`). Deliberately not all-caps (2026-12-14,
+ *  official Nothing pill style). */
 fun captureKindTitle(kind: String): String = when (kind) {
-    "voice" -> "VOICE"
-    "screenshot" -> "IMAGE"
-    "web" -> "WEB"
-    else -> "NOTE"
+    "voice" -> "Voice"
+    "screenshot" -> "Image"
+    "web" -> "Web"
+    else -> "Note"
 }
 
 // Hoisted: DateTimeFormatter.ofPattern per card per composition was a
