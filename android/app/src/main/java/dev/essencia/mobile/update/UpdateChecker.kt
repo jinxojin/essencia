@@ -127,7 +127,61 @@ private fun parseAssetObject(obj: String): ReleaseAsset? {
     return ReleaseAsset(name, url, size, digest)
 }
 
-internal fun parseFirstRelease(json: String): ReleaseInfo? {
+/** Brace-balanced top-level JSON objects in [json], string-aware. */
+internal fun topLevelObjects(json: String): List<String> {
+    val objects = mutableListOf<String>()
+    var i = 0
+    while (i < json.length) {
+        val open = json.indexOf('{', i)
+        if (open < 0) break
+        var depth = 0
+        var end = -1
+        var inString = false
+        var escaped = false
+        var j = open
+        while (j < json.length) {
+            val c = json[j]
+            if (inString) {
+                if (escaped) escaped = false
+                else if (c == '\\') escaped = true
+                else if (c == '"') inString = false
+            } else {
+                when (c) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) {
+                            end = j
+                            break
+                        }
+                    }
+                }
+            }
+            j++
+        }
+        if (end < 0) break
+        objects.add(json.substring(open, end + 1))
+        i = end + 1
+    }
+    return objects
+}
+
+internal fun parseFirstRelease(json: String): ReleaseInfo? =
+    topLevelObjects(json).firstOrNull()?.let { parseReleaseObject(it) }
+
+/**
+ * Newest release by `published_at` in a list response. GitHub's
+ * list order is NOT chronological in practice (field-reported
+ * 2026-12-14: the newest cut came back last) — never trust
+ * position; take the max publication time.
+ */
+internal fun parseNewestRelease(json: String): ReleaseInfo? =
+    topLevelObjects(json)
+        .mapNotNull { parseReleaseObject(it) }
+        .maxByOrNull { it.publishedAtEpochMs }
+
+internal fun parseReleaseObject(json: String): ReleaseInfo? {
     val tag = firstStringField(json, "tag_name") ?: return null
     val publishedMs = publishedAtEpochMs(firstStringField(json, "published_at")) ?: 0L
     val assets = mutableListOf<ReleaseAsset>()
@@ -181,7 +235,7 @@ internal fun parseFirstRelease(json: String): ReleaseInfo? {
 object AppUpdater {
     private const val REPO = "jinxojin/essencia"
     private const val STABLE_URL = "https://api.github.com/repos/$REPO/releases/latest"
-    private const val LATEST_URL = "https://api.github.com/repos/$REPO/releases?per_page=5"
+    private const val LATEST_URL = "https://api.github.com/repos/$REPO/releases?per_page=20"
     private const val PREFS_NAME = "essencia_updates"
     private const val KEY_CHANNEL = "channel"
 
@@ -219,14 +273,18 @@ object AppUpdater {
         }
     }
 
-    /** Latest release on [channel] (parses the first list entry). */
+    /** Latest release on [channel]: Stable = the single latest object;
+     *  Latest = max published_at over the whole list (order untrusted). */
     fun fetchRelease(channel: UpdateChannel): ReleaseInfo {
         val json = when (channel) {
             UpdateChannel.STABLE -> httpGet(STABLE_URL, "no stable release published yet")
             UpdateChannel.LATEST -> httpGet(LATEST_URL, "release list unavailable")
         }
-        return parseFirstRelease(json)
-            ?: throw UpdateException("latest release has no usable metadata")
+        val parsed = when (channel) {
+            UpdateChannel.STABLE -> parseFirstRelease(json)
+            UpdateChannel.LATEST -> parseNewestRelease(json)
+        }
+        return parsed ?: throw UpdateException("latest release has no usable metadata")
     }
 
     /**

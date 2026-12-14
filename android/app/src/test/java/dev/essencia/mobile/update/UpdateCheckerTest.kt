@@ -149,6 +149,29 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun newestReleaseInListIsPickedByPublishedAtNotPosition() {
+        // Field-reported 2026-12-14: GitHub's list order was not
+        // chronological (newest came back last), so positioning
+        // made the updater miss real updates. Max published_at wins.
+        val older = sampleReleaseJson.replace(
+            "\"published_at\": \"2026-12-12T21:48:02Z\"",
+            "\"published_at\": \"2026-12-14T10:20:25Z\"",
+        ).replace("android-debug-2026-12-12-r9", "older-cut")
+        val newest = sampleReleaseJson.replace(
+            "\"published_at\": \"2026-12-12T21:48:02Z\"",
+            "\"published_at\": \"2026-12-14T11:01:08Z\"",
+        ).replace("android-debug-2026-12-12-r9", "spacing-rhythm")
+        val listJson = "[$older, $newest]"
+        assertEquals("spacing-rhythm", parseNewestRelease(listJson)?.tagName)
+        // And reversed order still picks the same release.
+        assertEquals(
+            "spacing-rhythm",
+            parseNewestRelease("[$newest, $older]")?.tagName,
+        )
+        assertNull(parseNewestRelease("[]"))
+    }
+
+    @Test
     fun malformedJsonYieldsNoRelease() {
         assertNull(parseFirstRelease("{}"))
         assertNull(parseFirstRelease("[]"))
