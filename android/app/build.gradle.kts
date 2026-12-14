@@ -40,6 +40,9 @@ android {
         targetSdk = 36
         versionCode = releaseVersionCode
         versionName = releaseVersionName
+        // In-app self-update (ADR-0092): the "latest build" channel
+        // offers a release when it was published after this build.
+        buildConfigField("long", "ESSENCIA_BUILD_TIME_MS", "${System.currentTimeMillis()}L")
 
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
@@ -79,6 +82,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         jniLibs {

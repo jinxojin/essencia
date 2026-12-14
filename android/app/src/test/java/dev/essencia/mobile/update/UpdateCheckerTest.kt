@@ -1,0 +1,166 @@
+package dev.essencia.mobile.update
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * In-app self-update decision + parsing logic (ADR-0092): pure
+ * helpers only — network, PackageInstaller, and prefs stay in the
+ * Android-facing layer.
+ */
+class UpdateCheckerTest {
+
+    // -- versionCodeForTag: same formula as the release workflow ---
+
+    @Test
+    fun versionTagParsesToWorkflowCode() {
+        assertEquals(10_203, versionCodeForTag("v1.2.3"))
+        assertEquals(0, versionCodeForTag("v0.0.0"))
+        assertEquals(20_040, versionCodeForTag("v2.0.40"))
+        // Suffixes after the patch core still parse (workflow strips them).
+        assertEquals(1, versionCodeForTag("v0.0.1-dev.7"))
+    }
+
+    @Test
+    fun nonVersionTagsHaveNoCode() {
+        assertNull(versionCodeForTag("android-debug-2026-12-12-r9"))
+        assertNull(versionCodeForTag("1.2.3"))
+        assertNull(versionCodeForTag(""))
+    }
+
+    // -- published_at parsing --------------------------------------
+
+    @Test
+    fun publishedAtParsesGitHubTimestamps() {
+        // 2026-12-12T21:48:02Z == 2026-12-12 21:48:02 UTC.
+        assertEquals(1_797_112_082_000L, publishedAtEpochMs("2026-12-12T21:48:02Z"))
+        assertNull(publishedAtEpochMs("not-a-date"))
+        assertNull(publishedAtEpochMs(null))
+    }
+
+    // -- channel decision ------------------------------------------
+
+    private fun release(tag: String, publishedMs: Long) =
+        ReleaseInfo(tag, publishedMs, emptyList())
+
+    @Test
+    fun stableChannelComparesVersionCodes() {
+        // Installed v0.1.0 (code 100); build time irrelevant here.
+        assertTrue(
+            isUpdateAvailable(
+                UpdateChannel.STABLE, release("v0.2.0", 0L),
+                installedVersionCode = 100, buildTimeMs = Long.MAX_VALUE,
+            ),
+        )
+        assertFalse(
+            isUpdateAvailable(
+                UpdateChannel.STABLE, release("v0.1.0", Long.MAX_VALUE),
+                installedVersionCode = 100, buildTimeMs = 0L,
+            ),
+        )
+        assertFalse(
+            isUpdateAvailable(
+                UpdateChannel.STABLE, release("v0.0.9", Long.MAX_VALUE),
+                installedVersionCode = 100, buildTimeMs = 0L,
+            ),
+        )
+        // Dev-cut tags carry no version code: never an update on Stable.
+        assertFalse(
+            isUpdateAvailable(
+                UpdateChannel.STABLE, release("android-debug-2026-12-12-r9", Long.MAX_VALUE),
+                installedVersionCode = 1, buildTimeMs = 0L,
+            ),
+        )
+    }
+
+    @Test
+    fun latestChannelComparesPublicationToBuildTime() {
+        val buildTime = 1_000_000L
+        // Published after this build was made: update offered,
+        // whatever the tag shape.
+        assertTrue(
+            isUpdateAvailable(
+                UpdateChannel.LATEST, release("android-debug-2026-12-12-r9", buildTime + 1),
+                installedVersionCode = 999_999, buildTimeMs = buildTime,
+            ),
+        )
+        // Published before (or exactly at) build time: already current.
+        assertFalse(
+            isUpdateAvailable(
+                UpdateChannel.LATEST, release("v9.9.9", buildTime),
+                installedVersionCode = 1, buildTimeMs = buildTime,
+            ),
+        )
+    }
+
+    // -- release JSON parsing --------------------------------------
+
+    private val sampleReleaseJson = """
+        {
+          "tag_name": "android-debug-2026-12-12-r9",
+          "name": "Essencia Android 0.1.0 (arm64, unsigned release)",
+          "prerelease": true,
+          "published_at": "2026-12-12T21:48:02Z",
+          "assets": [
+            {
+              "name": "essencia-0.1.0-arm64.apk",
+              "size": 30117179,
+              "digest": "sha256:AAAABBBBCCCCDDDDEEEEFFFF0000111122223333444455556666777788889999",
+              "browser_download_url": "https://github.com/jinxojin/essencia/releases/download/android-debug-2026-12-12-r9/essencia-0.1.0-arm64.apk"
+            },
+            {
+              "name": "essencia-0.1.0-arm64.apk.sha256",
+              "size": 90,
+              "browser_download_url": "https://github.com/jinxojin/essencia/releases/download/android-debug-2026-12-12-r9/essencia-0.1.0-arm64.apk.sha256"
+            }
+          ]
+        }
+    """.trimIndent()
+
+    @Test
+    fun parsesFirstReleaseFromListShape() {
+        val info = parseFirstRelease("[$sampleReleaseJson]")!!
+        assertEquals("android-debug-2026-12-12-r9", info.tagName)
+        assertEquals(1_797_112_082_000L, info.publishedAtEpochMs)
+        assertEquals(2, info.assets.size)
+        val apk = pickApkAsset(info.assets)!!
+        assertEquals("essencia-0.1.0-arm64.apk", apk.name)
+        assertEquals(30_117_179L, apk.sizeBytes)
+        assertEquals(
+            "aaaabbbbccccddddeeeeffff0000111122223333444455556666777788889999",
+            resolveSha256(apk, null),
+        )
+        assertEquals(
+            "essencia-0.1.0-arm64.apk.sha256",
+            pickChecksumAsset(info.assets)?.name,
+        )
+    }
+
+    @Test
+    fun checksumFallsBackToSidecarText() {
+        val asset = ReleaseAsset("essencia-x.apk", "https://example.invalid/x.apk", 1)
+        val sidecar = "A".repeat(64) + "  essencia-x.apk\n"
+        assertEquals("a".repeat(64), resolveSha256(asset, sidecar))
+        assertNull(resolveSha256(asset, "not-a-checksum"))
+        assertNull(resolveSha256(asset, null))
+    }
+
+    @Test
+    fun malformedJsonYieldsNoRelease() {
+        assertNull(parseFirstRelease("{}"))
+        assertNull(parseFirstRelease("[]"))
+        assertNull(parseFirstRelease("garbage"))
+    }
+
+    // -- channel pref mapping --------------------------------------
+
+    @Test
+    fun channelPrefDefaultsToStable() {
+        assertEquals(UpdateChannel.STABLE, UpdateChannel.fromPref(null))
+        assertEquals(UpdateChannel.STABLE, UpdateChannel.fromPref("bogus"))
+        assertEquals(UpdateChannel.LATEST, UpdateChannel.fromPref("latest"))
+    }
+}

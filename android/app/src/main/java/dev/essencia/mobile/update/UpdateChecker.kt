@@ -1,0 +1,294 @@
+package dev.essencia.mobile.update
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import dev.essencia.mobile.models.ModelDownloadException
+import dev.essencia.mobile.models.ModelDownloader
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.Instant
+
+/** Self-update failures with secret-free, user-presentable messages. */
+class UpdateException(message: String) : Exception(message)
+
+/** Update channels (ADR-0092). Stable is the default. */
+enum class UpdateChannel(val prefValue: String, val label: String) {
+    STABLE("stable", "Stable"),
+    LATEST("latest", "Latest build"),
+    ;
+
+    companion object {
+        fun fromPref(value: String?): UpdateChannel =
+            entries.firstOrNull { it.prefValue == value } ?: STABLE
+    }
+}
+
+/** One release asset (APK or checksum sidecar) from the GitHub API. */
+data class ReleaseAsset(
+    val name: String,
+    val url: String,
+    val sizeBytes: Long,
+    val digestSha256: String? = null,
+)
+
+/** The fields of a GitHub release the updater needs. */
+data class ReleaseInfo(
+    val tagName: String,
+    val publishedAtEpochMs: Long,
+    val assets: List<ReleaseAsset>,
+)
+
+// ---------------------------------------------------------------------------
+// Pure helpers (JVM-unit-tested; no Android types touched).
+// ---------------------------------------------------------------------------
+
+/** `vMAJOR.MINOR.PATCH[-…]` → the workflow's version code, else null. */
+internal fun versionCodeForTag(tag: String): Int? {
+    val match = Regex("""^v(\d+)\.(\d+)\.(\d+)""").find(tag) ?: return null
+    val major = match.groupValues[1].toIntOrNull() ?: return null
+    val minor = match.groupValues[2].toIntOrNull() ?: return null
+    val patch = match.groupValues[3].toIntOrNull() ?: return null
+    return major * 10_000 + minor * 100 + patch
+}
+
+/** ISO-8601 `published_at` → epoch millis, or null when unparseable. */
+internal fun publishedAtEpochMs(iso: String?): Long? {
+    if (iso.isNullOrBlank()) return null
+    return try {
+        Instant.parse(iso).toEpochMilli()
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/**
+ * Is [release] newer than the installed build? Stable compares
+ * tag-derived version codes; Latest compares publication time to
+ * the build timestamp baked in at compile time (dev cuts have no
+ * parseable version tag, but are always published after they were
+ * built).
+ */
+internal fun isUpdateAvailable(
+    channel: UpdateChannel,
+    release: ReleaseInfo,
+    installedVersionCode: Int,
+    buildTimeMs: Long,
+): Boolean = when (channel) {
+    UpdateChannel.STABLE -> {
+        val code = versionCodeForTag(release.tagName) ?: return false
+        code > installedVersionCode
+    }
+    UpdateChannel.LATEST -> release.publishedAtEpochMs > buildTimeMs
+}
+
+/** arm64 APK asset preferred, else the first `.apk` asset. */
+internal fun pickApkAsset(assets: List<ReleaseAsset>): ReleaseAsset? =
+    assets.firstOrNull { it.name.endsWith(".apk") && it.name.contains("arm64") }
+        ?: assets.firstOrNull { it.name.endsWith(".apk") }
+
+/** The `.sha256` sidecar asset, when published alongside. */
+internal fun pickChecksumAsset(assets: List<ReleaseAsset>): ReleaseAsset? =
+    assets.firstOrNull { it.name.endsWith(".sha256") }
+
+/**
+ * Expected SHA-256 (lowercase hex) for [asset]: its API `digest`
+ * when present, else the first token of the checksum sidecar text.
+ * Null when neither exists — the updater refuses unverified installs.
+ */
+internal fun resolveSha256(asset: ReleaseAsset, checksumText: String?): String? {
+    asset.digestSha256?.let { digest ->
+        val hex = digest.removePrefix("sha256:").trim()
+        if (Regex("""^[0-9a-fA-F]{64}$""").matches(hex)) return hex.lowercase()
+    }
+    if (checksumText.isNullOrBlank()) return null
+    val token = checksumText.trim().split(Regex("""\s+""")).firstOrNull() ?: return null
+    return token.takeIf { Regex("""^[0-9a-fA-F]{64}$""").matches(it) }?.lowercase()
+}
+
+// ---------------------------------------------------------------------------
+// Minimal GitHub-release JSON extraction. Deliberately field-scoped
+// (no general JSON parser): tag/published_at are the first matches,
+// assets are the brace-balanced objects of the "assets" array.
+// ---------------------------------------------------------------------------
+
+private fun firstStringField(json: String, field: String): String? =
+    Regex(""""$field"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1)
+
+private fun parseAssetObject(obj: String): ReleaseAsset? {
+    val name = firstStringField(obj, "name") ?: return null
+    val url = firstStringField(obj, "browser_download_url") ?: return null
+    val size = Regex(""""size"\s*:\s*(\d+)""").find(obj)
+        ?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+    val digest = Regex(""""digest"\s*:\s*"sha256:([0-9a-fA-F]{64})"""")
+        .find(obj)?.groupValues?.get(1)
+    return ReleaseAsset(name, url, size, digest)
+}
+
+internal fun parseFirstRelease(json: String): ReleaseInfo? {
+    val tag = firstStringField(json, "tag_name") ?: return null
+    val publishedMs = publishedAtEpochMs(firstStringField(json, "published_at")) ?: 0L
+    val assets = mutableListOf<ReleaseAsset>()
+    val assetsStart = Regex(""""assets"\s*:\s*\[""").find(json)?.range?.last ?: -1
+    if (assetsStart >= 0) {
+        var i = assetsStart + 1
+        while (i < json.length) {
+            val open = json.indexOf('{', i)
+            if (open < 0) break
+            // The array ends at the first ']' outside an asset object.
+            val closeBracket = json.indexOf(']', i)
+            if (closeBracket in 0 until open) break
+            var depth = 0
+            var end = -1
+            var inString = false
+            var escaped = false
+            var j = open
+            while (j < json.length) {
+                val c = json[j]
+                if (inString) {
+                    if (escaped) escaped = false
+                    else if (c == '\\') escaped = true
+                    else if (c == '"') inString = false
+                } else {
+                    when (c) {
+                        '"' -> inString = true
+                        '{' -> depth++
+                        '}' -> {
+                            depth--
+                            if (depth == 0) {
+                                end = j
+                                break
+                            }
+                        }
+                    }
+                }
+                j++
+            }
+            if (end < 0) break
+            parseAssetObject(json.substring(open, end + 1))?.let { assets.add(it) }
+            i = end + 1
+        }
+    }
+    return ReleaseInfo(tag, publishedMs, assets)
+}
+
+// ---------------------------------------------------------------------------
+// Android-facing fetch / download / install (ADR-0092).
+// ---------------------------------------------------------------------------
+
+object AppUpdater {
+    private const val REPO = "jinxojin/essencia"
+    private const val STABLE_URL = "https://api.github.com/repos/$REPO/releases/latest"
+    private const val LATEST_URL = "https://api.github.com/repos/$REPO/releases?per_page=5"
+    private const val PREFS_NAME = "essencia_updates"
+    private const val KEY_CHANNEL = "channel"
+
+    fun channel(context: Context): UpdateChannel =
+        UpdateChannel.fromPref(
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_CHANNEL, null),
+        )
+
+    fun setChannel(context: Context, channel: UpdateChannel) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_CHANNEL, channel.prefValue)
+            .commit()
+    }
+
+    private fun httpGet(url: String, okError: String): String {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 30_000
+            readTimeout = 120_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Essencia-Android")
+            setRequestProperty("Accept", "application/vnd.github+json")
+        }
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) throw UpdateException("$okError (HTTP $code)")
+            return connection.inputStream.readBytes().toString(Charsets.UTF_8)
+        } catch (e: UpdateException) {
+            throw e
+        } catch (e: Exception) {
+            throw UpdateException("network failed: ${e.message ?: "offline"}")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Latest release on [channel] (parses the first list entry). */
+    fun fetchRelease(channel: UpdateChannel): ReleaseInfo {
+        val json = when (channel) {
+            UpdateChannel.STABLE -> httpGet(STABLE_URL, "no stable release published yet")
+            UpdateChannel.LATEST -> httpGet(LATEST_URL, "release list unavailable")
+        }
+        return parseFirstRelease(json)
+            ?: throw UpdateException("latest release has no usable metadata")
+    }
+
+    /**
+     * Downloads the release APK to the cache dir through the
+     * hardened model downloader (size + SHA-256 verified, atomic).
+     * Refuses to proceed without a verifiable checksum.
+     */
+    fun downloadApk(
+        context: Context,
+        release: ReleaseInfo,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): File {
+        val asset = pickApkAsset(release.assets)
+            ?: throw UpdateException("release ${release.tagName} has no APK asset")
+        var sha = asset.digestSha256?.let { resolveSha256(asset, null) }
+        if (sha == null) {
+            val sidecar = pickChecksumAsset(release.assets)
+                ?: throw UpdateException("no checksum published for ${asset.name}")
+            val text = httpGet(sidecar.url, "checksum download failed")
+            sha = resolveSha256(asset, text)
+                ?: throw UpdateException("checksum for ${asset.name} is malformed")
+        }
+        val dest = File(File(context.cacheDir, "update"), "essencia-update.apk")
+        return try {
+            ModelDownloader.download(asset.url, dest, sha, asset.sizeBytes, onProgress = onProgress)
+        } catch (e: ModelDownloadException) {
+            throw UpdateException(e.message ?: "download failed")
+        }
+    }
+
+    /** True when the user granted the install-packages access. */
+    fun canRequestInstalls(context: Context): Boolean =
+        context.packageManager.canRequestPackageInstalls()
+
+    /**
+     * Hands [apk] to PackageInstaller as a full-install session.
+     * Status callbacks land in [UpdateInstallReceiver]; the system
+     * install dialog still requires the user's tap.
+     */
+    fun installApk(context: Context, apk: File) {
+        val installer = context.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setAppPackageName(context.packageName)
+        val sessionId = installer.createSession(params)
+        val session = installer.openSession(sessionId)
+        try {
+            session.openWrite("essencia-update.apk", 0, apk.length()).use { out ->
+                apk.inputStream().use { input -> input.copyTo(out) }
+                session.fsync(out)
+            }
+        } catch (e: Exception) {
+            session.abandon()
+            throw UpdateException("install session failed: ${e.message ?: "unknown error"}")
+        }
+        val callback = Intent(context, UpdateInstallReceiver::class.java)
+        val pending = PendingIntent.getBroadcast(
+            context,
+            0,
+            callback,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        session.commit(pending.intentSender)
+        session.close()
+    }
+}

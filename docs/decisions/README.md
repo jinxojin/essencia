@@ -120,3 +120,4 @@ Reading guidance:
 | [0089](0089-clipboard-capture.md) | Clipboard capture: foreground suggestion probe + banner (text + image), desktop parity in mobile form | accepted (2026-12-13) |
 | [0090](0090-vault-merge-on-pairing.md) | Vault conflict on pairing: merge (re-seal log to peer vault) or erase phone, user chooses | accepted (2026-12-13) |
 | [0091](0091-pairing-payload-v2-compact.md) | Pairing payload v2: compact binary ESSA2 (v1 decode retained) for scan reliability | accepted (2026-12-13) |
+| [0092](0092-in-app-self-update.md) | In-app self-update from public GitHub releases (stable/latest channels, checksum-verified, PackageInstaller); repo made public 2026-12-14 | accepted (2026-12-14) |

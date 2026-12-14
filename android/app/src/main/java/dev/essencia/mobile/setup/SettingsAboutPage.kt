@@ -1,23 +1,56 @@
 package dev.essencia.mobile.setup
 
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import dev.essencia.mobile.BuildConfig
+import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaDivider
+import dev.essencia.mobile.components.EssenciaPill
+import dev.essencia.mobile.components.EssenciaPillRow
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.update.AppUpdater
+import dev.essencia.mobile.update.ReleaseInfo
+import dev.essencia.mobile.update.UpdateChannel
+import dev.essencia.mobile.update.UpdateException
+import dev.essencia.mobile.update.isUpdateAvailable
+import dev.essencia.mobile.update.pickApkAsset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+/**
+ * About + in-app self-update (ADR-0092): manual, foreground-only
+ * checks against public GitHub releases. Nothing polls in the
+ * background; the user taps Check, verifies the checksum-backed
+ * download, and confirms the system installer dialog.
+ */
 @Composable
 internal fun SettingsAboutPage() {
     val colors = EssenciaTheme.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     EssenciaCard(padding = EssenciaSpacing.lg) {
         Text(
@@ -28,7 +61,7 @@ internal fun SettingsAboutPage() {
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
-            "0.1.0",
+            "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
             color = colors.textMuted,
             fontSize = EssenciaTypeSizes.small,
             fontFamily = FontFamily.Monospace,
@@ -40,5 +73,155 @@ internal fun SettingsAboutPage() {
                 "your notes stay on your devices; sync traffic " +
                 "is end-to-end encrypted.",
         )
+    }
+    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+
+    var channel by remember { mutableStateOf(AppUpdater.channel(context)) }
+    var busy by remember { mutableStateOf(false) }
+    var available by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var status by remember { mutableStateOf("Not checked yet.") }
+    var canInstall by remember { mutableStateOf(AppUpdater.canRequestInstalls(context)) }
+
+    fun checkForUpdate() {
+        busy = true
+        available = null
+        status = "Checking ${channel.label.lowercase()} releases…"
+        scope.launch(Dispatchers.IO) {
+            try {
+                val release = AppUpdater.fetchRelease(channel)
+                val update = isUpdateAvailable(
+                    channel,
+                    release,
+                    BuildConfig.VERSION_CODE,
+                    BuildConfig.ESSENCIA_BUILD_TIME_MS,
+                )
+                withContext(Dispatchers.Main) {
+                    busy = false
+                    if (update) {
+                        available = release
+                        val sizeMb = (pickApkAsset(release.assets)?.sizeBytes ?: 0) / 1_000_000.0
+                        status = "Update available: ${release.tagName} " +
+                            "(%.1f MB)".format(sizeMb)
+                    } else {
+                        status = if (channel == UpdateChannel.STABLE) {
+                            "You're on the latest stable (${BuildConfig.VERSION_NAME})."
+                        } else {
+                            "This is the latest published build."
+                        }
+                    }
+                }
+            } catch (e: UpdateException) {
+                withContext(Dispatchers.Main) {
+                    busy = false
+                    status = e.message ?: "Check failed."
+                }
+            }
+        }
+    }
+
+    fun downloadAndInstall(release: ReleaseInfo) {
+        busy = true
+        status = "Downloading…"
+        scope.launch(Dispatchers.IO) {
+            try {
+                val apk = AppUpdater.downloadApk(context, release) { done, total ->
+                    status = if (total > 0) {
+                        "Downloading… ${done * 100 / total}%"
+                    } else {
+                        "Downloading…"
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    canInstall = AppUpdater.canRequestInstalls(context)
+                    if (!canInstall) {
+                        busy = false
+                        status = "Downloaded ${release.tagName}. " +
+                            "Allow installs below, then tap Install again."
+                    } else {
+                        status = "Installing… confirm in the system dialog."
+                    }
+                }
+                if (AppUpdater.canRequestInstalls(context)) {
+                    AppUpdater.installApk(context, apk)
+                }
+            } catch (e: UpdateException) {
+                withContext(Dispatchers.Main) {
+                    busy = false
+                    status = e.message ?: "Update failed."
+                }
+            }
+        }
+    }
+
+    EssenciaCard(padding = EssenciaSpacing.lg) {
+        SettingsCardTitle("App update")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        SettingsCardDescription(
+            "Checks public GitHub releases when you tap Check — " +
+                "nothing runs in the background. Downloads are " +
+                "checksum-verified before the system installer opens.",
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        EssenciaPillRow {
+            UpdateChannel.entries.forEach { option ->
+                EssenciaPill(
+                    label = option.label,
+                    selected = channel == option,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        channel = option
+                        AppUpdater.setChannel(context, option)
+                        available = null
+                        status = "Not checked yet."
+                    },
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        SelectionContainer {
+            Text(
+                text = status,
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        EssenciaButton(
+            label = if (busy) "Checking…" else "Check for updates",
+            modifier = Modifier.fillMaxWidth(),
+            variant = EssenciaButtonVariant.Secondary,
+            enabled = !busy,
+            onClick = { checkForUpdate() },
+        )
+        val release = available
+        if (release != null) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            if (!canInstall) {
+                EssenciaButton(
+                    label = "Allow app installs",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:${context.packageName}"),
+                        )
+                        context.startActivity(intent)
+                    },
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            }
+            EssenciaButton(
+                label = if (busy) "Working…" else "Download and install",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Primary,
+                enabled = !busy,
+                onClick = { downloadAndInstall(release) },
+            )
+        }
     }
 }

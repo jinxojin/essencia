@@ -24,6 +24,10 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- In-app self-update (ADR-0092): PackageInstaller sessions need
+         the install-packages special access (user-granted once in
+         system settings); installs always show the system dialog. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Privacy hardening (PRINCIPLES §6): the vault DB and keys are never
          backed up, cloud-synced, or device-transferred by the platform. -->
@@ -177,6 +181,13 @@
                 <action android:name="android.speech.RecognitionService" />
             </intent-filter>
         </service>
+
+        <!-- Self-update install callbacks (ADR-0092): PackageInstaller
+             session status arrives here; the receiver launches the
+             system installer dialog for user confirmation. -->
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false" />
 
         <!-- Capture-notification actions (ADR-0012). -->
         <receiver

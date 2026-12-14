@@ -91,6 +91,7 @@ read there, never restate from memory).
 | Pairing payload format | ESSA1 JSON via shared core | ESSA2 compact binary via shared core; v1 decode retained (ADR-0091) | **Same codec** (core-owned); desktop picks up v2 on rebuild — coordination note in TASKS §M4 |
 | Vault adoption on conflict | Adopt-on-empty gate (blocks when both sides hold data) | Merge (core `rewrap_vault` re-seals phone log to peer vault) or erase-phone choice (ADR-0090) | **Open gap (desktop-side)**: desktop needs the mirror `rewrap_vault` offer to adopt the phone vault / converge both-hold-data pairings |
 | Settings IA | Drill-down tabs (Appearance/Local AI/Hotkeys/Storage/Integrations/About) | Drill-down pages (Appearance/Local AI/Capture/Storage/Sync/About) | **Different form**; groups mirror jobs |
+| App self-update | None (package-manager updates) | Settings → About: manual check of public GitHub releases, checksum-verified PackageInstaller handoff (ADR-0092) | **Mobile-only platform feature**; repo made public 2026-12-14 to serve it; needs CI signing secrets for the production chain |
 | Navigation IA | Sidebar (For you/Library/Collections) + Search overlay | Dock tabs (For You/Library/Search/Settings) | **Different form** |
 | Design tokens, palettes, Execute/red rules, type budgets | Canonical `TOKENS.toml` | Mirrored + verified by test | **Same** |
 | Accessibility bar | WCAG target; keyboard audit tracked desktop-side | WCAG + TalkBack/48dp/reduced-motion (ADR-0080) | **Same bar**, platform mechanics differ |
