@@ -47,9 +47,41 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
 internal fun essentialActionLabel(action: String): String = when (action) {
     CaptureAccessibles.ACTION_SCREENSHOT_TEXT -> "Text"
     CaptureAccessibles.ACTION_SCREENSHOT_VOICE -> "Voice"
-    CaptureAccessibles.ACTION_OPEN_APP -> "Open"
+    CaptureAccessibles.ACTION_OPEN_APP -> "Open Essencia"
     CaptureAccessibles.ACTION_ASSISTANT -> "Assistant action"
+    CaptureAccessibles.ACTION_CAMERA -> "Camera"
+    CaptureAccessibles.ACTION_FLASHLIGHT -> "Flashlight"
+    CaptureAccessibles.ACTION_SOUND_MODE -> "Sound mode"
+    CaptureAccessibles.ACTION_DND -> "Do not disturb"
+    CaptureAccessibles.ACTION_OPEN_CUSTOM_APP -> "Open app"
     else -> "None"
+}
+
+/** Display label of the app chosen for a gesture's OPEN_CUSTOM_APP
+ *  action, or null when none/uninstalled. */
+internal fun openCustomAppLabel(context: Context, gesture: String): String? {
+    val pkg = CaptureAccessibles.openAppPackage(context, gesture) ?: return null
+    return try {
+        val pm = context.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/** Value label for one gesture row: the chosen app's name for
+ *  OPEN_CUSTOM_APP, the static action label otherwise. */
+internal fun essentialGestureValueLabel(
+    context: Context,
+    actions: Map<String, String>,
+    gesture: String,
+): String {
+    val action = actions[gesture].orEmpty()
+    return if (action == CaptureAccessibles.ACTION_OPEN_CUSTOM_APP) {
+        openCustomAppLabel(context, gesture) ?: "Open app…"
+    } else {
+        essentialActionLabel(action)
+    }
 }
 
 internal fun essentialGestureLabel(gesture: String): String = when (gesture) {

@@ -42,7 +42,19 @@ object CaptureAccessibles {
     const val ACTION_ASSISTANT = "assistant"
     const val ACTION_NONE = "none"
 
+    // Unrelated system actions (2026-12-14): no capture is made —
+    // the gesture just runs the system function. Sound mode cycles
+    // normal → vibrate → silent as ONE action; Do-not-disturb is a
+    // separate toggle. The brief split values (sound_on/off,
+    // vibration) normalize back to the cycle for stored prefs.
+    const val ACTION_CAMERA = "camera"
+    const val ACTION_FLASHLIGHT = "flashlight"
+    const val ACTION_SOUND_MODE = "sound_mode"
+    const val ACTION_DND = "dnd"
+    const val ACTION_OPEN_CUSTOM_APP = "open_custom_app"
+
     private const val KEY_GESTURE_PREFIX = "essential_"
+    private const val KEY_OPEN_PACKAGE_PREFIX = "essential_open_pkg_"
 
     /**
      * Maps any stored action (including pre-ADR-0038 legacy values)
@@ -53,7 +65,11 @@ object CaptureAccessibles {
     fun normalizeAction(raw: String?, fallback: String): String = when (raw) {
         ACTION_SCREENSHOT_TEXT, ACTION_SCREENSHOT_VOICE, ACTION_OPEN_APP,
         ACTION_ASSISTANT, ACTION_NONE,
+        ACTION_CAMERA, ACTION_FLASHLIGHT,
+        ACTION_SOUND_MODE, ACTION_DND,
+        ACTION_OPEN_CUSTOM_APP,
         -> raw
+        "sound_on", "sound_off", "vibration" -> ACTION_SOUND_MODE
         "screenshot" -> ACTION_SCREENSHOT_TEXT
         "voice" -> ACTION_SCREENSHOT_VOICE
         "compose", "note" -> ACTION_OPEN_APP
@@ -78,6 +94,16 @@ object CaptureAccessibles {
 
     fun setEssentialGestureAction(context: Context, gesture: String, action: String) {
         prefs(context).edit().putString(KEY_GESTURE_PREFIX + gesture, action).commit()
+    }
+
+    /** App package for a gesture's OPEN_CUSTOM_APP action, if chosen. */
+    fun openAppPackage(context: Context, gesture: String): String? =
+        prefs(context).getString(KEY_OPEN_PACKAGE_PREFIX + gesture, null)
+
+    fun setOpenAppPackage(context: Context, gesture: String, pkg: String) {
+        prefs(context).edit()
+            .putString(KEY_OPEN_PACKAGE_PREFIX + gesture, pkg)
+            .commit()
     }
 
     /** Volume-down double-press/hold shortcuts (default on). */

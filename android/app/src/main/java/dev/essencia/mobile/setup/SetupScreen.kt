@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -67,6 +69,7 @@ import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.NativeCpuGate
 import dev.essencia.mobile.components.EssenciaSectionLabel
+import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.essentialkey.EssentialKeyService
@@ -148,6 +151,10 @@ fun SettingsScreen(
         )
     }
     var essentialPickerGesture by remember { mutableStateOf<String?>(null) }
+    // Open-app picker (2026-12-14): choosing OPEN_CUSTOM_APP in the
+    // gesture picker opens this installed-apps sheet on top.
+    var appPickerGesture by remember { mutableStateOf<String?>(null) }
+    var appSearchDraft by remember { mutableStateOf("") }
 
     var captureNotif by remember {
         mutableStateOf(CaptureAccessibles.notificationEnabled(context))
@@ -660,6 +667,11 @@ fun SettingsScreen(
                 CaptureAccessibles.ACTION_SCREENSHOT_TEXT,
                 CaptureAccessibles.ACTION_SCREENSHOT_VOICE,
                 CaptureAccessibles.ACTION_OPEN_APP,
+                CaptureAccessibles.ACTION_CAMERA,
+                CaptureAccessibles.ACTION_FLASHLIGHT,
+                CaptureAccessibles.ACTION_SOUND_MODE,
+                CaptureAccessibles.ACTION_DND,
+                CaptureAccessibles.ACTION_OPEN_CUSTOM_APP,
                 CaptureAccessibles.ACTION_NONE,
             )
         } else {
@@ -667,6 +679,11 @@ fun SettingsScreen(
                 CaptureAccessibles.ACTION_SCREENSHOT_TEXT,
                 CaptureAccessibles.ACTION_SCREENSHOT_VOICE,
                 CaptureAccessibles.ACTION_OPEN_APP,
+                CaptureAccessibles.ACTION_CAMERA,
+                CaptureAccessibles.ACTION_FLASHLIGHT,
+                CaptureAccessibles.ACTION_SOUND_MODE,
+                CaptureAccessibles.ACTION_DND,
+                CaptureAccessibles.ACTION_OPEN_CUSTOM_APP,
                 CaptureAccessibles.ACTION_NONE,
             )
         }
@@ -685,13 +702,17 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
                         .clickable {
-                            CaptureAccessibles.setEssentialGestureAction(
-                                context,
-                                gesture,
-                                action,
-                            )
-                            essentialActions = essentialActions + (gesture to action)
-                            essentialPickerGesture = null
+                            if (action == CaptureAccessibles.ACTION_OPEN_CUSTOM_APP) {
+                                appPickerGesture = gesture
+                            } else {
+                                CaptureAccessibles.setEssentialGestureAction(
+                                    context,
+                                    gesture,
+                                    action,
+                                )
+                                essentialActions = essentialActions + (gesture to action)
+                                essentialPickerGesture = null
+                            }
                         }
                         .semantics {
                             contentDescription = essentialActionLabel(action)
@@ -724,4 +745,108 @@ fun SettingsScreen(
             }
         }
     }
+
+    // Open-app picker (2026-12-14): installed launchable apps for
+    // one gesture's OPEN_CUSTOM_APP action, opened on top of the
+    // gesture picker. Essencia itself is excluded (plain Open).
+    appPickerGesture?.let { gesture ->
+        val apps = remember {
+            val pm = context.packageManager
+            val launchIntent = Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+            pm.queryIntentActivities(launchIntent, 0)
+                .mapNotNull { resolve ->
+                    val pkg = resolve.activityInfo.packageName
+                    if (pkg == context.packageName) {
+                        null
+                    } else {
+                        resolve.loadLabel(pm).toString() to pkg
+                    }
+                }
+                .distinctBy { it.second }
+                .sortedBy { it.first.lowercase() }
+        }
+        val filteredApps = if (appSearchDraft.isBlank()) {
+            apps
+        } else {
+            apps.filter { (label, pkg) ->
+                label.contains(appSearchDraft, ignoreCase = true) ||
+                    pkg.contains(appSearchDraft, ignoreCase = true)
+            }
+        }
+        EssenciaModalSheet(onDismiss = { appPickerGesture = null }) {
+            Text(
+                "Open app",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                "Choose the app this press opens.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaTextField(
+                value = appSearchDraft,
+                onValueChange = { appSearchDraft = it },
+                placeholder = "Search apps",
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+            ) {
+                LazyColumn {
+                    items(filteredApps, key = { it.second }) { (label, pkg) ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    CaptureAccessibles.setEssentialGestureAction(
+                                        context,
+                                        gesture,
+                                        CaptureAccessibles.ACTION_OPEN_CUSTOM_APP,
+                                    )
+                                    CaptureAccessibles.setOpenAppPackage(
+                                        context,
+                                        gesture,
+                                        pkg,
+                                    )
+                                    essentialActions = essentialActions + (
+                                        gesture to CaptureAccessibles.ACTION_OPEN_CUSTOM_APP
+                                        )
+                                    appPickerGesture = null
+                                    essentialPickerGesture = null
+                                    appSearchDraft = ""
+                                }
+                                .padding(vertical = EssenciaSpacing.sm),
+                        ) {
+                            Text(
+                                label,
+                                color = colors.textPrimary,
+                                fontSize = EssenciaTypeSizes.body,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                pkg,
+                                color = colors.textSecondary,
+                                fontSize = EssenciaTypeSizes.caption,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        }
+    }
+
 }

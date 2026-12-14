@@ -13,6 +13,12 @@
     <queries>
         <package android:name="com.nothing.ntessentialspace" />
         <package android:name="com.nothing.ntessentialrecorder" />
+        <!-- Open-app gesture picker: launcher-app visibility so
+             installed apps can be listed and chosen. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -28,6 +34,10 @@
          the install-packages special access (user-granted once in
          system settings); installs always show the system dialog. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Sound-mode gesture (2026-12-14): cycling the ringer mode
+         needs the notification-policy special access, granted by
+         the user in system settings on first use. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
     <!-- Privacy hardening (PRINCIPLES §6): the vault DB and keys are never
          backed up, cloud-synced, or device-transferred by the platform. -->

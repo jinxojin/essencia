@@ -19,6 +19,59 @@ class KeyGestureClassifierTest {
     }
 
     @Test
+    fun unrelatedSystemActionsSurviveNormalization() {
+        // Camera/flashlight/sound-mode (2026-12-14) are current
+        // vocabulary: stored values pass through unchanged,
+        // unknown values still fall back.
+        assertEquals(
+            CaptureAccessibles.ACTION_CAMERA,
+            CaptureAccessibles.normalizeAction("camera", CaptureAccessibles.ACTION_NONE),
+        )
+        assertEquals(
+            CaptureAccessibles.ACTION_FLASHLIGHT,
+            CaptureAccessibles.normalizeAction(
+                "flashlight",
+                CaptureAccessibles.ACTION_NONE,
+            ),
+        )
+        assertEquals(
+            CaptureAccessibles.ACTION_SOUND_MODE,
+            CaptureAccessibles.normalizeAction(
+                CaptureAccessibles.ACTION_SOUND_MODE,
+                CaptureAccessibles.ACTION_NONE,
+            ),
+        )
+        assertEquals(
+            CaptureAccessibles.ACTION_DND,
+            CaptureAccessibles.normalizeAction(
+                CaptureAccessibles.ACTION_DND,
+                CaptureAccessibles.ACTION_NONE,
+            ),
+        )
+        assertEquals(
+            CaptureAccessibles.ACTION_OPEN_CUSTOM_APP,
+            CaptureAccessibles.normalizeAction(
+                CaptureAccessibles.ACTION_OPEN_CUSTOM_APP,
+                CaptureAccessibles.ACTION_NONE,
+            ),
+        )
+        // The brief split values from the first build of these
+        // actions normalize back to the combined cycle.
+        assertEquals(
+            CaptureAccessibles.ACTION_SOUND_MODE,
+            CaptureAccessibles.normalizeAction("sound_on", CaptureAccessibles.ACTION_NONE),
+        )
+        assertEquals(
+            CaptureAccessibles.ACTION_SOUND_MODE,
+            CaptureAccessibles.normalizeAction("vibration", CaptureAccessibles.ACTION_NONE),
+        )
+        assertEquals(
+            CaptureAccessibles.ACTION_NONE,
+            CaptureAccessibles.normalizeAction("bogus", CaptureAccessibles.ACTION_NONE),
+        )
+    }
+
+    @Test
     fun essentialSinglePressIsIgnored() {
         val c = KeyGestureClassifier(KeySource.ESSENTIAL)
         assertTrue(c.onDown(0, 0)) // essential events always consumed

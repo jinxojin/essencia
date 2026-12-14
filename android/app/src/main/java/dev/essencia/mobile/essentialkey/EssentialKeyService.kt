@@ -1,12 +1,18 @@
 package dev.essencia.mobile.essentialkey
 
 import android.accessibilityservice.AccessibilityService
+import android.app.NotificationManager
 import android.graphics.Bitmap
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.VibratorManager
+import android.provider.MediaStore
+import android.provider.Settings
 import android.view.Display
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
@@ -88,6 +94,15 @@ class EssentialKeyService : AccessibilityService() {
             CaptureAccessibles.ACTION_SCREENSHOT_TEXT -> GestureAction.SCREENSHOT_TEXT
             CaptureAccessibles.ACTION_SCREENSHOT_VOICE -> GestureAction.SCREENSHOT_VOICE
             CaptureAccessibles.ACTION_OPEN_APP -> GestureAction.OPEN_APP
+            CaptureAccessibles.ACTION_CAMERA -> GestureAction.CAMERA
+            CaptureAccessibles.ACTION_FLASHLIGHT -> GestureAction.FLASHLIGHT
+            CaptureAccessibles.ACTION_SOUND_MODE -> GestureAction.SOUND_MODE
+            CaptureAccessibles.ACTION_DND -> GestureAction.DND
+            CaptureAccessibles.ACTION_OPEN_CUSTOM_APP -> {
+                pendingOpenCustomPackage =
+                    CaptureAccessibles.openAppPackage(this, gesture)
+                GestureAction.OPEN_CUSTOM_APP
+            }
             CaptureAccessibles.ACTION_ASSISTANT -> when (
                 CaptureAccessibles.assistAction(this)
             ) {
@@ -119,6 +134,24 @@ class EssentialKeyService : AccessibilityService() {
     private val volumeClassifier = KeyGestureClassifier(KeySource.VOLUME_DOWN)
     private var lastPackage: String? = null
 
+    // Flashlight state: the callback fires on registration with the
+    // current torch state, then on every external change, so the
+    // gesture toggle never guesses wrong.
+    private var torchOn = false
+    private var torchCameraId: String? = null
+    // Resolved at gesture-decision time by essentialActionFor (the
+    // classifier returns only the enum); read by perform().
+    @Volatile
+    private var pendingOpenCustomPackage: String? = null
+
+    private val torchCallback = object : CameraManager.TorchCallback() {
+        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+            if (cameraId == torchCameraId) {
+                torchOn = enabled
+            }
+        }
+    }
+
     private val essentialHold = Runnable {
         essentialClassifier.onHoldTimeout(SystemClock.uptimeMillis())
             ?.let { perform(it, fromHold = true, PushToTalkSource.ESSENTIAL_KEY) }
@@ -137,9 +170,21 @@ class EssentialKeyService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        try {
+            (getSystemService(CAMERA_SERVICE) as? CameraManager)
+                ?.registerTorchCallback(torchCallback, handler)
+        } catch (e: Exception) {
+            // No camera HAL (emulator): flashlight gestures no-op.
+        }
     }
 
     override fun onDestroy() {
+        try {
+            (getSystemService(CAMERA_SERVICE) as? CameraManager)
+                ?.unregisterTorchCallback(torchCallback)
+        } catch (e: Exception) {
+            // Best effort cleanup.
+        }
         handler.removeCallbacksAndMessages(null)
         if (instance === this) {
             instance = null
@@ -248,6 +293,12 @@ class EssentialKeyService : AccessibilityService() {
             )
             // Open Essencia only — no capture, no pre-warm.
             GestureAction.OPEN_APP -> openMode(MainActivity.MODE_NOTE)
+            // Unrelated system actions (2026-12-14): no capture.
+            GestureAction.CAMERA -> openCamera()
+            GestureAction.FLASHLIGHT -> toggleFlashlight()
+            GestureAction.SOUND_MODE -> cycleSoundMode()
+            GestureAction.DND -> toggleDoNotDisturb()
+            GestureAction.OPEN_CUSTOM_APP -> openCustomApp()
         }
     }
 
@@ -288,6 +339,116 @@ class EssentialKeyService : AccessibilityService() {
             putExtra(MainActivity.EXTRA_MODE, mode)
         }
         startActivity(intent)
+    }
+
+    /** Opens the system camera app (unrelated gesture action). */
+    private fun openCamera() {
+        try {
+            startActivity(
+                android.content.Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+            )
+        } catch (e: Exception) {
+            // No camera app on the device: nothing to open.
+        }
+    }
+
+    /** Toggles the torch on the first camera that has a flash. */
+    private fun toggleFlashlight() {
+        try {
+            val manager = getSystemService(CAMERA_SERVICE) as? CameraManager ?: return
+            val cameraId = torchCameraId ?: manager.cameraIdList.firstOrNull { id ->
+                manager.getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return
+            torchCameraId = cameraId
+            manager.setTorchMode(cameraId, !torchOn)
+        } catch (e: Exception) {
+            // Camera in use / no HAL: the gesture buzz already fired.
+        }
+    }
+
+    /** Cycles ringer mode normal → vibrate → silent → normal. */
+    private fun cycleSoundMode() {
+        val audio = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        val next = when (audio.ringerMode) {
+            AudioManager.RINGER_MODE_NORMAL -> AudioManager.RINGER_MODE_VIBRATE
+            AudioManager.RINGER_MODE_VIBRATE -> AudioManager.RINGER_MODE_SILENT
+            else -> AudioManager.RINGER_MODE_NORMAL
+        }
+        setSoundMode(next)
+    }
+
+    /**
+     * Sets an absolute ringer mode. Silent/vibrate
+     * changes need the notification-policy special access; without
+     * it, send the user to the grant screen once instead of
+     * failing silently forever.
+     */
+    private fun setSoundMode(mode: Int) {
+        val audio = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        try {
+            audio.ringerMode = mode
+        } catch (e: SecurityException) {
+            openNotificationPolicySettings()
+        } catch (e: Exception) {
+            // Best effort: ringer state stays as the system left it.
+        }
+    }
+
+    /**
+     * Toggles Do Not Disturb (priority filter on/off) as its own
+     * gesture action, separate from ringer silent. Same
+     * notification-policy grant as [setSoundMode].
+     */
+    private fun toggleDoNotDisturb() {
+        val manager =
+            getSystemService(NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        try {
+            val target =
+                if (manager.currentInterruptionFilter ==
+                    NotificationManager.INTERRUPTION_FILTER_ALL
+                ) {
+                    NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                } else {
+                    NotificationManager.INTERRUPTION_FILTER_ALL
+                }
+            manager.setInterruptionFilter(target)
+        } catch (e: SecurityException) {
+            openNotificationPolicySettings()
+        } catch (e: Exception) {
+            // Best effort: filter state stays as the system left it.
+        }
+    }
+
+    private fun openNotificationPolicySettings() {
+        try {
+            startActivity(
+                android.content.Intent(
+                    Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS,
+                ).apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+            )
+        } catch (e: Exception) {
+            // No settings activity: nothing more to do.
+        }
+    }
+
+    /** Opens the user-chosen app for this gesture (launch intent). */
+    private fun openCustomApp() {
+        val pkg = pendingOpenCustomPackage ?: return
+        try {
+            val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return
+            startActivity(
+                intent.apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+            )
+        } catch (e: Exception) {
+            // App uninstalled / no launcher entry: nothing to open.
+        }
     }
 
     /**

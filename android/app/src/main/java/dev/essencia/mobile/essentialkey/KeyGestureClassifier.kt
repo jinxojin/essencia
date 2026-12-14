@@ -13,7 +13,8 @@ enum class KeySource {
  * Capture actions a resolved gesture fires (ADR-0038). There is no
  * plain-screenshot or plain-voice action: screenshot gestures always
  * continue into text or voice input on the saved capture, and the
- * remaining action just opens the app.
+ * remaining capture-side action just opens the app. The unrelated
+ * system actions (2026-12-14) make no capture at all.
  */
 enum class GestureAction {
     /** Screenshot, then a text composer attached to it. */
@@ -24,6 +25,21 @@ enum class GestureAction {
 
     /** Open Essencia (no capture). */
     OPEN_APP,
+
+    /** Open the system camera app (no capture by Essencia). */
+    CAMERA,
+
+    /** Toggle the camera torch/flashlight. */
+    FLASHLIGHT,
+
+    /** Cycle ringer mode: normal → vibrate → silent → normal. */
+    SOUND_MODE,
+
+    /** Toggle Do Not Disturb (priority filter on/off). */
+    DND,
+
+    /** Open the user-chosen app for this gesture. */
+    OPEN_CUSTOM_APP,
 }
 
 /**

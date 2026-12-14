@@ -35,8 +35,8 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
  * Capture settings (ADR-0084 organisation):
  * 1. Accessibility service status (the prerequisite).
  * 2. Essential Key presses (the main configuration).
- * 3. Other capture methods (volume shortcut, hold-to-talk,
- *    clipboard suggestions, assistant action, notification actions).
+ * 3. Other capture methods (assistant action first, then volume
+ *    shortcut, hold-to-talk, clipboard suggestions, notification).
  * 4. Freeing single press on Nothing phones (optional, last) —
  *    explained as optional because double/triple/press-and-hold
  *    already work without it.
@@ -110,14 +110,15 @@ internal fun SettingsCapturePage(
         SettingsCardDescription(
             "Choose an action for each press pattern. Text and " +
                 "Voice open the capture composer with a screenshot; " +
-                "Open opens Essencia. Changes apply immediately.",
+                "Open opens Essencia (or your chosen app); Camera, " +
+                "Flashlight, Sound mode, and Do not " +
+                "disturb run system actions without capturing. " +
+                "Changes apply immediately.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         EssentialGestureRow(
             label = "Single press",
-            valueLabel = essentialActionLabel(
-                essentialActions.getValue(CaptureAccessibles.GESTURE_SINGLE),
-            ),
+            valueLabel = essentialGestureValueLabel(context, essentialActions, CaptureAccessibles.GESTURE_SINGLE),
             enabled = singleFreed,
             onClick = {
                 onEssentialPickerGesture(CaptureAccessibles.GESTURE_SINGLE)
@@ -135,9 +136,7 @@ internal fun SettingsCapturePage(
         EssenciaDivider()
         EssentialGestureRow(
             label = "Press and hold",
-            valueLabel = essentialActionLabel(
-                essentialActions.getValue(CaptureAccessibles.GESTURE_HOLD),
-            ),
+            valueLabel = essentialGestureValueLabel(context, essentialActions, CaptureAccessibles.GESTURE_HOLD),
             enabled = true,
             onClick = {
                 onEssentialPickerGesture(CaptureAccessibles.GESTURE_HOLD)
@@ -146,9 +145,7 @@ internal fun SettingsCapturePage(
         EssenciaDivider()
         EssentialGestureRow(
             label = "Double press",
-            valueLabel = essentialActionLabel(
-                essentialActions.getValue(CaptureAccessibles.GESTURE_DOUBLE),
-            ),
+            valueLabel = essentialGestureValueLabel(context, essentialActions, CaptureAccessibles.GESTURE_DOUBLE),
             enabled = true,
             onClick = {
                 onEssentialPickerGesture(CaptureAccessibles.GESTURE_DOUBLE)
@@ -157,9 +154,7 @@ internal fun SettingsCapturePage(
         EssenciaDivider()
         EssentialGestureRow(
             label = "Triple press",
-            valueLabel = essentialActionLabel(
-                essentialActions.getValue(CaptureAccessibles.GESTURE_TRIPLE),
-            ),
+            valueLabel = essentialGestureValueLabel(context, essentialActions, CaptureAccessibles.GESTURE_TRIPLE),
             enabled = true,
             onClick = {
                 onEssentialPickerGesture(CaptureAccessibles.GESTURE_TRIPLE)
@@ -173,53 +168,10 @@ internal fun SettingsCapturePage(
         SettingsCardTitle("Other capture methods")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "Volume keys, the assistant gesture, hold-to-talk, " +
+            "The assistant gesture, volume keys, hold-to-talk, " +
                 "clipboard suggestions, and notification actions.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        SettingsSwitchSection(
-            title = "Volume-down shortcut",
-            description = "Double-press: text. Press-and-hold: " +
-                "voice. Single press still adjusts volume.",
-            checked = volumeShortcut,
-            onCheckedChange = { enabled ->
-                onVolumeShortcutChange(enabled)
-                CaptureAccessibles.setVolumeShortcut(context, enabled)
-            },
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        SettingsSwitchSection(
-            title = "Hold to talk",
-            description = "Voice started by holding the Essential " +
-                "Key or power button submits when you let go. " +
-                "Off = tap send. Text captures are unaffected.",
-            checked = holdToTalk,
-            onCheckedChange = { enabled ->
-                onHoldToTalkChange(enabled)
-                CaptureAccessibles.setHoldToTalk(context, enabled)
-            },
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        SettingsSwitchSection(
-            title = "Clipboard suggestions",
-            description = "When you open Essencia, offer to " +
-                "capture copied text or images. Essencia reads " +
-                "the clipboard only while it is open — never in " +
-                "the background — and never reads clips marked " +
-                "sensitive.",
-            checked = clipboardSuggest,
-            onCheckedChange = { enabled ->
-                onClipboardSuggestChange(enabled)
-                CaptureAccessibles.setClipboardSuggestEnabled(context, enabled)
-            },
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsCardTitle("Assistant action")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
@@ -261,6 +213,49 @@ internal fun SettingsCapturePage(
                 } catch (e: ActivityNotFoundException) {
                     context.startActivity(Intent(AndroidSettings.ACTION_SETTINGS))
                 }
+            },
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        SettingsSwitchSection(
+            title = "Volume-down shortcut",
+            description = "Double-press: text. Press-and-hold: " +
+                "voice. Single press still adjusts volume.",
+            checked = volumeShortcut,
+            onCheckedChange = { enabled ->
+                onVolumeShortcutChange(enabled)
+                CaptureAccessibles.setVolumeShortcut(context, enabled)
+            },
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        SettingsSwitchSection(
+            title = "Hold to talk",
+            description = "Voice started by holding the Essential " +
+                "Key or power button submits when you let go. " +
+                "Off = tap send. Text captures are unaffected.",
+            checked = holdToTalk,
+            onCheckedChange = { enabled ->
+                onHoldToTalkChange(enabled)
+                CaptureAccessibles.setHoldToTalk(context, enabled)
+            },
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        SettingsSwitchSection(
+            title = "Clipboard suggestions",
+            description = "When you open Essencia, offer to " +
+                "capture copied text or images. Essencia reads " +
+                "the clipboard only while it is open — never in " +
+                "the background — and never reads clips marked " +
+                "sensitive.",
+            checked = clipboardSuggest,
+            onCheckedChange = { enabled ->
+                onClipboardSuggestChange(enabled)
+                CaptureAccessibles.setClipboardSuggestEnabled(context, enabled)
             },
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
