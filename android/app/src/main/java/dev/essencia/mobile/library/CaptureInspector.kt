@@ -44,6 +44,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.EssenciaButtonGroup
+import dev.essencia.mobile.components.EssenciaButtonGroupAction
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
@@ -67,8 +69,9 @@ import java.time.LocalDateTime
  * summary, voice player (below summary), body or transcript,
  * extracted links, tags (tap = search), linked tasks (toggle /
  * delete — ADR-0086), manual
- * collection pills, derived smart-collection rows, and the
- * Edit/Trash/Process actions. Inline title/body editing mirrors
+ * collection pills, derived smart-collection rows, the Process
+ * Execute (when needed), and Share/Edit/Trash side-by-side inside
+ * one enclosed button group. Inline title/body editing mirrors
  * desktop `StartEditCapture` (Save = Primary, Cancel = Ghost;
  * blank title keeps the stored one via `set_capture_text`). No
  * section headers for the meta/body blocks, no HLC id line, and
@@ -478,35 +481,39 @@ fun CaptureInspectorSheet(
                 }
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            // Share sits on its own end-aligned row above the
-            // action row (2026-12-14): the row already carries
-            // Edit/Trash/Process and would overflow with a fourth
-            // button. Hidden while editing and for trashed
-            // captures (trash actions stay Restore/Delete only).
-            if (!editing && !trashed) {
+            // Process (the sheet's single Execute) keeps its own
+            // end-aligned row above the enclosed action group
+            // (2026-12-14): Share/Edit/Trash now sit side-by-side
+            // inside one button element, and squeezing the Execute
+            // into that same row would ellipsize the segments at
+            // large font scales. Hidden while editing, for trashed
+            // captures, and once processing has completed.
+            if (!editing && !trashed &&
+                inspectorNeedsProcess(note.aiStatus, processing)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
                     EssenciaButton(
-                        label = "Share",
-                        variant = EssenciaButtonVariant.Ghost,
-                        enabled = !processing,
-                        onClick = { showShare = true },
+                        label = if (processing) "Processing…" else "Process",
+                        variant = EssenciaButtonVariant.Execute,
+                        enabled = processEnabled && !processing,
+                        onClick = onProcess,
                     )
                 }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             }
             // Root button-pair rule (2026-12-14): spacedBy(md)
             // between whichever conditional actions render.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(
-                    EssenciaSpacing.md,
-                    Alignment.End,
-                ),
-            ) {
-                if (editing) {
+            if (editing) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(
+                        EssenciaSpacing.md,
+                        Alignment.End,
+                    ),
+                ) {
                     // Desktop editor actions: routine saves are
                     // monochrome Primary, never a second Execute.
                     EssenciaButton(
@@ -526,25 +533,17 @@ fun CaptureInspectorSheet(
                             editing = false
                         },
                     )
-                } else if (onSaveEdit != null && !trashed) {
-                    EssenciaButton(
-                        label = "Edit",
-                        variant = EssenciaButtonVariant.Ghost,
-                        enabled = !processing,
-                        onClick = { editing = true },
-                    )
                 }
-                if (!editing && !trashed && onTrash != null) {
-                    EssenciaButton(
-                        label = "Trash",
-                        variant = EssenciaButtonVariant.Ghost,
-                        enabled = !processing,
-                        onClick = onTrash,
-                    )
-                }
-                if (!editing && trashed) {
-                    // Trash-tailored actions: restore, or delete
-                    // permanently behind the confirm sheet below.
+            } else if (trashed) {
+                // Trash-tailored actions: restore, or delete
+                // permanently behind the confirm sheet below.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(
+                        EssenciaSpacing.md,
+                        Alignment.End,
+                    ),
+                ) {
                     if (onRestore != null) {
                         EssenciaButton(
                             label = "Restore",
@@ -562,15 +561,46 @@ fun CaptureInspectorSheet(
                         )
                     }
                 }
-                if (!editing && !trashed && inspectorNeedsProcess(note.aiStatus, processing)) {
-                    // The sheet's single Execute (AI-proceed): Essential
-                    // Yellow while processable; disabled surface while
-                    // busy or another capture holds the processing slot.
-                    EssenciaButton(
-                        label = if (processing) "Processing…" else "Process",
-                        variant = EssenciaButtonVariant.Execute,
-                        enabled = processEnabled && !processing,
-                        onClick = onProcess,
+            } else {
+                // Share / Edit / Trash side-by-side inside ONE
+                // enclosed button element (2026-12-14, maintainer
+                // request): a pill-shaped segmented group spanning
+                // the sheet width, hairline dividers between
+                // segments. Edit/Trash segments appear only when
+                // their callbacks exist; Share is hidden while
+                // editing (this branch) and for trashed captures
+                // (the branch above).
+                val actions = buildList {
+                    add(
+                        EssenciaButtonGroupAction(
+                            label = "Share",
+                            enabled = !processing,
+                            onClick = { showShare = true },
+                        ),
+                    )
+                    if (onSaveEdit != null) {
+                        add(
+                            EssenciaButtonGroupAction(
+                                label = "Edit",
+                                enabled = !processing,
+                                onClick = { editing = true },
+                            ),
+                        )
+                    }
+                    if (onTrash != null) {
+                        add(
+                            EssenciaButtonGroupAction(
+                                label = "Trash",
+                                enabled = !processing,
+                                onClick = onTrash,
+                            ),
+                        )
+                    }
+                }
+                if (actions.isNotEmpty()) {
+                    EssenciaButtonGroup(
+                        actions = actions,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }

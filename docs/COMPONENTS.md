@@ -92,6 +92,14 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
     including "Move to Trash".
   - `Destructive` — Signal Red outline or fill ONLY for permanent delete /
     unpair confirmation.
+- **`EssenciaButtonGroup(actions)`** — one enclosed pill element (`surface`
+  fill + `1.dp` `dividerStrong` hairline) holding several short actions
+  side-by-side as equal-weight segments with hairline dividers between them
+  (inspector Share/Edit/Trash, 2026-12-14). Each segment is a 48.dp button
+  with a TalkBack label and an immediate `dividerStrong` press fill (no
+  ripple bleed); segments use `sm` horizontal padding instead of
+  `EssenciaButton`'s `lg`, so the group fits a phone-width sheet where
+  separate padded buttons would overflow.
 - **`EssenciaIconButton(iconRes, contentDescription, onClick, tint?)`** —
   `48.dp × 48.dp` touch target rendering a bundled monochrome vector drawable
   (`24.dp` icon, `1.75.dp` rounded stroke).
