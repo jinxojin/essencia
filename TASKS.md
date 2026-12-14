@@ -238,7 +238,7 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   offers files without buffering). Remaining in M3: the real-device
   LAN gate (with §M4), `essencia-node`, battery/thermal validation.
   Slices in ADR.
-- [ ] Real phone↔desktop LAN/NAT test as go/no-go gate (ADR-0003 §5) —
+- [x] Real phone↔desktop LAN/NAT test as go/no-go gate (ADR-0003 §5) —
   needs Android shell + hardware; same-host test is not sufficient proof.
   Desktop-readiness audit 2026-12-13: protocol machinery is in
   place both sides (desktop Phase A/B1/B2/B3/B4a committed: core
@@ -260,7 +260,12 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   (4) vault bootstrap for the test needs a planned empty/fresh
   side (both workspaces currently non-empty with distinct
   vaults). Coordination items for the desktop team via §M4.
-- [x] QR pairing ✅ (ADR-0007): show-our-QR (ESSA1 payload incl. stable
+  **Resolution 2026-12-13:** real phone↔desktop pairing + sync
+  convergence verified on the maintainer LAN (108 captures /
+  37 tasks converged in both DBs); desktop session wiring shipped
+  Phase B4b. Remaining gate residue: beyond-LAN reachability
+  (relay opt-in) and re-verification per release build.
+- [x] QR pairing ✅ (ADR-0007): show-our-QR (ESSA2 payload, ESSA1 decode retained, incl. stable
   node id) + camera scan via ZXing, fingerprint confirm before
   persisting, vault-adoption rule for empty devices, paired-device
   list + unpair (core `remove_paired_device`). Scanner/pairing UI

@@ -197,6 +197,17 @@ pub fn content_hash(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 
+/// True when `raw` is a canonical blob hash: exactly 64 lowercase
+/// hex characters, as produced by [`content_hash`]. Anything else
+/// (upper-case, path separators, traversal tricks) must never be
+/// joined onto a blob directory.
+pub fn is_valid_blob_hash(raw: &str) -> bool {
+    raw.len() == 64
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 /// Verifies a blob against its expected BLAKE3 hex digest.
 pub fn verify_content(expected_hex: &str, bytes: &[u8]) -> bool {
     blake3::hash(bytes).to_hex().as_str() == expected_hex

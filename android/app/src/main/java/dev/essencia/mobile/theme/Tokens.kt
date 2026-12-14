@@ -161,11 +161,17 @@ object EssenciaSpacing {
     val xxxl: Dp = 64.dp
 }
 
-/** Radii from TOKENS.toml [radius]. Cards/panels cap at medium (8dp). */
+/**
+ * Radii from TOKENS.toml [radius] (none/small/medium/pill,
+ * parity-tested against desktop). `medium` is the surface
+ * radius (cards/panels): overwritten 8 → 20 canonical on both
+ * platforms 2026-12-14 (ADR-0095), closing the ADR-0094 mobile
+ * `card` divergence — there is no separate card token anymore.
+ */
 object EssenciaRadius {
     val none: Dp = 0.dp
     val small: Dp = 6.dp
-    val medium: Dp = 8.dp
+    val medium: Dp = 20.dp
     val pill: Dp = 9999.dp
 }
 

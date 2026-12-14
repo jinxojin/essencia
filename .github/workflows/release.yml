@@ -1,7 +1,9 @@
 name: Release APK
 
 # Tag-driven signed release (ADR-0077): push a `v*.*.*` tag to build
-# the arm64 release APK and publish it as a GitHub prerelease.
+# the arm64 release APK and publish it — as a full release for stable
+# tags (so the updater's Stable channel sees it) or a prerelease for
+# suffixed tags like v1.0.0-rc.1.
 # Signing is optional-by-secret: when ESSENCIA_KEYSTORE_BASE64 and
 # friends are configured the APK is signed with them; otherwise the
 # (unsigned) release APK is published so the pipeline is exercised
@@ -101,7 +103,10 @@ jobs:
           ESSENCIA_STORE_PASSWORD: ${{ secrets.ESSENCIA_STORE_PASSWORD }}
           ESSENCIA_KEY_PASSWORD: ${{ secrets.ESSENCIA_KEY_PASSWORD }}
         run: |
-          if [ -n "$ESSENCIA_KEYSTORE_BASE64" ]; then
+          # Signed only when the FULL secret set is present: Gradle
+          # also requires alias + both passwords, and a partial set
+          # silently downgrades to an unsigned APK.
+          if [ -n "$ESSENCIA_KEYSTORE_BASE64" ] && [ -n "$ESSENCIA_KEY_ALIAS" ] && [ -n "$ESSENCIA_STORE_PASSWORD" ] && [ -n "$ESSENCIA_KEY_PASSWORD" ]; then
             echo "$ESSENCIA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/essencia.keystore"
             {
               echo "storeFile=$RUNNER_TEMP/essencia.keystore"
@@ -156,9 +161,18 @@ jobs:
           NOTES="Essencia Android $VERSION ($TAG), arm64-v8a, $SIGNING.
           SHA-256: $(cut -d' ' -f1 dist/$NAME.sha256)
           Built by the tag-driven release workflow (ADR-0077) from $(git rev-parse --short HEAD)."
+          # Stable tags publish as FULL releases so the updater's
+          # Stable channel (/releases/latest) can see them;
+          # suffixed tags (v1.0.0-rc.1) stay prereleases.
+          if [[ "$TAG" == *-* ]]; then
+            PRE_FLAG="--prerelease"; IS_PRE="true"
+          else
+            PRE_FLAG=""; IS_PRE="false"
+          fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/$NAME" "dist/$NAME.sha256" --clobber
+            gh release edit "$TAG" --prerelease="$IS_PRE"
           else
             gh release create "$TAG" "dist/$NAME" "dist/$NAME.sha256" \
-              --prerelease --title "Essencia Android $VERSION (arm64)" --notes "$NOTES"
+              $PRE_FLAG --title "Essencia Android $VERSION (arm64)" --notes "$NOTES"
           fi

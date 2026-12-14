@@ -15,6 +15,7 @@ transitive graph is in `Cargo.lock`.
 | blake3 | 1.8.9 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | Content hashing |
 | chacha20poly1305 | 0.11.0 | Apache-2.0 OR MIT | Sealed envelopes |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 | |
+| chrono | 0.4.45 | MIT OR Apache-2.0 | Timestamps (store feature) |
 | rusqlite | 0.43.0 | MIT | Bundled SQLite |
 | libsqlite3-sys | 0.40.0 | MIT | via rusqlite `bundled` |
 | serde / serde_json | 1.0.230 / 1.0.157 | MIT OR Apache-2.0 | |
@@ -75,6 +76,9 @@ dynamically on Android, and Gradle packages `libc++_shared.so`
 | JNA (`net.java.dev.jna:jna` @aar) | 5.14.0 | Apache-2.0 / LGPL-2.1-or-later | Required by UniFFI Kotlin bindings on Android |
 | ZXing core (`com.google.zxing:core`) | 3.5.3 | Apache-2.0 | QR generation for pairing (ADR-0007) |
 | zxing-android-embedded (`com.journeyapps`) | 4.3.0 | Apache-2.0 | QR scanning activity/contract for pairing (ADR-0007) |
+| AndroidX core-ktx / activity-compose | 1.17.0 / 1.11.0 | Apache-2.0 | AndroidX runtime + activity Compose integration |
+| Jetpack Compose BOM (ui, ui-graphics, material3, ui-tooling-preview) | 2025.09.00 | Apache-2.0 | Compose UI libraries |
+| kotlinx-coroutines-android | 1.10.2 | Apache-2.0 | Coroutines (blocking bridges, scopes) |
 
 ## Fonts, assets, references
 

@@ -23,7 +23,7 @@ crates/essencia-core/          shared Rust core (uniffi-exposed)
   src/crypto.rs                X25519 identity, vault key, ChaCha20-Poly1305
   src/sync.rs                  append-only events, LWW conflict rules
   src/store.rs                 rusqlite schema + FTS5 (shared .sql migrations)
-  src/pairing.rs               ESSA1: QR pairing payload + fingerprint
+  src/pairing.rs               ESSA2: QR pairing payload (ESSA1 decode retained) + fingerprint
   src/ffi/                     UniFFI boundary for Kotlin (mod/identity/records/handle)
   migrations/                  0001..0007 copied verbatim from desktop, 0008 sync
 crates/essencia-transport/     sealed-byte transports (iroh P2P, mDNS LAN, blobs)
@@ -57,9 +57,11 @@ docs/                          principles, architecture, sync protocol, ADRs
   role-symmetric `iroh` session, mDNS LAN discovery, and framed blob
   transfer are implemented and tested; desktop has adopted the shared
   core and shipped peer-sync ingress/UI (open-essential Phases A/B).
-  Open: the real phone↔desktop LAN/NAT gate (ADR-0003 §5), the
-  self-hosted `essencia-node` mailbox (spec ADR pending).
-- **Releases**: signed/tag-driven release workflow (ADR-0077);
+  LAN phone↔desktop sync verified on real hardware 2026-12-13;
+  open: the self-hosted `essencia-node` mailbox (spec ADR
+  pending) and beyond-LAN reachability.
+- **Releases**: tag-driven release workflow (ADR-0077; signing needs
+  the four `ESSENCIA_*` CI secrets, otherwise the APK is unsigned);
   physical-only verification rows live in
   `docs/DEVICE_VERIFICATION.md` (ADR-0078).
 

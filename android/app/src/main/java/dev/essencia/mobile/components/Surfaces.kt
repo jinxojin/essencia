@@ -40,7 +40,8 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
 
 /**
  * Flat card surface (docs/COMPONENTS.md §2): `surface` fill, 1.dp
- * `dividerSubtle` hairline, card radius (8.dp), zero shadow/elevation.
+ * `dividerSubtle` hairline, card radius (`medium` = 20.dp
+ * canonical, ADR-0095), zero shadow/elevation.
  * [borderColor] overrides the hairline (null = `dividerSubtle`) —
  * the processing card tints it yellow under its orbiting comet
  * border (ADR-0066).

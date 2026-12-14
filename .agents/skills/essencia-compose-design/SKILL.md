@@ -60,12 +60,13 @@ of truth** for every color hex, spacing step, radius, and type size.
      badges MUST use monospace with tabular figures (`fontFeatureSettings = "tnum"`).
 
 5. **4.dp grid, radii, and touch targets.**
-   - All padding/gaps come from `EssenciaSpacing` (`xs=4.dp`, `sm=8.dp`,
-     `md=12.dp`, `lg=16.dp`, `xl=24.dp`, `xxl=32.dp`, `xxxl=48.dp`). Never use
+   - All padding/gaps come from `EssenciaSpacing` (`xs=4.dp`, `sm=8.dp`, `smd=12.dp`, `md=16.dp`, `mlg=20.dp`,
+     `lg=24.dp`, `xl=32.dp`, `xxl=48.dp`, `xxxl=64.dp`). Never use
      odd literals (`2.dp`, `6.dp`, `10.dp`, `14.dp`) for layout spacing
      (`1.dp` hairlines and `2.dp` focus rings/dots are strokes, not spacing).
-   - Card / panel / sheet corner radius: `<= 8.dp` (`EssenciaRadius.card = 8.dp`,
-     `input = 6.dp`, `pill = CircleShape`).
+   - Card / panel / sheet corner radius: `EssenciaRadius.medium = 20.dp`
+     (canonical, overwritten from 8.dp 2026-12-14, ADR-0095;
+     `small = 6.dp` for inputs, `pill = CircleShape`).
    - Every interactive control MUST have a minimum `48.dp × 48.dp` touch target
      and a `contentDescription` for TalkBack.
 

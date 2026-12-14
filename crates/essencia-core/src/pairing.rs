@@ -38,7 +38,7 @@ pub const PAIRING_MIN_SUPPORTED_VERSION: u8 = 1;
 /// Everything one QR scan needs to establish a vault pair.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairingPayload {
-    /// Payload version, currently `1`.
+    /// Payload version, currently `2` (`ESSA2:`; v1 JSON remains decode-compatible).
     pub v: u8,
     /// Human label of the emitting device ("Pixel 8", "Studio desktop").
     pub label: String,

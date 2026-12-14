@@ -41,14 +41,15 @@ the maintainer's eyeball/ear verdict, dated, against a build
 - [ ] **Per-gesture presets** (ADR-0037/0038): single / hold /
   double / triple each fire their assigned Text/Voice/Open/None;
   single stays gated until Essential Space handlers are freed.
-- [ ] **Capture page organisation (ADR-0084)**: four blocks in
-  order (Accessibility service → Essential Key presses → Other
-  capture methods → Single press (Nothing phones)); the
-  Intelligence toolkit button reads as an optional alternative
-  and nothing else on the page requires it.
-- [ ] **Intelligence-toolkit freeing path**: verify the guided
-  wizard's toggle actually frees single-press without the ADB
-  package-disable commands.
+- [ ] **Capture page organisation (ADR-0084; toolkit button
+  removed 2026-12-14)**: four blocks in order (Accessibility
+  service → Essential Key presses → Other capture methods →
+  Single press (Nothing phones)).
+- [ ] **Single-press freeing paths**: App info → Disable for
+  Essential Space (greyed-out → Allow restricted settings first)
+  frees single press; the Advanced ADB block's setup explanation
+  (platform-tools, USB/Wireless debugging) and commands work as
+  written.
 - [ ] **Clipboard suggestion — text (ADR-0089)**: copy text in
   another app, open Essencia. Expected: CLIPBOARD DETECTED banner
   (mono preview ≤240 chars) above the current tab; Capture to
@@ -145,8 +146,9 @@ the maintainer's eyeball/ear verdict, dated, against a build
 
 ## Pairing & sync (ADR-0007/0088)
 
-- [ ] **Code text transfer (ADR-0088)**: SHOW CODE card shows the
-  full ESSA1 string (selectable) with Copy; copying it and pasting
+- [ ] **Code text transfer (ADR-0088)**: the fingerprint/pairing-code reveal modal shows the
+  fingerprint and full ESSA2 string (selectable) with Copy
+  fingerprint / Copy pairing code buttons; copying it and pasting
   into the other device's pairing flow reaches the fingerprint
   confirm. Paste entry: invalid code errors inline/banner, valid
   code opens the same confirm dialog as a scan (fingerprint
@@ -157,6 +159,8 @@ the maintainer's eyeball/ear verdict, dated, against a build
 - [ ] **LAN gate (ADR-0003 §5)**: real phone↔desktop pairing +
   sync convergence on the same LAN (see TASKS §M3 blockers:
   desktop session wiring + QR display pending desktop-side).
+  Passed 2026-12-13 on the maintainer LAN (TASKS §M3 resolution
+  note); re-verify per release build.
 - [ ] **Vault conflict — merge (ADR-0090)**: with local data on
   the phone, pair against a different-vault code. Expected:
   dialog offers Merge & pair / Erase choice (not blocked); Merge

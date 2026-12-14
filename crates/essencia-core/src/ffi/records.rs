@@ -36,7 +36,7 @@ pub struct CaptureFfi {
     pub ai_hlc: String,
     /// AI-group stamp device id.
     pub ai_origin_device: String,
-    /// Extracted links (AI group).
+    /// Extracted links (user group).
     pub links: Vec<CaptureLinkFfi>,
     /// Manual collection memberships (user group).
     pub collection_ids: Vec<String>,
@@ -396,6 +396,8 @@ pub struct SyncPrefsFfi {
     pub sync_images: bool,
     /// Sync voice-memo audio blobs.
     pub sync_audio: bool,
+    /// Opt-in iroh relay for VPN / 5G sync (default false, LAN-only).
+    pub allow_relay: bool,
     pub hlc: String,
     pub origin_device: String,
     pub deleted: bool,
@@ -406,6 +408,7 @@ impl From<&crate::domain::SyncPrefs> for SyncPrefsFfi {
         Self {
             sync_images: prefs.sync_images,
             sync_audio: prefs.sync_audio,
+            allow_relay: prefs.allow_relay,
             hlc: prefs.stamp.hlc.encode(),
             origin_device: prefs.stamp.device.as_str().to_string(),
             deleted: prefs.stamp.deleted,

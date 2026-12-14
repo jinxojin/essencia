@@ -327,6 +327,11 @@ pub enum SyncError {
     /// Sealing/opening failed.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
+    /// The event failed ingest validation (malformed or
+    /// non-canonical ids, header/payload mismatch, bad blob
+    /// hashes). The message is a fixed, secret-free label.
+    #[error("invalid sync event: {0}")]
+    Invalid(&'static str),
 }
 
 #[cfg(test)]

@@ -114,7 +114,14 @@ object ClipboardReader {
                 return ClipboardSuggestion(ClipboardKind.TEXT, text = text)
             }
         }
-        val uri = clip.getItemAt(0)?.uri ?: return null
+        // getItemAt throws on an item-less clip (empty clipboard
+        // edge): the probe runs uncaught on every foreground
+        // resume, so guard it like the other clip reads.
+        val uri = try {
+            clip.getItemAt(0)?.uri
+        } catch (e: Exception) {
+            null
+        } ?: return null
         val mime = try {
             description?.getMimeType(0)
                 ?: context.contentResolver.getType(uri)

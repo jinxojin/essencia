@@ -25,7 +25,9 @@ use essencia_transport::iroh_transport::{
     CancelToken, IrohError, SessionControl, SessionStats, send_pair_request, serve_loop_with_blobs,
     sync_now_with_blobs_controlled,
 };
+#[cfg(test)]
 use essencia_transport::lan_discovery::bind_endpoint_lan;
+use essencia_transport::lan_discovery::bind_endpoint_lan_with_relay;
 use essencia_transport::pairing::PairRequestPayload;
 use iroh::SecretKey;
 use tokio::runtime::Runtime;
@@ -491,6 +493,17 @@ impl TransportHandle {
         Ok(runtime)
     }
 
+    /// The synced opt-in relay preference, read fresh from the store on
+    /// every bind so a flip takes effect on the next dial / listener
+    /// restart. Defaults to LAN-only (`false`) on any read failure.
+    fn allow_relay(&self) -> bool {
+        self.workspace
+            .with(|db, _engine| db.sync_prefs().map(|prefs| prefs.allow_relay))
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or(false)
+    }
+
     fn set_phase(&self, phase: &str) {
         if let Ok(mut guard) = self.phase.lock() {
             *guard = phase.to_string();
@@ -529,9 +542,11 @@ impl TransportHandle {
         };
         let runtime = self.runtime()?;
         let secret = self.secret.clone();
+        let allow_relay = self.allow_relay();
         let session = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             runtime.block_on(async move {
-                let (endpoint, discovery) = bind_endpoint_lan(&device, Some(secret)).await?;
+                let (endpoint, discovery) =
+                    bind_endpoint_lan_with_relay(&device, Some(secret), allow_relay).await?;
                 let out = send_pair_request(&endpoint, peer, &payload, &vault).await;
                 drop(endpoint);
                 drop(discovery);
@@ -602,9 +617,11 @@ impl TransportHandle {
         let device = self.device.clone();
         let secret = self.secret.clone();
         let exchange = BlobExchange::dynamic(dir.to_path_buf());
+        let allow_relay = self.allow_relay();
         let session = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             runtime.block_on(async move {
-                let (endpoint, discovery) = bind_endpoint_lan(&device, Some(secret)).await?;
+                let (endpoint, discovery) =
+                    bind_endpoint_lan_with_relay(&device, Some(secret), allow_relay).await?;
                 let out =
                     sync_now_with_blobs_controlled(&endpoint, peer, &workspace, exchange, control)
                         .await;
@@ -639,8 +656,9 @@ impl TransportHandle {
 
 #[uniffi::export]
 impl TransportHandle {
-    /// Starts the foreground-only LAN listener: binds a LAN mDNS
-    /// endpoint (`bind_endpoint_lan`) and loops accepting
+    /// Starts the foreground-only LAN listener: binds an endpoint
+    /// (`bind_endpoint_lan_with_relay`, preset from the synced
+    /// `SyncPrefs.allow_relay`) and loops accepting
     /// `essencia-sync/v1` sessions with a dynamic post-batch
     /// `BlobExchange::dynamic(blob_dir)`, persisting every verified
     /// received blob into `blob_dir` and bumping `inbound_revision`
@@ -668,7 +686,10 @@ impl TransportHandle {
         let runtime = self.runtime()?;
         let device = self.device.clone();
         let secret = self.secret.clone();
-        let bound = runtime.block_on(async move { bind_endpoint_lan(&device, Some(secret)).await });
+        let allow_relay = self.allow_relay();
+        let bound = runtime.block_on(async move {
+            bind_endpoint_lan_with_relay(&device, Some(secret), allow_relay).await
+        });
         let (endpoint, discovery) = bound.map_err(|e| failure(&e.to_string()))?;
         let cancel = Arc::new(CancelToken::new());
         let workspace = Arc::clone(&self.workspace);
@@ -741,6 +762,25 @@ impl TransportHandle {
             join.abort();
         }
         Ok(())
+    }
+
+    /// Restarts the foreground listener when one is running, so a
+    /// `SyncPrefs.allow_relay` flip rebinds with the new preset
+    /// immediately (the fresh bind reads the synced prefs). No-op when
+    /// no listener is running. Blocks for stop + bind; call from IO.
+    pub fn restart_lan_listener_if_running(&self, blob_dir: String) -> Result<(), CoreError> {
+        let running = {
+            let slot = self
+                .listener
+                .lock()
+                .map_err(|_| failure("transport listener lock poisoned"))?;
+            slot.is_some()
+        };
+        if !running {
+            return Ok(());
+        }
+        self.stop_lan_listener()?;
+        self.start_lan_listener(blob_dir)
     }
 
     /// Monotonic counter bumped whenever an inbound listener session
@@ -906,6 +946,7 @@ impl TransportHandle {
         // is the apply layer's job (the pure crate never touches disk).
         if out.ai_discarded_image
             && let Some(hash) = &capture.image_asset
+            && essencia_core::crypto::is_valid_blob_hash(hash)
         {
             let _ = std::fs::remove_file(dir.join(hash));
         }

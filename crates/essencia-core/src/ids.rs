@@ -68,11 +68,14 @@ impl EntityId {
         Self(Uuid::now_v7().to_string())
     }
 
-    /// Parses an existing UUID (any version) into an entity id.
+    /// Parses an existing UUID (any version) into an entity id,
+    /// canonicalized to lowercase hyphenated text: the same UUID
+    /// in upper-case or braced form must not become a distinct
+    /// identity from the generated form.
     pub fn parse(raw: impl Into<String>) -> Result<Self, IdError> {
         let raw = raw.into();
-        Uuid::parse_str(&raw).map_err(|_| IdError::MalformedEntityId(raw.clone()))?;
-        Ok(Self(raw))
+        let parsed = Uuid::parse_str(&raw).map_err(|_| IdError::MalformedEntityId(raw.clone()))?;
+        Ok(Self(parsed.to_string()))
     }
 
     /// Borrows the canonical lowercase UUID text.

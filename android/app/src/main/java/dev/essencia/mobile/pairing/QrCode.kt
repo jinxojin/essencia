@@ -9,7 +9,7 @@ import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 
 /**
- * QR rendering for the `ESSA1:` pairing payload (ADR-0007).
+ * QR rendering for the `ESSA2:` pairing payload (ADR-0007/0091; ESSA1 payloads still decode).
  *
  * [qrMatrix] is pure ZXing (JVM-testable: encode here, decode with
  * `QRCodeReader` in tests). [qrBitmap] is the Android-only step that

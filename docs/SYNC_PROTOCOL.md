@@ -18,7 +18,7 @@ renumber rows.
 
 ## 2. Pairing (one QR scan)
 
-Payload: `ESSA1:` + url-safe unpadded base64 of this JSON:
+Payloads emitted today are `ESSA2:` + url-safe unpadded base64 of the compact binary layout in `essencia-core::pairing` (ADR-0091). The original format below is retained decode-only:
 
 ```json
 {
@@ -164,7 +164,7 @@ Attempts run only in user-visible sessions (no polling/push). In order:
 4. **Inbox semantics.** Desktop asleep → phone pushes batches to the node
    (or holds them); desktop drains on next launch. No push notifications,
    no FCM, no Google dependency. Pairing gains a public `vault_id` routing
-   id pre-release (ADR-0003 follow-up; not yet in the `ESSA1` payload).
+   id pre-release (ADR-0003 follow-up; not yet in the pairing payload).
 
 ## 7. Media
 

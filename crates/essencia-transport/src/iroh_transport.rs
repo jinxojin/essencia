@@ -650,14 +650,19 @@ pub async fn run_session_with_blobs_controlled(
     }
     let peer_device = peer_device.expect("loop exits only with a Hello");
 
-    // Authenticate the peer (ADR-0003): the QUIC remote endpoint id is
-    // cryptographic identity, and it must match the paired `node_id` for
-    // the device claimed in Hello. A spoofed Hello from any other endpoint
-    // is rejected before a single batch is applied. Peers paired without a
-    // node id (mailbox-only) have nothing to match against here.
-    if let Some(paired) =
-        with_workspace(workspace, |db, _engine| Ok(db.paired_device(&peer_device)?))?
-        && let Some(expected) = &paired.node_id
+    // Authenticate the peer (ADR-0003): sync requires a pairing
+    // record for the device claimed in Hello — an unpaired
+    // endpoint must not get batches applied or blobs exchanged.
+    // When the pairing carries a node id, the QUIC remote endpoint
+    // id (cryptographic identity) must also match it. Peers paired
+    // without a node id (mailbox-only) have no endpoint to match
+    // against here; the sealed payloads still bind them to the
+    // shared vault.
+    let paired = with_workspace(workspace, |db, _engine| Ok(db.paired_device(&peer_device)?))?;
+    let Some(paired) = paired else {
+        return Err(IrohError::Protocol("sync peer is not a paired device"));
+    };
+    if let Some(expected) = &paired.node_id
         && *expected != conn.remote_id().to_string()
     {
         return Err(IrohError::Protocol(
@@ -716,6 +721,10 @@ pub async fn run_session_with_blobs_controlled(
                 Message::Done => peer_done = true,
                 Message::BatchesDone => peer_batches_done = true,
                 Message::Hello { .. } => {}
+                Message::Batch { batch } if batch.from != peer_device => {
+                    // Batch sender must be the authenticated Hello
+                    // device; anything else is ignored (no Ack).
+                }
                 Message::Batch { batch } => {
                     let reply = with_workspace(workspace, |db, engine| {
                         handle_message(engine, db, &Message::Batch { batch })
@@ -733,10 +742,16 @@ pub async fn run_session_with_blobs_controlled(
                     }
                 }
                 Message::Ack { ack } => {
-                    with_workspace(workspace, |db, engine| {
-                        handle_message(engine, db, &Message::Ack { ack })
-                    })?;
-                    awaiting_ack = false;
+                    // Only the authenticated peer's own Acks may
+                    // advance its cursor: an Ack naming a different
+                    // device would poison that device's resume
+                    // cursor past events it never received.
+                    if ack.acked_by == peer_device {
+                        with_workspace(workspace, |db, engine| {
+                            handle_message(engine, db, &Message::Ack { ack })
+                        })?;
+                        awaiting_ack = false;
+                    }
                 }
                 Message::BlobWant { hashes } => {
                     // Queue building is deferred until after the
@@ -1257,17 +1272,29 @@ mod pair_tests {
 
         let (a, b) = endpoints().await;
         let vault = VaultKey::generate();
+        let device_a = DeviceId::generate();
+        let device_b = DeviceId::generate();
         let ws_a = Workspace::new(
             Database::open_in_memory().unwrap(),
-            DeviceId::generate(),
+            device_a.clone(),
             vault.clone(),
         )
         .unwrap();
-        let ws_b = Workspace::new(
-            Database::open_in_memory().unwrap(),
-            DeviceId::generate(),
-            vault,
-        )
+        let ws_b =
+            Workspace::new(Database::open_in_memory().unwrap(), device_b.clone(), vault).unwrap();
+        // Sync sessions require pairing records (auth fix): seed
+        // each side with the other's device + endpoint ids.
+        let node_a = a.id().to_string();
+        let node_b = b.id().to_string();
+        ws_a.with(|db, _engine| {
+            db.upsert_device(&device_b, "B", &[3u8; 32], Some(&node_b), None)
+                .unwrap();
+        })
+        .unwrap();
+        ws_b.with(|db, _engine| {
+            db.upsert_device(&device_a, "A", &[4u8; 32], Some(&node_a), None)
+                .unwrap();
+        })
         .unwrap();
         ws_a.with(|db, engine| {
             let mut capture = Capture::note("from a", "body", SyncStamp::legacy());

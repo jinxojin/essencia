@@ -124,11 +124,13 @@ class MainActivity : ComponentActivity() {
                         extraDark = extraDarkState.value,
                         onThemeModeChange = { mode ->
                             themeModeState.value = mode
-                            themePrefs.edit().putString("theme_mode", mode).commit()
+                            // apply(), not commit(): theme taps must
+                            // not block the main thread on disk I/O.
+                            themePrefs.edit().putString("theme_mode", mode).apply()
                         },
                         onExtraDarkChange = { enabled ->
                             extraDarkState.value = enabled
-                            themePrefs.edit().putBoolean("extra_dark", enabled).commit()
+                            themePrefs.edit().putBoolean("extra_dark", enabled).apply()
                         },
                     )
                 }
@@ -149,6 +151,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        // A bare relaunch (launcher tap, recents) carries no capture
+        // payload: assigning the extractors' nulls/empties would
+        // clobber a share/mode state not yet consumed by the UI.
+        val hasPayload = intent.action == Intent.ACTION_SEND ||
+            intent.action == Intent.ACTION_SEND_MULTIPLE ||
+            intent.action == Intent.ACTION_ASSIST ||
+            intent.hasExtra(EXTRA_MODE)
+        if (!hasPayload) return
         sharedTextState.value = extractSharedText(intent)
         captureModeState.value = extractMode(intent)
         pendingImageUris.value = extractImageUris(intent)

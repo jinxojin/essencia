@@ -89,7 +89,7 @@ Every screen must render cleanly in **Light**, **Dark**, and **Extra Dark
 | `surfaceRaised` | `#EAEAEA` | `#242424` | `#171717` | Sheets, modals, raised controls, chips/badges (no separate subtle tier exists in `TOKENS.toml`/`Tokens.kt`) |
 | `textPrimary` | `#1C1C1C` | `#EDEDED` | `#EDEDED` | Primary text |
 | `highlightFill` / `highlightInk` | `#F5C400` / `#111111` | `#EDEDED` / `#111111` | `#EDEDED` / `#000000` | Selected-state fill + ink on it (Primary buttons, selected pills/tabs, switch-on; ADR-0071 as amended by ADR-0074, mobile-only pending desktop `TOKENS.toml`). Light takes Essential Yellow + ink (11.5:1); grey fills (ADR-0072/0073) superseded |
-| `greyStrong` | `#999999` | `#555555` | `#4D4D4D` | Strongest neutral grey fill tier — one level darker than `dividerStrong` (ADR-0072, mobile-only pending desktop `TOKENS.toml`); Light's `highlightFill` takes this level |
+| `greyStrong` | `#999999` | `#555555` | `#4D4D4D` | Strongest neutral grey fill tier — one level darker than `dividerStrong` (ADR-0072, mobile-only pending desktop `TOKENS.toml`); retained unused by highlights since ADR-0074 |
 | `dividerSubtle` | `#E2E2E2` | `#2A2A2A` | `#222222` | `1.dp` card/row hairlines |
 | `dividerStrong` | `#CCCCCC` | `#3D3D3D` | `#333333` | Focused inputs, active dividers, badge borders |
 | `essentialYellow` | `#F5C400` | `#FFD400` | `#FFD400` | Execute CTA fill (max 1/screen); AI badge dot, processing orbit border, progress fill, seek rail/handle (ADR-0022/0066) |
@@ -101,7 +101,7 @@ keep `theme/Tokens.kt` verified against it via unit test.)*
 
 ## 2. Radii & motion
 
-- **Cards / panels / bottom sheets:** `8.dp` (`EssenciaRadius.medium`)
+- **Cards / panels / bottom sheets:** `20.dp` (`EssenciaRadius.medium`, canonical since ADR-0095)
 - **Inputs / code blocks:** `6.dp` (`EssenciaRadius.small`)
 - **Pills / buttons / chips:** `CircleShape` (`EssenciaRadius.pill` = `9999.dp`)
 - **Motion:** Crisp, short ease-out transitions (`120–180ms`); zero bouncy

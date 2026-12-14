@@ -429,7 +429,12 @@ impl BlobReceiver {
 }
 
 fn is_blake3_hex(hash: &str) -> bool {
-    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+    // Lowercase only, matching `content_hash` output exactly:
+    // an upper-case "hash" could never verify against real bytes.
+    hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Blob failures. Secret-free; none of these ever kills a batch sync.

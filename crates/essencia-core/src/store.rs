@@ -748,6 +748,7 @@ impl Database {
         let toggles = serde_json::json!({
             "sync_images": prefs.sync_images,
             "sync_audio": prefs.sync_audio,
+            "allow_relay": prefs.allow_relay,
         })
         .to_string();
         for (key, value) in [
@@ -800,6 +801,12 @@ impl Database {
                 .get("sync_audio")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(true);
+            // Absent on rows written before the relay toggle existed:
+            // keep the factory default (`false`, LAN-only).
+            prefs.allow_relay = value
+                .get("allow_relay")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
         }
         prefs.stamp = SyncStamp {
             hlc: hlc

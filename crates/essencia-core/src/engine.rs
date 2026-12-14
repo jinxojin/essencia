@@ -361,6 +361,10 @@ impl SyncEngine {
         if db.event_exists(&event.event_id)? {
             return Ok(ApplyOutcome::Duplicate);
         }
+        // Header ids are validated before any stamp comparison or
+        // payload decode (audit fix): nothing malformed is logged
+        // or written, and the failure surfaces per-event.
+        validate_event_header(event)?;
 
         // Captures merge per field-group (ADR-0005 dual stamps) and need
         // the decoded payload even when the user stamp alone is stale
@@ -401,24 +405,30 @@ impl SyncEngine {
             }
             EntityKind::Task => {
                 let mut task: Task = event.open(&self.vault)?;
+                validate_task_payload(event, &task)?;
                 record_stamp.deleted |= task.stamp.deleted;
                 task.stamp = record_stamp;
                 db.upsert_task_logged(&task, event, meta)?;
             }
             EntityKind::SpaceEvent => {
                 let mut space_event: SpaceEvent = event.open(&self.vault)?;
+                check_header_match(&event.entity_id, &space_event.id)?;
+                validate_stamp_device(&space_event.stamp)?;
                 record_stamp.deleted |= space_event.stamp.deleted;
                 space_event.stamp = record_stamp;
                 db.upsert_space_event_logged(&space_event, event, meta)?;
             }
             EntityKind::Collection => {
                 let mut collection: Collection = event.open(&self.vault)?;
+                check_header_match(&event.entity_id, &collection.id)?;
+                validate_stamp_device(&collection.stamp)?;
                 record_stamp.deleted |= collection.stamp.deleted;
                 collection.stamp = record_stamp;
                 db.upsert_collection_logged(&collection, event, meta)?;
             }
             EntityKind::SyncPrefs => {
                 let mut prefs: SyncPrefs = event.open(&self.vault)?;
+                validate_stamp_device(&prefs.stamp)?;
                 record_stamp.deleted |= prefs.stamp.deleted;
                 prefs.stamp = record_stamp;
                 db.upsert_sync_prefs_logged(&prefs, event, meta)?;
@@ -523,6 +533,7 @@ impl SyncEngine {
         event: &SyncEvent,
     ) -> Result<ApplyOutcome, EngineError> {
         let mut incoming: Capture = event.open(&self.vault)?;
+        validate_capture_payload(event, &incoming)?;
         let user_stamp = SyncStamp {
             hlc: event.hlc,
             device: event.device_id.clone(),
@@ -579,6 +590,113 @@ impl SyncEngine {
         db.set_meta(META_LAST_HLC, &self.clock.last().encode())?;
         Ok(())
     }
+}
+
+/// True when `raw` is the canonical text of an entity id: it
+/// parses AND re-renders to itself (rejects upper-case, braced,
+/// and unhyphenated forms that `EntityId::parse` canonicalizes).
+fn canonical_entity_id(raw: &str) -> bool {
+    crate::ids::EntityId::parse(raw)
+        .map(|parsed| parsed.as_str() == raw)
+        .unwrap_or(false)
+}
+
+/// True when `raw` is a canonical device id (16 lowercase hex).
+fn valid_device_id(raw: &str) -> bool {
+    crate::ids::DeviceId::parse(raw).is_ok()
+}
+
+/// Header validation for one inbound event (audit fix): ids
+/// arrive as transparent strings, so a sealed payload from a
+/// buggy or hostile peer could otherwise smuggle a malformed
+/// entity/device id into the store, poisoning every later list
+/// read (the backup-import incident, reachable via sync).
+fn validate_event_header(event: &SyncEvent) -> Result<(), SyncError> {
+    use SyncError::Invalid;
+    if !canonical_entity_id(event.event_id.as_str()) {
+        return Err(Invalid("malformed event id"));
+    }
+    if !valid_device_id(event.device_id.as_str()) {
+        return Err(Invalid("malformed device id"));
+    }
+    if let Some(ai_device) = &event.ai_device
+        && !valid_device_id(ai_device.as_str())
+    {
+        return Err(Invalid("malformed ai device id"));
+    }
+    match event.entity_kind {
+        EntityKind::SyncPrefs => {
+            if event.entity_id != crate::domain::SYNC_PREFS_ENTITY_ID {
+                return Err(Invalid("sync prefs event must target the singleton id"));
+            }
+        }
+        _ => {
+            if !canonical_entity_id(&event.entity_id) {
+                return Err(Invalid("malformed entity id"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The payload's own id must be canonical and equal to the
+/// header's target id; convergence keys on the header, so a
+/// mismatch would merge different rows on different peers.
+fn check_header_match(
+    header_entity_id: &str,
+    payload_id: &crate::ids::EntityId,
+) -> Result<(), SyncError> {
+    use SyncError::Invalid;
+    if !canonical_entity_id(payload_id.as_str()) {
+        return Err(Invalid("malformed entity id in payload"));
+    }
+    if header_entity_id != payload_id.as_str() {
+        return Err(Invalid("header/payload id mismatch"));
+    }
+    Ok(())
+}
+
+fn validate_stamp_device(stamp: &SyncStamp) -> Result<(), SyncError> {
+    if valid_device_id(stamp.device.as_str()) {
+        Ok(())
+    } else {
+        Err(SyncError::Invalid("malformed stamp device id"))
+    }
+}
+
+fn validate_capture_payload(event: &SyncEvent, capture: &Capture) -> Result<(), SyncError> {
+    use SyncError::Invalid;
+    check_header_match(&event.entity_id, &capture.id)?;
+    validate_stamp_device(&capture.stamp)?;
+    if !valid_device_id(capture.ai_stamp.device.as_str()) {
+        return Err(Invalid("malformed ai stamp device id"));
+    }
+    if capture
+        .collection_ids
+        .iter()
+        .any(|id| !canonical_entity_id(id.as_str()))
+    {
+        return Err(Invalid("malformed collection id"));
+    }
+    for asset in [&capture.image_asset, &capture.audio_asset] {
+        if let Some(hash) = asset
+            && !crate::crypto::is_valid_blob_hash(hash)
+        {
+            return Err(Invalid("malformed blob hash"));
+        }
+    }
+    Ok(())
+}
+
+fn validate_task_payload(event: &SyncEvent, task: &Task) -> Result<(), SyncError> {
+    check_header_match(&event.entity_id, &task.id)?;
+    validate_stamp_device(&task.stamp)?;
+    if let Some(capture_id) = &task.capture_id
+        && !canonical_entity_id(capture_id.as_str())
+    {
+        return Err(SyncError::Invalid("malformed task capture id"));
+    }
+    Ok(())
 }
 
 /// Per-group merge of two versions of one capture (ADR-0005).
@@ -995,13 +1113,14 @@ mod tests {
         // Defaults before any write, on both devices.
         for db in [&db_a, &db_b] {
             let prefs = db.sync_prefs().unwrap();
-            assert!(prefs.sync_images && prefs.sync_audio);
+            assert!(prefs.sync_images && prefs.sync_audio && !prefs.allow_relay);
             assert_eq!(prefs.stamp, SyncStamp::legacy());
         }
 
-        // A flips images off; the singleton event syncs to B.
+        // A flips images off and relay on; the singleton event syncs to B.
         let mut prefs_a = SyncPrefs::defaults();
         prefs_a.sync_images = false;
+        prefs_a.allow_relay = true;
         let event = a.save_sync_prefs(&mut db_a, &mut prefs_a).unwrap();
         assert_eq!(event.entity_kind, EntityKind::SyncPrefs);
         assert_eq!(event.entity_id, crate::domain::SYNC_PREFS_ENTITY_ID);
@@ -1015,18 +1134,21 @@ mod tests {
             ApplyOutcome::Applied
         ));
         let prefs_b = db_b.sync_prefs().unwrap();
-        assert!(!prefs_b.sync_images && prefs_b.sync_audio);
+        assert!(!prefs_b.sync_images && prefs_b.sync_audio && prefs_b.allow_relay);
         assert_eq!(prefs_b.stamp, prefs_a.stamp);
 
-        // B flips a newer write back on; replaying A's older event
-        // is stale and changes nothing.
+        // B flips a newer write back on (relay off); replaying A's older
+        // event is stale and changes nothing.
         let mut prefs_b2 = db_b.sync_prefs().unwrap();
         prefs_b2.sync_images = true;
+        prefs_b2.allow_relay = false;
         let event_b = b.save_sync_prefs(&mut db_b, &mut prefs_b2).unwrap();
         a.apply(&mut db_a, &event_b).unwrap();
         b.apply(&mut db_b, &event).unwrap();
         assert!(db_a.sync_prefs().unwrap().sync_images);
         assert!(db_b.sync_prefs().unwrap().sync_images);
+        assert!(!db_a.sync_prefs().unwrap().allow_relay);
+        assert!(!db_b.sync_prefs().unwrap().allow_relay);
     }
 
     #[test]
@@ -1087,5 +1209,69 @@ mod tests {
         let again = peer.apply_batch(&mut peer_db, &batch).unwrap();
         assert_eq!(again.duplicate, 2);
         assert_eq!(again.applied, 0);
+    }
+
+    #[test]
+    fn ingest_rejects_malformed_header_entity_id() {
+        let vault = VaultKey::generate();
+        let capture_id;
+        let (_db, mut event) = {
+            let mut db = Database::open_in_memory().unwrap();
+            let mut engine = node_with(&mut db, &vault);
+            let mut capture = Capture::note("a", "a", SyncStamp::legacy());
+            engine.save_capture(&mut db, &mut capture).unwrap();
+            capture_id = capture.id.clone();
+            let batch = engine.outbound(&db, 0, DEFAULT_BATCH_LIMIT).unwrap();
+            (db, batch.events.into_iter().next().unwrap())
+        };
+        event.entity_id = "not-a-uuid".into();
+        let mut peer_db = Database::open_in_memory().unwrap();
+        let mut peer = node_with(&mut peer_db, &vault);
+        let batch = EventBatch::new(DeviceId::generate(), vec![event]);
+        let outcome = peer.apply_batch(&mut peer_db, &batch).unwrap();
+        assert_eq!(outcome.applied, 0);
+        assert_eq!(outcome.failed.len(), 1);
+        assert!(peer_db.capture(&capture_id).unwrap().is_none());
+    }
+
+    #[test]
+    fn ingest_rejects_header_payload_mismatch_and_noncanonical_id() {
+        let vault = VaultKey::generate();
+        for mutated in [
+            crate::ids::EntityId::new().to_string(),
+            "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA".to_string(),
+        ] {
+            let mut db = Database::open_in_memory().unwrap();
+            let mut engine = node_with(&mut db, &vault);
+            let mut capture = Capture::note("a", "a", SyncStamp::legacy());
+            engine.save_capture(&mut db, &mut capture).unwrap();
+            let capture_id = capture.id.clone();
+            let mut batch = engine.outbound(&db, 0, DEFAULT_BATCH_LIMIT).unwrap();
+            batch.events[0].entity_id = mutated;
+            let mut peer_db = Database::open_in_memory().unwrap();
+            let mut peer = node_with(&mut peer_db, &vault);
+            let outcome = peer.apply_batch(&mut peer_db, &batch).unwrap();
+            assert_eq!(outcome.applied, 0);
+            assert_eq!(outcome.failed.len(), 1);
+            assert!(peer_db.capture(&capture_id).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn ingest_rejects_bad_blob_hash() {
+        let vault = VaultKey::generate();
+        let mut db = Database::open_in_memory().unwrap();
+        let mut engine = node_with(&mut db, &vault);
+        let mut capture = Capture::note("a", "a", SyncStamp::legacy());
+        capture.image_asset = Some("../escape".into());
+        engine.save_capture(&mut db, &mut capture).unwrap();
+        let capture_id = capture.id.clone();
+        let batch = engine.outbound(&db, 0, DEFAULT_BATCH_LIMIT).unwrap();
+        let mut peer_db = Database::open_in_memory().unwrap();
+        let mut peer = node_with(&mut peer_db, &vault);
+        let outcome = peer.apply_batch(&mut peer_db, &batch).unwrap();
+        assert_eq!(outcome.applied, 0);
+        assert_eq!(outcome.failed.len(), 1);
+        assert!(peer_db.capture(&capture_id).unwrap().is_none());
     }
 }

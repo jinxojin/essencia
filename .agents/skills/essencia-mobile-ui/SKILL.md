@@ -51,7 +51,7 @@ These are already coded in both repos; never re-litigate them per screen:
   decorative headers and empty-state glyphs — never body copy, controls, or
   data rows. On mobile it may appear in `EssenciaEmptyState` or a screen
   header accent only.
-- **Shape language.** Cards/panels/sheets `8.dp` max, inputs `6.dp`,
+- **Shape language.** Cards/panels/sheets `20.dp` (`medium`, canonical since ADR-0095), inputs `6.dp`,
   buttons/chips/pills `CircleShape`. One radius family per screen.
 - **Motion.** Mobile: crisp 120–180ms ease-out, no overshoot; instant snap
   under reduced-motion. (Desktop's underdamped spring presets are desktop's

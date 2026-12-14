@@ -19,7 +19,7 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 
 ## 2. Surfaces & layout (`components/Surfaces.kt`)
 
-- **`EssenciaCard`** — Flat `surface` fill, `RoundedCornerShape(8.dp)`,
+- **`EssenciaCard`** — Flat `surface` fill, `RoundedCornerShape(EssenciaRadius.medium)` (20.dp),
   `1.dp` `dividerSubtle` hairline, `EssenciaSpacing.md` (`16.dp`) padding
   by default (optional `padding` parameter; Settings detail cards pass
   `lg`/24dp for airier section cards, ADR-0028), zero shadow/tonal
@@ -38,7 +38,7 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   with `EssenciaSpacing.xl` vertical / `EssenciaSpacing.lg` horizontal padding
   and optional single action button. Never use left-aligned ad-hoc placeholder
   text.
-- **`EssenciaModalSheet`** — `surfaceRaised` background, top `8.dp` corners,
+- **`EssenciaModalSheet`** — `surfaceRaised` background, top `20.dp` corners,
   `1.dp` top hairline, zero blur/drop shadow, respects IME insets.
 - **`EssenciaBottomBar(destination, onSelect, modifier, searchActive, searchQuery, onSearchQueryChange, onCloseSearch, onActivateSearch, searchFocusRequester, searchFieldCanFocus)`** — Floating bottom
   navigation for the four `EssenciaDestination` tabs (For You / Library /

@@ -63,6 +63,9 @@ internal fun ComposerModeToggle(
     iconRes: Int,
     description: String,
     enabled: Boolean,
+    // Filled-container ink (composer yellow bar, ADR-0094);
+    // null keeps the theme text colors. Disabled fades by alpha.
+    tint: androidx.compose.ui.graphics.Color? = null,
     onClick: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -81,18 +84,19 @@ internal fun ComposerModeToggle(
         Icon(
             painter = painterResource(iconRes),
             contentDescription = null,
-            tint = if (enabled) colors.textPrimary else colors.textMuted,
+            tint = tint?.copy(alpha = if (enabled) 1f else 0.45f)
+                ?: if (enabled) colors.textPrimary else colors.textMuted,
             modifier = Modifier.size(EssenciaSpacing.lg),
         )
     }
 }
 
 /**
- * Yellow send icon (ADR-0042, always yellow per ADR-0046):
- * solid Essential Yellow circle — the sheet's one Execute —
- * with the solid-ink plane glyph in both states (ADR-0047).
+ * Send icon (ADR-0042; restyled ADR-0094 after the official
+ * Essential Space bar): solid-ink circle — the sheet's one
+ * Execute — with the Essential-Yellow forward-arrow glyph.
  * Disabled (nothing to send / save in flight) is conveyed by
- * the glyph alone being inert — the fill stays yellow.
+ * the glyph alone being inert — the fill stays ink.
  */
 @Composable
 internal fun ComposerSendButton(
@@ -104,7 +108,7 @@ internal fun ComposerSendButton(
         modifier = Modifier
             .size(EssenciaSpacing.xxl)
             .clip(CircleShape)
-            .background(colors.essentialYellow)
+            .background(colors.essentialYellowInk)
             .semantics { contentDescription = "Send" }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -114,11 +118,11 @@ internal fun ComposerSendButton(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painter = painterResource(R.drawable.ic_send),
+            painter = painterResource(R.drawable.ic_arrow_forward),
             contentDescription = null,
-            // Solid ink glyph in both states (ADR-0047): the
-            // disabled fade tested too faint.
-            tint = colors.essentialYellowInk,
+            // Yellow glyph on ink in both states (ADR-0094):
+            // the disabled fade tested too faint.
+            tint = colors.essentialYellow,
             modifier = Modifier.size(EssenciaSpacing.lg),
         )
     }
@@ -264,12 +268,13 @@ internal fun VoiceComposer(
                 iconRes = R.drawable.ic_keyboard,
                 description = "Text input",
                 enabled = true,
+                tint = colors.essentialYellowInk,
                 onClick = onSwitchToText,
             )
             Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
             Text(
                 "Microphone permission denied — this screenshot cannot take voice input.",
-                color = colors.textSecondary,
+                color = colors.essentialYellowInk,
                 fontSize = EssenciaTypeSizes.small,
                 modifier = Modifier.weight(1f),
             )
@@ -285,26 +290,33 @@ internal fun VoiceComposer(
                 iconRes = R.drawable.ic_keyboard,
                 description = "Text input",
                 enabled = !saving,
+                tint = colors.essentialYellowInk,
                 onClick = onSwitchToText,
             )
             Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-            // Live timer + yellow square-segment level meter in
-            // the middle (ADR-0048/0053, desktop recording strip
-            // order), replacing the old single red dot. No hint
-            // label (ADR-0053): timer + meter + send say it all.
+            // Live timer + square-segment level meter in the
+            // middle (ADR-0048/0053, desktop recording strip
+            // order), ink-on-yellow per the ADR-0094 bar rework
+            // (official waveform: solid ink bars, dotted tail).
+            // No hint label (ADR-0053): timer + meter + send say
+            // it all.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.weight(1f),
             ) {
                 Text(
                     text = dev.essencia.mobile.home.formatElapsed(elapsedMs),
-                    color = colors.textPrimary,
+                    color = colors.essentialYellowInk,
                     fontSize = EssenciaTypeSizes.body,
                     fontFamily = FontFamily.Monospace,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                 )
                 Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                RecordingLevelMeter(level)
+                RecordingLevelMeter(
+                    level,
+                    litColor = colors.essentialYellowInk,
+                    unlitColor = colors.essentialYellowInk.copy(alpha = 0.25f),
+                )
             }
             // Yellow send = stop + attach (ADR-0042); it takes the
             // Stop button's old place and action. Hold-to-talk

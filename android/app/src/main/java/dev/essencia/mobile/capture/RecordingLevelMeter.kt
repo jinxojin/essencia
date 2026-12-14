@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -50,7 +51,14 @@ fun litRecordingSegments(level: Float, count: Int = RECORDING_SEGMENT_COUNT): In
  * duration scale snaps it instantly).
  */
 @Composable
-fun RecordingLevelMeter(level: Float) {
+fun RecordingLevelMeter(
+    level: Float,
+    // Segment overrides for filled containers (composer yellow
+    // bar, ADR-0094: ink lit over ink-alpha unlit, like the
+    // official dotted waveform). Null keeps the token colors.
+    litColor: Color? = null,
+    unlitColor: Color? = null,
+) {
     val colors = EssenciaTheme.colors
     val smoothed by animateFloatAsState(
         targetValue = (level * RECORDING_LEVEL_GAIN).coerceIn(0f, 1f),
@@ -73,8 +81,8 @@ fun RecordingLevelMeter(level: Float) {
                 modifier = Modifier
                     .size(EssenciaSpacing.sm)
                     .background(
-                        if (index < lit) colors.essentialYellow
-                        else colors.dividerStrong,
+                        if (index < lit) litColor ?: colors.essentialYellow
+                        else unlitColor ?: colors.dividerStrong,
                     ),
             )
         }

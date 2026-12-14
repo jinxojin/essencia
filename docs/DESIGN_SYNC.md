@@ -93,7 +93,8 @@ read there, never restate from memory).
 | Settings IA | Drill-down tabs (Appearance/Local AI/Hotkeys/Storage/Integrations/About) | Drill-down pages (Appearance/Local AI/Capture/Storage/Sync/About) | **Different form**; groups mirror jobs |
 | App self-update | None (package-manager updates) | Settings → About: manual check of public GitHub releases, checksum-verified PackageInstaller handoff (ADR-0092) | **Mobile-only platform feature**; repo made public 2026-12-14 to serve it; needs CI signing secrets for the production chain |
 | Navigation IA | Sidebar (For you/Library/Collections) + Search overlay | Dock tabs (For You/Library/Search/Settings) | **Different form** |
-| Design tokens, palettes, Execute/red rules, type budgets | Canonical `TOKENS.toml` | Mirrored + verified by test | **Same** |
+| Design tokens, palettes, Execute/red rules, type budgets | Canonical `TOKENS.toml` (`radius.medium = 20` since ADR-0095 overwrote the old 8px cap on both platforms) | Mirrored + verified by test | **Same** |
+| Capture composer bar | Hotkey/modal capture (no persistent bar) | Full-width yellow stadium bar, ink-on-yellow, ink send circle (ADR-0094) | **Different form** (platform); palette values canonical |
 | Accessibility bar | WCAG target; keyboard audit tracked desktop-side | WCAG + TalkBack/48dp/reduced-motion (ADR-0080) | **Same bar**, platform mechanics differ |
 | Clipboard capture | Focus auto-probe (text, 4,096-char cap) + `CLIPBOARD DETECTED` banner; paste ingest in quick capture | Foreground-resume probe (text **+ image**) + scaffold banner; capture stores full text re-read at tap (ADR-0089) | **Same job, different form**; image probe + full-text body are mobile-ahead |
 | Capture entry (clipboard-adjacent) | Hotkeys/`--trigger` | + QS tile/notification/gesture Open foreground the app, which also probes | **Different form** (platform) |

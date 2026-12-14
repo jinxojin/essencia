@@ -97,7 +97,7 @@ standing mobile↔desktop parity classifications (same / different
 form / open gap / deliberate divergence / platform-only) live in
 `docs/DESIGN_SYNC.md` (ADR-0087) and are updated with each feature
 (monochrome surface tiers, Essential Yellow Execute max 1/screen, red as signal
-only, radius ≤ 8dp cards, dot-matrix ≤ 1/screen, no shadows/gradients/glass). **No hand-mirrored hex in
+only, radius ≤ 20dp cards, dot-matrix ≤ 1/screen, no shadows/gradients/glass). **No hand-mirrored hex in
 Compose:** mobile tokens are generated from, or test-verified against,
 `TOKENS.toml`. Budgets from the desktop skill apply (≤2 font families,
 ≤3 sizes, ≤2 weights per screen; Doto ≥28sp only). WCAG 2.1 AA contrast

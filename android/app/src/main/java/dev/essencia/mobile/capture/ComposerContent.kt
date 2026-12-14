@@ -9,7 +9,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -349,9 +348,12 @@ internal fun ComposerContent(
                     end = EssenciaSpacing.md,
                     bottom = EssenciaSpacing.sm,
                 )
+                // Yellow stadium bar (ADR-0094 rework after the
+                // official Essential Space composer): the whole
+                // bar is the one Execute surface, ink on yellow
+                // throughout — no hairline needed on the fill.
                 .clip(CircleShape)
-                .background(colors.surfaceRaised, CircleShape)
-                .border(1.dp, colors.essentialYellow, CircleShape)
+                .background(colors.essentialYellow, CircleShape)
                 // The sheet consumes its own taps so touches on
                 // non-button parts (labels, field) never leak to
                 // the app behind the window.
@@ -374,13 +376,13 @@ internal fun ComposerContent(
             if (loadError != null) {
                 Text(
                     loadError!!,
-                    color = colors.textPrimary,
+                    color = colors.essentialYellowInk,
                     fontSize = EssenciaTypeSizes.body,
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                 EssenciaButton(
                     label = "Close",
-                    variant = EssenciaButtonVariant.Primary,
+                    variant = EssenciaButtonVariant.Secondary,
                     modifier = Modifier.fillMaxWidth(),
                     // Same reverse-entry exit as Back (ADR-0055);
                     // with no bitmap loaded the fallback timeout
@@ -471,6 +473,7 @@ internal fun ComposerContent(
                         iconRes = R.drawable.ic_microphone,
                         description = "Voice input",
                         enabled = !busy && !cancelling,
+                        tint = colors.essentialYellowInk,
                         onClick = { composerMode = CaptureComposerActivity.MODE_VOICE },
                     )
                     Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
@@ -478,15 +481,18 @@ internal fun ComposerContent(
                         value = text,
                         onValueChange = { text = it },
                         placeholder = "Add text about this screenshot…",
-                        // Blend into the dock (ADR-0062/0063): same
-                        // fill AND border as the dock's
-                        // surfaceRaised in every state — no grey
-                        // highlight box while typing/focused (the
-                        // ADR-0054 strong hairline drew one), and
-                        // never the blue focus ring.
-                        containerColor = colors.surfaceRaised,
-                        focusedBorderColor = colors.surfaceRaised,
-                        unfocusedBorderColor = colors.surfaceRaised,
+                        // Blend into the bar (ADR-0062/0063,
+                        // recoloured ADR-0094): same fill AND
+                        // border as the dock's yellow in every
+                        // state — no highlight box while
+                        // typing/focused, never the blue focus
+                        // ring — with ink text/cursor/placeholder
+                        // so it reads in every palette.
+                        containerColor = colors.essentialYellow,
+                        focusedBorderColor = colors.essentialYellow,
+                        unfocusedBorderColor = colors.essentialYellow,
+                        textColor = colors.essentialYellowInk,
+                        placeholderColor = colors.essentialYellowInk,
                         // Single line (ADR-0042): the narrower field
                         // would otherwise wrap the placeholder to
                         // two lines when empty, growing the sheet

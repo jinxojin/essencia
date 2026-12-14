@@ -108,6 +108,13 @@ impl Decoder {
             messages.push(message);
             self.buf.drain(..4 + len);
         }
+        // Defensive bound on retained bytes: with the declared-
+        // length cap above an incomplete frame can never exceed
+        // one max frame, and this keeps it that way if the loop
+        // above ever changes.
+        if self.buf.len() > 4 + MAX_FRAME_BYTES {
+            return Err(FrameError::TooLarge(self.buf.len() - 4));
+        }
         Ok(messages)
     }
 

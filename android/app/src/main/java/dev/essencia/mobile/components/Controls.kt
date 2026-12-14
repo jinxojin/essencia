@@ -284,6 +284,12 @@ fun EssenciaTextField(
     // the Material purple/blue defaults are never used.
     selectionHandleColor: Color? = null,
     selectionBackgroundColor: Color? = null,
+    // Ink overrides for fields inside a filled container whose
+    // chrome is not a theme surface (composer yellow bar,
+    // ADR-0094): typed text, cursor, selection handle, and
+    // placeholder. Null keeps the token defaults.
+    textColor: Color? = null,
+    placeholderColor: Color? = null,
 ) {
     val colors = EssenciaTheme.colors
     OutlinedTextField(
@@ -303,7 +309,7 @@ fun EssenciaTextField(
             // where typed glyphs sit. Mirror the inner trim here.
             Text(
                 placeholder,
-                color = colors.textSecondary,
+                color = placeholderColor ?: colors.textSecondary,
                 style = LocalTextStyle.current.copy(
                     platformStyle = PlatformTextStyle(
                         includeFontPadding = false,
@@ -325,13 +331,13 @@ fun EssenciaTextField(
             focusedBorderColor = focusedBorderColor ?: colors.focusRing,
             unfocusedBorderColor = unfocusedBorderColor ?: colors.dividerSubtle,
             disabledBorderColor = unfocusedBorderColor ?: colors.dividerSubtle,
-            cursorColor = colors.textPrimary,
-            focusedTextColor = colors.textPrimary,
-            unfocusedTextColor = colors.textPrimary,
+            cursorColor = textColor ?: colors.textPrimary,
+            focusedTextColor = textColor ?: colors.textPrimary,
+            unfocusedTextColor = textColor ?: colors.textPrimary,
             focusedLabelColor = colors.textSecondary,
             unfocusedLabelColor = colors.textSecondary,
             selectionColors = TextSelectionColors(
-                handleColor = selectionHandleColor ?: colors.textPrimary,
+                handleColor = selectionHandleColor ?: textColor ?: colors.textPrimary,
                 backgroundColor = selectionBackgroundColor
                     ?: colors.essentialYellowSurface,
             ),

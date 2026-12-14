@@ -1,7 +1,6 @@
 package dev.essencia.mobile.setup
 
 import android.content.ActivityNotFoundException
-import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings as AndroidSettings
@@ -353,42 +352,24 @@ internal fun SettingsCapturePage(
                     fontSize = EssenciaTypeSizes.small,
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                EssenciaButton(
-                    label = "Open Nothing Intelligence toolkit",
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = {
-                        val toolkit = Intent().apply {
-                            component = ComponentName(
-                                "com.nothing.essentialintelligence",
-                                "com.nothing.essentialintelligence.MainActivity",
-                            )
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        try {
-                            context.startActivity(toolkit)
-                        } catch (e: ActivityNotFoundException) {
-                            context.startActivity(
-                                Intent(AndroidSettings.ACTION_SETTINGS),
-                            )
-                        }
-                    },
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                Text(
-                    "Optional alternative — only needed if App " +
-                        "info will not let you disable Essential " +
-                        "Space. Press-and-hold, double press, and " +
-                        "triple press work without this step.",
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.caption,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 Text(
                     "Advanced: free it from a computer (ADB, one-time)",
                     color = colors.textPrimary,
                     fontSize = EssenciaTypeSizes.body,
                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Text(
+                    "ADB runs commands from a computer. Install " +
+                        "Android platform-tools on the computer, " +
+                        "then on this phone turn on USB debugging: " +
+                        "Settings → System → Developer options → " +
+                        "USB debugging (tap Build number seven " +
+                        "times in Settings → About phone to show " +
+                        "Developer options). Connect the phone by " +
+                        "USB, tap Allow when asked, then run:",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 SettingsMonoPanel(
@@ -397,6 +378,17 @@ internal fun SettingsCapturePage(
                         "adb shell pm disable-user --user 0 " +
                         "com.nothing.ntessentialrecorder\n" +
                         "Restore: adb shell pm enable <package>",
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Text(
+                    "Wireless debugging (in Developer options) " +
+                        "works too — pair and connect the computer " +
+                        "first; the commands are the same. Nothing " +
+                        "is deleted: the apps are only switched " +
+                        "off for this user, and the restore " +
+                        "command above switches them back on.",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.caption,
                 )
             }
         }

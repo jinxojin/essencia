@@ -8,6 +8,14 @@
 //! hint, never authority — a spoofed record at worst causes a dial that
 //! then fails paired-endpoint authentication in the session (ADR-0003).
 //!
+//! `bind_endpoint_lan_with_relay(..., allow_relay = true)` additionally
+//! binds the `presets::N0` preset (n0 relay + DNS/Pkarr discovery +
+//! hole-punching) so peers on a VPN or 5G cellular can reach each other
+//! by `EndpointId`, while the same mDNS `MemoryLookup` is attached so
+//! local Wi-Fi peers still resolve directly. Relay is opt-in only
+//! (`SyncPrefs.allow_relay`, default `false`); payloads stay AEAD-sealed
+//! and peers stay pinned by `node_id` regardless of path.
+//!
 //! Lifetime is the caller's: dropping [`LanDiscovery`] shuts the daemon
 //! down and aborts the browse task. Bind it for a sync session on
 //! battery-powered devices; never as a hidden always-on service.
@@ -21,7 +29,7 @@ use iroh::SecretKey;
 use iroh::address_lookup::memory::MemoryLookup;
 use iroh::address_lookup::{EndpointData, EndpointInfo};
 use iroh::endpoint::Endpoint;
-use iroh::endpoint::presets::Minimal;
+use iroh::endpoint::presets::{Minimal, N0};
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
 
 use crate::iroh_transport::{ALPN, IrohError, PAIR_ALPN, memory_lookup};
@@ -58,10 +66,28 @@ pub async fn bind_endpoint_lan(
     device: &DeviceId,
     secret: Option<SecretKey>,
 ) -> Result<(Endpoint, LanDiscovery), IrohError> {
+    bind_endpoint_lan_with_relay(device, secret, false).await
+}
+
+/// Like [`bind_endpoint_lan`], but with opt-in relay: when `allow_relay`
+/// is true the endpoint uses `presets::N0` (n0 relay + DNS/Pkarr
+/// discovery + NAT hole-punching) for VPN / 5G reachability by
+/// `EndpointId`; when false it keeps the LAN-only `presets::Minimal`
+/// binding. Both paths attach the same mDNS `MemoryLookup`, so local
+/// Wi-Fi discovery works either way.
+pub async fn bind_endpoint_lan_with_relay(
+    device: &DeviceId,
+    secret: Option<SecretKey>,
+    allow_relay: bool,
+) -> Result<(Endpoint, LanDiscovery), IrohError> {
     let lookup = memory_lookup();
-    let mut builder = Endpoint::builder(Minimal)
-        .address_lookup(lookup.clone())
-        .alpns(vec![ALPN.to_vec(), PAIR_ALPN.to_vec()]);
+    let mut builder = if allow_relay {
+        Endpoint::builder(N0)
+    } else {
+        Endpoint::builder(Minimal)
+    }
+    .address_lookup(lookup.clone())
+    .alpns(vec![ALPN.to_vec(), PAIR_ALPN.to_vec()]);
     if let Some(secret) = secret {
         builder = builder.secret_key(secret);
     }
@@ -215,6 +241,29 @@ mod tests {
             .await
             .unwrap();
         assert_ne!(endpoint.id(), first);
+    }
+
+    #[tokio::test]
+    async fn relay_flag_binds_cleanly_with_stable_endpoint_id() {
+        // Both presets share the dual-ALPN + mDNS lookup wiring in
+        // `bind_endpoint_lan_with_relay`; relay on/off must bind cleanly
+        // and keep the secret-derived EndpointId stable.
+        let device = DeviceId::generate();
+        let secret = SecretKey::generate();
+        for allow_relay in [false, true] {
+            let (endpoint, _disc) =
+                bind_endpoint_lan_with_relay(&device, Some(secret.clone()), allow_relay)
+                    .await
+                    .unwrap();
+            assert_eq!(endpoint.id().to_string(), secret.public().to_string());
+            drop(endpoint);
+            drop(_disc);
+        }
+        // The legacy wrapper is the LAN-only (`false`) path.
+        let (endpoint, _disc) = bind_endpoint_lan(&device, Some(secret.clone()))
+            .await
+            .unwrap();
+        assert_eq!(endpoint.id().to_string(), secret.public().to_string());
     }
 
     #[tokio::test]

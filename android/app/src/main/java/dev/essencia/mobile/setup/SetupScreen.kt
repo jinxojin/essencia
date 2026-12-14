@@ -346,6 +346,10 @@ fun SettingsScreen(
     // core singleton so both devices show the converged values.
     var syncImagesPref by remember { mutableStateOf(true) }
     var syncAudioPref by remember { mutableStateOf(true) }
+    // Opt-in iroh relay for VPN / 5G sync (default OFF, synced):
+    // flips rebind dials immediately and restart the foreground
+    // listener when one is running.
+    var allowRelayPref by remember { mutableStateOf(false) }
 
     // Opt-in periodic background Wi-Fi sync (default OFF): persisted
     // locally (device choice, not synced) and re-scheduled on every
@@ -361,16 +365,28 @@ fun SettingsScreen(
         }
     }
 
-    fun setSyncPrefs(syncImages: Boolean, syncAudio: Boolean) {
+    fun setSyncPrefs(syncImages: Boolean, syncAudio: Boolean, allowRelay: Boolean) {
         val currentCore = core ?: return
         val previousImages = syncImagesPref
         val previousAudio = syncAudioPref
+        val previousRelay = allowRelayPref
         syncImagesPref = syncImages
         syncAudioPref = syncAudio
+        allowRelayPref = allowRelay
         settingsScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    currentCore.setSyncPrefs(syncImages, syncAudio)
+                    currentCore.setSyncPrefs(syncImages, syncAudio, allowRelay)
+                    if (allowRelay != previousRelay) {
+                        // Rebind with the new preset right away: the
+                        // foreground listener (when running) restarts
+                        // in place; the next dial reads the prefs too.
+                        runCatching {
+                            transport?.restartLanListenerIfRunning(
+                                File(context.filesDir, "blobs").absolutePath,
+                            )
+                        }
+                    }
                 }
                 // A prefs write is a user write: the scaffold's
                 // data-changed hook schedules the silent auto-sync,
@@ -382,6 +398,7 @@ fun SettingsScreen(
             } catch (e: Exception) {
                 syncImagesPref = previousImages
                 syncAudioPref = previousAudio
+                allowRelayPref = previousRelay
             }
         }
     }
@@ -395,6 +412,7 @@ fun SettingsScreen(
                 runCatching { core.getSyncPrefs() }.getOrNull()?.let { prefs ->
                     syncImagesPref = prefs.syncImages
                     syncAudioPref = prefs.syncAudio
+                    allowRelayPref = prefs.allowRelay
                 }
             }
         }
@@ -453,7 +471,7 @@ fun SettingsScreen(
                         1 -> "1 paired"
                         else -> "${peers.size} paired"
                     },
-                    SetupPage.About to "0.1.0",
+                    SetupPage.About to dev.essencia.mobile.BuildConfig.VERSION_NAME,
                 )
                 val groups = listOf(
                     "PREFERENCES" to listOf(
@@ -566,8 +584,10 @@ fun SettingsScreen(
                         onOpenPairing = onOpenPairing,
                         syncImages = syncImagesPref,
                         syncAudio = syncAudioPref,
-                        onSyncImagesChange = { setSyncPrefs(it, syncAudioPref) },
-                        onSyncAudioChange = { setSyncPrefs(syncImagesPref, it) },
+                        onSyncImagesChange = { setSyncPrefs(it, syncAudioPref, allowRelayPref) },
+                        onSyncAudioChange = { setSyncPrefs(syncImagesPref, it, allowRelayPref) },
+                        allowRelay = allowRelayPref,
+                        onAllowRelayChange = { setSyncPrefs(syncImagesPref, syncAudioPref, it) },
                         backgroundSync = backgroundSync,
                         onBackgroundSyncChange = { enabled ->
                             backgroundSync = enabled

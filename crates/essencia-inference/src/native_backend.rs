@@ -2,10 +2,11 @@
 //!
 //! Engines are loaded per call (mmap-backed) and therefore never
 //! co-resident — the mutually-exclusive discipline from the X0D4N
-//! reference study, achieved by construction. A vision request is
-//! rejected with `Rejected` so the pipeline's degraded ladder falls
-//! through to its text-only attempt (vision is slice 5); it is never
-//! silently answered without the image.
+//! reference study, achieved by construction. A vision request
+//! runs the multimodal engine when a projector is configured
+//! (slice 5); without one it is rejected with `Rejected` so the
+//! pipeline's degraded ladder falls through to its text-only
+//! attempt — never silently answered without the image.
 
 use crate::extraction::InferenceError;
 use crate::pipeline::InferenceBackend;

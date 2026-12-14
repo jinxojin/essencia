@@ -40,7 +40,7 @@ impl SyncStamp {
 /// Captures carry two independent stamps (ADR-0005): the user stamp
 /// (`SyncStamp`) governs user fields, the AI stamp governs AI fields
 /// (`summary`, `transcript`, `image_caption`, `ai_status`,
-/// `ai_discarded_image`, `links`). Ordering is `(hlc, device)`, exactly
+/// `ai_discarded_image`). Ordering is `(hlc, device)`, exactly
 /// like `SyncStamp`, so both groups converge independently under LWW.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct AiStamp {
@@ -382,6 +382,11 @@ pub struct SyncPrefs {
     /// Sync voice-memo audio blobs (`audio_asset` hashes).
     #[serde(default = "default_true")]
     pub sync_audio: bool,
+    /// Opt-in iroh relay (n0 relay + DNS/Pkarr discovery + hole-punching)
+    /// for VPN / 5G sync. Defaults to `false` (LAN-only mDNS) so payloads
+    /// serialized before this field existed deserialize as `false`.
+    #[serde(default)]
+    pub allow_relay: bool,
     /// Sync metadata for this singleton prefs record.
     pub stamp: SyncStamp,
 }
@@ -397,6 +402,7 @@ impl SyncPrefs {
         Self {
             sync_images: true,
             sync_audio: true,
+            allow_relay: false,
             stamp: SyncStamp::legacy(),
         }
     }
@@ -491,6 +497,30 @@ mod tests {
         let raw: Vec<String> = (0..40).map(|n| format!("tag{}", n % 20)).collect();
         let tags = normalize_tags(raw);
         assert_eq!(tags.len(), MAX_TAGS_PER_CAPTURE);
+    }
+
+    #[test]
+    fn sync_prefs_without_allow_relay_deserializes_as_false() {
+        // Payloads written before `allow_relay` existed carry no such key.
+        let legacy = r#"{
+            "sync_images": true,
+            "sync_audio": false,
+            "stamp": {
+                "hlc": {"wall_ms": 10, "counter": 0},
+                "device": "0123456789abcdef",
+                "deleted": false
+            }
+        }"#;
+        let prefs: SyncPrefs = serde_json::from_str(legacy).unwrap();
+        assert!(!prefs.allow_relay);
+        assert!(prefs.sync_images && !prefs.sync_audio);
+        assert!(!SyncPrefs::defaults().allow_relay);
+        // And the new field round-trips when present.
+        let mut on = prefs.clone();
+        on.allow_relay = true;
+        let raw = serde_json::to_string(&on).unwrap();
+        let back: SyncPrefs = serde_json::from_str(&raw).unwrap();
+        assert!(back.allow_relay);
     }
 
     #[test]

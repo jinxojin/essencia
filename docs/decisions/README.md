@@ -122,3 +122,5 @@ Reading guidance:
 | [0091](0091-pairing-payload-v2-compact.md) | Pairing payload v2: compact binary ESSA2 (v1 decode retained) for scan reliability | accepted (2026-12-13) |
 | [0092](0092-in-app-self-update.md) | In-app self-update from public GitHub releases (stable/latest channels, checksum-verified, PackageInstaller); repo made public 2026-12-14 | accepted (2026-12-14) |
 | [0093](0093-spacing-rhythm-unification.md) | Spacing rhythm unification: ADR-0083 tight-group rhythm generalized app-wide (xs pairs / sm clusters+dividers / smd header→control / md padding+between-card); token values unchanged | accepted (2026-12-14) |
+| [0094](0094-composer-yellow-bar-card-radius.md) | Official-reference rework (1): composer becomes a full-width yellow stadium bar (ink-on-yellow, ink send circle); mobile-only card radius 20dp vs desktop 8dp | accepted (2026-12-14); §2 superseded by 0095 |
+| [0095](0095-canonical-radius-20.md) | Canonical `radius.medium` overwritten 8 → 20 on both platforms (desktop TOKENS.toml + mirror, mobile token); ADR-0094 radius divergence closed, same radius scale restored | accepted (2026-12-14) |

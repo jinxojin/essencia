@@ -14,7 +14,7 @@ secret AES-GCM-wrapped under an Android Keystore key, see
 Library / Search / Settings, ADR-0013) with on-device AI processing
 (model packs in Settings > Local AI, automatic foreground queue —
 ADR-0008/0010). "Pair device" opens the QR pairing screen (show our
-`ESSA1:` code / scan theirs via ZXing, fingerprint confirm, peer list
+`ESSA2:` code (ESSA1 decode-compatible) / scan theirs via ZXing, fingerprint confirm, peer list
 + unpair — ADR-0007); "Sync now" starts the foreground
 `sync/SyncService` (notification + Cancel + multicast lock) against
 the first paired device. Share-sheet text/image capture, a Quick
@@ -69,7 +69,8 @@ cd android
 ./gradlew :app:lintDebug :app:testDebugUnitTest
 ```
 
-The build runs two custom tasks before each variant (wired in
+The build runs custom Rust tasks before each variant (bridge +
+whisper facade; wired in
 `app/build.gradle.kts`, see the comments there):
 
 1. `cargo ndk -t arm64-v8a -t x86_64 -o app/src/main/jniLibs build -p essencia-mobile-ffi`
@@ -92,11 +93,13 @@ Both output trees are git-ignored and regenerated — never hand-edit
   Do not broaden the suppression.
 - **Kotlin 2.2 + UniFFI:** the Rust error field is named `text` (not
   `message`) because generated `val message` collides with
-  `Throwable.message` — see `crates/essencia-core/src/ffi.rs`.
+  `Throwable.message` — see `crates/essencia-core/src/ffi/`.
 - **Privacy:** `allowBackup=false`, `fullBackupContent` +
   `dataExtractionRules` exclude everything (see `res/xml/`), no
-  analytics/telemetry SDKs. Release signing is not configured yet
-  (unsigned APK); keystore/signing setup is a release-hardening task.
-- **Colors in `MainActivity.kt`** hand-mirror desktop `TOKENS.toml`
-  `[colors.dark]` for the scaffold; generated/verified token sync is a
-  pre-M1 decision (see `../docs/PRINCIPLES.md` §8, `../TASKS.md`).
+  analytics/telemetry SDKs. Release signing is optional-by-secret
+  (ADR-0077): with all four `ESSENCIA_*` CI secrets (or a local
+  `keystore.properties`) the release APK is signed, otherwise it
+  is unsigned and uninstallable — configure secrets before tagging.
+- **Colors** come from `theme/Tokens.kt`, parity-tested against
+  desktop `TOKENS.toml` (see `../docs/PRINCIPLES.md` §8); never
+  hand-mirror hex in screens.

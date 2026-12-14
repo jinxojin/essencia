@@ -65,8 +65,8 @@ capabilities — record unknowns as unknown and stop.
    - **Typography:** `Doto` display font at `>= 28.sp` only (max 1 hero/metric
      per screen). Tabular monospace (`fontFeatureSettings = "tnum"`) for all
      counts, timers, timestamps, and sync readouts.
-   - **Grid & touch:** Strict `4.dp` spacing grid (`4, 8, 12, 16, 24, 32, 48`),
-     card radius `<= 8.dp`, pill/button radius `CircleShape`, minimum `48.dp`
+   - **Grid & touch:** Strict `4.dp` spacing grid (`4, 8, 12, 16, 20, 24, 32, 48, 64`),
+     card radius `<= 20.dp`, pill/button radius `CircleShape`, minimum `48.dp`
      touch target, bundled vector drawables for icons (never unverified
      Unicode symbols).
    - **Honest copyable status:** Every error and sync status banner must be

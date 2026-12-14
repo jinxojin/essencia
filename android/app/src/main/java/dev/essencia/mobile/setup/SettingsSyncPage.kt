@@ -32,6 +32,8 @@ internal fun SettingsSyncPage(
     syncAudio: Boolean = true,
     onSyncImagesChange: (Boolean) -> Unit = {},
     onSyncAudioChange: (Boolean) -> Unit = {},
+    allowRelay: Boolean = false,
+    onAllowRelayChange: (Boolean) -> Unit = {},
     backgroundSync: Boolean = false,
     onBackgroundSyncChange: (Boolean) -> Unit = {},
 ) {
@@ -105,6 +107,20 @@ internal fun SettingsSyncPage(
                 "recordings local until it is back on.",
             checked = syncAudio,
             onCheckedChange = onSyncAudioChange,
+        )
+    }
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    EssenciaCard(padding = EssenciaSpacing.md) {
+        SettingsCardTitle("Connection")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+        SettingsSwitchSection(
+            title = "Allow relay (VPN & 5G)",
+            description = "Reach paired devices over the internet " +
+                "when you are on a VPN or mobile data, not just the " +
+                "same Wi-Fi. Off by default; sync stays encrypted " +
+                "and only paired devices can connect.",
+            checked = allowRelay,
+            onCheckedChange = onAllowRelayChange,
         )
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))

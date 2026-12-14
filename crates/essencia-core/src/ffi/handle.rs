@@ -226,10 +226,12 @@ impl CoreHandle {
         &self,
         sync_images: bool,
         sync_audio: bool,
+        allow_relay: bool,
     ) -> Result<SyncPrefsFfi, CoreError> {
         let mut prefs = SyncPrefs {
             sync_images,
             sync_audio,
+            allow_relay,
             stamp: SyncStamp::legacy(),
         };
         let mut inner = self.lock()?;
@@ -346,6 +348,7 @@ impl CoreHandle {
         if !blob_dir.trim().is_empty()
             && let Some(old_hash) = &old_audio
             && Some(old_hash) != new_audio.as_ref()
+            && crate::crypto::is_valid_blob_hash(old_hash)
             && db.captures_with_audio_asset(old_hash)? == 0
         {
             // Best effort: an orphaned blob is harmless storage waste.
@@ -403,9 +406,13 @@ impl CoreHandle {
             };
             (CaptureFfi::from(&capture), stale)
         };
-        if let Some(old_hash) = stale_blob {
+        if let Some(old_hash) = stale_blob
+            && crate::crypto::is_valid_blob_hash(&old_hash)
+        {
             // Best effort: an orphaned blob is harmless storage
-            // waste; a failed delete must not fail the crop.
+            // waste; a failed delete must not fail the crop. The
+            // hash shape is checked so a crafted value can never
+            // traverse out of the blob dir.
             let _ = std::fs::remove_file(std::path::Path::new(&blob_dir).join(old_hash));
         }
         Ok(record)
