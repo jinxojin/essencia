@@ -98,7 +98,7 @@ internal fun SettingsAboutPage() {
     var status by remember { mutableStateOf("Not checked yet.") }
     var canInstall by remember { mutableStateOf(AppUpdater.canRequestInstalls(context)) }
     // Set when the PackageInstaller callback stores its confirmation
-    // intent. The Confirm button launches it on user tap — auto-
+    // intent. The (turned-yellow) Install button launches it on tap —
     // launching from the callback lands the system dialog behind
     // this app (background-activity-launch rules, 2026-12-14).
     var confirmReady by remember {
@@ -107,7 +107,7 @@ internal fun SettingsAboutPage() {
     DisposableEffect(Unit) {
         InstallConfirmationStore.listener = {
             confirmReady = true
-            status = "Ready — tap Confirm install."
+            status = "Ready — tap Install."
         }
         onDispose { InstallConfirmationStore.listener = null }
     }
@@ -173,10 +173,11 @@ internal fun SettingsAboutPage() {
                     if (!canInstall) {
                         busy = false
                         status = "Downloaded ${release.tagName}. " +
-                            "Allow installs below, then tap Install again."
+                            "Allow installs below, then tap Download " +
+                            "and install again."
                     } else {
                         status = "Verifying with the system installer… " +
-                            "then tap Confirm install. Verification can " +
+                            "then tap Install. Verification can " +
                             "take a few seconds; if nothing appears, " +
                             "check Settings > Apps > Essencia > Install " +
                             "unknown apps."
@@ -291,18 +292,15 @@ internal fun SettingsAboutPage() {
                     )
                     Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                 }
-                EssenciaButton(
-                    label = "Download and install",
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Primary,
-                    enabled = !busy,
-                    onClick = { downloadAndInstall(release) },
-                )
+                // ONE button for the whole step (2026-12-14): it
+                // starts as Primary "Download and install" and, once
+                // the installer session is ready to confirm, turns
+                // into the yellow Execute "Install" in place — no
+                // separate Confirm button below it. BAL rules still
+                // require the tap (never auto-launch the intent).
                 if (confirmReady) {
-                    // Stacked-pair gap: lg, same as the pairs above.
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                     EssenciaButton(
-                        label = "Confirm install",
+                        label = "Install",
                         modifier = Modifier.fillMaxWidth(),
                         variant = EssenciaButtonVariant.Execute,
                         onClick = {
@@ -314,6 +312,14 @@ internal fun SettingsAboutPage() {
                                 status = "Installing… confirm in the system dialog."
                             }
                         },
+                    )
+                } else {
+                    EssenciaButton(
+                        label = "Download and install",
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = EssenciaButtonVariant.Primary,
+                        enabled = !busy,
+                        onClick = { downloadAndInstall(release) },
                     )
                 }
               }

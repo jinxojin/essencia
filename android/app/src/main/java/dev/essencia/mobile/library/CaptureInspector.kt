@@ -501,18 +501,21 @@ fun CaptureInspectorSheet(
             // Root button-pair rule (2026-12-14): spacedBy(md)
             // between whichever conditional actions render.
             if (editing) {
+                // Equal-weight pair (2026-12-14), same footprint as
+                // the Share/Edit/Trash row: Cancel/Save each take
+                // half the sheet width across the md button-pair gap.
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(
                         EssenciaSpacing.md,
-                        Alignment.End,
                     ),
                 ) {
                     // Desktop editor actions: routine saves are
                     // monochrome Primary, never a second Execute.
                     EssenciaButton(
                         label = "Cancel",
-                        variant = EssenciaButtonVariant.Ghost,
+                        modifier = Modifier.weight(1f),
+                        variant = EssenciaButtonVariant.Secondary,
                         onClick = {
                             editing = false
                             titleDraft = note.title
@@ -521,6 +524,7 @@ fun CaptureInspectorSheet(
                     )
                     EssenciaButton(
                         label = "Save",
+                        modifier = Modifier.weight(1f),
                         variant = EssenciaButtonVariant.Primary,
                         onClick = {
                             onSaveEdit?.invoke(titleDraft.trim(), bodyDraft)

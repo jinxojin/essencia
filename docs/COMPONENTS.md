@@ -97,7 +97,9 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
     `weight(1f)` per button when they should share the width — e.g. the
     inspector's Share/Edit/Trash `Secondary` row). Vertically stacked
     full-width buttons are separated by `EssenciaSpacing.lg` (Settings →
-    About updater stack: Check → Allow installs → Download → Confirm;
+    About updater stack: Check → Allow installs → Download-and-install
+    (the same button turns yellow Execute "Install" once the installer
+    session is ready — no separate Confirm button, 2026-12-14);
     maintainer feedback 2026-12-14 — `md` read as glued). Multiple
     children inside `AnimatedVisibility` must be wrapped in a `Column`:
     bare children overlap and any `Spacer` between them measures nothing

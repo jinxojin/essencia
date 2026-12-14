@@ -6,14 +6,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -30,6 +29,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -165,18 +166,29 @@ internal fun VoiceMemoPlayer(
 
     // One line (2026-12-14): play/pause at the left, seeker taking
     // the middle, MM:SS timer at the right — all vertically centered
-    // on one row (was transport+timer row over a full-width seek
-    // row).
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-        modifier = modifier.fillMaxWidth(),
+    // (was transport+timer row over a full-width seek row). The
+    // seeker extends left to lg+xs (28.dp) from the row start —
+    // just past
+    // the play glyph's visible right edge — so the rail-to-glyph
+    // gap matches the rail-to-timer gap (sm) instead of stranding
+    // the play button's empty 48.dp box width between them. The
+    // timer's measured width insets the seeker's right end by
+    // exactly that same sm gap. Layout is a Box (not a spaced Row)
+    // so the seeker can start inside the play box's empty right
+    // portion; the glyph itself stays fully tappable.
+    var timerWidthPx by remember(file) { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
     ) {
         // Grey icon transport at the left-most corner (the -5dp
         // offset cancels the glyph's shared 5dp path inset, so the
         // visible glyph hugs the left edge); 48dp touch target.
         Box(
             modifier = Modifier
+                .align(Alignment.CenterStart)
                 .size(48.dp)
                 .semantics {
                     role = Role.Button
@@ -201,15 +213,6 @@ internal fun VoiceMemoPlayer(
                     .size(24.dp),
             )
         }
-        VoiceSeekBar(
-            fraction = sliderValue,
-            positionLabel = formatAudioClock(positionMs.toLong()),
-            totalLabel = totalLabel,
-            enabled = durationMs > 0,
-            onScrub = { scrubFraction = it },
-            onCommit = { commitScrub(it) },
-            modifier = Modifier.weight(1f),
-        )
         Text(
             text = "${formatAudioClock(positionMs.toLong())} / $totalLabel",
             color = colors.textSecondary,
@@ -219,10 +222,28 @@ internal fun VoiceMemoPlayer(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .onGloballyPositioned { timerWidthPx = it.size.width }
                 .semantics {
                     contentDescription =
                         "Position ${formatAudioClock(positionMs.toLong())} of $totalLabel"
                 },
+        )
+        VoiceSeekBar(
+            fraction = sliderValue,
+            positionLabel = formatAudioClock(positionMs.toLong()),
+            totalLabel = totalLabel,
+            enabled = durationMs > 0,
+            onScrub = { scrubFraction = it },
+            onCommit = { commitScrub(it) },
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxWidth()
+                .padding(
+                    start = EssenciaSpacing.lg + EssenciaSpacing.xs,
+                    end = with(density) { timerWidthPx.toDp() } +
+                        EssenciaSpacing.sm,
+                ),
         )
     }
 }
