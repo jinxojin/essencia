@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget ink colors, device-Dark set (see values/). Mirrors
+     EssenciaTokens.ExtraDark. -->
+<resources>
+    <color name="widget_title">#FFFFFF</color>
+    <color name="widget_due">#FFFFFF</color>
+    <color name="widget_due_error">#FF4438</color>
+    <color name="widget_text_icon">#000000</color>
+    <color name="widget_voice_icon">#FFFFFF</color>
+</resources>

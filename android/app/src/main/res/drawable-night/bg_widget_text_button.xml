@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Capture Text pill, device Dark: white fill (black glyph). -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <corners android:radius="999dp" />
-    <solid android:color="#171717" />
+    <solid android:color="#FFFFFF" />
 </shape>

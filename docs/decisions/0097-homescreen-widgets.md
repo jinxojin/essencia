@@ -42,16 +42,21 @@ capture shortcuts.
   device-inverted (matching official Nothing widgets, which
   invert against device mode) → finally **direct matching at
   maintainer request**: dark device → dark widgets, light
-  device → light widgets, keyed solely off system night mode
-  read via `UiModeManager` (a receiver `Configuration` can lag
-  the flip — widgets stuck on first render, field-reported),
-  refreshed on `ACTION_CONFIGURATION_CHANGED` as well as the
-  periodic/task-reload updates. Capture buttons follow the
-  card: device Dark = white Text pill (black keyboard) over
-  dark Voice pill (white mic); device Light = black Text pill
+  device → light widgets. The mechanism matters more than the
+  mapping: recorded RemoteViews color actions never re-resolve
+  on flip (widgets stuck on first render, field-reported —
+  and a receiver `Configuration` can lag the flip), so all
+  widget colors/backgrounds/tints now live in resources
+  (`@color/widget_*` + `values-night`, `drawable-night`
+  variants) for the launcher to re-resolve itself; providers
+  set only text/clicks (plus the state-dependent overdue tint,
+  read via `UiModeManager`). Capture buttons follow the card:
+  device Dark = white Text pill (black keyboard) over dark
+  Voice pill (white mic); device Light = black Text pill
   (white keyboard) over light-grey Voice pill (black mic).
-  Shortcut icons match too: black glyphs by default, white
-  glyphs under `drawable-night-*`.
+  Shortcut icons stay black glyphs in both modes: the
+  launcher's circle surface is white regardless of mode
+  (field-verified), so white night glyphs vanished on it.
 - **Shortcut icons are glyph-only PNGs** (transparent bg, black
   glyph): dark-tile icons read as a box inside the launcher's
   own circle mask (field-reported). Generated from the in-app

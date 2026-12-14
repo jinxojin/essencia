@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget ink colors, device-Light set (values-night overrides
+     for device Dark). Widgets match device mode DIRECTLY
+     (ADR-0097): the launcher re-resolves these on flip, no
+     provider refresh needed. Values mirror EssenciaTokens. -->
+<resources>
+    <color name="widget_title">#111111</color>
+    <color name="widget_due">#666666</color>
+    <color name="widget_due_error">#C2141C</color>
+    <color name="widget_text_icon">#FFFFFF</color>
+    <color name="widget_voice_icon">#111111</color>
+</resources>

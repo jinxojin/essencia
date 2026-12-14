@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Widget card, device Dark: pure black fill, 28dp corners.
+     Mirrors EssenciaTokens.ExtraDark.background. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <corners android:radius="999dp" />
+    <corners android:radius="28dp" />
     <solid android:color="#000000" />
 </shape>

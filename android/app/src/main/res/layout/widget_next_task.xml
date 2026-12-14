@@ -1,14 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Next-task homescreen widget (ADR-0097, 2x2): reference look —
-     device-driven inverted card (28dp corners; black in device
-     Light, white in device Dark), serif title at the top, mono
-     due label pinned bottom-left, no header label. Colors are
-     set by NextTaskWidgetProvider on every update. -->
+<!-- Next-task homescreen widget (ADR-0097, 2x2): palette card
+     (28dp corners, drawable-night variant is black), serif title
+     (normal weight) at the top, mono due label pinned
+     bottom-left, no header label. All colors are resources
+     (@color/widget_*, values-night overrides) so the launcher
+     re-resolves them on device light/dark flips — providers set
+     only text + clicks (overdue due tint excepted). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_next_task_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_widget_surface_black"
+    android:background="@drawable/bg_widget_card"
     android:orientation="vertical"
     android:padding="20dp">
 
@@ -21,7 +23,7 @@
         android:lineSpacingMultiplier="1.15"
         android:maxLines="3"
         android:text="No upcoming tasks"
-        android:textColor="#FFFFFF"
+        android:textColor="@color/widget_title"
         android:textSize="20sp"
         android:textStyle="normal" />
 
@@ -39,6 +41,6 @@
         android:letterSpacing="0.08"
         android:maxLines="1"
         android:text="All clear"
-        android:textColor="#FFFFFF"
+        android:textColor="@color/widget_due"
         android:textSize="14sp" />
 </LinearLayout>

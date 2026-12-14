@@ -1,14 +1,13 @@
 """Rasterize Essencia vector glyphs for launcher shortcut icons +
 widget picker previews (ADR-0097).
 
-Shortcut icons: transparent-background glyphs following device
-mode — BLACK (#111111, Light textPrimary) by default, WHITE under
-`drawable-night-*` (maintainer direction: shortcuts match
-dark-to-dark/light-to-light like the widgets, ADR-0097 addendum).
-The launcher masks them into its own circle surface; the in-app
-vectors' white tint source color vanishes untinted on light
-surfaces, and an opaque tile reads as a box-in-a-box
-(field-reported 2026-12-14).
+Shortcut icons: transparent-background BLACK glyphs (#111111)
+in every mode. The launcher masks them into its own circle,
+which stays white in both device modes on the maintainer's
+launcher (field-verified 2026-12-14: white night glyphs were
+invisible on those circles); the in-app vectors' white tint
+source color vanishes untinted on light surfaces, and an opaque
+tile reads as a box-in-a-box.
 
 Widget preview fallback (pre-API31 previewImage): dark tile with
 white glyph, as before.
@@ -116,12 +115,6 @@ PREVIEW_TILES = {
 for name, glyph in SHORTCUT_ICONS.items():
     for density_dir, size_px in DENSITIES.items():
         make_shortcut_icon(glyph, RES / density_dir / f"{name}.png", size_px)
-        # Night variant: white glyph, picked by the `night`
-        # resource qualifier when the device is in dark mode.
-        night_dir = density_dir.replace("drawable-", "drawable-night-")
-        make_shortcut_icon(
-            glyph, RES / night_dir / f"{name}.png", size_px, ink="#FFFFFF"
-        )
 for name, glyph in PREVIEW_TILES.items():
     for density_dir, size_px in DENSITIES.items():
         make_preview_tile(glyph, RES / density_dir / f"{name}.png", size_px)

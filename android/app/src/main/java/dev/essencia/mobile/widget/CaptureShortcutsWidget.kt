@@ -13,7 +13,7 @@ import dev.essencia.mobile.capture.CaptureComposerActivity
 /**
  * 2x2 homescreen widget: two stacked full-width icon-only pill
  * buttons — Text over Voice, sharing the cell height equally —
- * quick capture shortcuts on a device-driven inverted card
+ * quick capture shortcuts on a device-matched card
  * (see WidgetPalette)
  * (ADR-0097). Taps route through ShortcutTrampolineActivity
  * (invisible NoDisplay window) into the standalone composer
@@ -35,8 +35,8 @@ class CaptureShortcutsWidgetProvider : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         super.onReceive(context, intent)
-        // Device night-mode flips recolor widgets immediately
-        // (scheme is inverted vs device mode — see WidgetPalette).
+        // Device night-mode flips re-render widgets (colors
+        // themselves re-resolve from resources in the launcher).
         if (intent?.action == Intent.ACTION_CONFIGURATION_CHANGED) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(
@@ -47,30 +47,10 @@ class CaptureShortcutsWidgetProvider : AppWidgetProvider() {
     }
 
     private fun widgetViews(context: Context): RemoteViews {
-        // Device-driven inverted scheme (see WidgetPalette):
-        // device Light = black card, white Text pill (black
-        // keyboard), dark Voice pill (white mic); device Dark =
-        // white card, black Text pill (white keyboard), light
-        // Voice pill (black mic).
-        val scheme = widgetColorScheme(context)
+        // Colors/backgrounds/tints come entirely from resources
+        // (layout + values-night/drawable-night) so the launcher
+        // re-resolves them on device flips; only clicks are set.
         val views = RemoteViews(context.packageName, R.layout.widget_capture)
-        views.setInt(
-            R.id.widget_capture_root,
-            "setBackgroundResource",
-            scheme.cardBackgroundRes,
-        )
-        views.setInt(
-            R.id.widget_capture_text_row,
-            "setBackgroundResource",
-            scheme.textButtonRes,
-        )
-        views.setInt(
-            R.id.widget_capture_voice_row,
-            "setBackgroundResource",
-            scheme.voiceButtonRes,
-        )
-        views.setWidgetIconTint(R.id.widget_capture_text_icon, scheme.textIconColor)
-        views.setWidgetIconTint(R.id.widget_capture_voice_icon, scheme.voiceIconColor)
         views.setOnClickPendingIntent(
             R.id.widget_capture_text_row,
             captureIntent(context, 1, CaptureComposerActivity.MODE_TEXT),
