@@ -168,10 +168,12 @@ fun EssenciaButton(
 }
 
 /** Selectable pill chip (pack picker, filters). Min 48.dp tall by
- *  default. [compact] renders the slimmer filter-pill form (36.dp visual
- *  height, tighter padding, small text) used by the Library filter row
- *  (ADR-0018): the visual pill centers inside a transparent 48.dp hit
- *  area, so the touch-target floor still holds. */
+ *  default. [compact] renders the slimmer filter-pill form (32.dp visual
+ *  height, tighter padding, small text) used by the Library / For You
+ *  filter rows (ADR-0018): the visual pill centers inside a transparent
+ *  44.dp hit area (maintainer-directed shorter filter bar, 2026-12-14 —
+ *  a recorded exception to the 48.dp floor for these dense rows, whose
+ *  sm horizontal separation keeps adjacent targets distinct). */
 @Composable
 fun EssenciaPill(
     label: String,
@@ -206,7 +208,7 @@ fun EssenciaPill(
         Box(
             modifier = Modifier.padding(
                 horizontal = if (compact) EssenciaSpacing.md else EssenciaSpacing.lg,
-                vertical = if (compact) EssenciaSpacing.sm else EssenciaSpacing.md,
+                vertical = if (compact) EssenciaSpacing.xs else EssenciaSpacing.md,
             ),
             contentAlignment = Alignment.Center,
         ) {
@@ -237,7 +239,7 @@ fun EssenciaPill(
     if (compact) {
         Box(
             modifier = modifier
-                .heightIn(min = 48.dp)
+                .heightIn(min = 44.dp)
                 .clip(CircleShape)
                 .semantics {
                     role = Role.Button
@@ -256,7 +258,7 @@ fun EssenciaPill(
             Surface(
                 shape = CircleShape,
                 color = if (selected) colors.highlightFill else colors.surfaceRaised,
-                modifier = Modifier.heightIn(min = 36.dp),
+                modifier = Modifier.heightIn(min = 32.dp),
                 content = content,
             )
         }

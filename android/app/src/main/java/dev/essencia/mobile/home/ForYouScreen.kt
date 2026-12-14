@@ -39,7 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaCollapsingSection
-import dev.essencia.mobile.components.rememberScrollCollapseVisible
+import dev.essencia.mobile.components.rememberScrollCollapseFraction
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaPill
@@ -98,7 +98,7 @@ fun ForYouScreen(
     val completed = remember(tasks) { completedTasks(tasks) }
     var bucket by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
-    val pillsVisible = rememberScrollCollapseVisible(
+    val pillsFraction = rememberScrollCollapseFraction(
         firstVisibleItemIndex = { listState.firstVisibleItemIndex },
         firstVisibleItemScrollOffset = { listState.firstVisibleItemScrollOffset },
     )
@@ -106,7 +106,7 @@ fun ForYouScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         // Pinned filter pills (2026-12-14): collapse away while
         // the list scrolls down, return on scroll-up.
-        EssenciaCollapsingSection(visible = pillsVisible) {
+        EssenciaCollapsingSection(fraction = pillsFraction) {
             // Filter pills on top (2026-12-14): bucket counts ride
             // superscript on the labels; tapping the selected pill
             // again clears back to the full home.
@@ -152,7 +152,7 @@ fun ForYouScreen(
                     compact = true,
                 )
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         }
             LazyColumn(
                 state = listState,

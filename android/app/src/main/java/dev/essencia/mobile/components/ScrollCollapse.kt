@@ -1,83 +1,98 @@
 package dev.essencia.mobile.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 
 /**
- * Scroll-direction visibility for a pinned header section (the
- * Library / For You filter pills, 2026-12-14): the section hides
- * while the list scrolls down and returns as soon as the user
- * scrolls up or reaches the top. Direction is tracked from the
- * list's first-visible (index, offset) pair with a small dead
- * zone so jitter at rest never flickers it. Near the top
- * (index 0, offset under 120px) it always shows.
+ * Scroll-linked collapse fraction for a pinned header section
+ * (the Library / For You filter pills): 0 at the top, 1 once the
+ * list has scrolled [range] dp, linear in between. Because the
+ * fraction is a pure function of absolute scroll offset, the
+ * header shrinks 1:1 with the finger on the way down and grows
+ * back the same way on the way up — no timed flip, no jank
+ * (2026-12-14 rework of the first timed AnimatedVisibility cut,
+ * which read as sudden on device).
  */
 @Composable
-fun rememberScrollCollapseVisible(
+fun rememberScrollCollapseFraction(
     firstVisibleItemIndex: () -> Int,
     firstVisibleItemScrollOffset: () -> Int,
-): Boolean {
-    var visible by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
-        var lastTotal = 0
+    range: Dp = DEFAULT_COLLAPSE_RANGE,
+): Float {
+    val density = LocalDensity.current
+    val rangePx = remember(range, density) {
+        with(density) { range.toPx() }.coerceAtLeast(1f)
+    }
+    var fraction by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(rangePx) {
         snapshotFlow {
-            firstVisibleItemIndex() to firstVisibleItemScrollOffset()
-        }.collect { (index, offset) ->
-            val total = index * 100_000 + offset
-            when {
-                index == 0 && offset < 120 -> visible = true
-                total > lastTotal + 24 -> visible = false
-                total < lastTotal - 24 -> visible = true
-            }
-            lastTotal = total
+            firstVisibleItemIndex() * 100_000 + firstVisibleItemScrollOffset()
+        }.collect { totalPx ->
+            fraction = (totalPx / rangePx).coerceIn(0f, 1f)
         }
     }
-    return visible
+    return fraction
 }
 
-private val CollapseEaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+private val DEFAULT_COLLAPSE_RANGE = 120.dp
 
 /**
- * Height-collapsing wrapper for [rememberScrollCollapseVisible]
- * sections: fades + grows from / shrinks toward the top edge over
- * 160ms so the list below reclaims the space smoothly. Content
- * is a [ColumnScope]: `AnimatedVisibility` would otherwise stack
- * multiple children in a plain Box (on-device: the Library kind
- * and collection pill rows rendered overlapped).
+ * Clips [content] to a height that shrinks linearly with
+ * [fraction] (see [rememberScrollCollapseFraction]): fraction 0
+ * shows the section at natural height, 1 clips it to zero. The
+ * natural height is measured from the content itself (refreshed
+ * whenever fully expanded), so no intrinsic-height guessing and
+ * no first-frame flash: before measuring, no height is forced.
+ * Content also fades with the fraction so the transit reads as
+ * the list reclaiming the space, not a hard clip.
  */
 @Composable
 fun EssenciaCollapsingSection(
-    visible: Boolean,
+    fraction: Float,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(160, easing = CollapseEaseOut)) +
-            expandVertically(
-                tween(160, easing = CollapseEaseOut),
-                expandFrom = Alignment.Top,
-            ),
-        exit = fadeOut(tween(120, easing = CollapseEaseOut)) +
-            shrinkVertically(
-                tween(160, easing = CollapseEaseOut),
-                shrinkTowards = Alignment.Top,
-            ),
+    val density = LocalDensity.current
+    var naturalPx by remember { mutableIntStateOf(0) }
+    val clamped = fraction.coerceIn(0f, 1f)
+    val heightModifier = if (naturalPx == 0) {
+        Modifier
+    } else {
+        Modifier.height(
+            with(density) {
+                (naturalPx * (1f - clamped)).toDp()
+            },
+        )
+    }
+    Box(
+        modifier = heightModifier.clipToBounds(),
     ) {
-        Column { content() }
+        Column(
+            modifier = Modifier
+                .onSizeChanged { size ->
+                    if (clamped == 0f || size.height > naturalPx) {
+                        naturalPx = size.height
+                    }
+                }
+                .graphicsLayer { alpha = 1f - clamped },
+        ) {
+            content()
+        }
     }
 }

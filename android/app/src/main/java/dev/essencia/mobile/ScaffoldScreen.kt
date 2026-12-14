@@ -7,6 +7,14 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -699,7 +707,31 @@ internal fun EssenciaScaffoldScreen(
                     )
                 },
         ) {
-        when (destination) {
+        // Tab content transition (2026-12-14): directional slide +
+        // fade — forward tabs (higher ordinal) enter from the
+        // right, backward from the left; applies to dock taps and
+        // content swipes alike. The inspector sheet below the
+        // transition stays outside it.
+        AnimatedContent(
+            targetState = destination,
+            transitionSpec = {
+                val ease = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+                val forward = targetState.ordinal > initialState.ordinal
+                (
+                    slideInHorizontally(
+                        animationSpec = tween(240, easing = ease),
+                        initialOffsetX = { px -> if (forward) px else -px },
+                    ) + fadeIn(tween(240, easing = ease))
+                ) togetherWith (
+                    slideOutHorizontally(
+                        animationSpec = tween(240, easing = ease),
+                        targetOffsetX = { px -> if (forward) -px else px },
+                    ) + fadeOut(tween(160))
+                )
+            },
+            label = "tabContent",
+        ) { tab ->
+        when (tab) {
             EssenciaDestination.ForYou -> {
                 dev.essencia.mobile.home.ForYouScreen(
                     tasks = tasks,
@@ -837,6 +869,7 @@ internal fun EssenciaScaffoldScreen(
                     },
                 )
             }
+        }
         }
         // Inspector resolution (ADR-0076): loaded pages first, then
         // a by-id fetch — For You task sources and FTS search

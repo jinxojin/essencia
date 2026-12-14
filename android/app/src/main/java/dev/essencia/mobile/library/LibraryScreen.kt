@@ -37,7 +37,7 @@ import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
-import dev.essencia.mobile.components.rememberScrollCollapseVisible
+import dev.essencia.mobile.components.rememberScrollCollapseFraction
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.home.CaptureProcessor
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -99,10 +99,10 @@ fun LibraryScreen(
             }
         }
     }
-    // Filter pills collapse while the grid scrolls down and
-    // return on scroll-up (2026-12-14), reclaiming the pinned
-    // header space for cards.
-    val pillsVisible = rememberScrollCollapseVisible(
+    // Filter pills collapse scroll-linked (2026-12-14): the
+    // header height tracks scroll offset 1:1, reclaiming the
+    // pinned space for cards as the grid scrolls down.
+    val pillsFraction = rememberScrollCollapseFraction(
         firstVisibleItemIndex = { gridState.firstVisibleItemIndex },
         firstVisibleItemScrollOffset = { gridState.firstVisibleItemScrollOffset },
     )
@@ -117,7 +117,7 @@ fun LibraryScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         // No LIBRARY title header (ADR-0018): the dock tab names the
         // screen; the filter row is the first thing on show.
-        EssenciaCollapsingSection(visible = pillsVisible) {
+        EssenciaCollapsingSection(fraction = pillsFraction) {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
@@ -152,7 +152,7 @@ fun LibraryScreen(
                     compact = true,
                 )
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             // Collections row (ADR-0079): manual collections as toggle
             // pills (name only — member counts would describe loaded
             // pages, not the workspace), plus the create/manage pill.
@@ -180,7 +180,7 @@ fun LibraryScreen(
                         compact = true,
                     )
                 }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             }
         }
         if (filtered.isEmpty()) {
