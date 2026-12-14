@@ -517,6 +517,9 @@ internal fun EssenciaScaffoldScreen(
             tasks = withContext(Dispatchers.IO) {
                 current.listTasks(100u)
             }
+            // Keep the homescreen next-task widget current whenever
+            // the task list reloads (ADR-0097; no-op when unplaced).
+            dev.essencia.mobile.widget.NextTaskWidgetRefresher.refresh(context)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {

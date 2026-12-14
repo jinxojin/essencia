@@ -205,6 +205,34 @@
             </intent-filter>
         </service>
 
+        <!-- Homescreen widgets (ADR-0097): next-task (2x2, periodic
+             + on task-list-change refresh) and quick text/voice
+             capture shortcuts (2x2). Data is read live from the
+             vault; no extra permissions, no exported surface beyond
+             the system widget host. -->
+        <receiver
+            android:name=".widget.NextTaskWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_next_task_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_next_task_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.CaptureShortcutsWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_capture_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_capture_info" />
+        </receiver>
+
         <!-- Self-update install callbacks (ADR-0092): receiver stores
              the system installer confirmation intent; the About
              card's Confirm button launches it on user tap (auto-

@@ -9,7 +9,7 @@ import android.util.Log
 /**
  * Holds the PackageInstaller user-confirmation intent between the
  * session callback and the UI. The intent is launched by an
- * explicit user tap in the foreground (About → Confirm install):
+ * explicit user tap in the foreground (About → Install):
  * auto-launching it from the callback puts the system installer
  * activity *behind* the app under Android background-activity-launch
  * rules — field-reported 2026-12-14 (“dialog doesn't open until I
@@ -23,9 +23,23 @@ object InstallConfirmationStore {
     @Volatile
     var listener: (() -> Unit)? = null
 
+    // Set on STATUS_SUCCESS so the UI can tell a confirmed install
+    // from a cancelled dialog (both resume the app; only success
+    // carries this signal). Reset by the UI per attempt.
+    @Volatile
+    var installSucceeded: Boolean = false
+
+    @Volatile
+    var successListener: (() -> Unit)? = null
+
     fun offer(intent: Intent) {
         pendingConfirmation = intent
         listener?.invoke()
+    }
+
+    fun markSucceeded() {
+        installSucceeded = true
+        successListener?.invoke()
     }
 
     fun take(): Intent? {
@@ -56,6 +70,7 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                     }
                 }
                 PackageInstaller.STATUS_SUCCESS -> {
+                    InstallConfirmationStore.markSucceeded()
                     val launch = context.packageManager
                         .getLaunchIntentForPackage(context.packageName)
                     if (launch != null) {

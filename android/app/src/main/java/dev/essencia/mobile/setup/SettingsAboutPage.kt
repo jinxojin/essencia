@@ -120,14 +120,32 @@ internal fun SettingsAboutPage() {
             busy = false
             status = "Ready — tap Install."
         }
-        onDispose { InstallConfirmationStore.listener = null }
+        InstallConfirmationStore.successListener = {
+            installing = false
+            status = "Updated."
+        }
+        onDispose {
+            InstallConfirmationStore.listener = null
+            InstallConfirmationStore.successListener = null
+        }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME && installing) {
-                installing = false
-                status = "Install cancelled."
+                // Resume alone proves nothing: confirming in the
+                // system dialog resumes us too, seconds before the
+                // STATUS_SUCCESS broadcast. Only declare cancellation
+                // after a grace window with no success signal
+                // (field-reported: successful updates showed
+                // "Install cancelled.").
+                scope.launch {
+                    kotlinx.coroutines.delay(8_000)
+                    if (installing && !InstallConfirmationStore.installSucceeded) {
+                        installing = false
+                        status = "Install cancelled."
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -178,6 +196,7 @@ internal fun SettingsAboutPage() {
 
     fun downloadAndInstall(release: ReleaseInfo) {
         InstallConfirmationStore.take()
+        InstallConfirmationStore.installSucceeded = false
         confirmReady = false
         installing = false
         busy = true

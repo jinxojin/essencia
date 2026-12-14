@@ -168,7 +168,11 @@ internal fun ComposerContent(
     // core open at all.
     LaunchedEffect(imagePath) {
         val f = File(imagePath)
-        if (imagePath.isBlank() || !f.isFile) {
+        if (imagePath.isBlank()) {
+            // No-screenshot entry (homescreen widget shortcuts,
+            // ADR-0097): text/voice capture with no image attached.
+            // imageFile stays null; saves branch on it below.
+        } else if (!f.isFile) {
             loadError = "Screenshot not found."
         } else {
             imageFile = f
@@ -203,7 +207,9 @@ internal fun ComposerContent(
     // shrink ever runs but the dock/Close must still show.
     var dockEntryReady by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        delay(900)
+        // No-screenshot entries have no shrink to sequence after:
+        // show the dock immediately (screenshot path unchanged).
+        delay(if (imagePath.isBlank()) 0L else 900L)
         dockEntryReady = true
     }
     var exiting by remember { mutableStateOf(false) }
@@ -423,28 +429,45 @@ internal fun ComposerContent(
                             var newCaptureId: String? = null
                             val ok = runCatching {
                                 withCore(context) { core ->
-                                    // Deferred save (ADR-0052): the
-                                    // capture is created now, from
-                                    // the (possibly cropped) temp.
-                                    val saved = core.saveImageCapture(
-                                        (cropped ?: imageFile)!!
-                                            .absolutePath,
-                                        sourceTitle,
-                                        File(
-                                            context.filesDir,
-                                            "blobs",
-                                        ).absolutePath,
-                                    )
-                                    newCaptureId = saved.id
-                                    core.attachAudioToCapture(
-                                        saved.id,
-                                        file.absolutePath,
-                                        durationMs.toULong(),
-                                        File(
-                                            context.filesDir,
-                                            "blobs",
-                                        ).absolutePath,
-                                    )
+                                    if (imageFile == null) {
+                                        // No-screenshot voice entry
+                                        // (widget, ADR-0097): the
+                                        // voice note IS the capture.
+                                        val saved = core.saveVoiceNote(
+                                            title = sourceTitle
+                                                .ifBlank { "Voice note" },
+                                            audioPath = file.absolutePath,
+                                            durationMs = durationMs.toULong(),
+                                            blobDir = File(
+                                                context.filesDir,
+                                                "blobs",
+                                            ).absolutePath,
+                                        )
+                                        newCaptureId = saved.id
+                                    } else {
+                                        // Deferred save (ADR-0052): the
+                                        // capture is created now, from
+                                        // the (possibly cropped) temp.
+                                        val saved = core.saveImageCapture(
+                                            (cropped ?: imageFile)!!
+                                                .absolutePath,
+                                            sourceTitle,
+                                            File(
+                                                context.filesDir,
+                                                "blobs",
+                                            ).absolutePath,
+                                        )
+                                        newCaptureId = saved.id
+                                        core.attachAudioToCapture(
+                                            saved.id,
+                                            file.absolutePath,
+                                            durationMs.toULong(),
+                                            File(
+                                                context.filesDir,
+                                                "blobs",
+                                            ).absolutePath,
+                                        )
+                                    }
                                 }
                             }.getOrDefault(false)
                             cropped?.delete()
@@ -480,7 +503,11 @@ internal fun ComposerContent(
                     EssenciaTextField(
                         value = text,
                         onValueChange = { text = it },
-                        placeholder = "Add text about this screenshot…",
+                        placeholder = if (imageFile == null) {
+                            "Write a note…"
+                        } else {
+                            "Add text about this screenshot…"
+                        },
                         // Blend into the bar (ADR-0062/0063,
                         // recoloured ADR-0094): same fill AND
                         // border as the dock's yellow in every
@@ -515,28 +542,48 @@ internal fun ComposerContent(
                         onClick = {
                             busy = true
                             scope.launch {
+                                if (imageFile == null && text.isBlank()) {
+                                    // No-screenshot entry with nothing
+                                    // typed (widget, ADR-0097): there
+                                    // is no screenshot to save either,
+                                    // so send just dismisses.
+                                    exiting = true
+                                    return@launch
+                                }
                                 val cropped = cropScreenshotFile(
                                     context, imageFile, crop,
                                 )
                                 var newCaptureId: String? = null
                                 val ok = runCatching {
                                     withCore(context) { core ->
-                                        val saved = core.saveImageCapture(
-                                            (cropped ?: imageFile)!!
-                                                .absolutePath,
-                                            sourceTitle,
-                                            File(
-                                                context.filesDir,
-                                                "blobs",
-                                            ).absolutePath,
-                                        )
-                                        newCaptureId = saved.id
-                                        if (text.isNotBlank()) {
-                                            core.setCaptureText(
-                                                saved.id,
-                                                sharedTextTitle(text),
-                                                sharedTextBody(text),
+                                        if (imageFile == null) {
+                                            // No-screenshot text entry
+                                            // (widget, ADR-0097): the
+                                            // typed text IS the capture.
+                                            val saved = core.saveNote(
+                                                title = sharedTextTitle(text),
+                                                body = sharedTextBody(text),
+                                                createdAt = null,
                                             )
+                                            newCaptureId = saved.id
+                                        } else {
+                                            val saved = core.saveImageCapture(
+                                                (cropped ?: imageFile)!!
+                                                    .absolutePath,
+                                                sourceTitle,
+                                                File(
+                                                    context.filesDir,
+                                                    "blobs",
+                                                ).absolutePath,
+                                            )
+                                            newCaptureId = saved.id
+                                            if (text.isNotBlank()) {
+                                                core.setCaptureText(
+                                                    saved.id,
+                                                    sharedTextTitle(text),
+                                                    sharedTextBody(text),
+                                                )
+                                            }
                                         }
                                     }
                                 }.getOrDefault(false)
