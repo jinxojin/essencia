@@ -442,7 +442,9 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             EssenciaButton(
-                label = if (benchRunning) "Checking…" else "Run engine check",
+                // Constant label (essencia-design-eng): busy = disabled
+                // + the bench panel state below, never a text swap.
+                label = "Run engine check",
                 modifier = Modifier.fillMaxWidth(),
                 variant = EssenciaButtonVariant.Secondary,
                 enabled = transport != null && !benchRunning &&

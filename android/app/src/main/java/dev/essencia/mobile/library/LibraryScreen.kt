@@ -161,7 +161,9 @@ fun LibraryScreen(
             )
             if (processor.hasMoreNotes && notes.isNotEmpty()) {
                 EssenciaButton(
-                    label = if (processor.loadingMoreNotes) "Loading…" else "Load more",
+                    // Constant label (essencia-design-eng): busy = disabled.
+                    label = "Load more",
+                    enabled = !processor.loadingMoreNotes,
                     variant = EssenciaButtonVariant.Secondary,
                     onClick = { processor.loadMoreNotes() },
                 )

@@ -79,12 +79,10 @@ val context = LocalContext.current
             )
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        // Constant label (essencia-design-eng): busy state is the
+        // EXPORTING badge above + disabled, never a text swap.
         EssenciaButton(
-            label = if (backupExporting) {
-                "Exporting…"
-            } else {
-                "Export backup"
-            },
+            label = "Export backup",
             modifier = Modifier.fillMaxWidth(),
             variant = EssenciaButtonVariant.Primary,
             enabled = coreAvailable && !backupExporting &&
@@ -119,11 +117,7 @@ val context = LocalContext.current
         EssenciaDivider()
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         EssenciaButton(
-            label = if (backupImporting) {
-                "Importing…"
-            } else {
-                "Import backup"
-            },
+            label = "Import backup",
             modifier = Modifier.fillMaxWidth(),
             variant = EssenciaButtonVariant.Secondary,
             enabled = coreAvailable && !backupImporting &&
