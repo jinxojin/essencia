@@ -30,6 +30,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -191,7 +192,24 @@ internal fun EssenciaScaffoldScreen(
     // Gutter between tabs mid-transition (see rendering below).
     val tabGapPx = with(LocalDensity.current) { 12.dp.toPx() }
     val settleAnim = remember { androidx.compose.animation.core.Animatable(0f) }
-    val settleTransition: (Boolean) -> Unit = { complete ->
+    // Rapid-switch coalescing (2026-12-14 perf pass): dock scrubbing
+    // fires a select per quarter crossed, and mounting each
+    // transient tab (Settings/Models especially) is the jank the
+    // maintainer felt. Selects arriving mid-settle collapse to the
+    // LATEST pending tab only, chained after the current settle;
+    // selects in rapid succession (<300ms apart, i.e. a scrub)
+    // debounce 110ms so intermediate tabs never mount at all.
+    // A lone tap still settles immediately.
+    var pendingTab by remember { mutableStateOf<EssenciaDestination?>(null) }
+    var pendingJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var lastSelectAtMs by remember { mutableLongStateOf(0L) }
+    var settleTransition: (Boolean) -> Unit = {}
+    val startAnimatedSelect: (EssenciaDestination) -> Unit = { tab ->
+        dragTarget = tab
+        dragPx = 0f
+        settleTransition(true)
+    }
+    settleTransition = { complete ->
         val target = dragTarget
         settling = true
         scope.launch {
@@ -212,23 +230,48 @@ internal fun EssenciaScaffoldScreen(
                 }
             settleAnim.animateTo(
                 destX,
-                tween(220, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)),
+                tween(170, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)),
             )
             if (complete && target != null) selectDestination(target)
             dragTarget = null
             dragPx = 0f
             settling = false
             settleAnim.snapTo(0f)
+            // Chain the latest coalesced request, if any.
+            val next = pendingTab
+            if (complete && next != null && next != destination) {
+                pendingTab = null
+                pendingJob?.cancel()
+                pendingJob = null
+                startAnimatedSelect(next)
+            }
         }
     }
-    // Dock tap: same settle-from-rest transition as a swipe
-    // release past the threshold.
+    // Dock tap/scrub entry: same settle-from-rest transition as a
+    // swipe release past the threshold, coalesced as above.
     val selectDestinationAnimated: (EssenciaDestination) -> Unit = { tab ->
-        if (tab != destination && dragTarget == null && !settling) {
-            dragTarget = tab
-            dragPx = 0f
-            settleTransition(true)
+        val now = android.os.SystemClock.uptimeMillis()
+        when {
+            tab == destination && dragTarget == null && pendingTab == null -> Unit
+            settling || dragTarget != null -> pendingTab = tab
+            now - lastSelectAtMs < 300L -> {
+                pendingTab = tab
+                pendingJob?.cancel()
+                pendingJob = scope.launch {
+                    kotlinx.coroutines.delay(110)
+                    val target = pendingTab
+                    pendingTab = null
+                    pendingJob = null
+                    if (target != null && target != destination &&
+                        dragTarget == null && !settling
+                    ) {
+                        startAnimatedSelect(target)
+                    }
+                }
+            }
+            else -> startAnimatedSelect(tab)
         }
+        lastSelectAtMs = now
     }
 
     LaunchedEffect(Unit) {
@@ -745,27 +788,37 @@ internal fun EssenciaScaffoldScreen(
                         return@pointerInput
                     }
                     var accumulated = 0f
-                    val deadzonePx = 16.dp.toPx()
+                    // Incoming tab mounts at 40dp of drag (perf
+                    // pass): earlier mounts paid a second full
+                    // screen composition for drags that snap back.
+                    val deadzonePx = 40.dp.toPx()
                     detectHorizontalDragGestures(
                         onHorizontalDrag = { _, dragAmount ->
                             accumulated += dragAmount
                             val tabs = EssenciaDestination.entries
                             val index = tabs.indexOf(destination)
+                            val towardNext =
+                                accumulated < 0f && index < tabs.lastIndex
+                            val towardPrev =
+                                accumulated > 0f && index > 0
                             val candidate =
                                 when {
-                                    accumulated < -deadzonePx &&
-                                        index < tabs.lastIndex ->
+                                    accumulated < -deadzonePx && towardNext ->
                                         tabs[index + 1]
-                                    accumulated > deadzonePx && index > 0 ->
+                                    accumulated > deadzonePx && towardPrev ->
                                         tabs[index - 1]
                                     else -> dragTarget
                                 }
                             dragTarget = candidate
-                            // At the ends there is nowhere to go:
-                            // resisted follow so the snap-back on
-                            // release reads as elasticity, not a wall.
+                            // Full follow whenever a tab exists in
+                            // the drag direction (no jump when the
+                            // candidate mounts at the deadzone);
+                            // resisted only at the ends, so the
+                            // snap-back reads as elasticity.
                             dragPx =
-                                if (candidate != null) {
+                                if (towardNext || towardPrev ||
+                                    candidate != null
+                                ) {
                                     accumulated
                                 } else {
                                     accumulated * 0.35f
