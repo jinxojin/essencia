@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Primary pill button, Light: highlightFill #F5C400 (Essential
-     Yellow). Mirrors EssenciaTokens.Light highlightFill. -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <corners android:radius="999dp" />
-    <solid android:color="#F5C400" />
-</shape>

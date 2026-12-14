@@ -11,8 +11,9 @@ import dev.essencia.mobile.capture.CaptureComposerActivity
 
 /**
  * 2x2 homescreen widget: two stacked full-width icon-only pill
- * buttons — Text (Secondary) over Voice (Primary), sharing the
- * cell height equally — quick capture shortcuts
+ * buttons — Text (white pill, black keyboard icon) over Voice
+ * (dark raised pill, white mic icon), sharing the cell height
+ * equally — quick capture shortcuts
  * (ADR-0097). Taps route through ShortcutTrampolineActivity
  * (invisible NoDisplay window) into the standalone composer
  * (no screenshot attached — the composer's blank-image branch),
@@ -32,29 +33,28 @@ class CaptureShortcutsWidgetProvider : AppWidgetProvider() {
     }
 
     private fun widgetViews(context: Context): RemoteViews {
-        val kind = widgetPaletteKind(context)
-        val colors = kind.palette
+        // Reference look (ADR-0097): black card in every mode;
+        // Text = white pill with black keyboard icon, Voice =
+        // dark raised pill with white mic icon (ExtraDark tokens).
+        val colors = dev.essencia.mobile.theme.EssenciaTokens.ExtraDark
         val views = RemoteViews(context.packageName, R.layout.widget_capture)
         views.setInt(
             R.id.widget_capture_root,
             "setBackgroundResource",
-            kind.surfaceBackgroundRes,
+            R.drawable.bg_widget_surface_black,
         )
-        // Two stacked pill buttons: Text = Secondary surface pill,
-        // Voice = Primary highlight pill (ink on highlight).
         views.setInt(
             R.id.widget_capture_text_row,
             "setBackgroundResource",
-            kind.secondaryButtonRes,
+            R.drawable.bg_widget_button_white,
         )
         views.setInt(
             R.id.widget_capture_voice_row,
             "setBackgroundResource",
-            kind.primaryButtonRes,
+            R.drawable.bg_widget_button_raised_dark,
         )
-        views.setWidgetTextColor(R.id.widget_capture_header, colors.textSecondary)
-        views.setWidgetIconTint(R.id.widget_capture_text_icon, colors.textPrimary)
-        views.setWidgetIconTint(R.id.widget_capture_voice_icon, colors.highlightInk)
+        views.setWidgetIconTint(R.id.widget_capture_text_icon, colors.highlightInk)
+        views.setWidgetIconTint(R.id.widget_capture_voice_icon, colors.textDisplay)
         views.setOnClickPendingIntent(
             R.id.widget_capture_text_row,
             captureIntent(context, 1, CaptureComposerActivity.MODE_TEXT),

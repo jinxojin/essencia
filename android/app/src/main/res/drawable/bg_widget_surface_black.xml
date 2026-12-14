@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget card face (ADR-0097 reference look): pure black
+     #000000 (ExtraDark background token), 28dp corners, no
+     border. Mode-independent like the Nothing calendar widget. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="28dp" />
+    <solid android:color="#000000" />
+</shape>

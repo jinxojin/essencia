@@ -100,16 +100,18 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
     }
 
     private fun widgetViews(context: Context, task: TaskFfi?): RemoteViews {
-        val kind = widgetPaletteKind(context)
-        val colors = kind.palette
+        // Reference look (ADR-0097): black card, white ink in every
+        // mode — colors are the ExtraDark tokens, not the active
+        // palette (the Nothing calendar widget this mirrors is
+        // always black).
+        val colors = dev.essencia.mobile.theme.EssenciaTokens.ExtraDark
         val views = RemoteViews(context.packageName, R.layout.widget_next_task)
         views.setInt(
             R.id.widget_next_task_root,
             "setBackgroundResource",
-            kind.surfaceBackgroundRes,
+            R.drawable.bg_widget_surface_black,
         )
-        views.setWidgetTextColor(R.id.widget_next_task_header, colors.textSecondary)
-        views.setWidgetTextColor(R.id.widget_next_task_title, colors.textPrimary)
+        views.setWidgetTextColor(R.id.widget_next_task_title, colors.textDisplay)
         val now = LocalDateTime.now()
         if (task != null) {
             views.setTextViewText(
@@ -122,12 +124,12 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
             )
             views.setWidgetTextColor(
                 R.id.widget_next_task_due,
-                if (taskIsOverdue(task, now)) colors.error else colors.textSecondary,
+                if (taskIsOverdue(task, now)) colors.error else colors.textDisplay,
             )
         } else {
             views.setTextViewText(R.id.widget_next_task_title, "No upcoming tasks")
             views.setTextViewText(R.id.widget_next_task_due, "All clear")
-            views.setWidgetTextColor(R.id.widget_next_task_due, colors.textSecondary)
+            views.setWidgetTextColor(R.id.widget_next_task_due, colors.textDisplay)
         }
         val openApp = PendingIntent.getActivity(
             context,

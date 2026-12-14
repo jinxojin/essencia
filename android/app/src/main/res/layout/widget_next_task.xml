@@ -1,45 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Next-task homescreen widget (ADR-0097, 2x2): RemoteViews-safe
-     views only. Background + text colors are set per-palette by
-     NextTaskWidgetProvider; the XML fallbacks here are overridden
-     on every update. -->
+<!-- Next-task homescreen widget (ADR-0097, 2x2): reference look —
+     black card, white serif title at the top, mono due label
+     pinned bottom-left, no header label. Colors are set by
+     NextTaskWidgetProvider on every update (ExtraDark tokens). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_next_task_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_widget_surface_light"
+    android:background="@drawable/bg_widget_surface_black"
     android:orientation="vertical"
-    android:padding="16dp">
-
-    <TextView
-        android:id="@+id/widget_next_task_header"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:fontFamily="monospace"
-        android:letterSpacing="0.12"
-        android:text="NEXT TASK"
-        android:textSize="11sp" />
+    android:padding="20dp">
 
     <TextView
         android:id="@+id/widget_next_task_title"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
         android:ellipsize="end"
-        android:lineSpacingMultiplier="1.1"
+        android:fontFamily="serif"
+        android:lineSpacingMultiplier="1.15"
         android:maxLines="3"
         android:text="No upcoming tasks"
-        android:textSize="16sp"
-        android:textStyle="bold" />
+        android:textColor="#FFFFFF"
+        android:textSize="20sp"
+        android:textStyle="normal" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
 
     <TextView
         android:id="@+id/widget_next_task_due"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
         android:ellipsize="end"
         android:fontFamily="monospace"
+        android:letterSpacing="0.08"
         android:maxLines="1"
         android:text="All clear"
-        android:textSize="12sp" />
+        android:textColor="#FFFFFF"
+        android:textSize="14sp" />
 </LinearLayout>

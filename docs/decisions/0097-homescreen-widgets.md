@@ -33,11 +33,16 @@ capture shortcuts.
   blank send dismisses) used only by widget entries — every
   screenshot entry path is byte-identical to before (ADR-0051–
   0065 behavior/freeze untouched).
-- **Palette parity**: providers resolve the same Light/Dark/
-  ExtraDark palette as the composer activity (manual theme prefs
-  over system night mode) and set RemoteViews colors from
-  `EssenciaTokens` programmatically; background shapes mirror
-  `surfaceRaised`+hairline at `radius.medium` (20dp) per palette.
+- **Reference look (restyled same day)**: both widgets follow
+  the Nothing calendar widget in the maintainer's screenshot —
+  always-black cards (`#000` ExtraDark background, 28dp corners),
+  no header labels, white ink in every mode. Next-task: white
+  serif title top-left, mono due label bottom-left (error tint
+  when overdue). Capture: white pill with black keyboard icon
+  over a dark-raised pill with white mic icon. (The first cut
+  was palette-following `surfaceRaised` cards with mono headers;
+  superseded by the reference look at maintainer request. The
+  keyboard glyph is black on its white pill in all modes.)
 
 ## Parity note
 

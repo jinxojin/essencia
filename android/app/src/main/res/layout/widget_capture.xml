@@ -1,38 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Quick-capture homescreen widget (ADR-0097, 2x2): icon-only
-     pill buttons — Text (Secondary) on top, Voice (Primary)
-     below — opening the standalone composer with no screenshot.
-     Buttons share the remaining height equally (layout_weight)
-     so the widget fills its cell and matches the Next-task
-     widget's height when placed beside it; the top button keeps
-     its original starting position (header + 10dp margin).
-     Backgrounds/colors/tints are set per-palette by
-     CaptureShortcutsWidgetProvider on every update. -->
+     pill buttons on a black card (reference look) — Text (white
+     pill, black keyboard icon) on top, Voice (dark raised pill,
+     white mic icon) below, sharing the cell height equally.
+     Backgrounds/tints are set by CaptureShortcutsWidgetProvider
+     on every update (ExtraDark tokens). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_capture_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_widget_surface_light"
+    android:background="@drawable/bg_widget_surface_black"
     android:orientation="vertical"
-    android:padding="12dp"
-    android:paddingBottom="8dp">
-
-    <TextView
-        android:id="@+id/widget_capture_header"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:fontFamily="monospace"
-        android:letterSpacing="0.12"
-        android:text="QUICK CAPTURE"
-        android:textSize="11sp" />
+    android:padding="12dp">
 
     <LinearLayout
         android:id="@+id/widget_capture_text_row"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="10dp"
         android:layout_weight="1"
-        android:background="@drawable/bg_widget_button_secondary_light"
+        android:background="@drawable/bg_widget_button_white"
         android:gravity="center"
         android:orientation="horizontal">
 
@@ -48,9 +34,9 @@
         android:id="@+id/widget_capture_voice_row"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="12dp"
         android:layout_weight="1"
-        android:background="@drawable/bg_widget_button_primary_light"
+        android:background="@drawable/bg_widget_button_raised_dark"
         android:gravity="center"
         android:orientation="horizontal">
 
