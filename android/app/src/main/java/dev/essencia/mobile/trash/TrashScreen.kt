@@ -166,7 +166,7 @@ fun TrashScreen(
                                 text = captureCardMetaDate(
                                     note.createdAt, note.hlc, now,
                                 ),
-                                color = colors.textMuted,
+                                color = colors.textSecondary,
                                 fontSize = EssenciaTypeSizes.caption,
                                 fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                                 style = androidx.compose.ui.text.TextStyle(

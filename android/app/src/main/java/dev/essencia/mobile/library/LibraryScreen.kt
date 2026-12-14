@@ -192,7 +192,7 @@ fun LibraryScreen(
                     item(span = StaggeredGridItemSpan.FullLine, key = "load-more") {
                         Text(
                             text = "Loading more…",
-                            color = colors.textMuted,
+                            color = colors.textSecondary,
                             fontSize = EssenciaTypeSizes.caption,
                             fontFamily = FontFamily.Monospace,
                             modifier = Modifier.padding(EssenciaSpacing.md),
@@ -258,7 +258,7 @@ fun LibraryScreen(
                         if (collection.kind == "smart") {
                             Text(
                                 text = "auto",
-                                color = colors.textMuted,
+                                color = colors.textSecondary,
                                 fontSize = EssenciaTypeSizes.caption,
                                 fontFamily = FontFamily.Monospace,
                             )

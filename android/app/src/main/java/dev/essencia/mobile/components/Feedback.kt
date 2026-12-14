@@ -244,7 +244,7 @@ fun EssenciaFingerprintBadge(
         Spacer(modifier = Modifier.padding(horizontal = EssenciaSpacing.xs))
         Text(
             text = "COPY",
-            color = colors.textMuted,
+            color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.caption,
             fontFamily = FontFamily.Monospace,
             style = TextStyle(fontFeatureSettings = "tnum"),

@@ -161,7 +161,7 @@ private fun SearchResultList(
                     )
                     Text(
                         text = captureCardMetaDate(note.createdAt, note.hlc, now),
-                        color = colors.textMuted,
+                        color = colors.textSecondary,
                         fontSize = EssenciaTypeSizes.caption,
                         fontFamily = FontFamily.Monospace,
                         style = TextStyle(fontFeatureSettings = "tnum"),

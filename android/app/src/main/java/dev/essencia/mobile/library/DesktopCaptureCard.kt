@@ -219,7 +219,7 @@ fun DesktopCaptureCard(
             Text(
                 text = captureCardMetaDate(note.createdAt, note.hlc, now),
                 modifier = Modifier.padding(top = EssenciaSpacing.xs),
-                color = colors.textMuted,
+                color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.caption,
                 fontFamily = FontFamily.Monospace,
                 style = TextStyle(fontFeatureSettings = "tnum"),

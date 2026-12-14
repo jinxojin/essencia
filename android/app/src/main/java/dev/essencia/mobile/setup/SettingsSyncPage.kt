@@ -73,7 +73,7 @@ internal fun SettingsSyncPage(
                 SelectionContainer {
                     Text(
                         peer.nodeId ?: peer.deviceId,
-                        color = colors.textMuted,
+                        color = colors.textSecondary,
                         fontSize = EssenciaTypeSizes.caption,
                         fontFamily = FontFamily.Monospace,
                         style = TextStyle(fontFeatureSettings = "tnum"),

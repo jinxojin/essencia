@@ -303,7 +303,7 @@ fun EssenciaTextField(
             // where typed glyphs sit. Mirror the inner trim here.
             Text(
                 placeholder,
-                color = colors.textMuted,
+                color = colors.textSecondary,
                 style = LocalTextStyle.current.copy(
                     platformStyle = PlatformTextStyle(
                         includeFontPadding = false,
@@ -329,7 +329,7 @@ fun EssenciaTextField(
             focusedTextColor = colors.textPrimary,
             unfocusedTextColor = colors.textPrimary,
             focusedLabelColor = colors.textSecondary,
-            unfocusedLabelColor = colors.textMuted,
+            unfocusedLabelColor = colors.textSecondary,
             selectionColors = TextSelectionColors(
                 handleColor = selectionHandleColor ?: colors.textPrimary,
                 backgroundColor = selectionBackgroundColor

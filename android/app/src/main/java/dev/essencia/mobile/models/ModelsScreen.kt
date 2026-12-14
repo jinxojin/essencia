@@ -514,7 +514,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     )
                     Text(
                         formatModelSize(presetSizeBytes(preset)),
-                        color = colors.textMuted,
+                        color = colors.textSecondary,
                         fontSize = EssenciaTypeSizes.caption,
                         fontFamily = FontFamily.Monospace,
                         style = TextStyle(fontFeatureSettings = "tnum"),
@@ -612,7 +612,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                                 if (task == ModelTask.VISION && ref != null) {
                                     Text(
                                         "Must match the text model",
-                                        color = colors.textMuted,
+                                        color = colors.textSecondary,
                                         fontSize = EssenciaTypeSizes.caption,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -782,7 +782,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                             Text(
                                 formatModelSize(pack.totalSizeBytes),
-                                color = colors.textMuted,
+                                color = colors.textSecondary,
                                 fontSize = EssenciaTypeSizes.caption,
                                 fontFamily = FontFamily.Monospace,
                                 style = TextStyle(fontFeatureSettings = "tnum"),
@@ -821,7 +821,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                             val model = pack.models[modelIndex]
                             Text(
                                 "${model.task.name} · ${formatModelSize(model.sizeBytes)}",
-                                color = colors.textMuted,
+                                color = colors.textSecondary,
                                 fontSize = EssenciaTypeSizes.caption,
                                 fontFamily = FontFamily.Monospace,
                                 style = TextStyle(fontFeatureSettings = "tnum"),
@@ -839,7 +839,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                             val model = pack.models[modelIndex]
                             Text(
                                 model.licenseLabel,
-                                color = colors.textMuted,
+                                color = colors.textSecondary,
                                 fontSize = EssenciaTypeSizes.caption,
                                 fontFamily = FontFamily.Monospace,
                                 style = TextStyle(fontFeatureSettings = "tnum"),
@@ -965,7 +965,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                 )
                 Text(
                     "${customs.size}",
-                    color = colors.textMuted,
+                    color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.caption,
                     fontFamily = FontFamily.Monospace,
                     style = TextStyle(fontFeatureSettings = "tnum"),
@@ -1004,7 +1004,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
                     Text(
                         "No custom models imported yet.",
-                        color = colors.textMuted,
+                        color = colors.textSecondary,
                         fontSize = EssenciaTypeSizes.small,
                     )
                 }
@@ -1022,7 +1022,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                     Text(
                         "${custom.kind.name} · ${formatModelSize(custom.sizeBytes)}",
-                        color = colors.textMuted,
+                        color = colors.textSecondary,
                         fontSize = EssenciaTypeSizes.caption,
                         fontFamily = FontFamily.Monospace,
                         style = TextStyle(fontFeatureSettings = "tnum"),
@@ -1032,7 +1032,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                     Text(
                         usedByLine(custom),
-                        color = colors.textMuted,
+                        color = colors.textSecondary,
                         fontSize = EssenciaTypeSizes.caption,
                         fontFamily = FontFamily.Monospace,
                         style = TextStyle(fontFeatureSettings = "tnum"),
@@ -1179,7 +1179,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Text(
                     "Must match the preset's text model.",
-                    color = colors.textMuted,
+                    color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.small,
                 )
             }

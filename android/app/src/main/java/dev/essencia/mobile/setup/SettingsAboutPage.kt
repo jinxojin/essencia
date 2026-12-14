@@ -75,7 +75,7 @@ internal fun SettingsAboutPage() {
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
             "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-            color = colors.textMuted,
+            color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
             fontFamily = FontFamily.Monospace,
             style = TextStyle(fontFeatureSettings = "tnum"),

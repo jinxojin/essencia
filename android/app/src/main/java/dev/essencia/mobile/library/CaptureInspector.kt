@@ -158,7 +158,7 @@ fun CaptureInspectorSheet(
                 Text(
                     text = captureMetaDate(note.createdAt, note.hlc),
                     modifier = Modifier.padding(top = EssenciaSpacing.xs),
-                    color = colors.textMuted,
+                    color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.caption,
                     fontFamily = FontFamily.Monospace,
                     style = TextStyle(fontFeatureSettings = "tnum"),
@@ -272,7 +272,7 @@ fun CaptureInspectorSheet(
                         if (link.url.isNotBlank() && link.url != heading) {
                             Text(
                                 text = link.url,
-                                color = colors.textMuted,
+                                color = colors.textSecondary,
                                 fontSize = EssenciaTypeSizes.caption,
                                 fontFamily = FontFamily.Monospace,
                                 style = TextStyle(fontFeatureSettings = "tnum"),
@@ -365,7 +365,7 @@ fun CaptureInspectorSheet(
                             )
                             Text(
                                 text = taskDueLabel(task, LocalDateTime.now()),
-                                color = colors.textMuted,
+                                color = colors.textSecondary,
                                 fontSize = EssenciaTypeSizes.caption,
                                 fontFamily = FontFamily.Monospace,
                                 style = TextStyle(fontFeatureSettings = "tnum"),
@@ -454,7 +454,7 @@ fun CaptureInspectorSheet(
                         )
                         Text(
                             text = "${collection.rule?.takeIf { it.isNotBlank() } ?: "auto"} · $count live",
-                            color = colors.textMuted,
+                            color = colors.textSecondary,
                             fontSize = EssenciaTypeSizes.caption,
                             fontFamily = FontFamily.Monospace,
                             style = TextStyle(fontFeatureSettings = "tnum"),

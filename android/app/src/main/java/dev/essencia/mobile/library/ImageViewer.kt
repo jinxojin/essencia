@@ -231,7 +231,7 @@ internal fun CaptureImageViewer(file: File?, onClose: () -> Unit) {
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = EssenciaSpacing.lg),
-                color = colors.textMuted,
+                color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

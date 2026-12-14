@@ -220,7 +220,7 @@ private fun PendingTasksHero(pending: List<TaskFfi>, overdue: Int) {
                     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                     Text(
                         text = "Nothing open right now.",
-                        color = colors.textMuted,
+                        color = colors.textSecondary,
                         fontSize = EssenciaTypeSizes.small,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

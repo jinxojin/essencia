@@ -146,7 +146,7 @@ private fun EngineConfigurationCard() {
             )
             Text(
                 if (config != EngineConfig()) "Customised" else "Advanced",
-                color = colors.textMuted,
+                color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.caption,
                 fontFamily = FontFamily.Monospace,
                 style = TextStyle(fontFeatureSettings = "tnum"),
@@ -259,7 +259,7 @@ private fun EngineConfigurationCard() {
             "Performance (threads and backend) is chosen " +
                 "automatically by Engine check below, for this " +
                 "device and model.",
-            color = colors.textMuted,
+            color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.caption,
         )
         if (config != EngineConfig()) {

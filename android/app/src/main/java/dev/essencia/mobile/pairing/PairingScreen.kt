@@ -311,7 +311,7 @@ fun PairingScreen(
                         modifier = Modifier.size(240.dp),
                     )
                 } else {
-                    Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textMuted)
+                    Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textSecondary)
                 }
             }
             fingerprint?.let { fp ->
@@ -321,7 +321,7 @@ fun PairingScreen(
                 Text(
                     "Compare this fingerprint with the other device before accepting.",
                     fontSize = EssenciaTypeSizes.small,
-                    color = colors.textMuted,
+                    color = colors.textSecondary,
                 )
             }
             // The same code as copyable text (ADR-0088): desktop
@@ -399,7 +399,7 @@ fun PairingScreen(
             Text(
                 "Codes contain a vault key — only paste codes from devices you trust.",
                 fontSize = EssenciaTypeSizes.caption,
-                color = colors.textMuted,
+                color = colors.textSecondary,
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             EssenciaButton(
@@ -431,7 +431,7 @@ fun PairingScreen(
                 Text(
                     "No paired devices yet.",
                     fontSize = EssenciaTypeSizes.small,
-                    color = colors.textMuted,
+                    color = colors.textSecondary,
                 )
             }
         }
@@ -453,13 +453,13 @@ fun PairingScreen(
                         Text(
                             "DEVICE ${peer.deviceId}",
                             fontSize = EssenciaTypeSizes.caption,
-                            color = colors.textMuted,
+                            color = colors.textSecondary,
                             fontFamily = FontFamily.Monospace,
                         )
                         Text(
                             peer.nodeId?.let { "NODE ${it.take(12)}…" } ?: "MAILBOX ONLY",
                             fontSize = EssenciaTypeSizes.caption,
-                            color = colors.textMuted,
+                            color = colors.textSecondary,
                             fontFamily = FontFamily.Monospace,
                         )
                     }
@@ -513,13 +513,13 @@ fun PairingScreen(
                     Text(
                         "DEVICE ${candidate.deviceId}",
                         fontSize = EssenciaTypeSizes.caption,
-                        color = colors.textMuted,
+                        color = colors.textSecondary,
                         fontFamily = FontFamily.Monospace,
                     )
                     Text(
                         candidate.nodeId?.let { "NODE ${it.take(12)}…" } ?: "MAILBOX ONLY (no direct node id)",
                         fontSize = EssenciaTypeSizes.caption,
-                        color = colors.textMuted,
+                        color = colors.textSecondary,
                         fontFamily = FontFamily.Monospace,
                     )
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
@@ -562,7 +562,7 @@ fun PairingScreen(
                     Text(
                         "Only confirm if the fingerprint matches the other device's screen.",
                         fontSize = EssenciaTypeSizes.small,
-                        color = colors.textMuted,
+                        color = colors.textSecondary,
                     )
                 }
             },

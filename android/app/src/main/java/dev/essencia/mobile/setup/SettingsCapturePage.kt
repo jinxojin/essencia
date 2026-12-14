@@ -129,7 +129,7 @@ internal fun SettingsCapturePage(
             Text(
                 "Not available until single press is freed in the " +
                     "last section.",
-                color = colors.textMuted,
+                color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.caption,
             )
         }
@@ -322,7 +322,7 @@ internal fun SettingsCapturePage(
                             } else {
                                 "Disabled — freed"
                             },
-                            color = colors.textMuted,
+                            color = colors.textSecondary,
                             fontSize = EssenciaTypeSizes.caption,
                             fontFamily = FontFamily.Monospace,
                             style = TextStyle(fontFeatureSettings = "tnum"),
@@ -380,7 +380,7 @@ internal fun SettingsCapturePage(
                         "info will not let you disable Essential " +
                         "Space. Press-and-hold, double press, and " +
                         "triple press work without this step.",
-                    color = colors.textMuted,
+                    color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.caption,
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))

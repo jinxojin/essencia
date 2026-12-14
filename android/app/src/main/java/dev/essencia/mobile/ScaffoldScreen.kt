@@ -603,7 +603,7 @@ internal fun EssenciaScaffoldScreen(
                     Spacer(modifier = Modifier.weight(1f))
                     Text(
                         text = "Clipboard",
-                        color = colors.textMuted,
+                        color = colors.textSecondary,
                         fontSize = EssenciaTypeSizes.caption,
                         fontFamily = FontFamily.Monospace,
                         style = TextStyle(fontFeatureSettings = "tnum"),

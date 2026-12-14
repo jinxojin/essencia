@@ -79,7 +79,7 @@ fun EssenciaSectionLabel(
     Text(
         text = text,
         modifier = modifier,
-        color = colors.textMuted,
+        color = colors.textSecondary,
         fontSize = EssenciaTypeSizes.caption,
         fontFamily = FontFamily.Monospace,
         style = TextStyle(letterSpacing = EssenciaTypeSizes.caption * 0.1f),

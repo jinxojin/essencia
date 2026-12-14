@@ -542,6 +542,23 @@ before citing as current:
   host-spike proven); automatic text/voice runs on device are the
   follow-up verification.
 
+- **Mobile best-practices audit (2026-12-14, designstudiouiux 18
+  practices):** converged already (thumb-reach dock, 48dp targets,
+  shallow labeled nav, in-context permissions, designed empty/
+  error states, speed-by-local-first). Fixed from it: computed
+  contrast audit found `textMuted` at 2.6–3.5:1 in all palettes —
+  informational text (stamps, captions, section labels,
+  placeholders, field labels) now uses `textSecondary` (≥4.5:1
+  everywhere); `textMuted` remains only for disabled states,
+  decorative tints, and switch tracks. Known exception: the
+  frozen dock's unselected tabs still use `textMuted` (dock is
+  finished/frozen by maintainer call — revisit when unfrozen).
+  Recorded divergences: ExtraDark pure-black OLED vs "dark grays
+  not pure black" (deliberate product choice); AI output unlabeled
+  in the inspector per ADR-0020 vs "label AI content" advice
+  (edit = title/body edit, undo = reprocess/trash exist; no
+  report-incorrect affordance); account deletion N/A local-first
+  (erase-on-pair + delete-forever are the equivalents).
 - **Mobile App UX Principles audit (2026-12-14, Griffiths/Google 2015
   conversion framework — commerce-oriented, adapted selectively):**
   adopted hygiene already present or fixed — type floor 11sp
