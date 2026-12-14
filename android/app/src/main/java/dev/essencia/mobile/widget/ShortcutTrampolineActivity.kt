@@ -3,8 +3,9 @@ package dev.essencia.mobile.widget
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
-import dev.essencia.mobile.MainActivity
+import androidx.core.content.ContextCompat
 import dev.essencia.mobile.capture.CaptureComposerActivity
+import dev.essencia.mobile.sync.SyncService
 
 /** Long-press app-shortcut targets (ADR-0097 addendum). */
 internal enum class ShortcutTarget {
@@ -31,8 +32,10 @@ internal const val ACTION_SYNC_NOW = "dev.essencia.mobile.action.SHORTCUT_SYNC"
  * (long-press the Essencia icon). Static shortcuts cannot target
  * the exported=false composer activity directly, so they land
  * here and route: Text/Voice → standalone composer (no
- * screenshot), Sync → MainActivity MODE_SYNC (scaffold starts
- * the foreground sync exactly like Settings → Sync now).
+ * screenshot), Sync → the foreground SyncService started
+ * directly in the background (the service resolves the first
+ * paired peer and cold-opens the workspace when the app process
+ * has no live handle — no app UI opens).
  */
 class ShortcutTrampolineActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -54,14 +57,9 @@ class ShortcutTrampolineActivity : Activity() {
                     "",
                 ),
             )
-            ShortcutTarget.SYNC -> startActivity(
-                Intent(this, MainActivity::class.java).apply {
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_CLEAR_TOP,
-                    )
-                    putExtra(MainActivity.EXTRA_MODE, MainActivity.MODE_SYNC)
-                },
+            ShortcutTarget.SYNC -> ContextCompat.startForegroundService(
+                this,
+                Intent(this, SyncService::class.java),
             )
             null -> Unit
         }

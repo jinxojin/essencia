@@ -59,11 +59,19 @@ the same standalone composer, not a new capture path.
   shortcuts cannot target the `exported=false` composer, so
   they land on an exported no-display trampoline
   (`ShortcutTrampolineActivity`) that routes to the composer
-  (blank image) or to MainActivity with a new `MODE_SYNC`
-  extra. Sync runs the exact Settings → Sync now path
-  (notification-permission gate, then foreground `SyncService`
-  for the first paired peer) via a scaffold callback threaded
-  through `rememberCaptureProcessor(onSyncRequest)`.
+  (blank image) or — for Sync — starts the foreground
+  `SyncService` directly with no extra: the service resolves
+  the first paired peer itself and cold-opens the workspace
+  when no live handle exists (`SyncStateHolder` absent),
+  closing its owned handles at session end. Sync therefore
+  runs fully in the background; the app never opens. (An
+  earlier same-day cut routed Sync through MainActivity
+  `MODE_SYNC` + a scaffold callback; superseded before
+  shipping. The `MODE_SYNC` plumbing remains harmless.)
+- **No-screenshot composer presentation**: with a blank image
+  the composer root is transparent and no crop area renders —
+  the dock floats over whatever is behind the translucent
+  window instead of a black void (field-reported).
 
 ## Consequences
 

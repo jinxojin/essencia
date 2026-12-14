@@ -38,6 +38,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
@@ -162,6 +163,12 @@ internal fun ComposerContent(
     // text -> voice -> text round trip keeps it.
     var composerMode by remember { mutableStateOf(initialMode) }
     var text by remember { mutableStateOf("") }
+
+    // No-screenshot entry (widget/shortcut, ADR-0097): the dock
+    // floats over whatever is behind the translucent window —
+    // no black surround, no crop area (field-reported: the
+    // black void read as a broken capture).
+    val noImageEntry = imagePath.isBlank()
 
     // The temp screenshot rides in the intent (ADR-0052): no
     // capture exists until send, so presenting it needs no
@@ -314,8 +321,15 @@ internal fun ComposerContent(
                 translationX = exitAnim.value * screenWPx
                 alpha = 1f - exitAnim.value * 0.4f
             }
-            .background(EssenciaTokens.ExtraDark.background),
+            .background(
+                if (noImageEntry) {
+                    Color.Transparent
+                } else {
+                    EssenciaTokens.ExtraDark.background
+                },
+            ),
     ) {
+        if (!noImageEntry) {
         CropImageArea(
             imageFile = imageFile,
             initialBitmap = initialBitmap,
@@ -330,6 +344,7 @@ internal fun ComposerContent(
                 .fillMaxWidth()
                 .height(cropHeightDp),
         )
+        }
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)

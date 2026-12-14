@@ -14,9 +14,13 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import dev.essencia.mobile.identity.DeviceIdentityStore
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import uniffi.essencia_core.CoreHandle
+import uniffi.essencia_mobile.TransportHandle
+import uniffi.essencia_mobile.newTransportHandle
 
 /**
  * User-visible foreground sync session (ADR-0006 §6, PRINCIPLES §7):
@@ -34,6 +38,15 @@ class SyncService : Service() {
 
     @Volatile
     private var sessionRunning = false
+
+    // Cold-open handles owned by this service instance (shortcut
+    // "Sync now" with the app closed — no SyncStateHolder entries).
+    // Null on the warm holder path; closed when the session ends.
+    @Volatile
+    private var ownedCore: CoreHandle? = null
+
+    @Volatile
+    private var ownedTransport: TransportHandle? = null
 
     private var multicastLock: WifiManager.MulticastLock? = null
 
@@ -67,44 +80,59 @@ class SyncService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
         )
 
-        val peerNodeId = intent?.getStringExtra(EXTRA_PEER_NODE_ID)
-        val core = SyncStateHolder.core
-        val transport = SyncStateHolder.transport
-        if (peerNodeId.isNullOrBlank() || core == null || transport == null) {
-            finishWith("Sync failed: workspace or paired device unavailable")
-            return START_NOT_STICKY
-        }
-
-        sessionRunning = true
-        acquireMulticastLock()
-
-        // Status poller: refreshes the notification from the live
-        // transport snapshot while the session runs.
+        val requestedPeer = intent?.getStringExtra(EXTRA_PEER_NODE_ID)
+        // Resolution (holder pair, or cold-open owned pair for the
+        // app-shortcut background sync) runs on the worker: opening
+        // the vault must not block the main thread past the prompt
+        // startForeground above.
         futures += executor.submit {
-            while (sessionRunning) {
-                try {
-                    val status = transport.status()
-                    if (status.phase == "syncing") {
-                        notifyNow(
-                            buildNotification(
-                                "Syncing… applied ${status.applied}, " +
-                                    "blobs ${status.blobsReceived}",
-                                ongoing = true,
-                            ),
-                        )
-                    }
+            val resolved = resolveCoreTransport()
+            if (resolved == null) {
+                finishWith("Sync failed: workspace or paired device unavailable")
+                return@submit
+            }
+            val (core, transport) = resolved
+            val peerNodeId = requestedPeer?.takeIf { it.isNotBlank() }
+                ?: try {
+                    core.pairedDevices().firstOrNull { it.nodeId != null }?.nodeId
                 } catch (e: Exception) {
-                    break
+                    null
                 }
-                try {
-                    Thread.sleep(STATUS_POLL_MS)
-                } catch (e: InterruptedException) {
-                    break
+            if (peerNodeId.isNullOrBlank()) {
+                closeOwnedColdHandles()
+                finishWith("Sync failed: no paired device yet")
+                return@submit
+            }
+
+            sessionRunning = true
+            acquireMulticastLock()
+
+            // Status poller: refreshes the notification from the live
+            // transport snapshot while the session runs.
+            futures += executor.submit {
+                while (sessionRunning) {
+                    try {
+                        val status = transport.status()
+                        if (status.phase == "syncing") {
+                            notifyNow(
+                                buildNotification(
+                                    "Syncing… applied ${status.applied}, " +
+                                        "blobs ${status.blobsReceived}",
+                                    ongoing = true,
+                                ),
+                            )
+                        }
+                    } catch (e: Exception) {
+                        break
+                    }
+                    try {
+                        Thread.sleep(STATUS_POLL_MS)
+                    } catch (e: InterruptedException) {
+                        break
+                    }
                 }
             }
-        }
 
-        futures += executor.submit {
             val finalText = try {
                 val blobDir = File(filesDir, BLOB_DIR_NAME).apply { mkdirs() }
                 // No shell-computed wanted list: the transport runs
@@ -128,18 +156,60 @@ class SyncService : Service() {
                 "Sync failed: ${e.message ?: "unknown error"}"
             }
             sessionRunning = false
+            closeOwnedColdHandles()
             finishWith(finalText)
         }
         return START_NOT_STICKY
+    }
+
+    /**
+     * The live holder pair when the app process has the workspace
+     * open; otherwise a cold-opened owned pair (app-shortcut sync
+     * with the app closed), closed by [closeOwnedColdHandles].
+     */
+    private fun resolveCoreTransport(): Pair<CoreHandle, TransportHandle>? {
+        val holderCore = SyncStateHolder.core
+        val holderTransport = SyncStateHolder.transport
+        if (holderCore != null && holderTransport != null) {
+            return holderCore to holderTransport
+        }
+        val identity = DeviceIdentityStore(applicationContext).load() ?: return null
+        if (identity.endpointSecretBase64.isEmpty()) return null
+        val core = CoreHandle.open(
+            File(filesDir, "essencia.db").absolutePath,
+            identity.deviceId,
+            identity.vaultKeyBase64,
+        )
+        val transport = newTransportHandle(core, identity.endpointSecretBase64)
+        ownedCore = core
+        ownedTransport = transport
+        return core to transport
+    }
+
+    private fun closeOwnedColdHandles() {
+        try {
+            ownedTransport?.shutdown()
+        } catch (e: Exception) {
+            // Best effort only.
+        }
+        try {
+            ownedCore?.close()
+        } catch (e: Exception) {
+            // Already closed.
+        }
+        ownedTransport = null
+        ownedCore = null
     }
 
     override fun onDestroy() {
         sessionRunning = false
         try {
             SyncStateHolder.transport?.cancel()
+            ownedTransport?.cancel()
         } catch (e: Exception) {
             // Best effort only.
         }
+        closeOwnedColdHandles()
         futures.forEach { it.cancel(true) }
         executor.shutdownNow()
         releaseMulticastLock()
