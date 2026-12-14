@@ -169,6 +169,13 @@ internal fun EssenciaScaffoldScreen(
     // create/delete/import; consumed by Library filters and the
     // inspector membership pills.
     var collections by remember { mutableStateOf<List<CollectionFfi>>(emptyList()) }
+    // Derived smart-collection memberships over the whole workspace
+    // (core `smart_collection_members`), keyed by collection id:
+    // Library's Collections sub-tab filters smart collections by
+    // these, since captures carry only manual collection_ids.
+    var smartCollectionMembers by remember {
+        mutableStateOf<Map<String, Set<String>>>(emptyMap())
+    }
     // For You home data (ADR-0017): tasks reload whenever the
     // capture list refreshes (startup, processing, resume), so counts
     // and lists always derive from the workspace store, never hardcode.
@@ -419,6 +426,9 @@ internal fun EssenciaScaffoldScreen(
         collections = withContext(Dispatchers.IO) {
             current.listCollections(200u)
         }
+        smartCollectionMembers = withContext(Dispatchers.IO) {
+            current.smartCollectionMembers()
+        }.associate { it.collectionId to it.captureIds.toSet() }
     }
 
     // Foreground LAN listener: the first resume can precede the
@@ -443,6 +453,25 @@ internal fun EssenciaScaffoldScreen(
             throw e
         } catch (e: Exception) {
             processor.error = e.message ?: "could not load capture counts"
+        }
+    }
+
+    // Refresh collections (and derived smart memberships) whenever
+    // the Library tab becomes active (2026-12-14): the workspace-open
+    // load is the only other trigger besides our own create/rename/
+    // delete and inbound sync, so a collection created on a peer
+    // between foreground sessions could otherwise stay invisible
+    // in the Collections sub-tab until restart.
+    LaunchedEffect(destination) {
+        val current = handle ?: return@LaunchedEffect
+        if (destination == EssenciaDestination.Library) {
+            try {
+                loadCollections(current)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                processor.error = e.message ?: "could not load collections"
+            }
         }
     }
 
@@ -882,6 +911,7 @@ internal fun EssenciaScaffoldScreen(
                         processor = processor,
                         onOpenNote = { inspectorId = it.id },
                         collections = collections,
+                        smartMembers = smartCollectionMembers,
                         onCreateCollection = { name ->
                             val current = handle
                             if (current != null) {

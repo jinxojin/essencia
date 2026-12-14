@@ -57,10 +57,15 @@ fun LibraryScreen(
     notes: List<CaptureFfi>,
     processor: CaptureProcessor,
     onOpenNote: (CaptureFfi) -> Unit,
-    // Collections (ADR-0079): manual collections filter the grid;
-    // smart membership is derived desktop-side, so smart
-    // collections are listed (as "auto") but not filter pills.
+    // Collections (ADR-0079): manual and smart collections filter
+    // the grid (smart via core-derived memberships, smartMembers).
+    // In the manage sheet smart collections stay listed as "auto"
+    // (membership is derived, never stored or renamed/deleted here).
     collections: List<CollectionFfi> = emptyList(),
+    // Derived smart memberships (collection id -> capture ids over
+    // the whole workspace) so the Collections sub-tab can filter
+    // smart collections too; manual membership rides collectionIds.
+    smartMembers: Map<String, Set<String>> = emptyMap(),
     onCreateCollection: (String) -> Unit = {},
     onRenameCollection: (CollectionFfi, String) -> Unit = { _, _ -> },
     onDeleteCollection: (CollectionFfi) -> Unit = {},
@@ -93,7 +98,9 @@ fun LibraryScreen(
     val sourceNotes = if (showTrash) processor.trashedNotes else notes
     val filtered = sourceNotes.filter { note ->
         (filter == null || note.kind == filter) &&
-            (collectionId == null || note.collectionIds.contains(collectionId))
+            (collectionId == null ||
+                note.collectionIds.contains(collectionId) ||
+                smartMembers[collectionId]?.contains(note.id) == true)
     }
 
     // Infinite scroll (ADR-0076): fetch the next page when the
@@ -159,7 +166,7 @@ fun LibraryScreen(
                 }
                 EssenciaPill(
                     label = "Collections",
-                    count = collections.count { it.kind != "smart" },
+                    count = collections.size,
                     selected = showCollections,
                     onClick = {
                         showCollections = !showCollections
@@ -188,17 +195,19 @@ fun LibraryScreen(
                 )
             }
             // Collections sub-tab row (ADR-0079, moved 2026-12-14):
-            // manual collections as toggle pills (name only — member
-            // counts would describe loaded pages, not the workspace),
-            // plus the create/manage pill. Shown only while the
-            // Collections sub-tab is active; hidden in Trash view.
+            // ALL collections as toggle pills — manual filter by
+            // stored membership, smart by derived memberships
+            // (smartMembers) — name only (member counts would
+            // describe loaded pages, not the workspace), plus the
+            // create/manage pill. Shown only while the Collections
+            // sub-tab is active; hidden in Trash view.
             if (showCollections && !showTrash) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
                 ) {
-                    collections.filter { it.kind != "smart" }.forEach { collection ->
+                    collections.forEach { collection ->
                         EssenciaPill(
                             label = collection.name,
                             selected = collectionId == collection.id,

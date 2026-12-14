@@ -632,6 +632,47 @@ fn rename_collection_round_trips_and_rejects_blank() {
     );
 }
 
+#[test]
+fn smart_collection_members_derive_over_workspace() {
+    let (handle, _device_id, _) = handle();
+    let smart = handle
+        .save_collection(CollectionFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            name: "Design".into(),
+            kind: "smart".into(),
+            rule: Some("tag:Design".into()),
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+    let manual = handle
+        .save_collection(CollectionFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            name: "Manual".into(),
+            kind: "manual".into(),
+            rule: None,
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+    let tagged = handle.save_note("tagged".into(), "b".into(), None).unwrap();
+    let mut tagged = tagged.clone();
+    tagged.tags = vec!["design".into()];
+    let tagged = handle.save_capture(tagged).unwrap();
+    let untagged = handle.save_note("plain".into(), "b".into(), None).unwrap();
+
+    let members = handle.smart_collection_members().unwrap();
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].collection_id, smart.id);
+    assert_eq!(members[0].capture_ids, vec![tagged.id.clone()]);
+    assert_ne!(members[0].collection_id, manual.id);
+    assert!(!members[0].capture_ids.contains(&untagged.id));
+}
+
 /// ADR-0086: inspector context resolves linked tasks and
 /// smart memberships/counts over the whole
 /// workspace; delete_task tombstones out of active lists.

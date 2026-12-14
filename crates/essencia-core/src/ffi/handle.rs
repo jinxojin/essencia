@@ -27,6 +27,23 @@ pub struct CoreHandle {
     workspace: Arc<Workspace>,
 }
 
+/// Every active capture, by paging (500/page) — workspace totals,
+/// never a shell-loaded page.
+fn enumerate_active_captures(db: &Database) -> Result<Vec<Capture>, CoreError> {
+    let mut all = Vec::new();
+    let mut before: Option<EntityId> = None;
+    loop {
+        let page = db.list_captures_page(500, before.as_ref())?;
+        let exhausted = page.len() < 500;
+        before = page.last().map(|capture| capture.id.clone());
+        all.extend(page);
+        if exhausted {
+            break;
+        }
+    }
+    Ok(all)
+}
+
 impl CoreHandle {
     fn lock(&self) -> Result<MutexGuard<'_, CoreInner>, CoreError> {
         self.workspace
@@ -634,17 +651,7 @@ impl CoreHandle {
     pub fn inspector_context(&self, id: String) -> Result<InspectorContextFfi, CoreError> {
         let entity = EntityId::parse(id)?;
         let inner = self.lock()?;
-        let mut all: Vec<Capture> = Vec::new();
-        let mut before: Option<EntityId> = None;
-        loop {
-            let page = inner.db.list_captures_page(500, before.as_ref())?;
-            let exhausted = page.len() < 500;
-            before = page.last().map(|capture| capture.id.clone());
-            all.extend(page);
-            if exhausted {
-                break;
-            }
-        }
+        let all = enumerate_active_captures(&inner.db)?;
         // Existence includes trashed captures (the Trash inspector
         // opens them): enumerating active captures only must not
         // make a trashed source look missing. Smart membership
@@ -768,6 +775,31 @@ impl CoreHandle {
         collection.name = name.to_string();
         engine.save_collection(db, &mut collection)?;
         Ok(CollectionFfi::from(&collection))
+    }
+
+    /// Derived member capture ids for every smart collection over
+    /// the whole workspace (Library Collections sub-tab filtering,
+    /// 2026-12-14). One enumeration, one row per smart collection;
+    /// manual memberships stay on the captures' own collection_ids.
+    pub fn smart_collection_members(&self) -> Result<Vec<CollectionMembersFfi>, CoreError> {
+        let inner = self.lock()?;
+        let all = enumerate_active_captures(&inner.db)?;
+        let collections = inner.db.list_collections(1_000_000)?;
+        Ok(collections
+            .iter()
+            .filter(|collection| collection.kind == CollectionKind::Smart)
+            .map(|collection| {
+                let rule = collection.rule.as_deref().unwrap_or("");
+                CollectionMembersFfi {
+                    collection_id: collection.id.to_string(),
+                    capture_ids: all
+                        .iter()
+                        .filter(|capture| smart_rule_matches_capture(rule, capture, &all))
+                        .map(|capture| capture.id.to_string())
+                        .collect(),
+                }
+            })
+            .collect())
     }
 
     /// Tombstones a collection and logs the delete (ADR-0079).

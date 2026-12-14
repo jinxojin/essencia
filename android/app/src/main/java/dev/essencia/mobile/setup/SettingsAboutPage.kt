@@ -33,6 +33,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.essencia.mobile.BuildConfig
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
@@ -104,12 +107,31 @@ internal fun SettingsAboutPage() {
     var confirmReady by remember {
         mutableStateOf(InstallConfirmationStore.pendingConfirmation != null)
     }
+    // True from the Install tap until the system installer dialog
+    // resolves: the button stays yellow "Installing…" instead of
+    // reverting to Download while the dialog is up (micro-jank
+    // field-reported 2026-12-14). A cancelled dialog resumes us
+    // into ON_RESUME below, which clears it back to Download; a
+    // confirmed install replaces our process, resetting state.
+    var installing by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         InstallConfirmationStore.listener = {
             confirmReady = true
+            busy = false
             status = "Ready — tap Install."
         }
         onDispose { InstallConfirmationStore.listener = null }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && installing) {
+                installing = false
+                status = "Install cancelled."
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     fun checkForUpdate() {
@@ -157,6 +179,7 @@ internal fun SettingsAboutPage() {
     fun downloadAndInstall(release: ReleaseInfo) {
         InstallConfirmationStore.take()
         confirmReady = false
+        installing = false
         busy = true
         status = "Downloading…"
         scope.launch(Dispatchers.IO) {
@@ -185,12 +208,13 @@ internal fun SettingsAboutPage() {
                 }
                 if (AppUpdater.canRequestInstalls(context)) {
                     AppUpdater.installApk(context, apk)
-                    withContext(Dispatchers.Main) {
-                        // Session committed: the system dialog owns the
-                        // outcome now. Re-enable the card so cancelling
-                        // the dialog doesn't strand it busy forever.
-                        busy = false
-                    }
+                    // Keep busy=true through the verification window:
+                    // clearing it here reverted the button to an
+                    // enabled "Download and install" for seconds
+                    // until the confirmation callback flipped it
+                    // yellow (visible flicker + re-download risk).
+                    // The listener clears busy when Install is ready;
+                    // failures land in catch below and clear there.
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -298,7 +322,15 @@ internal fun SettingsAboutPage() {
                 // into the yellow Execute "Install" in place — no
                 // separate Confirm button below it. BAL rules still
                 // require the tap (never auto-launch the intent).
-                if (confirmReady) {
+                if (installing) {
+                    EssenciaButton(
+                        label = "Installing…",
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = EssenciaButtonVariant.Execute,
+                        enabled = false,
+                        onClick = {},
+                    )
+                } else if (confirmReady) {
                     EssenciaButton(
                         label = "Install",
                         modifier = Modifier.fillMaxWidth(),
@@ -309,6 +341,7 @@ internal fun SettingsAboutPage() {
                             if (confirmation != null) {
                                 confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 context.startActivity(confirmation)
+                                installing = true
                                 status = "Installing… confirm in the system dialog."
                             }
                         },

@@ -300,6 +300,14 @@ impl CollectionFfi {
     }
 }
 
+/// Derived capture memberships of one smart collection over the
+/// whole workspace (Library smart filtering, 2026-12-14).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct CollectionMembersFfi {
+    pub collection_id: String,
+    pub capture_ids: Vec<String>,
+}
+
 /// One rendered backup file: path relative to the backup folder
 /// plus its full text contents (ADR-0036).
 #[derive(Clone, Debug, uniffi::Record)]
