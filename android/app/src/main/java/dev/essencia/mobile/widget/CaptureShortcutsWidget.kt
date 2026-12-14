@@ -3,6 +3,7 @@ package dev.essencia.mobile.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
@@ -11,9 +12,9 @@ import dev.essencia.mobile.capture.CaptureComposerActivity
 
 /**
  * 2x2 homescreen widget: two stacked full-width icon-only pill
- * buttons — Text (Secondary pill, keyboard icon in textPrimary)
- * over Voice (Primary pill, mic icon in highlightInk), sharing
- * the cell height equally — quick capture shortcuts
+ * buttons — Text over Voice, sharing the cell height equally —
+ * quick capture shortcuts on a device-driven inverted card
+ * (see WidgetPalette)
  * (ADR-0097). Taps route through ShortcutTrampolineActivity
  * (invisible NoDisplay window) into the standalone composer
  * (no screenshot attached — the composer's blank-image branch),
@@ -32,31 +33,44 @@ class CaptureShortcutsWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    override fun onReceive(context: Context, intent: Intent?) {
+        super.onReceive(context, intent)
+        // Device night-mode flips recolor widgets immediately
+        // (scheme is inverted vs device mode — see WidgetPalette).
+        if (intent?.action == Intent.ACTION_CONFIGURATION_CHANGED) {
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(
+                ComponentName(context, CaptureShortcutsWidgetProvider::class.java),
+            )
+            if (ids.isNotEmpty()) onUpdate(context, manager, ids)
+        }
+    }
+
     private fun widgetViews(context: Context): RemoteViews {
-        // Palette colors (always-black reference cut reverted
-        // same-day): Text = Secondary pill (surface + hairline,
-        // keyboard icon in textPrimary — black in Light), Voice =
-        // Primary pill (highlightFill, icon in highlightInk).
-        val kind = widgetPaletteKind(context)
-        val colors = kind.palette
+        // Device-driven inverted scheme (see WidgetPalette):
+        // device Light = black card, white Text pill (black
+        // keyboard), dark Voice pill (white mic); device Dark =
+        // white card, black Text pill (white keyboard), light
+        // Voice pill (black mic).
+        val scheme = widgetColorScheme(context)
         val views = RemoteViews(context.packageName, R.layout.widget_capture)
         views.setInt(
             R.id.widget_capture_root,
             "setBackgroundResource",
-            kind.surfaceBackgroundRes,
+            scheme.cardBackgroundRes,
         )
         views.setInt(
             R.id.widget_capture_text_row,
             "setBackgroundResource",
-            kind.secondaryButtonRes,
+            scheme.textButtonRes,
         )
         views.setInt(
             R.id.widget_capture_voice_row,
             "setBackgroundResource",
-            kind.primaryButtonRes,
+            scheme.voiceButtonRes,
         )
-        views.setWidgetIconTint(R.id.widget_capture_text_icon, colors.textPrimary)
-        views.setWidgetIconTint(R.id.widget_capture_voice_icon, colors.highlightInk)
+        views.setWidgetIconTint(R.id.widget_capture_text_icon, scheme.textIconColor)
+        views.setWidgetIconTint(R.id.widget_capture_voice_icon, scheme.voiceIconColor)
         views.setOnClickPendingIntent(
             R.id.widget_capture_text_row,
             captureIntent(context, 1, CaptureComposerActivity.MODE_TEXT),

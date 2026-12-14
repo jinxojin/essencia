@@ -99,20 +99,28 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
         }
     }
 
+    override fun onReceive(context: Context, intent: Intent?) {
+        super.onReceive(context, intent)
+        // Device night-mode flips recolor widgets immediately
+        // (scheme is inverted vs device mode — see WidgetPalette).
+        if (intent?.action == Intent.ACTION_CONFIGURATION_CHANGED) {
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(
+                ComponentName(context, NextTaskWidgetProvider::class.java),
+            )
+            if (ids.isNotEmpty()) onUpdate(context, manager, ids)
+        }
+    }
+
     private fun widgetViews(context: Context, task: TaskFfi?): RemoteViews {
-        // Palette colors (always-black reference cut reverted
-        // same-day: maintainer wants light-mode colors back; the
-        // reference geometry — serif title, mono due, no labels —
-        // stays). See WidgetPalette.
-        val kind = widgetPaletteKind(context)
-        val colors = kind.palette
+        val scheme = widgetColorScheme(context)
         val views = RemoteViews(context.packageName, R.layout.widget_next_task)
         views.setInt(
             R.id.widget_next_task_root,
             "setBackgroundResource",
-            kind.surfaceBackgroundRes,
+            scheme.cardBackgroundRes,
         )
-        views.setWidgetTextColor(R.id.widget_next_task_title, colors.textPrimary)
+        views.setWidgetTextColor(R.id.widget_next_task_title, scheme.titleColor)
         val now = LocalDateTime.now()
         if (task != null) {
             views.setTextViewText(
@@ -125,12 +133,12 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
             )
             views.setWidgetTextColor(
                 R.id.widget_next_task_due,
-                if (taskIsOverdue(task, now)) colors.error else colors.textSecondary,
+                if (taskIsOverdue(task, now)) scheme.dueErrorColor else scheme.dueColor,
             )
         } else {
             views.setTextViewText(R.id.widget_next_task_title, "No upcoming tasks")
             views.setTextViewText(R.id.widget_next_task_due, "All clear")
-            views.setWidgetTextColor(R.id.widget_next_task_due, colors.textSecondary)
+            views.setWidgetTextColor(R.id.widget_next_task_due, scheme.dueColor)
         }
         // Deliberately a PLAIN launcher launch (no trampoline, no
         // NO_ANIMATION, no CLEAR_TOP): the system morphs the app

@@ -33,17 +33,23 @@ capture shortcuts.
   blank send dismisses) used only by widget entries — every
   screenshot entry path is byte-identical to before (ADR-0051–
   0065 behavior/freeze untouched).
-- **Reference geometry, palette colors (restyled same day)**:
-  both widgets adopt the Nothing calendar widget's structure
-  from the maintainer's screenshot — no header labels, serif
-  title top-left with mono due label bottom-left (error tint
-  when overdue), 28dp card corners — but an always-black
-  variant shipped the same day was **reverted at maintainer
-  request**: cards follow the active palette again
-  (`surfaceRaised` + hairline; Light colors in Light mode,
-  keyboard glyph black via `textPrimary`). Capture buttons:
-  Text = Secondary pill (surface + `dividerStrong`), Voice =
-  Primary pill (`highlightFill`/`highlightInk`).
+- **Reference geometry, device-inverted colors (restyled same
+  day, corrected twice)**: both widgets adopt the Nothing
+  calendar widget's structure from the maintainer's screenshot
+  — no header labels, serif title top-left with mono due label
+  bottom-left (error tint when overdue), 28dp card corners.
+  An always-black first cut was reverted to active-palette
+  colors, then corrected again after maintainer screenshots
+  proved the official behavior: **official Nothing widgets
+  invert against device mode** — black cards with white ink in
+  device Light, white cards with black ink in device Dark,
+  independent of in-app theme. Ours now do the same, keyed
+  solely off system night mode (`WidgetColorScheme`), refreshed
+  on `ACTION_CONFIGURATION_CHANGED` as well as the periodic/
+  task-reload updates. Capture buttons invert with the card:
+  device Light = white Text pill (black keyboard) over dark
+  Voice pill (white mic); device Dark = black Text pill (white
+  keyboard) over light-grey Voice pill (black mic).
 - **Shortcut icons are glyph-only PNGs** (transparent bg, black
   glyph): dark-tile icons read as a box inside the launcher's
   own circle mask (field-reported). Generated from the in-app
