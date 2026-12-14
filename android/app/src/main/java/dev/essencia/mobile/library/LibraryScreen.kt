@@ -2,6 +2,7 @@ package dev.essencia.mobile.library
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -90,6 +91,9 @@ fun LibraryScreen(
     // returns to the list. Leaving the sub-tab (or picking a
     // kind/All/Trash) clears collectionId.
     var showCollections by remember { mutableStateOf(false) }
+    // Manage mode (2026-12-14): inline Rename/Delete on list rows
+    // stay hidden until the floating Manage button reveals them.
+    var manageMode by remember { mutableStateOf(false) }
     var collectionId by remember { mutableStateOf<String?>(null) }
     var showCollectionSheet by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
@@ -137,6 +141,7 @@ fun LibraryScreen(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize()) {
         // No LIBRARY title header (ADR-0018): the dock tab names the
         // screen; the filter row is the first thing on show.
@@ -247,10 +252,13 @@ fun LibraryScreen(
             // picked. Tap a row to open its grid; the Collections
             // pill then returns here. (Field-reported: showing all
             // captures first read as the pill doing nothing.)
+            // Manual rows carry Rename/Delete manage actions inline,
+            // revealed only by the floating Manage button below
+            // (smart rows stay read-only auto).
             if (collections.isEmpty()) {
                 EssenciaEmptyState(
                     title = "No collections yet",
-                    body = "Tap New collection above to create one.",
+                    body = "Tap New below to create one.",
                 )
             } else {
                 Column(
@@ -268,7 +276,10 @@ fun LibraryScreen(
                                         contentDescription =
                                             "Open collection ${collection.name}"
                                     }
-                                    .clickable { collectionId = collection.id },
+                                    .clickable {
+                                        collectionId = collection.id
+                                        manageMode = false
+                                    },
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(
                                     EssenciaSpacing.sm,
@@ -290,14 +301,39 @@ fun LibraryScreen(
                                         fontSize = EssenciaTypeSizes.caption,
                                         fontFamily = FontFamily.Monospace,
                                     )
+                                } else if (manageMode) {
+                                    // Manage actions on the row,
+                                    // revealed by the floating Manage
+                                    // button (2026-12-14): rename /
+                                    // delete without opening the
+                                    // New-collection manage sheet.
+                                    // Smart stays read-only (derived).
+                                    EssenciaButton(
+                                        label = "Rename",
+                                        variant = EssenciaButtonVariant.Secondary,
+                                        onClick = {
+                                            renameName = collection.name
+                                            pendingRenameCollection = collection
+                                        },
+                                    )
+                                    EssenciaButton(
+                                        label = "Delete",
+                                        variant = EssenciaButtonVariant.Destructive,
+                                        onClick = {
+                                            pendingDeleteCollection = collection
+                                        },
+                                    )
                                 }
                             }
                         }
                     }
-                    // Bottom clearance for the floating dock overlay.
+                    // Bottom clearance for the floating dock plus
+                    // the floating New/Manage buttons above it.
                     Spacer(
                         modifier = Modifier.height(
-                            EssenciaSpacing.xxxl + EssenciaSpacing.xl,
+                            EssenciaSpacing.xxxl +
+                                EssenciaSpacing.xxl +
+                                EssenciaSpacing.xl,
                         ),
                     )
                 }
@@ -357,6 +393,38 @@ fun LibraryScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+        // Floating New/Manage above the dock (2026-12-14), shown
+        // only in the Collections list view: New opens the
+        // create/manage sheet; Manage (constant label, Primary
+        // while active) reveals/hides the inline Rename/Delete on
+        // manual rows. Bottom inset clears the 80dp dock
+        // (xxxl+md) plus an lg gap.
+        if (showCollections && !showTrash && collectionId == null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        bottom = EssenciaSpacing.xxxl + EssenciaSpacing.lg,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+            ) {
+                EssenciaButton(
+                    label = "New",
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = { showCollectionSheet = true },
+                )
+                EssenciaButton(
+                    label = "Manage",
+                    variant = if (manageMode) {
+                        EssenciaButtonVariant.Primary
+                    } else {
+                        EssenciaButtonVariant.Secondary
+                    },
+                    onClick = { manageMode = !manageMode },
+                )
             }
         }
     }
