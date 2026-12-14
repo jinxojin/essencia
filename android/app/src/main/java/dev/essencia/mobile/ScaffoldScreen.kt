@@ -616,10 +616,12 @@ internal fun EssenciaScaffoldScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .imePadding()
+                // No top padding (maintainer, 2026-12-14): content
+                // hugs the status-bar inset — the old md top gap
+                // made the Library/For You pill bar read thick.
                 .padding(
                     start = EssenciaSpacing.md,
                     end = EssenciaSpacing.md,
-                    top = EssenciaSpacing.md,
                 ),
         ) {
         // No app/device header (ADR-0018): content starts at the top;
