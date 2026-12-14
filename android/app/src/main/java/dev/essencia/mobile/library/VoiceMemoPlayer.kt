@@ -6,16 +6,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -88,16 +86,17 @@ internal fun resolvePlayableAudio(
 }
 
 /**
- * Inline voice memo player (desktop `voice_memo_player`, mobile form):
- * Row 1 = grey play/pause icon button at the left corner + spacer
- * + mono muted `MM:SS / MM:SS` readout at the right corner;
- * Row 2 = full-width seek bar (desktop `audio_seek_style` geometry:
- * 4dp pill rail, Essential Yellow passed portion, round yellow
- * handle with an `essentialYellowInk` outline). M3 1.3's stock slider
- * thumb is a vertical dash, so the rail is drawn directly; tap or
- * drag seeks. EOF auto-pauses with the cursor held at the end, like
- * desktop. The [MediaPlayer] is released when the inspector sheet
- * leaves composition.
+ * Inline voice memo player (desktop `voice_memo_player`, mobile form,
+ * one-line layout 2026-12-14): grey play/pause icon button at the
+ * left, seek bar taking the middle, mono muted `MM:SS / MM:SS`
+ * timer at the right — one vertically centered row. The seek bar
+ * keeps desktop `audio_seek_style` geometry: 4dp pill rail,
+ * Essential Yellow passed portion, round yellow handle with an
+ * `essentialYellowInk` outline. M3 1.3's stock slider thumb is a
+ * vertical dash, so the rail is drawn directly; tap or drag seeks.
+ * EOF auto-pauses with the cursor held at the end, like desktop.
+ * The [MediaPlayer] is released when the inspector sheet leaves
+ * composition.
  */
 @Composable
 internal fun VoiceMemoPlayer(
@@ -164,59 +163,44 @@ internal fun VoiceMemoPlayer(
         scrubFraction = null
     }
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            // Center-aligned: glyph and readout share one visual center line.
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
+    // One line (2026-12-14): play/pause at the left, seeker taking
+    // the middle, MM:SS timer at the right — all vertically centered
+    // on one row (was transport+timer row over a full-width seek
+    // row).
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        // Grey icon transport at the left-most corner (the -5dp
+        // offset cancels the glyph's shared 5dp path inset, so the
+        // visible glyph hugs the left edge); 48dp touch target.
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .semantics {
+                    role = Role.Button
+                    contentDescription =
+                        if (playing) "Pause voice memo" else "Play voice memo"
+                }
+                .clickable { togglePlay() },
+            contentAlignment = Alignment.CenterStart,
         ) {
-            // Grey icon transport at the left-most corner, flush
-            // with the seek rail's start (the -5dp offset cancels
-            // both glyphs' shared 5dp path inset, mirroring the
-            // readout hugging the right corner); 48dp touch target.
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .semantics {
-                        role = Role.Button
-                        contentDescription =
-                            if (playing) "Pause voice memo" else "Play voice memo"
-                    }
-                    .clickable { togglePlay() },
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Icon(
-                    painter = painterResource(
-                        if (playing) {
-                            dev.essencia.mobile.R.drawable.ic_pause
-                        } else {
-                            dev.essencia.mobile.R.drawable.ic_play
-                        },
-                    ),
-                    contentDescription = null,
-                    tint = colors.textMuted,
-                    modifier = Modifier
-                        .offset(x = (-5).dp)
-                        .size(24.dp),
-                )
-            }
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = "${formatAudioClock(positionMs.toLong())} / $totalLabel",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.caption,
-                fontFamily = FontFamily.Monospace,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .semantics {
-                        contentDescription =
-                            "Position ${formatAudioClock(positionMs.toLong())} of $totalLabel"
+            Icon(
+                painter = painterResource(
+                    if (playing) {
+                        dev.essencia.mobile.R.drawable.ic_pause
+                    } else {
+                        dev.essencia.mobile.R.drawable.ic_play
                     },
+                ),
+                contentDescription = null,
+                tint = colors.textMuted,
+                modifier = Modifier
+                    .offset(x = (-5).dp)
+                    .size(24.dp),
             )
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         VoiceSeekBar(
             fraction = sliderValue,
             positionLabel = formatAudioClock(positionMs.toLong()),
@@ -224,6 +208,21 @@ internal fun VoiceMemoPlayer(
             enabled = durationMs > 0,
             onScrub = { scrubFraction = it },
             onCommit = { commitScrub(it) },
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = "${formatAudioClock(positionMs.toLong())} / $totalLabel",
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.caption,
+            fontFamily = FontFamily.Monospace,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .semantics {
+                    contentDescription =
+                        "Position ${formatAudioClock(positionMs.toLong())} of $totalLabel"
+                },
         )
     }
 }
@@ -231,10 +230,11 @@ internal fun VoiceMemoPlayer(
 /**
  * Desktop-geometry seek rail: 4dp pill track (`dividerStrong` unpassed
  * on the raised sheet, Essential Yellow passed), 14dp round handle
- * with a 1dp `essentialYellowInk` outline. The rail sits at the top
- * of its 48dp-high hit zone (just `xs` below the transport row) so
- * glyph, readout and rail cluster tightly; taps jump anywhere in
- * the zone, drags scrub and commit on release.
+ * with a 1dp `essentialYellowInk` outline. The rail is vertically
+ * centered in its 48dp-high hit zone so it sits on the same center
+ * line as the play/pause button and timer in the one-line player
+ * row; taps jump anywhere in the zone, drags scrub and commit on
+ * release.
  */
 @Composable
 private fun VoiceSeekBar(
@@ -244,14 +244,13 @@ private fun VoiceSeekBar(
     enabled: Boolean,
     onScrub: (Float) -> Unit,
     onCommit: (Float) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = EssenciaTheme.colors
     val clamped = fraction.coerceIn(0f, 1f)
     BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
+        modifier = modifier
             .heightIn(min = 48.dp)
-            .padding(top = EssenciaSpacing.xs)
             .semantics {
                 contentDescription = "Seek voice memo, $positionLabel of $totalLabel"
                 progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
@@ -279,7 +278,7 @@ private fun VoiceSeekBar(
                     }
                 }
             },
-        contentAlignment = Alignment.TopStart,
+        contentAlignment = Alignment.CenterStart,
     ) {
         val thumbDiameter = 14.dp
         val railWidth = maxWidth

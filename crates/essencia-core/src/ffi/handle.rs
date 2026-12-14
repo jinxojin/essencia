@@ -750,6 +750,26 @@ impl CoreHandle {
         Ok(CaptureFfi::from(&stored))
     }
 
+    /// Renames a collection (ADR-0079 manage surface): loads the
+    /// stored record, sets the trimmed name, and saves through the
+    /// engine so the rename stamps fresh and logs a sync event.
+    /// Blank names and unknown/tombstoned ids reject.
+    pub fn rename_collection(&self, id: String, name: String) -> Result<CollectionFfi, CoreError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(failure("collection name is blank"));
+        }
+        let entity = EntityId::parse(id)?;
+        let mut inner = self.lock()?;
+        let CoreInner { db, engine } = &mut *inner;
+        let mut collection = db
+            .collection(&entity)?
+            .ok_or_else(|| failure("collection not found"))?;
+        collection.name = name.to_string();
+        engine.save_collection(db, &mut collection)?;
+        Ok(CollectionFfi::from(&collection))
+    }
+
     /// Tombstones a collection and logs the delete (ADR-0079).
     /// Member captures keep their stored ids; the collection simply
     /// stops listing, matching desktop delete semantics.

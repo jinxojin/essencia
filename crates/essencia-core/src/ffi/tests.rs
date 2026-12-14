@@ -585,6 +585,53 @@ fn set_capture_collections_and_delete_collection() {
     assert!(handle.delete_collection(collection.id.clone()).is_err());
 }
 
+#[test]
+fn rename_collection_round_trips_and_rejects_blank() {
+    let (handle, _device_id, _) = handle();
+    let collection = handle
+        .save_collection(CollectionFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            name: "Ideas".into(),
+            kind: "manual".into(),
+            rule: None,
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+
+    // Rename trims, keeps id/kind, and is what listing returns.
+    let renamed = handle
+        .rename_collection(collection.id.clone(), "  Bright ideas  ".into())
+        .unwrap();
+    assert_eq!(renamed.id, collection.id);
+    assert_eq!(renamed.name, "Bright ideas");
+    assert_eq!(renamed.kind, "manual");
+    assert!(!renamed.deleted);
+    let listed = handle.list_collections(10).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].name, "Bright ideas");
+
+    // Blank names, unknown ids, and tombstoned collections reject.
+    assert!(
+        handle
+            .rename_collection(collection.id.clone(), "   ".into())
+            .is_err()
+    );
+    assert!(
+        handle
+            .rename_collection(EntityId::new().to_string(), "Nope".into())
+            .is_err()
+    );
+    handle.delete_collection(collection.id.clone()).unwrap();
+    assert!(
+        handle
+            .rename_collection(collection.id.clone(), "Ghost".into())
+            .is_err()
+    );
+}
+
 /// ADR-0086: inspector context resolves linked tasks and
 /// smart memberships/counts over the whole
 /// workspace; delete_task tombstones out of active lists.

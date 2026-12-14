@@ -62,6 +62,7 @@ fun LibraryScreen(
     // collections are listed (as "auto") but not filter pills.
     collections: List<CollectionFfi> = emptyList(),
     onCreateCollection: (String) -> Unit = {},
+    onRenameCollection: (CollectionFfi, String) -> Unit = { _, _ -> },
     onDeleteCollection: (CollectionFfi) -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
@@ -75,6 +76,8 @@ fun LibraryScreen(
     var showCollectionSheet by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
     var pendingDeleteCollection by remember { mutableStateOf<CollectionFfi?>(null) }
+    var pendingRenameCollection by remember { mutableStateOf<CollectionFfi?>(null) }
+    var renameName by remember { mutableStateOf("") }
     // Pill counts are workspace totals from the store (ADR-0076),
     // not counts of the pages loaded so far; fall back to the
     // loaded subset only before the first count load lands.
@@ -243,7 +246,7 @@ fun LibraryScreen(
     }
 
     // Create/manage collections (ADR-0079): name field + create,
-    // existing manual collections with destructive delete, smart
+    // existing manual collections with rename/delete, smart
     // collections listed as auto (membership derived elsewhere).
     if (showCollectionSheet) {
         EssenciaModalSheet(onDismiss = { showCollectionSheet = false }) {
@@ -303,6 +306,14 @@ fun LibraryScreen(
                             )
                         } else {
                             EssenciaButton(
+                                label = "Rename",
+                                variant = EssenciaButtonVariant.Secondary,
+                                onClick = {
+                                    renameName = collection.name
+                                    pendingRenameCollection = collection
+                                },
+                            )
+                            EssenciaButton(
                                 label = "Delete",
                                 variant = EssenciaButtonVariant.Destructive,
                                 onClick = { pendingDeleteCollection = collection },
@@ -354,6 +365,54 @@ fun LibraryScreen(
                     },
                 )
             }
+        }
+    }
+
+    // Rename (2026-12-14): seeded with the current name; Save is
+    // enabled only for a non-blank, changed name. Core trims again
+    // and rejects blank. The manage sheet stays open underneath so
+    // the renamed row is visible once collections reload.
+    pendingRenameCollection?.let { collection ->
+        EssenciaModalSheet(onDismiss = { pendingRenameCollection = null }) {
+            Text(
+                "Rename collection",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaTextField(
+                value = renameName,
+                onValueChange = { renameName = it },
+                placeholder = "Collection name",
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(
+                    EssenciaSpacing.md,
+                    Alignment.End,
+                ),
+            ) {
+                EssenciaButton(
+                    label = "Cancel",
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = { pendingRenameCollection = null },
+                )
+                EssenciaButton(
+                    label = "Save name",
+                    variant = EssenciaButtonVariant.Primary,
+                    enabled = renameName.isNotBlank() &&
+                        renameName.trim() != collection.name,
+                    onClick = {
+                        onRenameCollection(collection, renameName.trim())
+                        pendingRenameCollection = null
+                    },
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         }
     }
 }

@@ -913,6 +913,26 @@ internal fun EssenciaScaffoldScreen(
                                 }
                             }
                         },
+                        onRenameCollection = { collection, name ->
+                            val current = handle
+                            if (current != null) {
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            current.renameCollection(collection.id, name)
+                                        }
+                                        loadCollections(current)
+                                        dev.essencia.mobile.sync.AutoSync.schedule(context)
+                                        processor.notice = "Collection renamed."
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        processor.error =
+                                            e.message ?: "could not rename collection"
+                                    }
+                                }
+                            }
+                        },
                         onDeleteCollection = { collection ->
                             val current = handle
                             if (current != null) {

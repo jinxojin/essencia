@@ -479,26 +479,23 @@ fun CaptureInspectorSheet(
                 }
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            // Process (the sheet's single Execute) keeps its own
-            // end-aligned row above the Share/Edit/Trash button
-            // row (2026-12-14): folding the Execute into that row
-            // would overflow it at phone widths. Hidden while
-            // editing, for trashed captures, and once processing
-            // has completed.
+            // Process (the sheet's single Execute) spans the full
+            // sheet width on its own row above Share/Edit/Trash
+            // (full-width per maintainer request, 2026-12-14):
+            // folding the Execute into that row would overflow it
+            // at phone widths. Shown only while processing is
+            // needed — hidden while editing, for trashed captures,
+            // and once processing has completed.
             if (!editing && !trashed &&
                 inspectorNeedsProcess(note.aiStatus, processing)
             ) {
-                Row(
+                EssenciaButton(
+                    label = if (processing) "Processing…" else "Process",
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    EssenciaButton(
-                        label = if (processing) "Processing…" else "Process",
-                        variant = EssenciaButtonVariant.Execute,
-                        enabled = processEnabled && !processing,
-                        onClick = onProcess,
-                    )
-                }
+                    variant = EssenciaButtonVariant.Execute,
+                    enabled = processEnabled && !processing,
+                    onClick = onProcess,
+                )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             }
             // Root button-pair rule (2026-12-14): spacedBy(md)
