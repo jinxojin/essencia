@@ -1,5 +1,6 @@
 package dev.essencia.mobile.widget
 
+import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
 import android.widget.RemoteViews
@@ -9,12 +10,13 @@ import dev.essencia.mobile.R
 import dev.essencia.mobile.theme.EssenciaTokens
 
 /**
- * Widget color scheme (ADR-0097): follows DEVICE night mode,
- * inverted like the official Nothing widgets — device Light
- * shows black cards with white ink, device Dark shows white
- * cards with black ink (maintainer screenshots, 2026-12-14).
- * In-app theme prefs deliberately do NOT drive widgets.
- * Colors are fixed ExtraDark/Light token values per scheme.
+ * Widget color scheme (ADR-0097): follows DEVICE night mode
+ * DIRECTLY (dark device → dark widgets, light → light;
+ * maintainer correction 2026-12-14 — an inverted scheme
+ * matching official Nothing widgets was tried first and
+ * rejected by the maintainer). In-app theme prefs do NOT
+ * drive widgets. Colors are fixed ExtraDark/Light token
+ * values per scheme.
  */
 internal enum class WidgetColorScheme(
     val cardBackgroundRes: Int,
@@ -26,7 +28,7 @@ internal enum class WidgetColorScheme(
     val textIconColor: Color,
     val voiceIconColor: Color,
 ) {
-    /** Device Light → black card, white ink, white Text pill. */
+    /** Device Dark → black card, white ink, white Text pill. */
     DARK_CARD(
         cardBackgroundRes = R.drawable.bg_widget_surface_black,
         textButtonRes = R.drawable.bg_widget_button_white,
@@ -38,7 +40,7 @@ internal enum class WidgetColorScheme(
         voiceIconColor = EssenciaTokens.ExtraDark.textDisplay,
     ),
 
-    /** Device Dark → white card, black ink, black Text pill. */
+    /** Device Light → white card, black ink, black Text pill. */
     LIGHT_CARD(
         cardBackgroundRes = R.drawable.bg_widget_surface_white,
         textButtonRes = R.drawable.bg_widget_button_black,
@@ -52,9 +54,16 @@ internal enum class WidgetColorScheme(
 }
 
 internal fun widgetColorScheme(context: Context): WidgetColorScheme {
-    val night = (context.resources.configuration.uiMode and
-        Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    return if (night) WidgetColorScheme.LIGHT_CARD else WidgetColorScheme.DARK_CARD
+    // UiModeManager is the authoritative current night setting;
+    // a broadcast receiver's Configuration can lag the flip that
+    // triggered the update (widgets stuck on first render —
+    // field-reported 2026-12-14).
+    val night = context.getSystemService(UiModeManager::class.java)?.nightMode ==
+        UiModeManager.MODE_NIGHT_YES ||
+        (context.resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES &&
+        context.getSystemService(UiModeManager::class.java) == null
+    return if (night) WidgetColorScheme.DARK_CARD else WidgetColorScheme.LIGHT_CARD
 }
 
 /** RemoteViews has no typed color setters on all API levels; the

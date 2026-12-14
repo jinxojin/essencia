@@ -1,11 +1,14 @@
 """Rasterize Essencia vector glyphs for launcher shortcut icons +
 widget picker previews (ADR-0097).
 
-Shortcut icons: transparent-background BLACK glyphs (#111111 =
-Light textPrimary). The launcher masks them into its own circle
-surface; white glyphs (the in-app vectors' tint source color)
-vanish on light surfaces, and an opaque tile inside the circle
-reads as a box-in-a-box (field-reported 2026-12-14).
+Shortcut icons: transparent-background glyphs following device
+mode — BLACK (#111111, Light textPrimary) by default, WHITE under
+`drawable-night-*` (maintainer direction: shortcuts match
+dark-to-dark/light-to-light like the widgets, ADR-0097 addendum).
+The launcher masks them into its own circle surface; the in-app
+vectors' white tint source color vanishes untinted on light
+surfaces, and an opaque tile reads as a box-in-a-box
+(field-reported 2026-12-14).
 
 Widget preview fallback (pre-API31 previewImage): dark tile with
 white glyph, as before.
@@ -68,11 +71,13 @@ def render_glyph(glyph_xml: Path, out_png: Path, glyph_px: int, ink: str) -> Ima
     return Image.open(out_png).convert("RGBA")
 
 
-def make_shortcut_icon(glyph_xml: Path, out_path: Path, size_px: int) -> None:
+def make_shortcut_icon(
+    glyph_xml: Path, out_path: Path, size_px: int, ink: str = "#111111"
+) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     glyph_px = round(size_px * 0.72)
     tmp_png = out_path.with_suffix(".glyph.png")
-    glyph = render_glyph(glyph_xml, tmp_png, glyph_px, ink="#111111")
+    glyph = render_glyph(glyph_xml, tmp_png, glyph_px, ink=ink)
     icon = Image.new("RGBA", (size_px, size_px), (0, 0, 0, 0))
     offset = (size_px - glyph_px) // 2
     icon.alpha_composite(glyph, (offset, offset))
@@ -111,6 +116,12 @@ PREVIEW_TILES = {
 for name, glyph in SHORTCUT_ICONS.items():
     for density_dir, size_px in DENSITIES.items():
         make_shortcut_icon(glyph, RES / density_dir / f"{name}.png", size_px)
+        # Night variant: white glyph, picked by the `night`
+        # resource qualifier when the device is in dark mode.
+        night_dir = density_dir.replace("drawable-", "drawable-night-")
+        make_shortcut_icon(
+            glyph, RES / night_dir / f"{name}.png", size_px, ink="#FFFFFF"
+        )
 for name, glyph in PREVIEW_TILES.items():
     for density_dir, size_px in DENSITIES.items():
         make_preview_tile(glyph, RES / density_dir / f"{name}.png", size_px)

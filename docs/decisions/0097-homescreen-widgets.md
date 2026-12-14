@@ -33,23 +33,25 @@ capture shortcuts.
   blank send dismisses) used only by widget entries — every
   screenshot entry path is byte-identical to before (ADR-0051–
   0065 behavior/freeze untouched).
-- **Reference geometry, device-inverted colors (restyled same
+- **Reference geometry, device-matched colors (restyled same
   day, corrected twice)**: both widgets adopt the Nothing
   calendar widget's structure from the maintainer's screenshot
   — no header labels, serif title top-left with mono due label
   bottom-left (error tint when overdue), 28dp card corners.
-  An always-black first cut was reverted to active-palette
-  colors, then corrected again after maintainer screenshots
-  proved the official behavior: **official Nothing widgets
-  invert against device mode** — black cards with white ink in
-  device Light, white cards with black ink in device Dark,
-  independent of in-app theme. Ours now do the same, keyed
-  solely off system night mode (`WidgetColorScheme`), refreshed
-  on `ACTION_CONFIGURATION_CHANGED` as well as the periodic/
-  task-reload updates. Capture buttons invert with the card:
-  device Light = white Text pill (black keyboard) over dark
-  Voice pill (white mic); device Dark = black Text pill (white
-  keyboard) over light-grey Voice pill (black mic).
+  Color direction went always-black → active-palette →
+  device-inverted (matching official Nothing widgets, which
+  invert against device mode) → finally **direct matching at
+  maintainer request**: dark device → dark widgets, light
+  device → light widgets, keyed solely off system night mode
+  read via `UiModeManager` (a receiver `Configuration` can lag
+  the flip — widgets stuck on first render, field-reported),
+  refreshed on `ACTION_CONFIGURATION_CHANGED` as well as the
+  periodic/task-reload updates. Capture buttons follow the
+  card: device Dark = white Text pill (black keyboard) over
+  dark Voice pill (white mic); device Light = black Text pill
+  (white keyboard) over light-grey Voice pill (black mic).
+  Shortcut icons match too: black glyphs by default, white
+  glyphs under `drawable-night-*`.
 - **Shortcut icons are glyph-only PNGs** (transparent bg, black
   glyph): dark-tile icons read as a box inside the launcher's
   own circle mask (field-reported). Generated from the in-app
