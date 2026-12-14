@@ -44,6 +44,7 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import android.content.Intent
@@ -187,6 +188,8 @@ internal fun EssenciaScaffoldScreen(
     var dragPx by remember { mutableFloatStateOf(0f) }
     var settling by remember { mutableStateOf(false) }
     var transitionWidthPx by remember { mutableFloatStateOf(0f) }
+    // Gutter between tabs mid-transition (see rendering below).
+    val tabGapPx = with(LocalDensity.current) { 12.dp.toPx() }
     val settleAnim = remember { androidx.compose.animation.core.Animatable(0f) }
     val settleTransition: (Boolean) -> Unit = { complete ->
         val target = dragTarget
@@ -201,7 +204,9 @@ internal fun EssenciaScaffoldScreen(
             settleAnim.snapTo(dragPx)
             val destX =
                 if (complete && target != null && transitionWidthPx > 0f) {
-                    -dir * transitionWidthPx
+                    // Land the incoming tab exactly at 0 despite
+                    // the gutter, so the commit frame does not jump.
+                    -dir * (transitionWidthPx + tabGapPx)
                 } else {
                     0f
                 }
@@ -939,6 +944,10 @@ internal fun EssenciaScaffoldScreen(
             if (incomingTab != null) {
                 val dir =
                     if (incomingTab.ordinal > destination.ordinal) 1f else -1f
+                // Small gutter between the two tabs mid-transition
+                // (maintainer feedback, 2026-12-14): edge-to-edge
+                // reads as one glued strip; tabGapPx of canvas
+                // shows between the outgoing and incoming edges.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -946,7 +955,8 @@ internal fun EssenciaScaffoldScreen(
                             val x =
                                 if (settling) settleAnim.value else dragPx
                             IntOffset(
-                                (x + dir * transitionWidthPx).roundToInt(),
+                                (x + dir * (transitionWidthPx + tabGapPx))
+                                    .roundToInt(),
                                 0,
                             )
                         },

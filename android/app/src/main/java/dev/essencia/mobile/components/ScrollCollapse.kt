@@ -61,11 +61,19 @@ fun rememberScrollCollapseFraction(
                 lastDelta = 0f
                 return@collect
             }
-            val delta = when {
+            val rawDelta = when {
                 lastIndex < 0 -> 0f
                 index == lastIndex -> (offset - lastOffset).toFloat()
-                else -> lastDelta * (index - lastIndex).toFloat()
+                // Velocity continuity across an item boundary.
+                // Sign comes from lastDelta (the motion direction),
+                // NOT from the index jump: multiplying by the jump
+                // flipped the sign on upward crossings and made
+                // the header flicker at moderate+ scroll speeds.
+                else -> lastDelta * kotlin.math.abs(index - lastIndex).toFloat()
             }
+            // Clamp one frame's contribution so a fling frame
+            // cannot slam the fraction in a single step.
+            val delta = rawDelta.coerceIn(-rangePx * 0.6f, rangePx * 0.6f)
             if (delta != 0f) {
                 lastDelta = delta
                 fraction = (fraction + delta / rangePx).coerceIn(0f, 1f)
