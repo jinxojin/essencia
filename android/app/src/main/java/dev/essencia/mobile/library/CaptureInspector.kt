@@ -131,11 +131,14 @@ fun CaptureInspectorSheet(
     var bodyDraft by remember(note.id) { mutableStateOf(note.body) }
 
     EssenciaModalSheet(onDismiss = onClose) {
+        // No inner padding: EssenciaModalSheet already insets content
+        // (lg horizontal / md vertical) for every sheet — the old
+        // double padding put inspector content 40dp from the edge
+        // while every other sheet sits at 24dp (2026-12-14 audit).
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = EssenciaSpacing.md, vertical = EssenciaSpacing.sm),
+                .verticalScroll(rememberScrollState()),
         ) {
             // No "AI PROCESSING" label (ADR-0066): while processing,
             // the busy Process button label below carries the state;
@@ -513,7 +516,6 @@ fun CaptureInspectorSheet(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         }
         if (showImageViewer) {
             CaptureImageViewer(imageFile) { showImageViewer = false }

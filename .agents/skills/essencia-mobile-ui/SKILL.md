@@ -542,6 +542,24 @@ before citing as current:
   host-spike proven); automatic text/voice runs on device are the
   follow-up verification.
 
+- **Mobile App UX Principles audit (2026-12-14, Griffiths/Google 2015
+  conversion framework — commerce-oriented, adapted selectively):**
+  adopted hygiene already present or fixed — type floor 11sp
+  (`caption` is the smallest size, nothing below), 48dp targets +
+  pressed-state feedback, in-context permission asks with benefit
+  copy (§1.9), no-dead-end search ("No matches — try a different
+  word"), infinite Library paging instead of dead footers, modals
+  exit via handle/scrim/back, primary CTA proximity (secondary
+  actions sit beside the primary). Declined with reasons: top
+  app/tab bar (dock is finished/frozen, bottom placement is the
+  product), lateral-swipe tab navigation (dock drag-scrub covers
+  lateral switching), visible zoom hints on images (restraint
+  wins; TalkBack describes the viewer), in-app browser (external
+  links are user-intended web opens). Deferred pending device
+  verification: sticky inspector actions footer (sheet sizing
+  risk, needs on-device check), recent-searches list (feature,
+  not just polish), crash-state restoration to last tab.
+
 ## Sources
 
 Adapted principles (restated; no text/code copied — the external skill

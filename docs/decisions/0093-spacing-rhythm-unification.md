@@ -33,7 +33,9 @@ geometry untouched — ADR-0015/0019/0046):
 
 Applied across all six settings detail pages + settings root
 (group/back-header gaps), the capture inspector (related text
-cluster tightened, sheet edge padding `lg`→`md`), and About.
+cluster tightened; inner double padding removed so inspector
+content sits at the standard sheet inset like every other
+sheet), and About.
 Local AI/Models (ADR-0083 origin) and Library/For You card
 anatomy (ADR-0023/0076 measured) unchanged.
 
