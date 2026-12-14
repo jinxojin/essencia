@@ -54,13 +54,18 @@ already up.
   atomic rename; the checksum comes from the asset `digest` or the
   published `.sha256` asset — no verified checksum, no install).
   Installation hands off to `PackageInstaller` full-install
-  sessions; a transparent trampoline activity answers
-  `STATUS_PENDING_USER_ACTION` by launching the system installer
-  dialog and relaunches the app on success. (Hardened 2026-12-14
-  after a field crash: the first cut used a broadcast receiver and
-  left `createSession`/`openSession`/`commit` exceptions uncaught
-  in the IO coroutine — all install failures now surface as status
-  text, never a crash, and busy state always resets.) Android
+  sessions; a broadcast receiver stores the
+  `STATUS_PENDING_USER_ACTION` confirmation intent and the About
+  card's **Confirm install** button launches it on user tap, then
+  the receiver relaunches the app on success. (Hardened 2026-12-14
+  after field reports: the first cut left
+  `createSession`/`openSession`/`commit` exceptions uncaught in
+  the IO coroutine — the immutable-PendingIntent `commit()` throw
+  was the original crash; failures now surface as status text and
+  busy always resets. Auto-launching the confirmation from a
+  trampoline activity then proved flaky and late — background-
+  activity-launch rules place that activity behind the app until
+  the user unfocuses — hence store-and-confirm-on-tap.) Android
   requires the user's tap on Install and (once)
   the `REQUEST_INSTALL_PACKAGES` special-access grant, which the UI
   deep-links to. The platform itself enforces signer continuity.

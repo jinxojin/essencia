@@ -360,7 +360,7 @@ object AppUpdater {
 
     /**
      * Hands [apk] to PackageInstaller as a full-install session.
-     * Status callbacks land in [UpdateInstallActivity]; the system
+     * Status callbacks land in [UpdateInstallReceiver]; the system
      * install dialog still requires the user's tap.
      */
     fun installApk(context: Context, apk: File) {
@@ -388,7 +388,7 @@ object AppUpdater {
                 apk.inputStream().use { input -> input.copyTo(out) }
                 session.fsync(out)
             }
-            val callback = Intent(context, UpdateInstallActivity::class.java)
+            val callback = Intent(context, UpdateInstallReceiver::class.java)
             // MUST be mutable: PackageInstaller fills in EXTRA_STATUS
             // etc. on the callback intent at commit/status time —
             // FLAG_IMMUTABLE makes commit() throw IllegalStateException
@@ -400,7 +400,7 @@ object AppUpdater {
             // one shared code-0 intent whose stale status can be
             // redelivered — field-reported flaky/missing confirm
             // dialogs (2026-12-14).
-            val pending = PendingIntent.getActivity(
+            val pending = PendingIntent.getBroadcast(
                 context,
                 sessionId,
                 callback,

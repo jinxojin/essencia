@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +41,7 @@ import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import dev.essencia.mobile.update.AppUpdater
+import dev.essencia.mobile.update.InstallConfirmationStore
 import dev.essencia.mobile.update.ReleaseInfo
 import dev.essencia.mobile.update.UpdateChannel
 import dev.essencia.mobile.update.isUpdateAvailable
@@ -92,6 +94,20 @@ internal fun SettingsAboutPage() {
     var available by remember { mutableStateOf<ReleaseInfo?>(null) }
     var status by remember { mutableStateOf("Not checked yet.") }
     var canInstall by remember { mutableStateOf(AppUpdater.canRequestInstalls(context)) }
+    // Set when the PackageInstaller callback stores its confirmation
+    // intent. The Confirm button launches it on user tap — auto-
+    // launching from the callback lands the system dialog behind
+    // this app (background-activity-launch rules, 2026-12-14).
+    var confirmReady by remember {
+        mutableStateOf(InstallConfirmationStore.pendingConfirmation != null)
+    }
+    DisposableEffect(Unit) {
+        InstallConfirmationStore.listener = {
+            confirmReady = true
+            status = "Ready — tap Confirm install."
+        }
+        onDispose { InstallConfirmationStore.listener = null }
+    }
 
     fun checkForUpdate() {
         busy = true
@@ -136,6 +152,8 @@ internal fun SettingsAboutPage() {
     }
 
     fun downloadAndInstall(release: ReleaseInfo) {
+        InstallConfirmationStore.take()
+        confirmReady = false
         busy = true
         status = "Downloading…"
         scope.launch(Dispatchers.IO) {
@@ -154,10 +172,11 @@ internal fun SettingsAboutPage() {
                         status = "Downloaded ${release.tagName}. " +
                             "Allow installs below, then tap Install again."
                     } else {
-                        status = "Installing… confirm in the system dialog. " +
-                            "Verification can take a few seconds; if no " +
-                            "dialog appears, check Settings > Apps > " +
-                            "Essencia > Install unknown apps."
+                        status = "Verifying with the system installer… " +
+                            "then tap Confirm install. Verification can " +
+                            "take a few seconds; if nothing appears, " +
+                            "check Settings > Apps > Essencia > Install " +
+                            "unknown apps."
                     }
                 }
                 if (AppUpdater.canRequestInstalls(context)) {
@@ -262,6 +281,23 @@ internal fun SettingsAboutPage() {
                     enabled = !busy,
                     onClick = { downloadAndInstall(release) },
                 )
+                if (confirmReady) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    EssenciaButton(
+                        label = "Confirm install",
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = EssenciaButtonVariant.Execute,
+                        onClick = {
+                            val confirmation = InstallConfirmationStore.take()
+                            confirmReady = false
+                            if (confirmation != null) {
+                                confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(confirmation)
+                                status = "Installing… confirm in the system dialog."
+                            }
+                        },
+                    )
+                }
             }
         }
     }

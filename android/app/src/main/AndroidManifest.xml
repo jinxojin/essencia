@@ -182,15 +182,14 @@
             </intent-filter>
         </service>
 
-        <!-- Self-update install callbacks (ADR-0092, hardened
-             2026-12-14): transparent trampoline activity receiving
-             PackageInstaller session status; forwards the system
-             installer dialog for user confirmation. -->
-        <activity
-            android:name=".update.UpdateInstallActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- Self-update install callbacks (ADR-0092): receiver stores
+             the system installer confirmation intent; the About
+             card's Confirm button launches it on user tap (auto-
+             launch from the callback lands behind the app under
+             background-activity-launch rules — 2026-12-14). -->
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false" />
 
         <!-- Capture-notification actions (ADR-0012). -->
         <receiver
