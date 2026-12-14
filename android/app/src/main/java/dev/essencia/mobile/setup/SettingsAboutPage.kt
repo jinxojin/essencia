@@ -4,9 +4,17 @@ package dev.essencia.mobile.setup
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.BuildConfig
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
@@ -38,6 +47,9 @@ import dev.essencia.mobile.update.pickApkAsset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Strong ease-out for the install block's entrance (essencia-design-eng). */
+private val UpdateEaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
 
 /**
  * About + in-app self-update (ADR-0092): manual, foreground-only
@@ -193,6 +205,8 @@ internal fun SettingsAboutPage() {
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         EssenciaDivider()
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        // Reserved two-line slot (essencia-design-eng): status text
+        // must never grow/shrink the card as it changes.
         SelectionContainer {
             Text(
                 text = status,
@@ -200,41 +214,51 @@ internal fun SettingsAboutPage() {
                 fontSize = EssenciaTypeSizes.small,
                 fontFamily = FontFamily.Monospace,
                 style = TextStyle(fontFeatureSettings = "tnum"),
+                modifier = Modifier.heightIn(min = 36.dp),
             )
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        // Constant labels (essencia-design-eng): busy is the disabled
+        // state + the status line above, never a text swap.
         EssenciaButton(
-            label = if (busy) "Checking…" else "Check for updates",
+            label = "Check for updates",
             modifier = Modifier.fillMaxWidth(),
             variant = EssenciaButtonVariant.Secondary,
             enabled = !busy,
             onClick = { checkForUpdate() },
         )
         val release = available
-        if (release != null) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            if (!canInstall) {
-                EssenciaButton(
-                    label = "Allow app installs",
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = {
-                        val intent = Intent(
-                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            Uri.parse("package:${context.packageName}"),
-                        )
-                        context.startActivity(intent)
-                    },
-                )
+        AnimatedVisibility(
+            visible = release != null,
+            enter = fadeIn(tween(200, easing = UpdateEaseOut)) +
+                expandVertically(tween(200, easing = UpdateEaseOut)),
+            exit = fadeOut(tween(150)) + shrinkVertically(tween(150)),
+        ) {
+            if (release != null) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                if (!canInstall) {
+                    EssenciaButton(
+                        label = "Allow app installs",
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = EssenciaButtonVariant.Secondary,
+                        onClick = {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:${context.packageName}"),
+                            )
+                            context.startActivity(intent)
+                        },
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                }
+                EssenciaButton(
+                    label = "Download and install",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Primary,
+                    enabled = !busy,
+                    onClick = { downloadAndInstall(release) },
+                )
             }
-            EssenciaButton(
-                label = if (busy) "Working…" else "Download and install",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Primary,
-                enabled = !busy,
-                onClick = { downloadAndInstall(release) },
-            )
         }
     }
 }
