@@ -87,6 +87,46 @@ of truth** for every color hex, spacing step, radius, and type size.
    - Keep peer-sync status visually separate from any local capture state;
      empty screens use centered `EssenciaEmptyState`.
 
+## Intentional direction — distinctive, not templated
+
+Integrated from Anthropic's `frontend-design` skill (Apache-2.0,
+restated in our terms). Essencia's direction is already pinned by
+the brief — Nothing's monochrome industrial vernacular in desktop
+`TOKENS.toml` — so these rules govern the axes the brief leaves
+free, and never override a pinned choice:
+
+- **Brief first.** Before layout, state the subject, audience, and
+  the screen's one primary job in a sentence (mobile-ui §1.1).
+  Distinctive choices come from the subject's own world (capture,
+  dot-matrix, mono readouts), not from a template.
+- **Two passes.** Plan compactly (palette/type/layout intention +
+  the one memorable element), then review the plan against the
+  brief: *would I produce this for any similar screen?* If yes,
+  revise that axis and say why. Then build, then critique from
+  screenshots (Paparazzi PNGs + device shots) — a picture is
+  worth 1000 tokens. Restraint pass at the end: spend boldness
+  in one place (our one-Execute rule is this, codified), remove
+  one accessory.
+- **Templated-default tells to refuse on free axes:** stock M3
+  look/chrome; identical SaaS cards with one radius + soft shadow
+  on everything; gradient washes; tracked ALL-CAPS eyebrow over
+  every block; mono used as decoration rather than for data;
+  `→` appended to buttons; accenting a single word in a headline
+  (bold/italic/color) with no semantic reason. Where our pinned
+  vernacular coincides with a tell (mono section labels,
+  black+yellow), it stays — it is subject-grounded, and encoding
+  real grouping/data is information, not decoration.
+- **Structure is information.** Numbering only for real sequences;
+  dividers/labels encode grouping or hierarchy, never decorate.
+  Typography carries personality: Doto/mono budgets in §0.4 are
+  the deliberate system — type as a visual element (hero metric,
+  fingerprint), not a neutral delivery vehicle elsewhere.
+- **Quality floor, built in not announced:** all three palettes,
+  ≥48dp targets + TalkBack labels (§0.5), reduced-motion respect,
+  visible focus/selection states in tokens. Copywriting rules
+  (active-voice CTAs, same verb through a flow, errors as
+  direction) live in `essencia-mobile-ui` §1.12.
+
 ## Pre-completion mechanical grep check
 
 Before declaring any Compose UI task done, run this check from the repo root

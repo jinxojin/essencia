@@ -128,6 +128,21 @@ These are already coded in both repos; never re-litigate them per screen:
     inflation (a list of captures is rows in one surface or lightly separated
     cards — pick one rhythm per screen), no dot-matrix in data, no second
     accent. When in doubt, remove an element, a size, or a spacer.
+12. **Copy is design content (integrated Anthropic `frontend-design`,
+    Apache-2.0).** Words exist to make the screen easier to use — one job
+    per text element, written with the same intentionality as spacing.
+    Name things as users understand them, never by internals
+    ("Sync pictures", not "blob phase"). CTAs use active voice and say
+    exactly what happens ("Download and install", "Check for updates" —
+    never "Submit"/"OK"), and an action keeps the same verb through its
+    flow (the button, the busy state, and the confirmation all say the
+    same word — signposting is how users learn). Errors explain what
+    went wrong *and* the direction to fix it, in the interface's voice:
+    no apologies, nothing vague ("Install permission missing — grant
+    Allow installs above, then retry", never "Something went wrong").
+    An empty screen is an invitation to act, not mood text. Sentence
+    case, plain verbs, no filler; placeholder and demo strings get the
+    same care as shipped copy.
 
 ## §2 Essencia screen patterns
 
@@ -443,6 +458,10 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
 - Card-per-row inflation turning a scannable list into a stack of boxes.
 - Dot-matrix or display font in body/data/controls.
 - Raw jargon in headers (ids are mono *meta*, never the headline).
+- Templated chrome: eyebrow label over every block, `→`-suffixed
+  buttons, single-word headline accents, identical shadowed cards
+  (§0/essencia-compose-design intentional-direction rules); vague
+  CTAs ("Submit", "OK") or verbs that change mid-flow (§1.12).
 - Fixed heights that break at largest font scale; long strings untested.
 
 ## §4 Review mode
@@ -531,6 +550,11 @@ official docs):
 
 - `mobile-design` agent skill — design-review mode & screen-pattern anatomy:
   https://github.com/ulugbekeshnazarov409/mobile-design/blob/main/SKILL.md
+- Anthropic `frontend-design` skill (Apache-2.0) — intentional,
+  distinctive-over-templated direction, two-pass plan/review/critique,
+  copywriting-as-design (§1.12; visual direction in
+  `essencia-compose-design`'s intentional-direction section):
+  https://github.com/anthropics/skills/tree/main/skills/frontend-design
 - Material Design 3 foundations — structure/hierarchy, usability, layout,
   grids & spacing, buttons, toolbars/navigation:
   https://m3.material.io/foundations/designing/structure
