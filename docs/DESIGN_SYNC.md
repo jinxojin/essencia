@@ -77,7 +77,7 @@ read there, never restate from memory).
 | AI extraction contract (built-in prompt, JSON schema, fallback honesty) | Desktop prompt | Same built-in prompt; mobile *extra instructions* append locally, unsynced (ADR-0084) | **Same** contract; additive mobile preference recorded |
 | AI field ownership on save/enrich | ADR-0005 | ADR-0005 | **Same** |
 | Smart-collection rules + related ranking | `derive` (source of policy) | Same `derive` via FFI | **Same** semantics (D2) |
-| Collections UI | Dedicated view, live counts, browse members | Manual + smart pills/toggles on the **Collections sub-tab** pill row (smart via core-derived `smart_collection_members`) + inspector smart rows; create/**rename**/delete from the Library collections sheet (`rename_collection` FFI, stamped+logged like delete) | **Open gap** (ADR-0079/0086) |
+| Collections UI | Dedicated view, live counts, browse members | Manual + smart pills/toggles on the **Collections sub-tab** (list view first — collections only, no captures until one is picked; smart via core-derived `smart_collection_members`) + inspector smart rows; create/**rename**/delete from the Library collections sheet (`rename_collection` FFI, stamped+logged like delete) | **Open gap** (ADR-0079/0086) |
 | Inspector content | Links, linked tasks, related, collections, edit | Links, linked tasks, smart rows, edit; **related cut** (ADR-0086 note) | Same content minus recorded mobile cut |
 | Inspector form | Right panel, section headers | Bottom sheet, bare blocks (ADR-0027) | **Different form** |
 | Events + Today's Schedule | Schedule merges tasks+events; deletable events | **Discarded** (ADR-0070) | **Deliberate divergence**; revisit only by ADR |

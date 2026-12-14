@@ -1,5 +1,6 @@
 package dev.essencia.mobile.library
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,11 +29,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaCollapsingSection
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
@@ -79,9 +84,11 @@ fun LibraryScreen(
     var showTrash by remember { mutableStateOf(false) }
     // Collections sub-tab (2026-12-14): the second pill row lives
     // on the Collections pill (top row, between the kind pills and
-    // Trash) instead of always showing under the kind row. Mode
-    // semantics mirror Trash: entering clears the kind filter,
-    // leaving (or picking a kind/All/Trash) clears collectionId.
+    // Trash) instead of always showing under the kind row. With no
+    // collection picked the sub-tab shows the collections LIST
+    // (no captures); picking one opens its grid, and the pill tap
+    // returns to the list. Leaving the sub-tab (or picking a
+    // kind/All/Trash) clears collectionId.
     var showCollections by remember { mutableStateOf(false) }
     var collectionId by remember { mutableStateOf<String?>(null) }
     var showCollectionSheet by remember { mutableStateOf(false) }
@@ -169,12 +176,18 @@ fun LibraryScreen(
                     count = collections.size,
                     selected = showCollections,
                     onClick = {
-                        showCollections = !showCollections
-                        showTrash = false
-                        if (showCollections) {
-                            filter = null
-                        } else {
-                            collectionId = null
+                        // Enter sub-tab -> list view; tap again with
+                        // a collection open -> back to the list;
+                        // tap again at the list -> leave sub-tab.
+                        when {
+                            !showCollections -> {
+                                showCollections = true
+                                showTrash = false
+                                filter = null
+                                collectionId = null
+                            }
+                            collectionId != null -> collectionId = null
+                            else -> showCollections = false
                         }
                     },
                     compact = true,
@@ -228,7 +241,68 @@ fun LibraryScreen(
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         }
-        if (filtered.isEmpty()) {
+        if (showCollections && !showTrash && collectionId == null) {
+            // Collections LIST view (2026-12-14): the sub-tab shows
+            // only the collections — no captures — until one is
+            // picked. Tap a row to open its grid; the Collections
+            // pill then returns here. (Field-reported: showing all
+            // captures first read as the pill doing nothing.)
+            if (collections.isEmpty()) {
+                EssenciaEmptyState(
+                    title = "No collections yet",
+                    body = "Tap New collection above to create one.",
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                ) {
+                    collections.forEach { collection ->
+                        EssenciaCard(padding = EssenciaSpacing.md) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics {
+                                        contentDescription =
+                                            "Open collection ${collection.name}"
+                                    }
+                                    .clickable { collectionId = collection.id },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(
+                                    EssenciaSpacing.sm,
+                                ),
+                            ) {
+                                Text(
+                                    text = collection.name,
+                                    color = colors.textPrimary,
+                                    fontSize = EssenciaTypeSizes.body,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (collection.kind == "smart") {
+                                    Text(
+                                        text = "auto",
+                                        color = colors.textSecondary,
+                                        fontSize = EssenciaTypeSizes.caption,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    // Bottom clearance for the floating dock overlay.
+                    Spacer(
+                        modifier = Modifier.height(
+                            EssenciaSpacing.xxxl + EssenciaSpacing.xl,
+                        ),
+                    )
+                }
+            }
+        } else if (filtered.isEmpty()) {
             EssenciaEmptyState(
                 title = when {
                     showTrash -> "Trash is empty"

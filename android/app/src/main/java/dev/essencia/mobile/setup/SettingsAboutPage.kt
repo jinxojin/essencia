@@ -255,30 +255,14 @@ internal fun SettingsAboutPage() {
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
-        // Status groups with the button below, not the channels
-        // above (2026-12-14): generous space up, tight below.
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        // Reserved two-line slot (essencia-design-eng): status text
-        // must never grow/shrink the card as it changes. Content is
-        // centred in the slot so a one-line status doesn't leave its
-        // dead space gathered between the text and the button.
-        Box(
-            modifier = Modifier.heightIn(min = 36.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            SelectionContainer {
-                Text(
-                    text = status,
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
-                    fontFamily = FontFamily.Monospace,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        // Status text lives BELOW the button stack (moved
+        // 2026-12-14): above the buttons, every status change
+        // (1 line -> 4 lines -> 1 line) resized its slot and pushed
+        // both buttons up/down together. Below them, text growth
+        // only extends the card downward — buttons never move.
         // Constant labels (essencia-design-eng): busy is the disabled
-        // state + the status line above, never a text swap.
+        // state + the status line below, never a text swap.
         EssenciaButton(
             label = "Check for updates",
             modifier = Modifier.fillMaxWidth(),
@@ -356,6 +340,21 @@ internal fun SettingsAboutPage() {
                     )
                 }
               }
+            }
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        Box(
+            modifier = Modifier.heightIn(min = 36.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            SelectionContainer {
+                Text(
+                    text = status,
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
             }
         }
     }
