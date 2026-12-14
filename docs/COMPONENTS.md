@@ -109,10 +109,11 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 - **`EssenciaCollapsingSection(fraction, content)`** +
   **`rememberScrollCollapseFraction(firstVisibleItemIndex, firstVisibleItemScrollOffset, range = 120.dp)`**
   — pinned pill/filter headers (Library, For You) that collapse *scroll-linked*:
-  the fraction is a pure function of absolute scroll offset, so the header
-  height tracks the finger 1:1 down and back up (measured natural height,
-  clipped + faded; no timed flip — the first timed cut read as sudden on
-  device, 2026-12-14 rework).
+  the fraction accumulates scroll deltas (120.dp of travel = full
+  collapse/expand), so the header tracks the finger 1:1 at any depth and
+  scroll-up anywhere starts re-expanding immediately for quick filtering
+  (measured natural height, clipped + faded; no timed flip — the first
+  timed cut read as sudden on device, 2026-12-14 rework).
 - **`EssenciaTextField(value, onValueChange, placeholder, ...)`** — `6.dp`
   radius, `surface` fill, `1.dp` `dividerSubtle` (`focusRing` on focus),
   no Material filled-underline box. Optional `containerColor` /

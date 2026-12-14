@@ -22,13 +22,19 @@ import androidx.compose.ui.unit.dp
 
 /**
  * Scroll-linked collapse fraction for a pinned header section
- * (the Library / For You filter pills): 0 at the top, 1 once the
- * list has scrolled [range] dp, linear in between. Because the
- * fraction is a pure function of absolute scroll offset, the
- * header shrinks 1:1 with the finger on the way down and grows
- * back the same way on the way up — no timed flip, no jank
- * (2026-12-14 rework of the first timed AnimatedVisibility cut,
- * which read as sudden on device).
+ * (the Library / For You filter pills). The fraction *accumulates
+ * scroll deltas* (range dp of travel = full collapse/expand), so
+ * it responds at any depth: scroll down [range] dp anywhere and
+ * the header is gone; scroll back up and it starts expanding
+ * immediately — quick filtering never requires returning to the
+ * top (maintainer feedback, 2026-12-14; the earlier absolute-
+ * offset version only re-expanded near the top). Height tracks
+ * the finger 1:1 both ways — no timed flip, no jank.
+ *
+ * Deltas come from the first-visible (index, offset) pair; when
+ * the index changes between frames the per-frame delta is
+ * estimated from the previous frame's delta (velocity
+ * continuity), and the fraction resyncs to 0 exactly at the top.
  */
 @Composable
 fun rememberScrollCollapseFraction(
@@ -42,10 +48,30 @@ fun rememberScrollCollapseFraction(
     }
     var fraction by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(rangePx) {
+        var lastIndex = -1
+        var lastOffset = 0
+        var lastDelta = 0f
         snapshotFlow {
-            firstVisibleItemIndex() * 100_000 + firstVisibleItemScrollOffset()
-        }.collect { totalPx ->
-            fraction = (totalPx / rangePx).coerceIn(0f, 1f)
+            firstVisibleItemIndex() to firstVisibleItemScrollOffset()
+        }.collect { (index, offset) ->
+            if (index == 0 && offset == 0) {
+                fraction = 0f
+                lastIndex = index
+                lastOffset = offset
+                lastDelta = 0f
+                return@collect
+            }
+            val delta = when {
+                lastIndex < 0 -> 0f
+                index == lastIndex -> (offset - lastOffset).toFloat()
+                else -> lastDelta * (index - lastIndex).toFloat()
+            }
+            if (delta != 0f) {
+                lastDelta = delta
+                fraction = (fraction + delta / rangePx).coerceIn(0f, 1f)
+            }
+            lastIndex = index
+            lastOffset = offset
         }
     }
     return fraction

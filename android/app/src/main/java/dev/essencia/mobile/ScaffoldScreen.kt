@@ -7,14 +7,8 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +18,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,6 +38,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -174,6 +173,58 @@ internal fun EssenciaScaffoldScreen(
     var tasks by remember { mutableStateOf<List<TaskFfi>>(emptyList()) }
     var startupError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    // Finger-tracking tab transition (2026-12-14 rework): during a
+    // content swipe the outgoing tab follows the finger 1:1 and
+    // the incoming tab slides in tied to the same offset, so the
+    // user sees the switch happening instead of a post-release
+    // surprise. On release past 30% of the width the transition
+    // settles to completion; short of that it snaps back. Dock
+    // taps run the same machinery as a settle from rest. One
+    // offset variable drives both layers: outgoing at x,
+    // incoming at x + dir*width.
+    var dragTarget by remember { mutableStateOf<EssenciaDestination?>(null) }
+    var dragPx by remember { mutableFloatStateOf(0f) }
+    var settling by remember { mutableStateOf(false) }
+    var transitionWidthPx by remember { mutableFloatStateOf(0f) }
+    val settleAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+    val settleTransition: (Boolean) -> Unit = { complete ->
+        val target = dragTarget
+        settling = true
+        scope.launch {
+            val dir =
+                if (target != null && target.ordinal > destination.ordinal) {
+                    1f
+                } else {
+                    -1f
+                }
+            settleAnim.snapTo(dragPx)
+            val destX =
+                if (complete && target != null && transitionWidthPx > 0f) {
+                    -dir * transitionWidthPx
+                } else {
+                    0f
+                }
+            settleAnim.animateTo(
+                destX,
+                tween(220, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)),
+            )
+            if (complete && target != null) selectDestination(target)
+            dragTarget = null
+            dragPx = 0f
+            settling = false
+            settleAnim.snapTo(0f)
+        }
+    }
+    // Dock tap: same settle-from-rest transition as a swipe
+    // release past the threshold.
+    val selectDestinationAnimated: (EssenciaDestination) -> Unit = { tab ->
+        if (tab != destination && dragTarget == null && !settling) {
+            dragTarget = tab
+            dragPx = 0f
+            settleTransition(true)
+        }
+    }
 
     LaunchedEffect(Unit) {
         try {
@@ -668,209 +719,253 @@ internal fun EssenciaScaffoldScreen(
             modifier = Modifier
                 .weight(1f)
                 // Swipe left/right on the content switches tabs in
-                // that direction (2026-12-14): the dock's own
-                // drag-scrub is untouched (this wraps the content
-                // slot only), and horizontal child scrollers (pill
-                // rows) keep priority in the main pass. Disabled
-                // while a sheet/full-screen swap owns the surface.
+                // that direction, tracking the finger (2026-12-14):
+                // the dock's own drag-scrub is untouched (this wraps
+                // the content slot only), horizontal child scrollers
+                // (pill rows) keep priority in the main pass, and
+                // the gesture is disabled while a sheet/full-screen
+                // swap or a settle owns the surface.
                 .pointerInput(
                     destination,
                     inspectorId,
                     showPairing,
                     showTrash,
+                    settling,
                 ) {
-                    if (inspectorId != null || showPairing || showTrash) {
+                    if (inspectorId != null || showPairing || showTrash ||
+                        settling
+                    ) {
                         return@pointerInput
                     }
                     var accumulated = 0f
-                    val thresholdPx = 72.dp.toPx()
+                    val deadzonePx = 16.dp.toPx()
                     detectHorizontalDragGestures(
                         onHorizontalDrag = { _, dragAmount ->
                             accumulated += dragAmount
-                        },
-                        onDragEnd = {
                             val tabs = EssenciaDestination.entries
                             val index = tabs.indexOf(destination)
-                            val target =
+                            val candidate =
                                 when {
-                                    accumulated < -thresholdPx &&
+                                    accumulated < -deadzonePx &&
                                         index < tabs.lastIndex ->
                                         tabs[index + 1]
-                                    accumulated > thresholdPx && index > 0 ->
+                                    accumulated > deadzonePx && index > 0 ->
                                         tabs[index - 1]
-                                    else -> null
+                                    else -> dragTarget
                                 }
-                            accumulated = 0f
-                            if (target != null) selectDestination(target)
+                            dragTarget = candidate
+                            // At the ends there is nowhere to go:
+                            // resisted follow so the snap-back on
+                            // release reads as elasticity, not a wall.
+                            dragPx =
+                                if (candidate != null) {
+                                    accumulated
+                                } else {
+                                    accumulated * 0.35f
+                                }
                         },
-                        onDragCancel = { accumulated = 0f },
+                        onDragEnd = {
+                            val width = transitionWidthPx
+                            val complete =
+                                dragTarget != null && width > 0f &&
+                                    kotlin.math.abs(dragPx) > width * 0.30f
+                            if (dragTarget != null || dragPx != 0f) {
+                                settleTransition(complete)
+                            }
+                            accumulated = 0f
+                        },
+                        onDragCancel = {
+                            settleTransition(false)
+                            accumulated = 0f
+                        },
                     )
                 },
         ) {
-        // Tab content transition (2026-12-14): directional slide +
-        // fade — forward tabs (higher ordinal) enter from the
-        // right, backward from the left; applies to dock taps and
-        // content swipes alike. The inspector sheet below the
-        // transition stays outside it.
-        AnimatedContent(
-            targetState = destination,
-            transitionSpec = {
-                val ease = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
-                val forward = targetState.ordinal > initialState.ordinal
-                (
-                    slideInHorizontally(
-                        animationSpec = tween(240, easing = ease),
-                        initialOffsetX = { px -> if (forward) px else -px },
-                    ) + fadeIn(tween(240, easing = ease))
-                ) togetherWith (
-                    slideOutHorizontally(
-                        animationSpec = tween(240, easing = ease),
-                        targetOffsetX = { px -> if (forward) -px else px },
-                    ) + fadeOut(tween(160))
-                )
-            },
-            label = "tabContent",
-        ) { tab ->
-        when (tab) {
-            EssenciaDestination.ForYou -> {
-                dev.essencia.mobile.home.ForYouScreen(
-                    tasks = tasks,
-                    onToggleTask = toggleTask,
-                    onOpenCapture = { captureId ->
-                        // May name a capture beyond the loaded
-                        // Library pages; the inspector resolves it
-                        // by id below (ADR-0076).
-                        inspectorId = captureId
-                    },
-                )
-            }
-            EssenciaDestination.Library -> {
-                dev.essencia.mobile.library.LibraryScreen(
-                    notes = notes,
-                    processor = processor,
-                    onOpenNote = { inspectorId = it.id },
-                    collections = collections,
-                    onCreateCollection = { name ->
-                        val current = handle
-                        if (current != null) {
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        current.saveCollection(
-                                            CollectionFfi(
-                                                id = "",
-                                                sourceId = "local",
-                                                name = name,
-                                                kind = "manual",
-                                                rule = null,
-                                                hlc = "",
-                                                originDevice = "",
-                                                deleted = false,
-                                            ),
-                                        )
+        // One tab's content (extracted so the finger-tracking
+        // transition below can mount the outgoing and incoming
+        // tabs side by side). The inspector sheet below stays
+        // outside the transition entirely.
+        @Composable
+        fun tabContent(tab: EssenciaDestination) {
+            when (tab) {
+                EssenciaDestination.ForYou -> {
+                    dev.essencia.mobile.home.ForYouScreen(
+                        tasks = tasks,
+                        onToggleTask = toggleTask,
+                        onOpenCapture = { captureId ->
+                            // May name a capture beyond the loaded
+                            // Library pages; the inspector resolves it
+                            // by id below (ADR-0076).
+                            inspectorId = captureId
+                        },
+                    )
+                }
+                EssenciaDestination.Library -> {
+                    dev.essencia.mobile.library.LibraryScreen(
+                        notes = notes,
+                        processor = processor,
+                        onOpenNote = { inspectorId = it.id },
+                        collections = collections,
+                        onCreateCollection = { name ->
+                            val current = handle
+                            if (current != null) {
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            current.saveCollection(
+                                                CollectionFfi(
+                                                    id = "",
+                                                    sourceId = "local",
+                                                    name = name,
+                                                    kind = "manual",
+                                                    rule = null,
+                                                    hlc = "",
+                                                    originDevice = "",
+                                                    deleted = false,
+                                                ),
+                                            )
+                                        }
+                                        loadCollections(current)
+                                        dev.essencia.mobile.sync.AutoSync.schedule(context)
+                                        processor.notice = "Collection created."
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        processor.error =
+                                            e.message ?: "could not create collection"
                                     }
-                                    loadCollections(current)
-                                    dev.essencia.mobile.sync.AutoSync.schedule(context)
-                                    processor.notice = "Collection created."
-                                } catch (e: kotlinx.coroutines.CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    processor.error =
-                                        e.message ?: "could not create collection"
                                 }
                             }
-                        }
-                    },
-                    onDeleteCollection = { collection ->
-                        val current = handle
-                        if (current != null) {
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        current.deleteCollection(collection.id)
+                        },
+                        onDeleteCollection = { collection ->
+                            val current = handle
+                            if (current != null) {
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            current.deleteCollection(collection.id)
+                                        }
+                                        loadCollections(current)
+                                        processor.refreshNotes()
+                                        dev.essencia.mobile.sync.AutoSync.schedule(context)
+                                        processor.notice = "Collection deleted."
+                                    } catch (e: kotlinx.coroutines.CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        processor.error =
+                                            e.message ?: "could not delete collection"
                                     }
-                                    loadCollections(current)
+                                }
+                            }
+                        },
+                    )
+                }
+                EssenciaDestination.Search -> {
+                    // System back dismisses search first (tabs restored,
+                    // query cleared) instead of exiting the app (ADR-0016);
+                    // while the keyboard is up the IME consumes the first
+                    // back press itself, so this catches the next one.
+                    BackHandler(enabled = searchActive) { concludeSearch() }
+                    dev.essencia.mobile.search.SearchScreen(
+                        notes = notes,
+                        onOpenNote = { inspectorId = it.id },
+                        query = searchQuery,
+                        onSearchFts = { q ->
+                            val current = handle
+                            if (current == null) {
+                                emptyList()
+                            } else {
+                                withContext(Dispatchers.IO) {
+                                    current.searchCaptures(q, 100u)
+                                }
+                            }
+                        },
+                    )
+                }
+                EssenciaDestination.Settings -> {
+                    dev.essencia.mobile.setup.SettingsScreen(
+                        core = handle,
+                        deviceId = deviceId,
+                        transport = transport,
+                        trashCount = trashCount,
+                        onSyncNow = {
+                            if (needsNotifPermission) {
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                startSyncWithFirstPaired()
+                            }
+                        },
+                        onOpenPairing = { showPairing = true },
+                        onOpenTrash = { showTrash = true },
+                        onDataChanged = {
+                            dev.essencia.mobile.sync.AutoSync.schedule(context)
+                            val current = handle
+                            if (current != null) {
+                                scope.launch {
                                     processor.refreshNotes()
-                                    dev.essencia.mobile.sync.AutoSync.schedule(context)
-                                    processor.notice = "Collection deleted."
-                                } catch (e: kotlinx.coroutines.CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    processor.error =
-                                        e.message ?: "could not delete collection"
+                                    loadCollections(current)
+                                    trashCount = withContext(Dispatchers.IO) {
+                                        current.listTrashedCaptures(50u).size
+                                    }
                                 }
                             }
-                        }
-                    },
-                )
-            }
-            EssenciaDestination.Search -> {
-                // System back dismisses search first (tabs restored,
-                // query cleared) instead of exiting the app (ADR-0016);
-                // while the keyboard is up the IME consumes the first
-                // back press itself, so this catches the next one.
-                BackHandler(enabled = searchActive) { concludeSearch() }
-                dev.essencia.mobile.search.SearchScreen(
-                    notes = notes,
-                    onOpenNote = { inspectorId = it.id },
-                    query = searchQuery,
-                    onSearchFts = { q ->
-                        val current = handle
-                        if (current == null) {
-                            emptyList()
-                        } else {
-                            withContext(Dispatchers.IO) {
-                                current.searchCaptures(q, 100u)
+                        },
+                        themeMode = themeMode,
+                        extraDark = extraDark,
+                        onThemeModeChange = onThemeModeChange,
+                        onExtraDarkChange = onExtraDarkChange,
+                        pageName = settingsPageName,
+                        onPageChange = { settingsPageName = it },
+                        onClipboardSuggestChange = { enabled ->
+                            if (enabled) {
+                                processor.probeClipboard()
+                            } else {
+                                processor.clearClipboardSuggestion()
                             }
-                        }
-                    },
-                )
-            }
-            EssenciaDestination.Settings -> {
-                dev.essencia.mobile.setup.SettingsScreen(
-                    core = handle,
-                    deviceId = deviceId,
-                    transport = transport,
-                    trashCount = trashCount,
-                    onSyncNow = {
-                        if (needsNotifPermission) {
-                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            startSyncWithFirstPaired()
-                        }
-                    },
-                    onOpenPairing = { showPairing = true },
-                    onOpenTrash = { showTrash = true },
-                    onDataChanged = {
-                        dev.essencia.mobile.sync.AutoSync.schedule(context)
-                        val current = handle
-                        if (current != null) {
-                            scope.launch {
-                                processor.refreshNotes()
-                                loadCollections(current)
-                                trashCount = withContext(Dispatchers.IO) {
-                                    current.listTrashedCaptures(50u).size
-                                }
-                            }
-                        }
-                    },
-                    themeMode = themeMode,
-                    extraDark = extraDark,
-                    onThemeModeChange = onThemeModeChange,
-                    onExtraDarkChange = onExtraDarkChange,
-                    pageName = settingsPageName,
-                    onPageChange = { settingsPageName = it },
-                    onClipboardSuggestChange = { enabled ->
-                        if (enabled) {
-                            processor.probeClipboard()
-                        } else {
-                            processor.clearClipboardSuggestion()
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
         }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { size ->
+                    transitionWidthPx = size.width.toFloat()
+                },
+        ) {
+            val incomingTab = dragTarget
+            if (incomingTab != null) {
+                val dir =
+                    if (incomingTab.ordinal > destination.ordinal) 1f else -1f
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .offset {
+                            val x =
+                                if (settling) settleAnim.value else dragPx
+                            IntOffset(
+                                (x + dir * transitionWidthPx).roundToInt(),
+                                0,
+                            )
+                        },
+                ) {
+                    tabContent(incomingTab)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .offset {
+                        val x = if (settling) settleAnim.value else dragPx
+                        IntOffset(x.roundToInt(), 0)
+                    },
+            ) {
+                tabContent(destination)
+            }
         }
+
         // Inspector resolution (ADR-0076): loaded pages first, then
         // a by-id fetch — For You task sources and FTS search
         // results can name captures beyond the loaded pages.
@@ -1049,7 +1144,7 @@ internal fun EssenciaScaffoldScreen(
         }
         EssenciaBottomBar(
             destination = destination,
-            onSelect = selectDestination,
+            onSelect = selectDestinationAnimated,
             // Search-input mode only (ADR-0016): the dock carries
             // imePadding and rises with the keyboard; in tab mode the
             // modifier has no IME padding at all — pinned at the bottom
