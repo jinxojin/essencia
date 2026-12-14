@@ -13,8 +13,14 @@
 //! for parity; the code here is written against the core domain
 //! types. No I/O: the shell decides where files land (a timestamped
 //! folder under a user-picked location on Android).
+//!
+//! Media bytes never enter this text tree (ADR-0096): the shell
+//! additionally copies the blob files named by
+//! [`WorkspaceBackup::media_hashes`] into a `media/` sidecar
+//! folder when the user opts in, and verifies them by hash on
+//! import. `backup.json` itself is unchanged by that layer.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
@@ -131,6 +137,31 @@ impl WorkspaceBackup {
         Ok(())
     }
 
+    /// Every distinct media blob hash referenced by active or
+    /// trashed captures (`image_asset` + `audio_asset`), first-seen
+    /// order, malformed values dropped. The backup tree itself
+    /// stays text-only (these hashes ride inside `backup.json`);
+    /// the shell copies the referenced blob files — blobs are
+    /// content-addressed, so files are named by hash under a
+    /// `media/` folder and verified on import. Trashed captures
+    /// are included: their records travel in `backup.json`, so
+    /// their media must too or they would restore broken.
+    pub fn media_hashes(&self) -> Vec<String> {
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut hashes = Vec::new();
+        for capture in self.captures.iter().chain(&self.trashed_captures) {
+            for asset in [capture.image_asset.as_ref(), capture.audio_asset.as_ref()]
+                .into_iter()
+                .flatten()
+            {
+                if crate::crypto::is_valid_blob_hash(asset) && seen.insert(asset.clone()) {
+                    hashes.push(asset.clone());
+                }
+            }
+        }
+        hashes
+    }
+
     /// Serialize to the pretty-printed lossless `backup.json` payload
     /// (human-inspectable; round-trips via [`BackupSnapshot::from_json`]).
     pub fn to_json(&self) -> Result<String, String> {
@@ -167,6 +198,7 @@ impl WorkspaceBackup {
             ));
         }
         Ok(BackupFiles {
+            media_hashes: self.media_hashes(),
             files,
             capture_count: self.captures.len(),
             task_count: self.tasks.len(),
@@ -196,6 +228,10 @@ pub struct BackupImportOutcome {
 /// The rendered backup tree plus its summary counts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackupFiles {
+    /// Distinct valid media blob hashes referenced by the captures
+    /// (see [`WorkspaceBackup::media_hashes`]); the shell copies
+    /// these blob files under `media/` when media is included.
+    pub media_hashes: Vec<String>,
     /// `(relative path inside the backup folder, contents)` in write
     /// order: `backup.json`, `TASKS.md`, `COLLECTIONS.md`, then one
     /// `captures/<slug>.md` per active capture.
@@ -449,6 +485,34 @@ mod tests {
             capture_id,
             stamp: stamp(),
         }
+    }
+
+    #[test]
+    fn media_hashes_dedupes_valid_refs_across_active_and_trashed() {
+        let img = "a".repeat(64);
+        let audio = "b".repeat(64);
+        let mut first = fixture_capture();
+        first.image_asset = Some(img.clone());
+        first.audio_asset = Some(audio.clone());
+        let mut second = fixture_capture();
+        // Duplicate of the first capture's image: counted once.
+        second.image_asset = Some(img.clone());
+        // Malformed refs are dropped, never offered to the shell.
+        second.audio_asset = Some("../escape".to_string());
+        let mut trashed = fixture_capture();
+        trashed.image_asset = Some("c".repeat(64));
+
+        let backup = WorkspaceBackup {
+            captures: vec![first, second],
+            events: Vec::new(),
+            tasks: Vec::new(),
+            collections: Vec::new(),
+            trashed_captures: vec![trashed],
+        };
+
+        assert_eq!(backup.media_hashes(), vec![img, audio, "c".repeat(64)],);
+        let rendered = backup.files().expect("render backup files");
+        assert_eq!(rendered.media_hashes.len(), 3);
     }
 
     #[test]

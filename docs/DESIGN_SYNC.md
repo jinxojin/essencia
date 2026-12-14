@@ -72,7 +72,7 @@ read there, never restate from memory).
 | Domain records, schema, migrations | Owner (allocates numbers) | Byte copies + additive sync migrations | **Same** (PRINCIPLES §4) |
 | HLC, dual stamps, tag/link group ownership | ADR-0005 | ADR-0005 | **Same** |
 | Sync protocol, pairing, sealing, tombstones | Peer sync (Phase A/B) | Peer sync | **Same** wire; UI placement differs |
-| Backup format (`backup.json` + Markdown files, core-rendered) | Export | Export via SAF + **import merge** (mobile-only, ADR-0075) | **Same format**; import is mobile-ahead |
+| Backup format (`backup.json` + Markdown files, core-rendered) | Export (records-only) | Export via SAF + **import merge** (mobile-only, ADR-0075) + optional **`media/<hash>` sidecar** (default on, ADR-0096) | **Same JSON schema**; media sidecar + import are mobile-ahead — desktop adoption open |
 | Trash (30-day purge + empty) | Yes | Yes | **Same** semantics |
 | AI extraction contract (built-in prompt, JSON schema, fallback honesty) | Desktop prompt | Same built-in prompt; mobile *extra instructions* append locally, unsynced (ADR-0084) | **Same** contract; additive mobile preference recorded |
 | AI field ownership on save/enrich | ADR-0005 | ADR-0005 | **Same** |

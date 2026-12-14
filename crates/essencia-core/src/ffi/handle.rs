@@ -40,6 +40,20 @@ impl CoreHandle {
         }))
     }
 
+    /// The whole workspace as a backup snapshot (active + trashed).
+    /// Rust-only helper kept out of the `#[uniffi::export]` impl.
+    fn load_workspace_backup(&self) -> Result<crate::backup::WorkspaceBackup, CoreError> {
+        const BACKUP_LIMIT: usize = 100_000;
+        let inner = self.lock()?;
+        Ok(crate::backup::WorkspaceBackup {
+            captures: inner.db.list_captures(BACKUP_LIMIT)?,
+            events: inner.db.list_space_events(BACKUP_LIMIT)?,
+            tasks: inner.db.list_tasks(BACKUP_LIMIT)?,
+            collections: inner.db.list_collections(BACKUP_LIMIT)?,
+            trashed_captures: inner.db.list_trashed_captures(BACKUP_LIMIT)?,
+        })
+    }
+
     /// The shared workspace behind this handle (Rust-only, not exported
     /// over UniFFI): the transport bridge (ADR-0006) borrows the same
     /// `Arc` so a sync session and Kotlin calls share one engine.
@@ -771,22 +785,45 @@ impl CoreHandle {
             .collect())
     }
 
+    /// Media size preview for a backup export: stats every distinct
+    /// referenced blob under `blob_dir` (the shell's blob store).
+    /// Missing files are counted, not errors — the export reports
+    /// them honestly instead of failing.
+    pub fn backup_media_summary(
+        &self,
+        blob_dir: String,
+    ) -> Result<BackupMediaSummaryFfi, CoreError> {
+        if blob_dir.trim().is_empty() {
+            return Err(failure("blob directory required"));
+        }
+        let hashes = self.load_workspace_backup()?.media_hashes();
+        let dir = std::path::Path::new(&blob_dir);
+        let mut summary = BackupMediaSummaryFfi {
+            file_count: 0,
+            total_bytes: 0,
+            missing_count: 0,
+        };
+        for hash in &hashes {
+            match std::fs::metadata(dir.join(hash)) {
+                Ok(meta) if meta.is_file() => {
+                    summary.file_count += 1;
+                    summary.total_bytes += meta.len();
+                }
+                _ => summary.missing_count += 1,
+            }
+        }
+        Ok(summary)
+    }
+
     /// Renders the full workspace backup (ADR-0036): `backup.json`,
     /// `TASKS.md`, `COLLECTIONS.md`, and one Markdown file per active
     /// capture, mirroring the desktop exporter's file tree. Pure
     /// rendering over the store snapshot — the shell owns writing.
     pub fn render_workspace_backup(&self) -> Result<BackupFilesFfi, CoreError> {
-        const BACKUP_LIMIT: usize = 100_000;
-        let inner = self.lock()?;
-        let backup = crate::backup::WorkspaceBackup {
-            captures: inner.db.list_captures(BACKUP_LIMIT)?,
-            events: inner.db.list_space_events(BACKUP_LIMIT)?,
-            tasks: inner.db.list_tasks(BACKUP_LIMIT)?,
-            collections: inner.db.list_collections(BACKUP_LIMIT)?,
-            trashed_captures: inner.db.list_trashed_captures(BACKUP_LIMIT)?,
-        };
+        let backup = self.load_workspace_backup()?;
         let rendered = backup.files().map_err(|e| failure(&e))?;
         Ok(BackupFilesFfi {
+            media_hashes: rendered.media_hashes,
             files: rendered
                 .files
                 .into_iter()

@@ -109,3 +109,21 @@ pub fn decode_pairing_payload(code: String) -> Result<PairingPayloadFfi, CoreErr
 pub fn blob_hash(bytes: Vec<u8>) -> String {
     crate::crypto::content_hash(&bytes)
 }
+
+/// BLAKE3 hex digest of a file, streamed (a long voice recording is
+/// never buffered whole). The shell uses this to verify backup
+/// `media/` files against their content-addressed names on import
+/// before admitting them into the blob store.
+#[uniffi::export]
+pub fn blob_hash_file(path: String) -> Result<String, CoreError> {
+    let mut file = std::fs::File::open(&path).map_err(|_| CoreError::Failure {
+        text: "blob file could not be read".to_string(),
+    })?;
+    let mut hasher = blake3::Hasher::new();
+    hasher
+        .update_reader(&mut file)
+        .map_err(|_| CoreError::Failure {
+            text: "blob file could not be read".to_string(),
+        })?;
+    Ok(hasher.finalize().to_hex().to_string())
+}

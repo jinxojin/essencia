@@ -312,6 +312,10 @@ pub struct BackupTextFileFfi {
 /// writes into a timestamped folder, plus the summary counts.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct BackupFilesFfi {
+    /// Distinct media blob hashes referenced by the captures; the
+    /// shell copies `blob_dir/<hash>` files under `media/` when
+    /// the user includes media in the backup.
+    pub media_hashes: Vec<String>,
     pub files: Vec<BackupTextFileFfi>,
     pub capture_count: u32,
     pub task_count: u32,
@@ -328,6 +332,17 @@ pub struct BackupImportFfi {
     pub tasks: u32,
     pub collections: u32,
     pub events: u32,
+}
+
+/// Size preview for a media-including backup: how many distinct
+/// referenced blobs exist under the shell's blob directory, their
+/// total bytes, and how many referenced blobs are missing there
+/// (reported honestly in Settings instead of failing the export).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct BackupMediaSummaryFfi {
+    pub file_count: u32,
+    pub total_bytes: u64,
+    pub missing_count: u32,
 }
 
 /// Plain-data calendar-event record.

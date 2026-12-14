@@ -82,6 +82,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.essencia_core.BackupMediaSummaryFfi
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.PairedDeviceFfi
 import uniffi.essencia_core.SyncFailureFfi
@@ -207,11 +208,25 @@ fun SettingsScreen(
     var backupImporting by remember { mutableStateOf(false) }
     var backupImportResult by remember { mutableStateOf<String?>(null) }
     var backupImportError by remember { mutableStateOf<String?>(null) }
+    // Include-media switch (2026-12-14): persisted, default on.
+    // The summary is the size preview under the switch; refreshed
+    // on open and after each export/import (backfill/import change
+    // what exists under blobs/).
+    var backupIncludeMedia by remember {
+        mutableStateOf(WorkspaceBackup.includeMedia(context))
+    }
+    var backupMediaSummary by remember {
+        mutableStateOf<BackupMediaSummaryFfi?>(null)
+    }
+    var backupMediaTick by remember { mutableIntStateOf(0) }
 
     var startBackupImport: (Uri) -> Unit = {}
 
+    // Folder pick (2026-12-14): a backup's media/ files are only
+    // reachable through a tree grant — a single-file pick of
+    // backup.json cannot read its sibling media folder.
     val backupImportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
+        ActivityResultContracts.OpenDocumentTree(),
     ) { uri ->
         if (uri != null) {
             startBackupImport(uri)
@@ -226,22 +241,16 @@ fun SettingsScreen(
             backupImportResult = null
             settingsScope.launch {
                 try {
-                    val counts = withContext(Dispatchers.IO) {
-                        val json = context.contentResolver
-                            .openInputStream(uri)
-                            ?.bufferedReader()
-                            ?.use { it.readText() }
-                            ?: throw IllegalStateException(
-                                "could not read that file",
-                            )
-                        currentCore.importWorkspaceBackup(json)
+                    val run = withContext(Dispatchers.IO) {
+                        WorkspaceBackup.importBackup(context, currentCore, uri)
                     }
+                    val counts = run.counts
                     val total = counts.captures + counts.trashedCaptures +
                         counts.tasks + counts.collections + counts.events
-                    backupImportResult = if (total == 0u) {
-                        "Already up to date — nothing new to import"
-                    } else {
-                        buildString {
+                    backupImportResult = buildString {
+                        if (total == 0u) {
+                            append("Already up to date — nothing new to import")
+                        } else {
                             append("Imported: ${counts.captures} captures")
                             if (counts.trashedCaptures > 0u) {
                                 append(" · ${counts.trashedCaptures} trashed")
@@ -250,7 +259,23 @@ fun SettingsScreen(
                             append(" · ${counts.collections} collections")
                             append(" · ${counts.events} events")
                         }
+                        val media = run.media
+                        if (!media.folderFound) {
+                            append("\nNo media folder — records only.")
+                        } else {
+                            append("\nMedia: ${media.imported} files imported")
+                            if (media.alreadyPresent > 0) {
+                                append(" · ${media.alreadyPresent} already present")
+                            }
+                            if (media.failed > 0) {
+                                append(" · ${media.failed} failed verification")
+                            }
+                            if (media.skipped > 0) {
+                                append(" · ${media.skipped} skipped")
+                            }
+                        }
                     }
+                    backupMediaTick++
                     onDataChanged()
                 } catch (e: CancellationException) {
                     throw e
@@ -291,9 +316,15 @@ fun SettingsScreen(
             settingsScope.launch {
                 try {
                     val outcome = withContext(Dispatchers.IO) {
-                        WorkspaceBackup.export(context, currentCore, treeUri)
+                        WorkspaceBackup.export(
+                            context,
+                            currentCore,
+                            treeUri,
+                            backupIncludeMedia,
+                        )
                     }
                     backupResult = outcome
+                    backupMediaTick++
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: SecurityException) {
@@ -481,6 +512,17 @@ fun SettingsScreen(
         }
     }
 
+    // Media size preview under the backup switch; refreshed when
+    // the core opens and after each export/import above.
+    LaunchedEffect(core, backupMediaTick) {
+        val currentCore = core ?: return@LaunchedEffect
+        backupMediaSummary = withContext(Dispatchers.IO) {
+            runCatching {
+                WorkspaceBackup.mediaSummary(context, currentCore)
+            }.getOrNull()
+        }
+    }
+
     val page = pageName?.let { name ->
         SetupPage.entries.firstOrNull { it.name == name }
     }
@@ -617,10 +659,31 @@ fun SettingsScreen(
                         onExportBackup = { uri -> startBackupExport(uri) },
                         onPickBackupFolder = { backupTreeLauncher.launch(null) },
                         onImportBackup = {
-                            backupImportLauncher.launch(
-                                arrayOf("application/json", "text/plain"),
-                            )
+                            backupImportLauncher.launch(null)
                         },
+                        backupIncludeMedia = backupIncludeMedia,
+                        onBackupIncludeMediaChange = { enabled ->
+                            backupIncludeMedia = enabled
+                            WorkspaceBackup.setIncludeMedia(context, enabled)
+                        },
+                        backupMediaSummaryText = backupMediaSummary?.let { summary ->
+                            if (summary.fileCount == 0u && summary.missingCount == 0u) {
+                                "No media files on this device yet."
+                            } else {
+                                buildString {
+                                    append(
+                                        "${summary.fileCount} files · " +
+                                            "${formatBytes(summary.totalBytes.toLong())}.",
+                                    )
+                                    if (summary.missingCount > 0u) {
+                                        append(
+                                            " ${summary.missingCount} referenced " +
+                                                "files are missing on this device.",
+                                        )
+                                    }
+                                }
+                            }
+                        } ?: "Measuring media…",
                     )
                     SetupPage.Sync -> SettingsSyncPage(
                         deviceId = deviceId,

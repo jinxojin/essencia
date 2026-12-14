@@ -191,6 +191,20 @@ fn ffi_blob_hash_matches_core() {
     );
 }
 
+#[test]
+fn ffi_blob_hash_file_streams_and_matches_core() {
+    let path = std::env::temp_dir().join(format!(
+        "essencia-blob-hash-file-test-{}",
+        std::process::id()
+    ));
+    std::fs::write(&path, b"hello").unwrap();
+    let streamed = blob_hash_file(path.to_string_lossy().into_owned()).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(streamed, crate::crypto::content_hash(b"hello"));
+    // Missing file is a secret-free error, never a panic.
+    assert!(blob_hash_file("/nonexistent/essencia-blob".to_string()).is_err());
+}
+
 fn handle() -> (Arc<CoreHandle>, String, String) {
     let device = generate_device_identity();
     let vault = generate_vault_key();

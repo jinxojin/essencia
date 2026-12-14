@@ -36,6 +36,9 @@ internal fun SettingsStoragePage(
     onExportBackup: (Uri) -> Unit,
     onPickBackupFolder: () -> Unit,
     onImportBackup: () -> Unit,
+    backupIncludeMedia: Boolean = true,
+    onBackupIncludeMediaChange: (Boolean) -> Unit = {},
+    backupMediaSummaryText: String? = null,
 ) {
     val colors = EssenciaTheme.colors
 val context = LocalContext.current
@@ -69,7 +72,9 @@ val context = LocalContext.current
         SettingsCardDescription(
             "Export every capture, task, and collection to a " +
                 "folder with Markdown notes and a lossless backup.json. " +
-                "Import merges a backup.json back in — newer local " +
+                "With media on below, image and voice files ride " +
+                "along under media/ so an import restores them too. " +
+                "Import merges a backup folder back in — newer local " +
                 "changes win, nothing is deleted.",
         )
         if (backupExporting || backupImporting) {
@@ -78,6 +83,18 @@ val context = LocalContext.current
                 if (backupImporting) "IMPORTING" else "EXPORTING",
             )
         }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+        SettingsSwitchSection(
+            title = "Include images and voice",
+            description = "Copy image and voice files into the " +
+                "backup folder under media/. Off exports text " +
+                "only — imported notes keep transcripts and " +
+                "captions but have no pictures or playable audio." +
+                (backupMediaSummaryText?.let { " $it" } ?: ""),
+            checked = backupIncludeMedia,
+            enabled = coreAvailable && !backupExporting && !backupImporting,
+            onCheckedChange = onBackupIncludeMediaChange,
+        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         // Constant label (essencia-design-eng): busy state is the
         // EXPORTING badge above + disabled, never a text swap.
@@ -103,7 +120,18 @@ val context = LocalContext.current
                     "${outcome.captureCount} captures · " +
                     "${outcome.taskCount} tasks · " +
                     "${outcome.collectionCount} collections · " +
-                    "${outcome.eventCount} events",
+                    "${outcome.eventCount} events\n" +
+                    if (outcome.mediaIncluded) {
+                        "Media: ${outcome.mediaCount} files · " +
+                            "${formatBytes(outcome.mediaBytes)}" +
+                            if (outcome.mediaMissing > 0) {
+                                " · ${outcome.mediaMissing} missing"
+                            } else {
+                                ""
+                            }
+                    } else {
+                        "Media: not included"
+                    },
             )
         }
         backupError?.let { msg ->
