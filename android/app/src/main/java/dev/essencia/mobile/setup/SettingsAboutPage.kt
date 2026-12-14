@@ -258,7 +258,8 @@ internal fun SettingsAboutPage() {
             exit = fadeOut(tween(150)) + shrinkVertically(tween(150)),
         ) {
             if (release != null) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                // Usual button-pair gap (md, as Sync now/Pair device).
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 if (!canInstall) {
                     EssenciaButton(
                         label = "Allow app installs",

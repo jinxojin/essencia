@@ -395,13 +395,15 @@ fun CaptureInspectorSheet(
                 }
             }
             if (collections.any { it.kind != "smart" }) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                // Grouping tuned on device (2026-12-14): generous
+                // space above the label (separates it from the tasks
+                // group), pills hug the label below it.
+                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                 // Discoverability label (2026-12-14): the pills toggle
                 // membership directly, but nothing said so — a small
                 // muted label above them, unlike the removed DETAIL /
                 // BODY meta headers (ADR-0020).
                 EssenciaSectionLabel("ADD TO A COLLECTION")
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
