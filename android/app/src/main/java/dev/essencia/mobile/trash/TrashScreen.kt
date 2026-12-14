@@ -1,5 +1,6 @@
 package dev.essencia.mobile.trash
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,6 +23,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import dev.essencia.mobile.components.EssenciaBackHeader
@@ -62,8 +64,9 @@ internal fun localTimestampNow(): String =
  * Settings > Storage as a full-screen swap; system Back returns to
  * Settings via the scaffold's BackHandler (ADR-0035). Cards mirror
  * the Library/Search anatomy (ADR-0030/0034): SemiBold title with
- * the mono stamp at its right, hug-content preview, right-aligned
- * actions.
+ * the mono stamp at its right, hug-content preview; tapping a card
+ * opens the trash-tailored inspector (Restore / Delete permanently),
+ * the same sheet the Library Trash pill opens.
  */
 @Composable
 fun TrashScreen(
@@ -73,9 +76,12 @@ fun TrashScreen(
     now: java.time.Instant = java.time.Instant.now(),
 ) {
     val colors = EssenciaTheme.colors
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
-    var pendingPurge by remember { mutableStateOf<CaptureFfi?>(null) }
+    // Tapping a row opens the same trash-tailored inspector as
+    // the Library Trash pill (Restore / Delete permanently).
+    var selected by remember { mutableStateOf<CaptureFfi?>(null) }
     var pendingEmptyTrash by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -98,6 +104,36 @@ fun TrashScreen(
     fun reload() {
         refreshTick++
         onChanged()
+    }
+
+    fun restoreCapture(note: CaptureFfi) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { core.restoreCapture(note.id) }
+                error = null
+                selected = null
+                reload()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "could not restore this note"
+            }
+        }
+    }
+
+    fun deleteCaptureForever(note: CaptureFfi) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { core.deleteCapture(note.id) }
+                error = null
+                selected = null
+                reload()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "could not delete this note forever"
+            }
+        }
     }
 
     Column(
@@ -145,7 +181,7 @@ fun TrashScreen(
                 contentPadding = PaddingValues(bottom = EssenciaSpacing.xl),
             ) {
                 items(items, key = { it.id }) { note ->
-                    EssenciaCard {
+                    EssenciaCard(modifier = Modifier.clickable { selected = note }) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.Top,
@@ -186,39 +222,6 @@ fun TrashScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                        // Right-aligned actions, matching card rhythm.
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            EssenciaButton(
-                                label = "Restore",
-                                variant = EssenciaButtonVariant.Secondary,
-                                onClick = {
-                                    scope.launch {
-                                        try {
-                                            withContext(Dispatchers.IO) {
-                                                core.restoreCapture(note.id)
-                                            }
-                                            error = null
-                                            reload()
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (e: Exception) {
-                                            error = e.message
-                                                ?: "could not restore this note"
-                                        }
-                                    }
-                                },
-                            )
-                            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                            EssenciaButton(
-                                label = "Delete forever",
-                                variant = EssenciaButtonVariant.Destructive,
-                                onClick = { pendingPurge = note },
-                            )
-                        }
                     }
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 }
@@ -226,58 +229,27 @@ fun TrashScreen(
         }
     }
 
-    pendingPurge?.let { note ->
-        EssenciaModalSheet(onDismiss = { pendingPurge = null }) {
-            Text(
-                "Delete forever?",
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Text(
-                "\"${note.title.ifBlank { "(untitled)" }}\" will be permanently " +
-                    "deleted on this phone and every paired device. This cannot " +
-                    "be undone.",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaDivider()
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                EssenciaButton(
-                    label = "Cancel",
-                    variant = EssenciaButtonVariant.Ghost,
-                    onClick = { pendingPurge = null },
-                )
-                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                EssenciaButton(
-                    label = "Delete forever",
-                    variant = EssenciaButtonVariant.Destructive,
-                    onClick = {
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    core.deleteCapture(note.id)
-                                }
-                                error = null
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                error = e.message
-                                    ?: "could not delete this note forever"
-                            }
-                            pendingPurge = null
-                            reload()
-                        }
-                    },
-                )
-            }
-        }
+    // Same trash-tailored inspector as the Library Trash pill:
+    // Restore, or Delete permanently behind its confirm sheet.
+    selected?.let { note ->
+        dev.essencia.mobile.library.CaptureInspectorSheet(
+            note = note,
+            processing = false,
+            processEnabled = false,
+            imageFile = note.imageAsset?.let {
+                java.io.File(context.filesDir, "blobs/$it")
+            },
+            audioFile = dev.essencia.mobile.library.resolvePlayableAudio(
+                note.audioPath,
+                note.audioAsset,
+                java.io.File(context.filesDir, "blobs"),
+            ),
+            onProcess = {},
+            onTrash = null,
+            onRestore = { restoreCapture(note) },
+            onDeleteForever = { deleteCaptureForever(note) },
+            onClose = { selected = null },
+        )
     }
 
     if (pendingEmptyTrash) {

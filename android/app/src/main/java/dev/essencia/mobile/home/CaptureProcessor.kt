@@ -418,6 +418,43 @@ class CaptureProcessor(
         }
     }
 
+    /** Restores a trashed capture (Trash inspector/Library Trash). */
+    fun restoreNote(note: CaptureFfi) {
+        val current = getHandle() ?: return
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { current.restoreCapture(note.id) }
+                refreshNotes()
+                refreshTrashedNotes()
+                noteWritten()
+                onTrashed()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "could not restore note"
+            }
+        }
+    }
+
+    /** Permanently deletes a trashed capture (confirmed in the
+     *  trash-tailored inspector before this is called). */
+    fun deleteCaptureForever(note: CaptureFfi) {
+        val current = getHandle() ?: return
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { current.deleteCapture(note.id) }
+                refreshNotes()
+                refreshTrashedNotes()
+                noteWritten()
+                onTrashed()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "could not delete note forever"
+            }
+        }
+    }
+
     /** Replace a capture's collection memberships (ADR-0079). */
     fun setCaptureCollections(note: CaptureFfi, collectionIds: List<String>) {
         val current = getHandle() ?: return

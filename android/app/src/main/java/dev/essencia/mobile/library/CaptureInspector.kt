@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -98,6 +99,11 @@ fun CaptureInspectorSheet(
     audioFile: File?,
     onProcess: () -> Unit,
     onTrash: (() -> Unit)?,
+    // Trash-mode actions (2026-12-14): when the capture is
+    // trashed these replace Trash/Process/Edit — Restore, or
+    // Delete permanently behind a confirm sheet.
+    onRestore: (() -> Unit)? = null,
+    onDeleteForever: (() -> Unit)? = null,
     onClose: () -> Unit,
     // Collections (ADR-0079): manual memberships toggle as pills,
     // smart collections show read-only (membership is derived).
@@ -129,6 +135,8 @@ fun CaptureInspectorSheet(
     var editing by remember(note.id) { mutableStateOf(false) }
     var titleDraft by remember(note.id) { mutableStateOf(note.title) }
     var bodyDraft by remember(note.id) { mutableStateOf(note.body) }
+    val trashed = note.trashedAt != null
+    var showDeleteForeverConfirm by remember(note.id) { mutableStateOf(false) }
 
     EssenciaModalSheet(onDismiss = onClose) {
         // No inner padding: EssenciaModalSheet already insets content
@@ -490,7 +498,7 @@ fun CaptureInspectorSheet(
                             editing = false
                         },
                     )
-                } else if (onSaveEdit != null) {
+                } else if (onSaveEdit != null && !trashed) {
                     EssenciaButton(
                         label = "Edit",
                         variant = EssenciaButtonVariant.Ghost,
@@ -498,7 +506,7 @@ fun CaptureInspectorSheet(
                         onClick = { editing = true },
                     )
                 }
-                if (!editing && onTrash != null) {
+                if (!editing && !trashed && onTrash != null) {
                     EssenciaButton(
                         label = "Trash",
                         variant = EssenciaButtonVariant.Ghost,
@@ -506,7 +514,28 @@ fun CaptureInspectorSheet(
                         onClick = onTrash,
                     )
                 }
-                if (!editing && inspectorNeedsProcess(note.aiStatus, processing)) {
+                if (!editing && trashed) {
+                    // Trash-tailored actions: restore, or delete
+                    // permanently behind the confirm sheet below.
+                    if (onRestore != null) {
+                        EssenciaButton(
+                            label = "Restore",
+                            variant = EssenciaButtonVariant.Primary,
+                            enabled = !processing,
+                            onClick = onRestore,
+                        )
+                        Spacer(modifier = Modifier.width(EssenciaSpacing.md))
+                    }
+                    if (onDeleteForever != null) {
+                        EssenciaButton(
+                            label = "Delete permanently",
+                            variant = EssenciaButtonVariant.Destructive,
+                            enabled = !processing,
+                            onClick = { showDeleteForeverConfirm = true },
+                        )
+                    }
+                }
+                if (!editing && !trashed && inspectorNeedsProcess(note.aiStatus, processing)) {
                     // The sheet's single Execute (AI-proceed): Essential
                     // Yellow while processable; disabled surface while
                     // busy or another capture holds the processing slot.
@@ -515,6 +544,44 @@ fun CaptureInspectorSheet(
                         variant = EssenciaButtonVariant.Execute,
                         enabled = processEnabled && !processing,
                         onClick = onProcess,
+                    )
+                }
+            }
+        }
+        if (showDeleteForeverConfirm) {
+            EssenciaModalSheet(onDismiss = { showDeleteForeverConfirm = false }) {
+                Text(
+                    "Delete permanently?",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Text(
+                    "\"${note.title.ifBlank { "(untitled)" }}\" will be " +
+                        "permanently deleted on this phone and every " +
+                        "paired device. This cannot be undone.",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    EssenciaButton(
+                        label = "Cancel",
+                        variant = EssenciaButtonVariant.Ghost,
+                        onClick = { showDeleteForeverConfirm = false },
+                    )
+                    Spacer(modifier = Modifier.width(EssenciaSpacing.md))
+                    EssenciaButton(
+                        label = "Delete permanently",
+                        variant = EssenciaButtonVariant.Destructive,
+                        onClick = {
+                            showDeleteForeverConfirm = false
+                            onDeleteForever?.invoke()
+                        },
                     )
                 }
             }

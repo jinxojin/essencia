@@ -844,6 +844,14 @@ internal fun EssenciaScaffoldScreen(
                     processor.trashNote(inspectorNote)
                     inspectorId = null
                 },
+                onRestore = {
+                    processor.restoreNote(inspectorNote)
+                    inspectorId = null
+                },
+                onDeleteForever = {
+                    processor.deleteCaptureForever(inspectorNote)
+                    inspectorId = null
+                },
                 onClose = { inspectorId = null },
                 collections = collections,
                 onToggleCollection = { collection, member ->

@@ -609,6 +609,13 @@ fn inspector_context_and_delete_task() {
     assert_eq!(context.smart_counts[0].collection_id, smart.id);
     assert_eq!(context.smart_counts[0].count, 2);
 
+    // Trashed sources resolve too (the Trash inspector opens
+    // them): context loads instead of "capture not found".
+    handle.trash_capture(source.id.clone()).unwrap();
+    let context = handle.inspector_context(source.id.clone()).unwrap();
+    assert_eq!(context.tasks.len(), 1);
+    handle.restore_capture(source.id.clone()).unwrap();
+
     // Unknown captures fail honestly.
     assert!(
         handle

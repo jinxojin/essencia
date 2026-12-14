@@ -631,9 +631,17 @@ impl CoreHandle {
                 break;
             }
         }
-        let Some(_source) = all.iter().find(|capture| capture.id == entity) else {
+        // Existence includes trashed captures (the Trash inspector
+        // opens them): enumerating active captures only must not
+        // make a trashed source look missing. Smart membership
+        // and counts still derive over active captures below.
+        let source_exists = inner
+            .db
+            .capture_raw(&entity)?
+            .is_some_and(|capture| !capture.stamp.deleted);
+        if !source_exists {
             return Err(failure("capture not found"));
-        };
+        }
         // Bounded by the workspace's task/collection counts in
         // practice; both lists are small next to captures.
         let tasks = inner
