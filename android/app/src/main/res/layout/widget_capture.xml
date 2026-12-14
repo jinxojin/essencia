@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Quick-capture homescreen widget (ADR-0097, 2x2): two stacked
-     full-width pill buttons — Text (Secondary) on top, Voice
-     (Primary) below — opening the standalone composer with no
-     screenshot. Backgrounds/colors/tints are set per-palette by
+<!-- Quick-capture homescreen widget (ADR-0097, 2x2): icon-only
+     pill buttons — Text (Secondary) on top, Voice (Primary)
+     below — opening the standalone composer with no screenshot.
+     Buttons share the remaining height equally (layout_weight)
+     so the widget fills its cell and matches the Next-task
+     widget's height when placed beside it; the top button keeps
+     its original starting position (header + 10dp margin).
+     Backgrounds/colors/tints are set per-palette by
      CaptureShortcutsWidgetProvider on every update. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_capture_root"
@@ -10,7 +14,8 @@
     android:layout_height="match_parent"
     android:background="@drawable/bg_widget_surface_light"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="12dp"
+    android:paddingBottom="8dp">
 
     <TextView
         android:id="@+id/widget_capture_header"
@@ -24,52 +29,36 @@
     <LinearLayout
         android:id="@+id/widget_capture_text_row"
         android:layout_width="match_parent"
-        android:layout_height="44dp"
+        android:layout_height="0dp"
         android:layout_marginTop="10dp"
+        android:layout_weight="1"
         android:background="@drawable/bg_widget_button_secondary_light"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="16dp">
+        android:gravity="center"
+        android:orientation="horizontal">
 
         <ImageView
             android:id="@+id/widget_capture_text_icon"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
             android:contentDescription="Text capture"
             android:src="@drawable/ic_keyboard" />
-
-        <TextView
-            android:id="@+id/widget_capture_text_label"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:text="Text note"
-            android:textSize="16sp" />
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/widget_capture_voice_row"
         android:layout_width="match_parent"
-        android:layout_height="44dp"
+        android:layout_height="0dp"
         android:layout_marginTop="8dp"
+        android:layout_weight="1"
         android:background="@drawable/bg_widget_button_primary_light"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="16dp">
+        android:gravity="center"
+        android:orientation="horizontal">
 
         <ImageView
             android:id="@+id/widget_capture_voice_icon"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
             android:contentDescription="Voice capture"
             android:src="@drawable/ic_microphone" />
-
-        <TextView
-            android:id="@+id/widget_capture_voice_label"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:text="Voice note"
-            android:textSize="16sp" />
     </LinearLayout>
 </LinearLayout>

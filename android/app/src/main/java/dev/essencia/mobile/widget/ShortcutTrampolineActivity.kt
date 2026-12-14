@@ -2,6 +2,7 @@ package dev.essencia.mobile.widget
 
 import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.capture.CaptureComposerActivity
@@ -29,17 +30,33 @@ internal const val ACTION_SYNC_NOW = "dev.essencia.mobile.action.SHORTCUT_SYNC"
 
 /**
  * Exported no-display trampoline for static app shortcuts
- * (long-press the Essencia icon). Static shortcuts cannot target
- * the exported=false composer activity directly, so they land
- * here and route: Text/Voice → standalone composer (no
- * screenshot), Sync → the foreground SyncService started
- * directly in the background (the service resolves the first
- * paired peer and cold-opens the workspace when the app process
- * has no live handle — no app UI opens).
+ * (long-press the Essencia icon) AND widget capture taps.
+ * Static shortcuts cannot target the exported=false composer
+ * activity directly, so they land here and route: Text/Voice →
+ * standalone composer (no screenshot), Sync → the foreground
+ * SyncService started directly in the background (the service
+ * resolves the first paired peer and cold-opens the workspace
+ * when the app process has no live handle — no app UI opens).
+ *
+ * Routing launches through this invisible window also keeps the
+ * launcher's tap-origin launch morph (widget/shortcut position)
+ * off the composer: the morph targets this empty NoDisplay
+ * window, and the composer starts with no window animation —
+ * only its in-content dock glide from the bottom remains, as
+ * with Essential Key entries (field-reported 2026-12-14).
  */
 class ShortcutTrampolineActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Zero-length transitions here too (mirrors the composer
+        // activity): whatever the launcher morphs, it morphs an
+        // empty window; the composer launch that follows is
+        // animation-free by its own flags/override.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(
+                Activity.OVERRIDE_TRANSITION_OPEN, 0, 0,
+            )
+        }
         when (shortcutTargetForAction(intent?.action)) {
             ShortcutTarget.TEXT -> startActivity(
                 CaptureComposerActivity.intent(

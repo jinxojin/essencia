@@ -48,12 +48,16 @@ the same standalone composer, not a new capture path.
 
 ## Addendum (2026-12-14, later same day)
 
-- **Capture widget rows became full-width pill buttons** (44dp,
-  `CircleShape`): Text on top in the Secondary style
+- **Capture widget rows became full-width pill buttons**
+  (`CircleShape`): Text on top in the Secondary style
   (surfaceRaised + `dividerStrong`), Voice below in Primary
   (`highlightFill`/`highlightInk`) — the earlier icon+label rows
   measured ~24dp tall, under the 48dp-class touch target the
-  system expects of buttons.
+  system expects of buttons. Later same day the labels were
+  dropped (icons only, centered) and the buttons given equal
+  `layout_weight` shares of the remaining height, anchored at
+  the original top position, so the widget fills its cell and
+  matches the Next-task widget's height side by side.
 - **Long-press app shortcuts** (`res/xml/shortcuts.xml` on
   MainActivity): Text note, Voice note, Sync now. Static
   shortcuts cannot target the `exported=false` composer, so
@@ -72,6 +76,15 @@ the same standalone composer, not a new capture path.
   the composer root is transparent and no crop area renders —
   the dock floats over whatever is behind the translucent
   window instead of a black void (field-reported).
+- **Launch animation parity with Essential Key**: widget taps
+  route through the same no-display trampoline as shortcuts, so
+  the launcher's tap-origin launch morph lands on an empty
+  window and the composer (already animation-free: null window
+  animations, `NO_ANIMATION`, `overrideActivityTransition(0,0)`)
+  shows only its in-content dock glide from the bottom —
+  identical to service-launched Essential Key entries
+  (field-reported: direct widget launches morphed from the
+  widget's position and read as jank).
 
 ## Consequences
 

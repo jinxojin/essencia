@@ -4,6 +4,8 @@
     android:initialLayout="@layout/widget_capture"
     android:minHeight="110dp"
     android:minWidth="110dp"
+    android:previewImage="@drawable/ic_shortcut_text"
+    android:previewLayout="@layout/widget_capture"
     android:resizeMode="horizontal|vertical"
     android:targetCellHeight="2"
     android:targetCellWidth="2"

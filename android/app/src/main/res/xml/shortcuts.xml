@@ -5,7 +5,7 @@
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:enabled="true"
-        android:icon="@drawable/ic_keyboard"
+        android:icon="@drawable/ic_shortcut_text"
         android:shortcutId="text_capture"
         android:shortcutLongLabel="@string/shortcut_text_long"
         android:shortcutShortLabel="@string/shortcut_text_short">
@@ -16,7 +16,7 @@
     </shortcut>
     <shortcut
         android:enabled="true"
-        android:icon="@drawable/ic_microphone"
+        android:icon="@drawable/ic_shortcut_voice"
         android:shortcutId="voice_capture"
         android:shortcutLongLabel="@string/shortcut_voice_long"
         android:shortcutShortLabel="@string/shortcut_voice_short">
@@ -27,7 +27,7 @@
     </shortcut>
     <shortcut
         android:enabled="true"
-        android:icon="@drawable/ic_sync"
+        android:icon="@drawable/ic_shortcut_sync"
         android:shortcutId="sync_now"
         android:shortcutLongLabel="@string/shortcut_sync_long"
         android:shortcutShortLabel="@string/shortcut_sync_short">

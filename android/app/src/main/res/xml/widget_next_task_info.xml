@@ -4,6 +4,8 @@
     android:initialLayout="@layout/widget_next_task"
     android:minHeight="110dp"
     android:minWidth="110dp"
+    android:previewImage="@drawable/ic_widget_preview_next"
+    android:previewLayout="@layout/widget_next_task"
     android:resizeMode="horizontal|vertical"
     android:targetCellHeight="2"
     android:targetCellWidth="2"

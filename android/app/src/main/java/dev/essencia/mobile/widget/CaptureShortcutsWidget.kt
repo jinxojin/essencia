@@ -10,11 +10,15 @@ import dev.essencia.mobile.R
 import dev.essencia.mobile.capture.CaptureComposerActivity
 
 /**
- * 2x2 homescreen widget: two stacked full-width pill buttons —
- * Text (Secondary) over Voice (Primary) — quick capture shortcuts
- * (ADR-0097). Each opens the standalone composer directly
- * (no screenshot attached — the composer's blank-image branch)
- * so capture never opens the full app.
+ * 2x2 homescreen widget: two stacked full-width icon-only pill
+ * buttons — Text (Secondary) over Voice (Primary), sharing the
+ * cell height equally — quick capture shortcuts
+ * (ADR-0097). Taps route through ShortcutTrampolineActivity
+ * (invisible NoDisplay window) into the standalone composer
+ * (no screenshot attached — the composer's blank-image branch),
+ * so the launcher's tap-origin launch morph lands on an empty
+ * window and only the dock's bottom glide animates, as with
+ * Essential Key entries. Capture never opens the full app.
  */
 class CaptureShortcutsWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
@@ -49,8 +53,6 @@ class CaptureShortcutsWidgetProvider : AppWidgetProvider() {
             kind.primaryButtonRes,
         )
         views.setWidgetTextColor(R.id.widget_capture_header, colors.textSecondary)
-        views.setWidgetTextColor(R.id.widget_capture_text_label, colors.textPrimary)
-        views.setWidgetTextColor(R.id.widget_capture_voice_label, colors.highlightInk)
         views.setWidgetIconTint(R.id.widget_capture_text_icon, colors.textPrimary)
         views.setWidgetIconTint(R.id.widget_capture_voice_icon, colors.highlightInk)
         views.setOnClickPendingIntent(
@@ -65,10 +67,20 @@ class CaptureShortcutsWidgetProvider : AppWidgetProvider() {
     }
 
     private fun captureIntent(context: Context, requestCode: Int, mode: String): PendingIntent {
-        // Blank image path + title: no-screenshot composer entry
-        // (ADR-0097). The activity is exported=false; a PendingIntent
-        // created by this app still delivers (creator identity).
-        val intent = CaptureComposerActivity.intent(context, mode, "", "")
+        // Via the trampoline (see class doc): the launcher morph
+        // targets its invisible window, not the composer.
+        val intent = Intent(context, ShortcutTrampolineActivity::class.java).apply {
+            action = if (mode == CaptureComposerActivity.MODE_TEXT) {
+                ACTION_TEXT_CAPTURE
+            } else {
+                ACTION_VOICE_CAPTURE
+            }
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION,
+            )
+        }
         return PendingIntent.getActivity(
             context,
             requestCode,
