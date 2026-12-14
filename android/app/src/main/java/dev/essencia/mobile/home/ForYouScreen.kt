@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -37,6 +38,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaCollapsingSection
+import dev.essencia.mobile.components.rememberScrollCollapseVisible
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaPill
@@ -94,19 +97,19 @@ fun ForYouScreen(
     val future = remember(tasks, today) { futureTasks(tasks, today) }
     val completed = remember(tasks) { completedTasks(tasks) }
     var bucket by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
+    val pillsVisible = rememberScrollCollapseVisible(
+        firstVisibleItemIndex = { listState.firstVisibleItemIndex },
+        firstVisibleItemScrollOffset = { listState.firstVisibleItemScrollOffset },
+    )
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        // Bottom clearance for the floating dock overlay (ADR-0015):
-        // last items scroll clear above it instead of hiding behind it.
-        contentPadding = PaddingValues(
-            bottom = EssenciaSpacing.xxxl + EssenciaSpacing.xl,
-        ),
-    ) {
-        // Filter pills on top (2026-12-14): bucket counts ride
-        // superscript on the labels; tapping the selected pill
-        // again clears back to the full home.
-        item {
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Pinned filter pills (2026-12-14): collapse away while
+        // the list scrolls down, return on scroll-up.
+        EssenciaCollapsingSection(visible = pillsVisible) {
+            // Filter pills on top (2026-12-14): bucket counts ride
+            // superscript on the labels; tapping the selected pill
+            // again clears back to the full home.
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(
@@ -151,89 +154,36 @@ fun ForYouScreen(
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         }
-        item {
-            PendingTasksHero(pending = pending, overdue = overdueTaskCount(tasks, today))
-        }
-        if (bucket == null) {
-            // ADR-0070: pending tasks partitioned by due date —
-            // overdue (yesterday and earlier) only when present, then
-            // today (always, with its empty state), then upcoming
-            // (tomorrow and later) only when present.
-            if (overdue.isNotEmpty()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f),
+                // Bottom clearance for the floating dock overlay (ADR-0015):
+                // last items scroll clear above it instead of hiding behind it.
+                contentPadding = PaddingValues(
+                    bottom = EssenciaSpacing.xxxl + EssenciaSpacing.xl,
+                ),
+            ) {
+            item {
+                PendingTasksHero(pending = pending, overdue = overdueTaskCount(tasks, today))
+            }
+            if (bucket == null) {
+                // ADR-0070: pending tasks partitioned by due date —
+                // overdue (yesterday and earlier) only when present, then
+                // today (always, with its empty state), then upcoming
+                // (tomorrow and later) only when present.
+                if (overdue.isNotEmpty()) {
+                    item {
+                        DueTasksSection(
+                            title = "OVERDUE TASKS",
+                            tasks = overdue,
+                            now = now,
+                            onToggleTask = onToggleTask,
+                            onOpenCapture = onOpenCapture,
+                        )
+                    }
+                }
                 item {
                     DueTasksSection(
-                        title = "OVERDUE TASKS",
-                        tasks = overdue,
-                        now = now,
-                        onToggleTask = onToggleTask,
-                        onOpenCapture = onOpenCapture,
-                    )
-                }
-            }
-            item {
-                DueTasksSection(
-                    title = "TODAY'S TASKS",
-                    tasks = todays,
-                    now = now,
-                    emptyTitle = "Nothing due today",
-                    emptyBody = "Tasks due today will appear here.",
-                    onToggleTask = onToggleTask,
-                    onOpenCapture = onOpenCapture,
-                )
-            }
-            if (upcoming.isNotEmpty()) {
-                item {
-                    DueTasksSection(
-                        title = "UPCOMING TASKS",
-                        tasks = upcoming,
-                        now = now,
-                        onToggleTask = onToggleTask,
-                        onOpenCapture = onOpenCapture,
-                    )
-                }
-            }
-        } else {
-            // One bucket at a time (2026-12-14): the selected
-            // filter's section, with its own empty state.
-            item {
-                when (bucket) {
-                    "overdue" -> DueTasksSection(
-                        title = "OVERDUE TASKS",
-                        tasks = overdue,
-                        now = now,
-                        emptyTitle = "Nothing overdue",
-                        emptyBody = "Overdue tasks will appear here.",
-                        onToggleTask = onToggleTask,
-                        onOpenCapture = onOpenCapture,
-                    )
-                    "tomorrow" -> DueTasksSection(
-                        title = "TOMORROW'S TASKS",
-                        tasks = tomorrows,
-                        now = now,
-                        emptyTitle = "Nothing due tomorrow",
-                        emptyBody = "Tasks due tomorrow will appear here.",
-                        onToggleTask = onToggleTask,
-                        onOpenCapture = onOpenCapture,
-                    )
-                    "future" -> DueTasksSection(
-                        title = "FUTURE TASKS",
-                        tasks = future,
-                        now = now,
-                        emptyTitle = "Nothing coming up",
-                        emptyBody = "Tasks due after tomorrow will appear here.",
-                        onToggleTask = onToggleTask,
-                        onOpenCapture = onOpenCapture,
-                    )
-                    "past" -> DueTasksSection(
-                        title = "PAST TASKS",
-                        tasks = completed,
-                        now = now,
-                        emptyTitle = "Nothing completed yet",
-                        emptyBody = "Completed tasks will appear here.",
-                        onToggleTask = onToggleTask,
-                        onOpenCapture = onOpenCapture,
-                    )
-                    else -> DueTasksSection(
                         title = "TODAY'S TASKS",
                         tasks = todays,
                         now = now,
@@ -242,6 +192,69 @@ fun ForYouScreen(
                         onToggleTask = onToggleTask,
                         onOpenCapture = onOpenCapture,
                     )
+                }
+                if (upcoming.isNotEmpty()) {
+                    item {
+                        DueTasksSection(
+                            title = "UPCOMING TASKS",
+                            tasks = upcoming,
+                            now = now,
+                            onToggleTask = onToggleTask,
+                            onOpenCapture = onOpenCapture,
+                        )
+                    }
+                }
+            } else {
+                // One bucket at a time (2026-12-14): the selected
+                // filter's section, with its own empty state.
+                item {
+                    when (bucket) {
+                        "overdue" -> DueTasksSection(
+                            title = "OVERDUE TASKS",
+                            tasks = overdue,
+                            now = now,
+                            emptyTitle = "Nothing overdue",
+                            emptyBody = "Overdue tasks will appear here.",
+                            onToggleTask = onToggleTask,
+                            onOpenCapture = onOpenCapture,
+                        )
+                        "tomorrow" -> DueTasksSection(
+                            title = "TOMORROW'S TASKS",
+                            tasks = tomorrows,
+                            now = now,
+                            emptyTitle = "Nothing due tomorrow",
+                            emptyBody = "Tasks due tomorrow will appear here.",
+                            onToggleTask = onToggleTask,
+                            onOpenCapture = onOpenCapture,
+                        )
+                        "future" -> DueTasksSection(
+                            title = "FUTURE TASKS",
+                            tasks = future,
+                            now = now,
+                            emptyTitle = "Nothing coming up",
+                            emptyBody = "Tasks due after tomorrow will appear here.",
+                            onToggleTask = onToggleTask,
+                            onOpenCapture = onOpenCapture,
+                        )
+                        "past" -> DueTasksSection(
+                            title = "PAST TASKS",
+                            tasks = completed,
+                            now = now,
+                            emptyTitle = "Nothing completed yet",
+                            emptyBody = "Completed tasks will appear here.",
+                            onToggleTask = onToggleTask,
+                            onOpenCapture = onOpenCapture,
+                        )
+                        else -> DueTasksSection(
+                            title = "TODAY'S TASKS",
+                            tasks = todays,
+                            now = now,
+                            emptyTitle = "Nothing due today",
+                            emptyBody = "Tasks due today will appear here.",
+                            onToggleTask = onToggleTask,
+                            onOpenCapture = onOpenCapture,
+                        )
+                    }
                 }
             }
         }

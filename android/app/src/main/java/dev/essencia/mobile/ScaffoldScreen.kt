@@ -8,6 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -123,6 +126,14 @@ internal fun EssenciaScaffoldScreen(
     val concludeSearch: () -> Unit = {
         searchActive = false
         searchQuery = ""
+    }
+    // Shared tab-select semantics (dock tap and content swipe):
+    // leaving the Search tab concludes search (ADR-0016).
+    // Arriving on Search by swipe does not activate the dock
+    // input — that stays tap-driven, so no keyboard surprise.
+    val selectDestination: (EssenciaDestination) -> Unit = { tab ->
+        destination = tab
+        if (tab != EssenciaDestination.Search) concludeSearch()
     }
     // Focus lives with the scaffold (real window): when search activates,
     // the dock input composes and this requests focus after apply. The
@@ -645,7 +656,49 @@ internal fun EssenciaScaffoldScreen(
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         }
 
-        Box(modifier = Modifier.weight(1f)) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                // Swipe left/right on the content switches tabs in
+                // that direction (2026-12-14): the dock's own
+                // drag-scrub is untouched (this wraps the content
+                // slot only), and horizontal child scrollers (pill
+                // rows) keep priority in the main pass. Disabled
+                // while a sheet/full-screen swap owns the surface.
+                .pointerInput(
+                    destination,
+                    inspectorId,
+                    showPairing,
+                    showTrash,
+                ) {
+                    if (inspectorId != null || showPairing || showTrash) {
+                        return@pointerInput
+                    }
+                    var accumulated = 0f
+                    val thresholdPx = 72.dp.toPx()
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { _, dragAmount ->
+                            accumulated += dragAmount
+                        },
+                        onDragEnd = {
+                            val tabs = EssenciaDestination.entries
+                            val index = tabs.indexOf(destination)
+                            val target =
+                                when {
+                                    accumulated < -thresholdPx &&
+                                        index < tabs.lastIndex ->
+                                        tabs[index + 1]
+                                    accumulated > thresholdPx && index > 0 ->
+                                        tabs[index - 1]
+                                    else -> null
+                                }
+                            accumulated = 0f
+                            if (target != null) selectDestination(target)
+                        },
+                        onDragCancel = { accumulated = 0f },
+                    )
+                },
+        ) {
         when (destination) {
             EssenciaDestination.ForYou -> {
                 dev.essencia.mobile.home.ForYouScreen(
@@ -963,17 +1016,7 @@ internal fun EssenciaScaffoldScreen(
         }
         EssenciaBottomBar(
             destination = destination,
-            onSelect = { tab ->
-                destination = tab
-                // Leaving the Search tab concludes search (ADR-0016):
-                // the dock-input mode ends and the query resets, matching
-                // the previous per-visit reset when SearchScreen left
-                // composition. Arriving on Search does not activate the
-                // input by itself — activation is tap/drag-end driven
-                // (see onActivateSearch) so drag-scrubbing through the
-                // Search quarter never transforms the dock mid-gesture.
-                if (tab != EssenciaDestination.Search) concludeSearch()
-            },
+            onSelect = selectDestination,
             // Search-input mode only (ADR-0016): the dock carries
             // imePadding and rises with the keyboard; in tab mode the
             // modifier has no IME padding at all — pinned at the bottom

@@ -32,10 +32,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaCollapsingSection
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
+import dev.essencia.mobile.components.rememberScrollCollapseVisible
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.home.CaptureProcessor
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -97,6 +99,13 @@ fun LibraryScreen(
             }
         }
     }
+    // Filter pills collapse while the grid scrolls down and
+    // return on scroll-up (2026-12-14), reclaiming the pinned
+    // header space for cards.
+    val pillsVisible = rememberScrollCollapseVisible(
+        firstVisibleItemIndex = { gridState.firstVisibleItemIndex },
+        firstVisibleItemScrollOffset = { gridState.firstVisibleItemScrollOffset },
+    )
     // A filter matching nothing loaded yet may still match older
     // pages: keep loading until it matches or the workspace ends.
     LaunchedEffect(filter, collectionId, showTrash, notes.size, processor.hasMoreNotes, processor.loadingMoreNotes) {
@@ -108,69 +117,71 @@ fun LibraryScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         // No LIBRARY title header (ADR-0018): the dock tab names the
         // screen; the filter row is the first thing on show.
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-        ) {
-            EssenciaPill(
-                label = "All",
-                count = counts.values.sum(),
-                selected = filter == null && !showTrash,
-                onClick = { filter = null; showTrash = false },
-                compact = true,
-            )
-            counts.entries.sortedBy { it.key }.forEach { (kind, count) ->
-                EssenciaPill(
-                    label = captureKindTitle(kind),
-                    count = count,
-                    selected = !showTrash && filter == kind,
-                    onClick = { filter = kind; showTrash = false },
-                    compact = true,
-                )
-            }
-            EssenciaPill(
-                label = "Trash",
-                count = processor.trashedNotes.size,
-                selected = showTrash,
-                onClick = {
-                    showTrash = !showTrash
-                    if (showTrash) {
-                        filter = null
-                        collectionId = null
-                    }
-                },
-                compact = true,
-            )
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        // Collections row (ADR-0079): manual collections as toggle
-        // pills (name only — member counts would describe loaded
-        // pages, not the workspace), plus the create/manage pill.
-        // Hidden in Trash view: collections filter active notes.
-        if (!showTrash) {
+        EssenciaCollapsingSection(visible = pillsVisible) {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
             ) {
-                collections.filter { it.kind != "smart" }.forEach { collection ->
+                EssenciaPill(
+                    label = "All",
+                    count = counts.values.sum(),
+                    selected = filter == null && !showTrash,
+                    onClick = { filter = null; showTrash = false },
+                    compact = true,
+                )
+                counts.entries.sortedBy { it.key }.forEach { (kind, count) ->
                     EssenciaPill(
-                        label = collection.name,
-                        selected = collectionId == collection.id,
-                        onClick = {
-                            collectionId =
-                                if (collectionId == collection.id) null else collection.id
-                        },
+                        label = captureKindTitle(kind),
+                        count = count,
+                        selected = !showTrash && filter == kind,
+                        onClick = { filter = kind; showTrash = false },
                         compact = true,
                     )
                 }
                 EssenciaPill(
-                    label = "New collection",
-                    selected = false,
-                    onClick = { showCollectionSheet = true },
+                    label = "Trash",
+                    count = processor.trashedNotes.size,
+                    selected = showTrash,
+                    onClick = {
+                        showTrash = !showTrash
+                        if (showTrash) {
+                            filter = null
+                            collectionId = null
+                        }
+                    },
                     compact = true,
                 )
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            // Collections row (ADR-0079): manual collections as toggle
+            // pills (name only — member counts would describe loaded
+            // pages, not the workspace), plus the create/manage pill.
+            // Hidden in Trash view: collections filter active notes.
+            if (!showTrash) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                ) {
+                    collections.filter { it.kind != "smart" }.forEach { collection ->
+                        EssenciaPill(
+                            label = collection.name,
+                            selected = collectionId == collection.id,
+                            onClick = {
+                                collectionId =
+                                    if (collectionId == collection.id) null else collection.id
+                            },
+                            compact = true,
+                        )
+                    }
+                    EssenciaPill(
+                        label = "New collection",
+                        selected = false,
+                        onClick = { showCollectionSheet = true },
+                        compact = true,
+                    )
+                }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            }
         }
         if (filtered.isEmpty()) {
             EssenciaEmptyState(

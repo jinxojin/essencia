@@ -106,6 +106,12 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 - **`EssenciaSwitch(checked, onCheckedChange, contentDescription)`** — Flat
   monochrome track + crisp thumb, `48.dp` touch target, zero Material ripple
   bleed.
+- **`EssenciaCollapsingSection(visible, content)`** +
+  **`rememberScrollCollapseVisible(firstVisibleItemIndex, firstVisibleItemScrollOffset)`**
+  — pinned pill/filter headers (Library, For You) that collapse away while
+  the list scrolls down and return on scroll-up/top: direction-tracked
+  visibility from a lazy list/grid's first-visible pair, 160ms
+  fade+height animation anchored at the top edge (2026-12-14).
 - **`EssenciaTextField(value, onValueChange, placeholder, ...)`** — `6.dp`
   radius, `surface` fill, `1.dp` `dividerSubtle` (`focusRing` on focus),
   no Material filled-underline box. Optional `containerColor` /
