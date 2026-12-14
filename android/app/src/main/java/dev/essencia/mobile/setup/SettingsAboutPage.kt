@@ -33,7 +33,6 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
 import dev.essencia.mobile.update.AppUpdater
 import dev.essencia.mobile.update.ReleaseInfo
 import dev.essencia.mobile.update.UpdateChannel
-import dev.essencia.mobile.update.UpdateException
 import dev.essencia.mobile.update.isUpdateAvailable
 import dev.essencia.mobile.update.pickApkAsset
 import kotlinx.coroutines.Dispatchers
@@ -110,7 +109,11 @@ internal fun SettingsAboutPage() {
                         }
                     }
                 }
-            } catch (e: UpdateException) {
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Any failure (network, parse, unexpected) is status
+                // text, never a crash (2026-12-14 field crash).
                 withContext(Dispatchers.Main) {
                     busy = false
                     status = e.message ?: "Check failed."
@@ -143,8 +146,18 @@ internal fun SettingsAboutPage() {
                 }
                 if (AppUpdater.canRequestInstalls(context)) {
                     AppUpdater.installApk(context, apk)
+                    withContext(Dispatchers.Main) {
+                        // Session committed: the system dialog owns the
+                        // outcome now. Re-enable the card so cancelling
+                        // the dialog doesn't strand it busy forever.
+                        busy = false
+                    }
                 }
-            } catch (e: UpdateException) {
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Any failure (download, checksum, install session,
+                // unexpected) is status text, never a crash.
                 withContext(Dispatchers.Main) {
                     busy = false
                     status = e.message ?: "Update failed."

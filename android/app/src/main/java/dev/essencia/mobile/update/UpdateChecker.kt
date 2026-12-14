@@ -263,32 +263,65 @@ object AppUpdater {
 
     /**
      * Hands [apk] to PackageInstaller as a full-install session.
-     * Status callbacks land in [UpdateInstallReceiver]; the system
+     * Status callbacks land in [UpdateInstallActivity]; the system
      * install dialog still requires the user's tap.
      */
     fun installApk(context: Context, apk: File) {
+        if (!apk.isFile || apk.length() == 0L) {
+            throw UpdateException("downloaded APK is missing or empty")
+        }
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(context.packageName)
-        val sessionId = installer.createSession(params)
-        val session = installer.openSession(sessionId)
+        val sessionId = try {
+            installer.createSession(params)
+        } catch (e: Exception) {
+            throw UpdateException(
+                "could not start install session: ${describeInstallError(e)}",
+            )
+        }
+        val session = try {
+            installer.openSession(sessionId)
+        } catch (e: Exception) {
+            throw UpdateException("could not open install session: ${describeInstallError(e)}")
+        }
+        var committed = false
         try {
             session.openWrite("essencia-update.apk", 0, apk.length()).use { out ->
                 apk.inputStream().use { input -> input.copyTo(out) }
                 session.fsync(out)
             }
+            val callback = Intent(context, UpdateInstallActivity::class.java)
+            val pending = PendingIntent.getActivity(
+                context,
+                0,
+                callback,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            session.commit(pending.intentSender)
+            committed = true
         } catch (e: Exception) {
-            session.abandon()
-            throw UpdateException("install session failed: ${e.message ?: "unknown error"}")
+            if (!committed) {
+                try {
+                    session.abandon()
+                } catch (_: Exception) {
+                    // Best-effort cleanup; the honest error below matters.
+                }
+            }
+            throw UpdateException("install session failed: ${describeInstallError(e)}")
+        } finally {
+            try {
+                session.close()
+            } catch (_: Exception) {
+                // Closing an already-committed/failed session must not crash.
+            }
         }
-        val callback = Intent(context, UpdateInstallReceiver::class.java)
-        val pending = PendingIntent.getBroadcast(
-            context,
-            0,
-            callback,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        session.commit(pending.intentSender)
-        session.close()
+    }
+
+    /** Secret-free, user-presentable install failure wording. */
+    private fun describeInstallError(e: Exception): String = when (e) {
+        is SecurityException ->
+            "install permission missing — grant “Allow installs” above, then retry"
+        else -> e.message ?: "unknown error"
     }
 }
