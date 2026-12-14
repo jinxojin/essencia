@@ -1309,6 +1309,24 @@ mod tests {
         assert_eq!(received, vec![(hash.clone(), blob.clone())]);
     }
 
+    #[test]
+    fn allow_relay_reads_synced_prefs_and_restart_is_noop_when_stopped() {
+        let (core_a, _core_b, secret_a, _secret_b, _device_b) = pair_handles();
+        let handle = new_transport_handle(core_a.clone(), secret_a).unwrap();
+        // Factory default is LAN-only.
+        assert!(!handle.allow_relay());
+        // Restart with no listener running is a no-op, not an error.
+        handle
+            .restart_lan_listener_if_running("/tmp".into())
+            .unwrap();
+        // Flipping the synced prefs is picked up on the next read
+        // (every bind reads fresh; the restart path rebinds).
+        core_a.set_sync_prefs(true, true, true).unwrap();
+        assert!(handle.allow_relay());
+        core_a.set_sync_prefs(true, true, false).unwrap();
+        assert!(!handle.allow_relay());
+    }
+
     #[tokio::test]
     async fn lan_listener_receives_inbound_sync_and_stops_cleanly() {
         let _lan_guard = LAN_LOCK.lock().await;

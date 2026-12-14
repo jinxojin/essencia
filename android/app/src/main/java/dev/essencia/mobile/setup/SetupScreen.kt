@@ -81,6 +81,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.PairedDeviceFfi
+import uniffi.essencia_core.SyncFailureFfi
 
 /**
  * Settings tab, desktop settings anatomy: the root is two grouped menu
@@ -350,6 +351,11 @@ fun SettingsScreen(
     // flips rebind dials immediately and restart the foreground
     // listener when one is running.
     var allowRelayPref by remember { mutableStateOf(false) }
+    // Honest sync-settings status (audit fix): save/load failures
+    // surface instead of swallowing, plus the remembered
+    // failed-sync-event list for Settings > Sync.
+    var syncPrefsError by remember { mutableStateOf<String?>(null) }
+    var syncFailures by remember { mutableStateOf<List<SyncFailureFfi>>(emptyList()) }
 
     // Opt-in periodic background Wi-Fi sync (default OFF): persisted
     // locally (device choice, not synced) and re-scheduled on every
@@ -374,6 +380,7 @@ fun SettingsScreen(
         syncAudioPref = syncAudio
         allowRelayPref = allowRelay
         settingsScope.launch {
+            syncPrefsError = null
             try {
                 withContext(Dispatchers.IO) {
                     currentCore.setSyncPrefs(syncImages, syncAudio, allowRelay)
@@ -381,10 +388,18 @@ fun SettingsScreen(
                         // Rebind with the new preset right away: the
                         // foreground listener (when running) restarts
                         // in place; the next dial reads the prefs too.
+                        // A restart failure must not lie about the
+                        // toggle: the setting DID save, so keep it on
+                        // and say the listener picks it up next start.
                         runCatching {
                             transport?.restartLanListenerIfRunning(
                                 File(context.filesDir, "blobs").absolutePath,
                             )
+                        }.exceptionOrNull()?.let { restartError ->
+                            syncPrefsError = "Relay setting saved, but " +
+                                "the listener could not restart with it " +
+                                "(${restartError.message ?: "error"}). It " +
+                                "applies the next time the listener starts."
                         }
                     }
                 }
@@ -399,6 +414,23 @@ fun SettingsScreen(
                 syncImagesPref = previousImages
                 syncAudioPref = previousAudio
                 allowRelayPref = previousRelay
+                syncPrefsError = "Sync settings could not be saved " +
+                    "(${e.message ?: "error"}). Showing the previous values."
+            }
+        }
+    }
+
+    fun clearSyncFailures() {
+        val currentCore = core ?: return
+        settingsScope.launch {
+            try {
+                withContext(Dispatchers.IO) { currentCore.clearSyncFailures() }
+                syncFailures = emptyList()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                syncPrefsError = "Could not clear the sync problems " +
+                    "list (${e.message ?: "error"})."
             }
         }
     }
@@ -408,12 +440,19 @@ fun SettingsScreen(
             peers = withContext(Dispatchers.IO) {
                 runCatching { core.pairedDevices() }.getOrDefault(emptyList())
             }
-            withContext(Dispatchers.IO) {
-                runCatching { core.getSyncPrefs() }.getOrNull()?.let { prefs ->
-                    syncImagesPref = prefs.syncImages
-                    syncAudioPref = prefs.syncAudio
-                    allowRelayPref = prefs.allowRelay
-                }
+            try {
+                val prefs = withContext(Dispatchers.IO) { core.getSyncPrefs() }
+                syncImagesPref = prefs.syncImages
+                syncAudioPref = prefs.syncAudio
+                allowRelayPref = prefs.allowRelay
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                syncPrefsError = "Sync settings could not be loaded " +
+                    "(${e.message ?: "error"}) — showing defaults."
+            }
+            syncFailures = withContext(Dispatchers.IO) {
+                runCatching { core.syncFailures() }.getOrDefault(emptyList())
             }
         }
         storage = withContext(Dispatchers.IO) {
@@ -594,6 +633,9 @@ fun SettingsScreen(
                             dev.essencia.mobile.sync.BackgroundSyncScheduler
                                 .setEnabled(context, enabled)
                         },
+                        syncPrefsError = syncPrefsError,
+                        syncFailures = syncFailures,
+                        onClearSyncFailures = { clearSyncFailures() },
                     )
                     SetupPage.About -> SettingsAboutPage()
                 }

@@ -416,6 +416,16 @@ impl From<&crate::domain::SyncPrefs> for SyncPrefsFfi {
     }
 }
 
+/// One remembered sync event that failed to apply and was
+/// skipped (ack-past semantics): surfaced in Settings > Sync so
+/// the loss is never silent. `reason` is a generic, secret-free
+/// label (never payload content).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SyncFailureFfi {
+    pub event_id: String,
+    pub reason: String,
+}
+
 /// Aggregate outcome of applying one inbound batch.
 #[derive(Clone, Debug, Default, uniffi::Record)]
 pub struct BatchOutcomeFfi {

@@ -296,6 +296,14 @@ object AutoSync {
         } catch (e: Exception) {
             return
         }
+        // Relay preset baseline: a flip arriving via inbound sync
+        // (the peer's synced SyncPrefs) must rebind the running
+        // listener, or it keeps the old preset until next start.
+        var lastAllowRelay: Boolean? = try {
+            SyncStateHolder.core?.getSyncPrefs()?.allowRelay
+        } catch (e: Exception) {
+            null
+        }
         while (listenerStarted && resumedCounter.isForeground) {
             try {
                 Thread.sleep(REVISION_POLL_MS)
@@ -311,6 +319,27 @@ object AutoSync {
             if (inboundRevisionAdvanced(lastRevision, current)) {
                 val previous = lastRevision
                 lastRevision = current
+                val relayNow = try {
+                    SyncStateHolder.core?.getSyncPrefs()?.allowRelay
+                } catch (e: Exception) {
+                    null
+                }
+                if (relayNow != null && lastAllowRelay != null && relayNow != lastAllowRelay) {
+                    lastAllowRelay = relayNow
+                    val appCtx = appContext
+                    if (appCtx != null) {
+                        try {
+                            transport.restartLanListenerIfRunning(
+                                File(appCtx.filesDir, BLOB_DIR_NAME).absolutePath,
+                            )
+                        } catch (e: Exception) {
+                            // Best effort: the next foreground listener
+                            // start binds fresh and reads the new preset.
+                        }
+                    }
+                } else if (relayNow != null) {
+                    lastAllowRelay = relayNow
+                }
                 handler.post {
                     inboundNotifier.notifyIfRevisionAdvanced(previous, current)
                 }

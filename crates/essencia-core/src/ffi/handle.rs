@@ -240,6 +240,26 @@ impl CoreHandle {
         Ok(SyncPrefsFfi::from(&prefs))
     }
 
+    /// Remembered sync events that failed to apply and were
+    /// skipped (oldest first, capped). See `SyncFailureFfi`.
+    pub fn sync_failures(&self) -> Result<Vec<SyncFailureFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .sync_failures()?
+            .into_iter()
+            .map(|(event_id, reason)| SyncFailureFfi { event_id, reason })
+            .collect())
+    }
+
+    /// Forgets the remembered failed sync events (the user
+    /// dismissed the list in Settings > Sync).
+    pub fn clear_sync_failures(&self) -> Result<(), CoreError> {
+        let mut inner = self.lock()?;
+        inner.db.clear_sync_failures()?;
+        Ok(())
+    }
+
     /// Saves an image file as a screenshot capture (ADR-0012): hashes
     /// the bytes (BLAKE3 content address), copies them into
     /// `blob_dir` under the hash when absent, and records the capture

@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import dev.essencia.mobile.components.EssenciaBanner
+import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
@@ -20,6 +22,7 @@ import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import uniffi.essencia_core.PairedDeviceFfi
+import uniffi.essencia_core.SyncFailureFfi
 
 @Composable
 internal fun SettingsSyncPage(
@@ -36,8 +39,18 @@ internal fun SettingsSyncPage(
     onAllowRelayChange: (Boolean) -> Unit = {},
     backgroundSync: Boolean = false,
     onBackgroundSyncChange: (Boolean) -> Unit = {},
+    // Honest status (audit fix): prefs save/load failures and the
+    // remembered failed-event list, both owned by SetupScreen.
+    syncPrefsError: String? = null,
+    syncFailures: List<SyncFailureFfi> = emptyList(),
+    onClearSyncFailures: () -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
+
+    syncPrefsError?.let { message ->
+        EssenciaBanner(message = message, tone = EssenciaBannerTone.Error)
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    }
 
     if (deviceId != null) {
         EssenciaCard(padding = EssenciaSpacing.md) {
@@ -122,6 +135,32 @@ internal fun SettingsSyncPage(
             checked = allowRelay,
             onCheckedChange = onAllowRelayChange,
         )
+    }
+    if (syncFailures.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        EssenciaCard(padding = EssenciaSpacing.md) {
+            SettingsCardTitle("Sync problems")
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            SettingsCardDescription(
+                "Some synced notes could not be applied and were " +
+                    "skipped. They are remembered here so nothing " +
+                    "is lost silently; skipped events are not " +
+                    "retried automatically.",
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+            SettingsMonoPanel(
+                syncFailures.joinToString("\n") { failure ->
+                    "${failure.eventId.take(8)}… ${failure.reason}"
+                },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaButton(
+                label = "Clear list",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = onClearSyncFailures,
+            )
+        }
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
     EssenciaCard(padding = EssenciaSpacing.md) {

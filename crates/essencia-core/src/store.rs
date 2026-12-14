@@ -21,6 +21,10 @@ use crate::hlc::Hlc;
 use crate::ids::{DeviceId, EntityId};
 use crate::sync::{EntityKind, Op, SyncEvent};
 
+/// Meta key + cap for the remembered failed-sync-event list.
+const SYNC_FAILURES_META_KEY: &str = "sync.failed_events";
+const SYNC_FAILURES_CAP: usize = 20;
+
 /// Migrations applied in order; `PRAGMA user_version` tracks progress.
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, include_str!("../migrations/0001_initial.sql")),
@@ -1131,6 +1135,58 @@ impl Database {
             "INSERT INTO vault_meta (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// Remembers sync events that failed to apply (audit fix,
+    /// ack-past semantics made visible): capped newest-last list
+    /// of `(event_id, reason)` under one meta key, no schema
+    /// change. Reasons are the generic secret-free `SyncError`
+    /// labels; tabs/newlines are flattened defensively.
+    pub fn record_sync_failures(&mut self, failures: &[(String, String)]) {
+        if failures.is_empty() {
+            return;
+        }
+        let mut lines: Vec<String> = self
+            .meta(SYNC_FAILURES_META_KEY)
+            .ok()
+            .flatten()
+            .map(|value| value.lines().map(str::to_string).collect())
+            .unwrap_or_default();
+        for (event_id, reason) in failures {
+            let reason: String = reason
+                .chars()
+                .map(|c| if c == '\t' || c == '\n' { ' ' } else { c })
+                .collect();
+            lines.push(format!("{event_id}\t{reason}"));
+        }
+        let excess = lines.len().saturating_sub(SYNC_FAILURES_CAP);
+        if excess > 0 {
+            lines.drain(..excess);
+        }
+        let _ = self.set_meta(SYNC_FAILURES_META_KEY, &lines.join("\n"));
+    }
+
+    /// The remembered failed sync events, oldest first.
+    pub fn sync_failures(&self) -> Result<Vec<(String, String)>, StoreError> {
+        let mut failures = Vec::new();
+        if let Some(value) = self.meta(SYNC_FAILURES_META_KEY)? {
+            for line in value.lines() {
+                if let Some((event_id, reason)) = line.split_once('\t') {
+                    failures.push((event_id.to_string(), reason.to_string()));
+                }
+            }
+        }
+        Ok(failures)
+    }
+
+    /// Forgets the remembered failed sync events (user dismissed
+    /// the list in Settings > Sync).
+    pub fn clear_sync_failures(&mut self) -> Result<(), StoreError> {
+        self.conn.execute(
+            "DELETE FROM vault_meta WHERE key = ?1",
+            params![SYNC_FAILURES_META_KEY],
         )?;
         Ok(())
     }

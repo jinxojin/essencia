@@ -457,6 +457,18 @@ impl SyncEngine {
                 Err(other) => return Err(other),
             }
         }
+        // Ack-past semantics (ADR-0003 transport): failed events
+        // are skipped by the cursor, never retried automatically —
+        // so remember them durably instead of dropping them
+        // silently (Settings > Sync surfaces the list).
+        if !outcome.failed.is_empty() {
+            let failures: Vec<(String, String)> = outcome
+                .failed
+                .iter()
+                .map(|failure| (failure.event_id.clone(), failure.reason.clone()))
+                .collect();
+            db.record_sync_failures(&failures);
+        }
         Ok(outcome)
     }
 
@@ -1232,6 +1244,13 @@ mod tests {
         assert_eq!(outcome.applied, 0);
         assert_eq!(outcome.failed.len(), 1);
         assert!(peer_db.capture(&capture_id).unwrap().is_none());
+        // Ack-past made visible: the failure is remembered for
+        // Settings > Sync, then clearable.
+        let remembered = peer_db.sync_failures().unwrap();
+        assert_eq!(remembered.len(), 1);
+        assert!(remembered[0].1.contains("invalid sync event"));
+        peer_db.clear_sync_failures().unwrap();
+        assert!(peer_db.sync_failures().unwrap().is_empty());
     }
 
     #[test]
