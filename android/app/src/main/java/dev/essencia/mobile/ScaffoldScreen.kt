@@ -21,11 +21,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
@@ -297,6 +299,40 @@ internal fun EssenciaScaffoldScreen(
             throw e
         } catch (e: Exception) {
             processor.error = e.message ?: "could not load capture counts"
+        }
+    }
+
+    // Inbound auto-sync refresh: when a silent AutoSync session
+    // applies Desktop writes (applied/blobs > 0, dispatched on the
+    // main thread by AutoSync), reload captures, tasks, collections
+    // and the trash count so the UI updates without a manual restart.
+    // The listener reads the latest handle via rememberUpdatedState
+    // and is unregistered on dispose.
+    val currentHandleForSync by rememberUpdatedState(handle)
+    DisposableEffect(Unit) {
+        dev.essencia.mobile.sync.AutoSync.setInboundUpdateListener {
+            val current = currentHandleForSync
+                ?: return@setInboundUpdateListener
+            scope.launch {
+                try {
+                    processor.refreshNotes()
+                    loadCollections(current)
+                    tasks = withContext(Dispatchers.IO) {
+                        current.listTasks(100u)
+                    }
+                    trashCount = withContext(Dispatchers.IO) {
+                        current.listTrashedCaptures(50u).size
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    processor.error =
+                        e.message ?: "could not refresh after sync"
+                }
+            }
+        }
+        onDispose {
+            dev.essencia.mobile.sync.AutoSync.setInboundUpdateListener(null)
         }
     }
 

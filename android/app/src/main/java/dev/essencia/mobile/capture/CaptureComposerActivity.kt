@@ -210,7 +210,7 @@ class CaptureComposerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        dev.essencia.mobile.sync.AutoSync.markForeground()
+        dev.essencia.mobile.sync.AutoSync.markForeground(this)
     }
 
     override fun onPause() {
