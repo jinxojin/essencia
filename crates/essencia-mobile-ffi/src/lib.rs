@@ -11,8 +11,8 @@
 //! and 4 (endpoint secret helpers below). The `TransportHandle` session
 //! façade is slice 5; the Android foreground service is slice 6.
 
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine;
@@ -22,7 +22,7 @@ use essencia_core::ids::DeviceId;
 use essencia_core::workspace::Workspace;
 use essencia_transport::BlobExchange;
 use essencia_transport::iroh_transport::{
-    CancelToken, IrohError, SessionControl, SessionStats, send_pair_request,
+    CancelToken, IrohError, SessionControl, SessionStats, send_pair_request, serve_loop_with_blobs,
     sync_now_with_blobs_controlled,
 };
 use essencia_transport::lan_discovery::bind_endpoint_lan;
@@ -416,6 +416,14 @@ fn whisper_facade_unload() {
 /// calling thread for the session's duration — call it from an IO
 /// dispatcher / service executor, never the UI thread. One session at
 /// a time per handle (and per process: construct exactly one).
+/// Running foreground LAN listener (see `start_lan_listener`): the
+/// cancel token stops the accept loop and any in-flight session; the
+/// join handle lets `stop_lan_listener` wait for the endpoint close.
+struct ListenerState {
+    cancel: Arc<CancelToken>,
+    join: tokio::task::JoinHandle<()>,
+}
+
 #[derive(uniffi::Object)]
 pub struct TransportHandle {
     workspace: Arc<Workspace>,
@@ -426,6 +434,8 @@ pub struct TransportHandle {
     cancel: Mutex<Option<Arc<CancelToken>>>,
     progress: Arc<Mutex<SessionStats>>,
     phase: Mutex<String>,
+    listener: Mutex<Option<ListenerState>>,
+    inbound_revision: Arc<AtomicU64>,
 }
 
 /// Creates the (single) transport handle for a workspace. The endpoint
@@ -449,6 +459,8 @@ pub fn new_transport_handle(
         cancel: Mutex::new(None),
         progress: Arc::new(Mutex::new(SessionStats::default())),
         phase: Mutex::new("idle".to_string()),
+        listener: Mutex::new(None),
+        inbound_revision: Arc::new(AtomicU64::new(0)),
     }))
 }
 
@@ -627,6 +639,118 @@ impl TransportHandle {
 
 #[uniffi::export]
 impl TransportHandle {
+    /// Starts the foreground-only LAN listener: binds a LAN mDNS
+    /// endpoint (`bind_endpoint_lan`) and loops accepting
+    /// `essencia-sync/v1` sessions with a dynamic post-batch
+    /// `BlobExchange::dynamic(blob_dir)`, persisting every verified
+    /// received blob into `blob_dir` and bumping `inbound_revision`
+    /// whenever a session applied events or received blobs. Transient
+    /// aborted handshakes are ignored. Idempotent: starting an
+    /// already-running listener is a no-op. Blocks only for the bind;
+    /// call from IO, never the UI thread. The shell owns the
+    /// lifecycle — foreground resume starts it, background pause must
+    /// call `stop_lan_listener` so no multicast drains in background.
+    pub fn start_lan_listener(&self, blob_dir: String) -> Result<(), CoreError> {
+        if blob_dir.trim().is_empty() {
+            return Err(failure("blob directory is required"));
+        }
+        {
+            let slot = self
+                .listener
+                .lock()
+                .map_err(|_| failure("transport listener lock poisoned"))?;
+            if slot.is_some() {
+                return Ok(());
+            }
+        }
+        let dir = PathBuf::from(&blob_dir);
+        std::fs::create_dir_all(&dir).map_err(|_| failure("failed to create blob directory"))?;
+        let runtime = self.runtime()?;
+        let device = self.device.clone();
+        let secret = self.secret.clone();
+        let bound = runtime.block_on(async move { bind_endpoint_lan(&device, Some(secret)).await });
+        let (endpoint, discovery) = bound.map_err(|e| failure(&e.to_string()))?;
+        let cancel = Arc::new(CancelToken::new());
+        let workspace = Arc::clone(&self.workspace);
+        let revision = Arc::clone(&self.inbound_revision);
+        let cb_dir = dir.clone();
+        let task_cancel = Arc::clone(&cancel);
+        let join = runtime.spawn(async move {
+            serve_loop_with_blobs(
+                &endpoint,
+                &workspace,
+                dir,
+                task_cancel,
+                move |stats, received| {
+                    let _ = std::fs::create_dir_all(&cb_dir);
+                    for (hash, bytes) in received {
+                        let _ = std::fs::write(cb_dir.join(hash), bytes);
+                    }
+                    if stats.applied > 0 || stats.blobs_received > 0 {
+                        revision.fetch_add(1, Ordering::SeqCst);
+                    }
+                },
+            )
+            .await;
+            endpoint.close().await;
+            drop(discovery);
+        });
+        let mut slot = self
+            .listener
+            .lock()
+            .map_err(|_| failure("transport listener lock poisoned"))?;
+        if slot.is_some() {
+            // Lost a start race: cancel the duplicate we just spawned.
+            cancel.cancel();
+            join.abort();
+            return Ok(());
+        }
+        *slot = Some(ListenerState { cancel, join });
+        Ok(())
+    }
+
+    /// Stops the foreground LAN listener: cancels the accept loop,
+    /// waits for the task (which closes the endpoint and drops LAN
+    /// discovery), and clears the slot. Idempotent. Blocks until the
+    /// listener task exits (bounded); call from IO.
+    pub fn stop_lan_listener(&self) -> Result<(), CoreError> {
+        let state = {
+            let mut slot = self
+                .listener
+                .lock()
+                .map_err(|_| failure("transport listener lock poisoned"))?;
+            slot.take()
+        };
+        let Some(state) = state else {
+            return Ok(());
+        };
+        state.cancel.cancel();
+        let join = state.join;
+        let runtime = {
+            let slot = self
+                .runtime
+                .lock()
+                .map_err(|_| failure("transport runtime lock poisoned"))?;
+            slot.clone()
+        };
+        if let Some(runtime) = runtime {
+            runtime.block_on(async move {
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(10), join).await;
+            });
+        } else {
+            join.abort();
+        }
+        Ok(())
+    }
+
+    /// Monotonic counter bumped whenever an inbound listener session
+    /// applied events or received blobs (`applied > 0 ||
+    /// blobs_received > 0`). The shell polls it while foreground and
+    /// refreshes the UI when it advances.
+    pub fn inbound_revision(&self) -> u64 {
+        self.inbound_revision.load(Ordering::SeqCst)
+    }
+
     /// Syncs with a paired peer: binds endpoint + LAN discovery, runs
     /// the full symmetric session (batches + blob phase), unbinds.
     /// Blocks until the session ends or `cancel()` lands. Blobs live
@@ -946,6 +1070,7 @@ impl TransportHandle {
     /// `shutdown`, not `close`: UniFFI's Kotlin objects already
     /// implement `AutoCloseable.close()` for pointer disposal.
     pub fn shutdown(&self) -> Result<(), CoreError> {
+        let _ = self.stop_lan_listener();
         self.cancel()?;
         if let Ok(mut slot) = self.runtime.lock() {
             *slot = None;
@@ -1141,6 +1266,109 @@ mod tests {
         let title = core_b.get_capture(saved.id.clone()).unwrap().unwrap().title;
         assert_eq!(title, "phone note");
         assert_eq!(received, vec![(hash.clone(), blob.clone())]);
+    }
+
+    #[tokio::test]
+    async fn lan_listener_receives_inbound_sync_and_stops_cleanly() {
+        let _lan_guard = LAN_LOCK.lock().await;
+        let (core_a, core_b, secret_a, secret_b, _device_b) = pair_handles();
+        let node_b = endpoint_id_from_secret(secret_b.clone()).unwrap();
+
+        let blob: Vec<u8> = (0u32..5_000).map(|i| (i % 251) as u8).collect();
+        let hash = essencia_core::crypto::content_hash(&blob);
+        let dir_a = unique_dir("listener-a");
+        std::fs::write(dir_a.join(&hash), &blob).unwrap();
+        let dir_b = unique_dir("listener-b");
+
+        // A saves a screenshot capture referencing the blob, so B's
+        // dynamic post-batch exchange wants it in the same session.
+        let ws_a = core_a.workspace();
+        let saved_id = ws_a
+            .with(|db, engine| {
+                let mut capture = essencia_core::domain::Capture::screenshot(
+                    "listener shot",
+                    hash.clone(),
+                    essencia_core::domain::SyncStamp::legacy(),
+                );
+                engine.save_capture(db, &mut capture).unwrap();
+                capture.id.clone()
+            })
+            .unwrap();
+
+        let handle_b = new_transport_handle(core_b.clone(), secret_b).unwrap();
+        assert_eq!(handle_b.inbound_revision(), 0);
+        // start/stop block on the runtime — off-runtime threads only
+        // (the shell calls them from its IO executor).
+        let start_dir = dir_b.to_string_lossy().into_owned();
+        tokio::task::spawn_blocking({
+            let handle_b = Arc::clone(&handle_b);
+            move || handle_b.start_lan_listener(start_dir).unwrap()
+        })
+        .await
+        .unwrap();
+        // Idempotent second start.
+        let start_dir = dir_b.to_string_lossy().into_owned();
+        tokio::task::spawn_blocking({
+            let handle_b = Arc::clone(&handle_b);
+            move || handle_b.start_lan_listener(start_dir).unwrap()
+        })
+        .await
+        .unwrap();
+
+        let handle_a = new_transport_handle(core_a.clone(), secret_a).unwrap();
+        let dir_a_str = dir_a.to_string_lossy().into_owned();
+        let outcome =
+            tokio::task::spawn_blocking(move || handle_a.sync_peer(node_b, dir_a_str, vec![]))
+                .await
+                .unwrap()
+                .unwrap();
+        assert!(!outcome.cancelled);
+        assert_eq!(outcome.blobs_sent, 1);
+
+        // The listener applies the capture, persists the verified
+        // blob into B's blob dir, and bumps inbound_revision.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while handle_b.inbound_revision() == 0 && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(handle_b.inbound_revision() > 0);
+        let stored = core_b.get_capture(saved_id.to_string()).unwrap().unwrap();
+        assert_eq!(stored.title, "listener shot");
+        assert_eq!(std::fs::read(dir_b.join(&hash)).unwrap(), blob);
+
+        // Clean stop: cancel + endpoint close + discovery drop inside
+        // the task; a second stop is a no-op and restart works.
+        tokio::task::spawn_blocking({
+            let handle_b = Arc::clone(&handle_b);
+            move || handle_b.stop_lan_listener().unwrap()
+        })
+        .await
+        .unwrap();
+        tokio::task::spawn_blocking({
+            let handle_b = Arc::clone(&handle_b);
+            move || {
+                handle_b.stop_lan_listener().unwrap();
+                handle_b
+                    .start_lan_listener(
+                        std::env::temp_dir()
+                            .join(format!("essencia-listener-restart-{}", std::process::id()))
+                            .to_string_lossy()
+                            .into_owned(),
+                    )
+                    .unwrap()
+            }
+        })
+        .await
+        .unwrap();
+        tokio::task::spawn_blocking({
+            let handle_b = Arc::clone(&handle_b);
+            move || handle_b.stop_lan_listener().unwrap()
+        })
+        .await
+        .unwrap();
+        // Dropping a handle drops its runtime, which must not happen
+        // inside an async context (see the blocking calls above).
+        std::mem::forget(handle_b);
     }
 
     #[test]

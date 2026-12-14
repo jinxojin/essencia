@@ -269,6 +269,88 @@ pub async fn serve_and_sync(
     run_session(conn, workspace).await
 }
 
+/// Waits for one inbound `essencia-sync/v1` connection and runs a full
+/// symmetric session with the given blob exchange (dynamic when
+/// `exchange.blob_dir` is set). Connections on any other ALPN are a
+/// protocol error: callers running a long-lived listener should use
+/// [`serve_loop_with_blobs`], which skips them instead.
+pub async fn serve_one_sync_with_blobs(
+    endpoint: &Endpoint,
+    workspace: &Workspace,
+    exchange: BlobExchange,
+) -> Result<(SessionStats, Vec<(String, Vec<u8>)>), IrohError> {
+    let incoming = endpoint.accept().await.ok_or(IrohError::NoIncoming)?;
+    let conn = incoming.accept()?.await?;
+    if conn.alpn() != ALPN {
+        return Err(IrohError::Protocol("sync connection on the wrong ALPN"));
+    }
+    run_session_with_blobs(conn, workspace, exchange).await
+}
+
+/// Serves inbound sync sessions until `cancel` fires: accepts
+/// `essencia-sync/v1` connections, runs each with a fresh dynamic
+/// [`BlobExchange::dynamic`] over `blob_dir` (offers/wants recomputed
+/// post-batch per session), and invokes `on_session` with the stats
+/// and hash-verified received blobs of every completed session.
+/// Transient failures — aborted handshakes, wrong-ALPN connections,
+/// sessions a peer abandons mid-flight — are skipped so one bad dial
+/// never kills the listener; cancellation is the only clean exit.
+/// The caller owns the endpoint and its discovery: close/drop those
+/// after this returns to fully unbind.
+pub async fn serve_loop_with_blobs<F>(
+    endpoint: &Endpoint,
+    workspace: &Workspace,
+    blob_dir: std::path::PathBuf,
+    cancel: Arc<CancelToken>,
+    mut on_session: F,
+) where
+    F: FnMut(&SessionStats, &[(String, Vec<u8>)]),
+{
+    loop {
+        if cancel.is_cancelled() {
+            break;
+        }
+        let incoming = tokio::select! {
+            biased;
+            _ = cancel.wait() => break,
+            incoming = endpoint.accept() => incoming,
+        };
+        let Some(incoming) = incoming else { break };
+        let connecting = match incoming.accept() {
+            Ok(connecting) => connecting,
+            Err(_) => continue,
+        };
+        let conn = tokio::select! {
+            biased;
+            _ = cancel.wait() => break,
+            conn = connecting => conn,
+        };
+        let conn = match conn {
+            Ok(conn) => conn,
+            Err(_) => continue,
+        };
+        if conn.alpn() != ALPN {
+            continue;
+        }
+        let control = SessionControl {
+            cancel: Some(Arc::clone(&cancel)),
+            progress: None,
+        };
+        match run_session_with_blobs_controlled(
+            conn,
+            workspace,
+            BlobExchange::dynamic(blob_dir.clone()),
+            control,
+        )
+        .await
+        {
+            Ok((stats, received)) => on_session(&stats, &received),
+            Err(IrohError::Cancelled(_)) => break,
+            Err(_) => continue,
+        }
+    }
+}
+
 /// Seconds a pair dial retries while LAN discovery is still
 /// resolving the peer (same budget as sync).
 const PAIR_DIAL_SECS: u64 = 20;
@@ -1166,5 +1248,83 @@ mod pair_tests {
             Err(IrohError::Pair(PairError::SpoofedNodeId))
         ));
         assert!(!prompted.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn serve_loop_with_blobs_syncs_then_stops_cleanly_on_cancel() {
+        use essencia_core::domain::{Capture, SyncStamp};
+        use essencia_core::store::Database;
+
+        let (a, b) = endpoints().await;
+        let vault = VaultKey::generate();
+        let ws_a = Workspace::new(
+            Database::open_in_memory().unwrap(),
+            DeviceId::generate(),
+            vault.clone(),
+        )
+        .unwrap();
+        let ws_b = Workspace::new(
+            Database::open_in_memory().unwrap(),
+            DeviceId::generate(),
+            vault,
+        )
+        .unwrap();
+        ws_a.with(|db, engine| {
+            let mut capture = Capture::note("from a", "body", SyncStamp::legacy());
+            engine.save_capture(db, &mut capture).unwrap();
+        })
+        .unwrap();
+
+        let blob_dir =
+            std::env::temp_dir().join(format!("essencia-serve-loop-test-{}", std::process::id()));
+        std::fs::create_dir_all(&blob_dir).unwrap();
+        let cancel = Arc::new(CancelToken::new());
+        let cancel_loop = Arc::clone(&cancel);
+        let applied = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let applied_seen = Arc::clone(&applied);
+        let ws_b_loop = Arc::clone(&ws_b);
+        let blob_dir_loop = blob_dir.clone();
+        let endpoint_b = b.clone();
+        let loop_task = tokio::spawn(async move {
+            serve_loop_with_blobs(
+                &endpoint_b,
+                &ws_b_loop,
+                blob_dir_loop,
+                cancel_loop,
+                move |stats, _| {
+                    applied_seen.store(stats.applied as u64, Ordering::SeqCst);
+                },
+            )
+            .await;
+        });
+
+        let stats = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            sync_now_with_blobs(&a, b.id(), &ws_a, BlobExchange::dynamic(blob_dir.clone())),
+        )
+        .await
+        .expect("dial sync must finish")
+        .unwrap()
+        .0;
+        assert_eq!(stats.events_sent, 1);
+
+        // Wait until the serving side reported the applied inbound event.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        while applied.load(Ordering::SeqCst) == 0 && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(applied.load(Ordering::SeqCst), 1);
+        let titles = ws_b
+            .with(|db, _engine| db.list_captures(10).unwrap())
+            .unwrap();
+        assert_eq!(titles.len(), 1);
+        assert_eq!(titles[0].title, "from a");
+
+        cancel.cancel();
+        tokio::time::timeout(std::time::Duration::from_secs(5), loop_task)
+            .await
+            .expect("serve loop must stop cleanly on cancel")
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&blob_dir);
     }
 }

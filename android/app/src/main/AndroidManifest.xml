@@ -126,6 +126,15 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Opt-in periodic background Wi-Fi sync (platform
+             JobScheduler, 15 min, unmetered only): scheduled only
+             when the user enables "Background Wi-Fi sync" in
+             Settings → Sync; exported=false, system-bound only. -->
+        <service
+            android:name=".sync.BackgroundSyncJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Essential Key / volume hotkeys (ADR-0012): filtered key
              events only, window content never retrieved. -->
         <service

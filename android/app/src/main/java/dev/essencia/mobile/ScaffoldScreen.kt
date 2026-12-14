@@ -286,6 +286,15 @@ internal fun EssenciaScaffoldScreen(
         }
     }
 
+    // Foreground LAN listener: the first resume can precede the
+    // workspace open, so (re)start it once the handle exists while
+    // foreground. AutoSync tears it down on the 1 -> 0 transition.
+    LaunchedEffect(handle) {
+        if (handle != null) {
+            dev.essencia.mobile.sync.AutoSync.startLanListenerIfForeground(context)
+        }
+    }
+
     // Workspace kind totals for the Library pills (ADR-0076): loaded
     // once per workspace open; refreshNotes keeps them current after.
     LaunchedEffect(handle) {

@@ -347,6 +347,20 @@ fun SettingsScreen(
     var syncImagesPref by remember { mutableStateOf(true) }
     var syncAudioPref by remember { mutableStateOf(true) }
 
+    // Opt-in periodic background Wi-Fi sync (default OFF): persisted
+    // locally (device choice, not synced) and re-scheduled on every
+    // Settings open so a reboot cannot silently drop the opt-in.
+    var backgroundSync by remember {
+        mutableStateOf(
+            dev.essencia.mobile.sync.BackgroundSyncScheduler.isEnabled(context),
+        )
+    }
+    LaunchedEffect(Unit) {
+        if (backgroundSync) {
+            dev.essencia.mobile.sync.BackgroundSyncScheduler.schedule(context)
+        }
+    }
+
     fun setSyncPrefs(syncImages: Boolean, syncAudio: Boolean) {
         val currentCore = core ?: return
         val previousImages = syncImagesPref
@@ -554,6 +568,12 @@ fun SettingsScreen(
                         syncAudio = syncAudioPref,
                         onSyncImagesChange = { setSyncPrefs(it, syncAudioPref) },
                         onSyncAudioChange = { setSyncPrefs(syncImagesPref, it) },
+                        backgroundSync = backgroundSync,
+                        onBackgroundSyncChange = { enabled ->
+                            backgroundSync = enabled
+                            dev.essencia.mobile.sync.BackgroundSyncScheduler
+                                .setEnabled(context, enabled)
+                        },
                     )
                     SetupPage.About -> SettingsAboutPage()
                 }

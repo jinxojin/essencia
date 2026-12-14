@@ -32,6 +32,8 @@ internal fun SettingsSyncPage(
     syncAudio: Boolean = true,
     onSyncImagesChange: (Boolean) -> Unit = {},
     onSyncAudioChange: (Boolean) -> Unit = {},
+    backgroundSync: Boolean = false,
+    onBackgroundSyncChange: (Boolean) -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
 
@@ -103,6 +105,20 @@ internal fun SettingsSyncPage(
                 "recordings local until it is back on.",
             checked = syncAudio,
             onCheckedChange = onSyncAudioChange,
+        )
+    }
+    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+    EssenciaCard(padding = EssenciaSpacing.lg) {
+        SettingsCardTitle("Background sync")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        SettingsSwitchSection(
+            title = "Background Wi-Fi sync",
+            description = "Syncs over Wi-Fi about every 15 minutes " +
+                "even when Essencia is closed, so paired devices " +
+                "stay up to date without opening the app. Off by " +
+                "default; uses a little more battery.",
+            checked = backgroundSync,
+            onCheckedChange = onBackgroundSyncChange,
         )
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.lg))

@@ -112,6 +112,29 @@ class AutoSyncTest {
     }
 
     @Test
+    fun inboundRevisionAdvancesOnlyWhenGreater() {
+        assertFalse(inboundRevisionAdvanced(0uL, 0uL))
+        assertFalse(inboundRevisionAdvanced(3uL, 2uL))
+        assertFalse(inboundRevisionAdvanced(3uL, 3uL))
+        assertTrue(inboundRevisionAdvanced(0uL, 1uL))
+        assertTrue(inboundRevisionAdvanced(3uL, 4uL))
+    }
+
+    @Test
+    fun notifierInvokesListenerOnlyOnRevisionAdvance() {
+        val notifier = InboundUpdateNotifier()
+        var calls = 0
+        notifier.setListener { calls += 1 }
+
+        assertFalse(notifier.notifyIfRevisionAdvanced(2uL, 2uL))
+        assertFalse(notifier.notifyIfRevisionAdvanced(2uL, 1uL))
+        assertEquals(0, calls)
+
+        assertTrue(notifier.notifyIfRevisionAdvanced(2uL, 3uL))
+        assertEquals(1, calls)
+    }
+
+    @Test
     fun notifierWithNoListenerIsNoOp() {
         val notifier = InboundUpdateNotifier()
         // Inbound changes but nobody registered: no crash, false.

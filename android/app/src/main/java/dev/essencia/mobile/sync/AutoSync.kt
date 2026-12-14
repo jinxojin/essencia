@@ -81,7 +81,19 @@ internal class InboundUpdateNotifier {
         current()
         return true
     }
+
+    /** Invokes the listener iff [current] advanced past [previous]. */
+    fun notifyIfRevisionAdvanced(previous: ULong, current: ULong): Boolean {
+        if (current <= previous) return false
+        val currentListener = listener ?: return false
+        currentListener()
+        return true
+    }
 }
+
+/** True when the transport inbound revision moved forward. */
+internal fun inboundRevisionAdvanced(previous: ULong, current: ULong): Boolean =
+    current > previous
 
 /**
  * Foreground-only, debounced, silent LAN auto-sync after local user
@@ -121,14 +133,27 @@ internal class InboundUpdateNotifier {
 object AutoSync {
 
     private const val DEBOUNCE_MS = 2_500L
+    private const val REVISION_POLL_MS = 750L
     private const val BLOB_DIR_NAME = "blobs"
     private const val LOCK_TAG = "essencia-sync"
 
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
+    private val listenerExecutor = Executors.newSingleThreadExecutor()
 
     private val resumedCounter = ResumedActivityCounter()
     private val inboundNotifier = InboundUpdateNotifier()
+
+    // Foreground LAN listener state (0 -> 1 start / 1 -> 0 stop only):
+    // a dedicated MulticastLock held for the listener's whole
+    // foreground lifetime, plus the watcher flag the revision poll
+    // loop checks. Both are only touched while foreground except the
+    // stop dispatch itself, which clears them immediately.
+    @Volatile
+    private var listenerStarted = false
+
+    @Volatile
+    private var foregroundMulticastLock: WifiManager.MulticastLock? = null
 
     /** Number of currently resumed activities (clamped at 0). */
     val resumedCount: Int
@@ -153,8 +178,11 @@ object AutoSync {
     fun markForeground(context: Context) {
         appContext = context.applicationContext
         if (resumedCounter.increment()) {
-            // 0 -> 1: the app just came to the foreground — pull once
-            // silently so Desktop -> Mobile edits land on app open.
+            // 0 -> 1: the app just came to the foreground — start the
+            // LAN listener so Desktop "Sync now"/auto-sync can dial in
+            // while both apps are open, and pull once silently so
+            // Desktop -> Mobile edits land on app open.
+            startLanListenerIfForeground(context.applicationContext)
             schedule(context)
         }
     }
@@ -167,7 +195,126 @@ object AutoSync {
     fun markForeground() {
         val context = appContext
         if (resumedCounter.increment() && context != null) {
+            startLanListenerIfForeground(context)
             schedule(context)
+        }
+    }
+
+    /**
+     * Starts the foreground LAN listener when foreground and paired
+     * (idempotent). Called on the 0 -> 1 transition and again when
+     * the workspace opens (the first resume can precede it) or after
+     * pairing. Runs the blocking bind on [listenerExecutor]; the
+     * dedicated foreground [WifiManager.MulticastLock] is acquired
+     * before the bind and released only by [stopLanListener].
+     */
+    fun startLanListenerIfForeground(context: Context) {
+        if (!resumedCounter.isForeground || listenerStarted) return
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        listenerStarted = true
+        listenerExecutor.execute {
+            val core = SyncStateHolder.core
+            val transport = SyncStateHolder.transport
+            if (core == null || transport == null) {
+                listenerStarted = false
+                return@execute
+            }
+            val hasPeer = try {
+                core.pairedDevices().any { it.nodeId != null }
+            } catch (e: Exception) {
+                false
+            }
+            if (!hasPeer || !resumedCounter.isForeground) {
+                listenerStarted = false
+                return@execute
+            }
+            val blobDir = File(appCtx.filesDir, BLOB_DIR_NAME).apply { mkdirs() }
+            val lock = acquireMulticastLock(appCtx)
+            foregroundMulticastLock = lock
+            try {
+                transport.startLanListener(blobDir.absolutePath)
+            } catch (e: Exception) {
+                releaseMulticastLock(lock)
+                foregroundMulticastLock = null
+                listenerStarted = false
+                return@execute
+            }
+            if (!resumedCounter.isForeground || !listenerStarted) {
+                // Backgrounded while binding: unwind immediately.
+                stopLanListenerNow(transport)
+                return@execute
+            }
+            watchInboundRevision(transport)
+        }
+    }
+
+    /**
+     * Stops the listener and releases the foreground lock. Dispatched
+     * on [listenerExecutor] (the stop blocks until the Rust endpoint
+     * closes) but initiated synchronously from [markBackground], so
+     * no background multicast drain survives the transition.
+     */
+    private fun stopLanListener() {
+        if (!listenerStarted && foregroundMulticastLock == null) return
+        listenerStarted = false
+        listenerExecutor.execute {
+            val transport = SyncStateHolder.transport
+            if (transport != null) {
+                stopLanListenerNow(transport)
+            } else {
+                releaseMulticastLock(foregroundMulticastLock)
+                foregroundMulticastLock = null
+            }
+        }
+    }
+
+    private fun stopLanListenerNow(
+        transport: uniffi.essencia_mobile.TransportHandle,
+    ) {
+        try {
+            transport.stopLanListener()
+        } catch (e: Exception) {
+            // Best effort: the endpoint close is bounded in Rust.
+        } finally {
+            releaseMulticastLock(foregroundMulticastLock)
+            foregroundMulticastLock = null
+        }
+    }
+
+    /**
+     * Foreground-only revision watch: polls `inboundRevision()` while
+     * the listener runs and posts a main-thread UI refresh whenever
+     * it advances (an inbound listener session applied changes).
+     * Exits as soon as the app backgrounds.
+     */
+    private fun watchInboundRevision(
+        transport: uniffi.essencia_mobile.TransportHandle,
+    ) {
+        var lastRevision = try {
+            transport.inboundRevision()
+        } catch (e: Exception) {
+            return
+        }
+        while (listenerStarted && resumedCounter.isForeground) {
+            try {
+                Thread.sleep(REVISION_POLL_MS)
+            } catch (e: InterruptedException) {
+                break
+            }
+            if (!listenerStarted || !resumedCounter.isForeground) break
+            val current = try {
+                transport.inboundRevision()
+            } catch (e: Exception) {
+                break
+            }
+            if (inboundRevisionAdvanced(lastRevision, current)) {
+                val previous = lastRevision
+                lastRevision = current
+                handler.post {
+                    inboundNotifier.notifyIfRevisionAdvanced(previous, current)
+                }
+            }
         }
     }
 
@@ -182,6 +329,9 @@ object AutoSync {
         if (resumedCounter.decrement()) {
             pending?.let { handler.removeCallbacks(it) }
             pending = null
+            // 1 -> 0: stop the LAN listener and release its
+            // MulticastLock right away — zero background drain.
+            stopLanListener()
         }
     }
 
