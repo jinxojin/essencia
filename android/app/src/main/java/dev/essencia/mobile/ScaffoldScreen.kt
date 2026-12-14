@@ -30,7 +30,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -182,9 +182,9 @@ internal fun EssenciaScaffoldScreen(
     // user sees the switch happening instead of a post-release
     // surprise. On release past 30% of the width the transition
     // settles to completion; short of that it snaps back. Dock
-    // taps run the same machinery as a settle from rest. One
-    // offset variable drives both layers: outgoing at x,
-    // incoming at x + dir*width.
+    // selects commit instantly with a single-layer slide-in (see
+    // commitDockSelect below). One offset variable drives both
+    // finger-track layers: outgoing at x, incoming at x + dir*width.
     var dragTarget by remember { mutableStateOf<EssenciaDestination?>(null) }
     var dragPx by remember { mutableFloatStateOf(0f) }
     var settling by remember { mutableStateOf(false) }
@@ -192,23 +192,39 @@ internal fun EssenciaScaffoldScreen(
     // Gutter between tabs mid-transition (see rendering below).
     val tabGapPx = with(LocalDensity.current) { 12.dp.toPx() }
     val settleAnim = remember { androidx.compose.animation.core.Animatable(0f) }
-    // Rapid-switch coalescing (2026-12-14 perf pass): dock scrubbing
-    // fires a select per quarter crossed, and mounting each
-    // transient tab (Settings/Models especially) is the jank the
-    // maintainer felt. Selects arriving mid-settle collapse to the
-    // LATEST pending tab only, chained after the current settle;
-    // selects in rapid succession (<300ms apart, i.e. a scrub)
-    // debounce 110ms so intermediate tabs never mount at all.
-    // A lone tap still settles immediately.
+    // Rapid-switch handling (2026-12-14 perf pass, reworked same
+    // day per maintainer feedback — the first cut debounced
+    // selects by 110ms, which read as clunky lag):
+    // - Dock selects commit IMMEDIATELY (the pill follows the
+    //   finger with zero added delay) and mount ONE screen; the
+    //   slide-in is a single-layer offset animation, so no second
+    //   heavy tab is composed during dock switches.
+    // - Selects coalesce per frame (withFrameMillis): bursts
+    //   within one frame mount only the latest tab (<=16ms,
+    //   imperceptible — no timed delay anywhere).
+    // - Selects arriving during a finger-track settle collapse
+    //   to the latest pending tab, chained via the dock commit.
     var pendingTab by remember { mutableStateOf<EssenciaDestination?>(null) }
-    var pendingJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    var lastSelectAtMs by remember { mutableLongStateOf(0L) }
-    var settleTransition: (Boolean) -> Unit = {}
-    val startAnimatedSelect: (EssenciaDestination) -> Unit = { tab ->
-        dragTarget = tab
-        dragPx = 0f
-        settleTransition(true)
+    var dockPendingTab by remember { mutableStateOf<EssenciaDestination?>(null) }
+    var dockCommitScheduled by remember { mutableStateOf(false) }
+    var dockSlideActive by remember { mutableStateOf(false) }
+    val dockSlideAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+    val commitDockSelect: (EssenciaDestination) -> Unit = { tab ->
+        if (tab != destination) {
+            val dir = if (tab.ordinal > destination.ordinal) 1f else -1f
+            selectDestination(tab)
+            dockSlideActive = true
+            scope.launch {
+                dockSlideAnim.snapTo(dir * (transitionWidthPx + tabGapPx))
+                dockSlideAnim.animateTo(
+                    0f,
+                    tween(170, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)),
+                )
+                dockSlideActive = false
+            }
+        }
     }
+    var settleTransition: (Boolean) -> Unit = {}
     settleTransition = { complete ->
         val target = dragTarget
         settling = true
@@ -237,41 +253,41 @@ internal fun EssenciaScaffoldScreen(
             dragPx = 0f
             settling = false
             settleAnim.snapTo(0f)
-            // Chain the latest coalesced request, if any.
+            // Chain the latest coalesced request, if any, via the
+            // instant dock commit.
             val next = pendingTab
             if (complete && next != null && next != destination) {
                 pendingTab = null
-                pendingJob?.cancel()
-                pendingJob = null
-                startAnimatedSelect(next)
+                commitDockSelect(next)
             }
         }
     }
-    // Dock tap/scrub entry: same settle-from-rest transition as a
-    // swipe release past the threshold, coalesced as above.
+    // Dock tap/scrub entry: instant commit (frame-coalesced only),
+    // never a timed delay.
     val selectDestinationAnimated: (EssenciaDestination) -> Unit = { tab ->
-        val now = android.os.SystemClock.uptimeMillis()
         when {
-            tab == destination && dragTarget == null && pendingTab == null -> Unit
             settling || dragTarget != null -> pendingTab = tab
-            now - lastSelectAtMs < 300L -> {
-                pendingTab = tab
-                pendingJob?.cancel()
-                pendingJob = scope.launch {
-                    kotlinx.coroutines.delay(110)
-                    val target = pendingTab
-                    pendingTab = null
-                    pendingJob = null
-                    if (target != null && target != destination &&
-                        dragTarget == null && !settling
-                    ) {
-                        startAnimatedSelect(target)
+            tab == destination && dockPendingTab == null -> Unit
+            else -> {
+                dockPendingTab = tab
+                if (!dockCommitScheduled) {
+                    dockCommitScheduled = true
+                    scope.launch {
+                        withFrameMillis { }
+                        dockCommitScheduled = false
+                        val target = dockPendingTab
+                        dockPendingTab = null
+                        if (target != null && target != destination) {
+                            if (dragTarget == null && !settling) {
+                                commitDockSelect(target)
+                            } else {
+                                pendingTab = target
+                            }
+                        }
                     }
                 }
             }
-            else -> startAnimatedSelect(tab)
         }
-        lastSelectAtMs = now
     }
 
     LaunchedEffect(Unit) {
@@ -1023,7 +1039,12 @@ internal fun EssenciaScaffoldScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .offset {
-                        val x = if (settling) settleAnim.value else dragPx
+                        val x = when {
+                            settling -> settleAnim.value
+                            dragTarget != null -> dragPx
+                            dockSlideActive -> dockSlideAnim.value
+                            else -> dragPx
+                        }
                         IntOffset(x.roundToInt(), 0)
                     },
             ) {

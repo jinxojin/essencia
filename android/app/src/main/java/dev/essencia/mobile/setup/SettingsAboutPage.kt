@@ -268,8 +268,10 @@ internal fun SettingsAboutPage() {
             exit = fadeOut(tween(150)) + shrinkVertically(tween(150)),
         ) {
             if (release != null) {
-                // Usual button-pair gap (md, as Sync now/Pair device).
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                // Wider button-pair gap (lg, maintainer feedback
+                // 2026-12-14: md read as glued between the stacked
+                // full-width Check / Download buttons).
+                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                 if (!canInstall) {
                     EssenciaButton(
                         label = "Allow app installs",
@@ -283,7 +285,7 @@ internal fun SettingsAboutPage() {
                             context.startActivity(intent)
                         },
                     )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                 }
                 EssenciaButton(
                     label = "Download and install",
@@ -293,7 +295,9 @@ internal fun SettingsAboutPage() {
                     onClick = { downloadAndInstall(release) },
                 )
                 if (confirmReady) {
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    // Button-pair root rule: md between adjacent
+                    // buttons (was sm — a rule violation).
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                     EssenciaButton(
                         label = "Confirm install",
                         modifier = Modifier.fillMaxWidth(),
