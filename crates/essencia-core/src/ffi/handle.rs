@@ -839,6 +839,27 @@ impl CoreHandle {
         })
     }
 
+    /// One capture rendered as a Markdown file (the inspector share
+    /// sheet's Markdown format): the exact `captures/<slug>.md` the
+    /// backup exporter writes, via `backup::render_capture_markdown`.
+    pub fn render_capture_markdown(&self, capture_id: String) -> Result<String, CoreError> {
+        let entity = EntityId::parse(capture_id)?;
+        let backup = self.load_workspace_backup()?;
+        let capture = backup
+            .captures
+            .iter()
+            .chain(&backup.trashed_captures)
+            .find(|capture| capture.id == entity)
+            .ok_or_else(|| failure("capture not found"))?;
+        let linked: Vec<_> = backup
+            .tasks
+            .iter()
+            .filter(|task| task.capture_id.as_ref() == Some(&entity))
+            .cloned()
+            .collect();
+        Ok(crate::backup::render_capture_markdown(capture, &linked))
+    }
+
     /// Merges a `backup.json` snapshot into the workspace (ADR-0075):
     /// records apply through the peer-apply path under their own
     /// stamps, so newer local rows win and nothing local-only is

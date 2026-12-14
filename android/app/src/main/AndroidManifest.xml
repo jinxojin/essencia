@@ -51,6 +51,19 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Essencia">
 
+        <!-- Share-sheet exports (2026-12-14): staged files under
+             cache/share/ handed to other apps via content URIs;
+             the provider itself is never exported. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- adjustResize (ADR-0016): the default unspecified mode pans the
              window up to reveal a bottom-focused field (the search dock
              input), pushing the scaffold header off-screen. Resize keeps

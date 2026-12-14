@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Share-sheet export staging (2026-12-14): only cache/share/ is
+     reachable through the FileProvider, nothing else in the app. -->
+<paths>
+    <cache-path name="share" path="share/" />
+</paths>

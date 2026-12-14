@@ -123,6 +123,10 @@ fun CaptureInspectorSheet(
     onOpenCapture: (String) -> Unit = {},
     onSaveEdit: ((String, String) -> Unit)? = null,
     onTagClick: ((String) -> Unit)? = null,
+    // Markdown render for the share sheet (core
+    // `renderCaptureMarkdown` via the scaffold); null disables
+    // the Markdown tile's core rendering (fallback in sheet).
+    shareMarkdown: (() -> String?)? = null,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -136,6 +140,7 @@ fun CaptureInspectorSheet(
     var bodyDraft by remember(note.id) { mutableStateOf(note.body) }
     val trashed = note.trashedAt != null
     var showDeleteForeverConfirm by remember(note.id) { mutableStateOf(false) }
+    var showShare by remember(note.id) { mutableStateOf(false) }
 
     EssenciaModalSheet(onDismiss = onClose) {
         // No inner padding: EssenciaModalSheet already insets content
@@ -473,6 +478,25 @@ fun CaptureInspectorSheet(
                 }
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            // Share sits on its own end-aligned row above the
+            // action row (2026-12-14): the row already carries
+            // Edit/Trash/Process and would overflow with a fourth
+            // button. Hidden while editing and for trashed
+            // captures (trash actions stay Restore/Delete only).
+            if (!editing && !trashed) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    EssenciaButton(
+                        label = "Share",
+                        variant = EssenciaButtonVariant.Ghost,
+                        enabled = !processing,
+                        onClick = { showShare = true },
+                    )
+                }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            }
             // Root button-pair rule (2026-12-14): spacedBy(md)
             // between whichever conditional actions render.
             Row(
@@ -590,6 +614,15 @@ fun CaptureInspectorSheet(
                     )
                 }
             }
+        }
+        if (showShare) {
+            CaptureShareSheet(
+                note = note,
+                tasks = tasks,
+                imageFile = imageFile,
+                markdown = { shareMarkdown?.invoke() },
+                onDismiss = { showShare = false },
+            )
         }
         if (showImageViewer) {
             CaptureImageViewer(imageFile) { showImageViewer = false }

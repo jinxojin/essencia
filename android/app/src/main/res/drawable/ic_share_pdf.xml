@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- PDF format tile: document with folded corner and two text
+         lines cut out (even-odd). -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M6,3 L15,3 L19,7 L19,21 L6,21 Z M15,3 L15,7 L19,7 Z M8.5,12 L16.5,12 L16.5,13.5 L8.5,13.5 Z M8.5,15.5 L16.5,15.5 L16.5,17 L8.5,17 Z" />
+</vector>

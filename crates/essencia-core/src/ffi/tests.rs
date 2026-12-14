@@ -205,6 +205,19 @@ fn ffi_blob_hash_file_streams_and_matches_core() {
     assert!(blob_hash_file("/nonexistent/essencia-blob".to_string()).is_err());
 }
 
+#[test]
+fn ffi_render_capture_markdown_matches_backup_file() {
+    let (handle, _device_id, _vault) = handle();
+    let saved = handle
+        .save_note("Team lunch".to_string(), "Kaiya Cafe".to_string(), None)
+        .unwrap();
+    let markdown = handle.render_capture_markdown(saved.id.clone()).unwrap();
+    assert!(markdown.contains("kind: note"), "{markdown}");
+    assert!(markdown.contains("# Team lunch"), "{markdown}");
+    assert!(markdown.contains("Kaiya Cafe"), "{markdown}");
+    assert!(handle.render_capture_markdown("nope".to_string()).is_err());
+}
+
 fn handle() -> (Arc<CoreHandle>, String, String) {
     let device = generate_device_identity();
     let vault = generate_vault_key();

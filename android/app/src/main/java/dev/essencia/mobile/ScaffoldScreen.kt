@@ -1048,6 +1048,13 @@ internal fun EssenciaScaffoldScreen(
                     inspectorId = null
                 },
                 onClose = { inspectorId = null },
+                shareMarkdown = {
+                    handle?.let { current ->
+                        runCatching {
+                            current.renderCaptureMarkdown(inspectorNote.id)
+                        }.getOrNull()
+                    }
+                },
                 collections = collections,
                 onToggleCollection = { collection, member ->
                     val ids = inspectorNote.collectionIds.toMutableList()
