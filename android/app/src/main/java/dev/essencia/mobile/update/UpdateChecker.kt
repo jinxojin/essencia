@@ -76,12 +76,29 @@ internal fun isUpdateAvailable(
     release: ReleaseInfo,
     installedVersionCode: Int,
     buildTimeMs: Long,
+    installedDigest: String? = null,
 ): Boolean = when (channel) {
     UpdateChannel.STABLE -> {
         val code = versionCodeForTag(release.tagName) ?: return false
         code > installedVersionCode
     }
-    UpdateChannel.LATEST -> release.publishedAtEpochMs > buildTimeMs
+    UpdateChannel.LATEST ->
+        !isSameAsInstalled(release, installedDigest) &&
+            release.publishedAtEpochMs > buildTimeMs
+}
+
+/**
+ * True when [installedDigest] is the SHA-256 of the release's own
+ * APK asset — i.e. the installed build IS this release. Needed
+ * because a release is always published after its build time, so
+ * the published>built comparison alone loops forever offering the
+ * installed build as an update (field-reported 2026-12-14).
+ */
+internal fun isSameAsInstalled(release: ReleaseInfo, installedDigest: String?): Boolean {
+    if (installedDigest.isNullOrBlank()) return false
+    val assetDigest = pickApkAsset(release.assets)?.digestSha256?.lowercase()
+        ?: return false
+    return assetDigest == installedDigest.lowercase()
 }
 
 /** arm64 APK asset preferred, else the first `.apk` asset. */
@@ -320,6 +337,28 @@ object AppUpdater {
         context.packageManager.canRequestPackageInstalls()
 
     /**
+     * SHA-256 of the installed base APK (streamed; ~1s for a full
+     * build). Compared against the release asset digest so the
+     * Latest channel can recognize "this release is already
+     * installed" instead of offering it forever.
+     */
+    fun installedApkSha256(context: Context): String? {
+        val source = context.applicationInfo.sourceDir ?: return null
+        val file = File(source)
+        if (!file.isFile) return null
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+    }
+
+    /**
      * Hands [apk] to PackageInstaller as a full-install session.
      * Status callbacks land in [UpdateInstallActivity]; the system
      * install dialog still requires the user's tap.
@@ -356,9 +395,14 @@ object AppUpdater {
             // ("status receiver should come from a mutable PendingIntent",
             // field-reported 2026-12-14; this was also the original
             // updater crash before failures were caught).
+            // Request code = sessionId: a fresh PendingIntent per
+            // session (distinct identity, current extras) instead of
+            // one shared code-0 intent whose stale status can be
+            // redelivered — field-reported flaky/missing confirm
+            // dialogs (2026-12-14).
             val pending = PendingIntent.getActivity(
                 context,
-                0,
+                sessionId,
                 callback,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
             )

@@ -105,6 +105,7 @@ internal fun SettingsAboutPage() {
                     release,
                     BuildConfig.VERSION_CODE,
                     BuildConfig.ESSENCIA_BUILD_TIME_MS,
+                    installedDigest = AppUpdater.installedApkSha256(context),
                 )
                 withContext(Dispatchers.Main) {
                     busy = false
@@ -153,7 +154,10 @@ internal fun SettingsAboutPage() {
                         status = "Downloaded ${release.tagName}. " +
                             "Allow installs below, then tap Install again."
                     } else {
-                        status = "Installing… confirm in the system dialog."
+                        status = "Installing… confirm in the system dialog. " +
+                            "Verification can take a few seconds; if no " +
+                            "dialog appears, check Settings > Apps > " +
+                            "Essencia > Install unknown apps."
                     }
                 }
                 if (AppUpdater.canRequestInstalls(context)) {

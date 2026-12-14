@@ -96,6 +96,37 @@ class UpdateCheckerTest {
         )
     }
 
+    @Test
+    fun latestChannelDoesNotOfferTheInstalledBuildItself() {
+        // Field-reported 2026-12-14: a release is always published
+        // after its build time, so published>built alone loops
+        // forever offering the installed build. Digest identity
+        // breaks the loop; a different digest keeps the offer.
+        val digest = "a".repeat(64)
+        val release = ReleaseInfo(
+            tagName = "android-debug-2026-12-14-x",
+            publishedAtEpochMs = 2_000L,
+            assets = listOf(ReleaseAsset("essencia-update-debug.apk", "https://example.invalid/x.apk", 1, digest)),
+        )
+        assertTrue(isSameAsInstalled(release, digest))
+        assertFalse(isSameAsInstalled(release, "b".repeat(64)))
+        assertFalse(isSameAsInstalled(release, null))
+        assertFalse(
+            isUpdateAvailable(
+                UpdateChannel.LATEST, release,
+                installedVersionCode = 1, buildTimeMs = 1_000L,
+                installedDigest = digest,
+            ),
+        )
+        assertTrue(
+            isUpdateAvailable(
+                UpdateChannel.LATEST, release,
+                installedVersionCode = 1, buildTimeMs = 1_000L,
+                installedDigest = "b".repeat(64),
+            ),
+        )
+    }
+
     // -- release JSON parsing --------------------------------------
 
     private val sampleReleaseJson = """
