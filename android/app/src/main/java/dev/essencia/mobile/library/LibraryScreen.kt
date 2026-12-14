@@ -72,6 +72,12 @@ fun LibraryScreen(
     // Trash pill (2026-12-14): shows trashed captures in the same
     // grid; restore/delete-forever stays in Settings > Storage > Trash.
     var showTrash by remember { mutableStateOf(false) }
+    // Collections sub-tab (2026-12-14): the second pill row lives
+    // on the Collections pill (top row, between the kind pills and
+    // Trash) instead of always showing under the kind row. Mode
+    // semantics mirror Trash: entering clears the kind filter,
+    // leaving (or picking a kind/All/Trash) clears collectionId.
+    var showCollections by remember { mutableStateOf(false) }
     var collectionId by remember { mutableStateOf<String?>(null) }
     var showCollectionSheet by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
@@ -128,19 +134,44 @@ fun LibraryScreen(
                 EssenciaPill(
                     label = "All",
                     count = counts.values.sum(),
-                    selected = filter == null && !showTrash,
-                    onClick = { filter = null; showTrash = false },
+                    selected = filter == null && !showTrash && !showCollections,
+                    onClick = {
+                        filter = null
+                        showTrash = false
+                        showCollections = false
+                        collectionId = null
+                    },
                     compact = true,
                 )
                 counts.entries.sortedBy { it.key }.forEach { (kind, count) ->
                     EssenciaPill(
                         label = captureKindTitle(kind),
                         count = count,
-                        selected = !showTrash && filter == kind,
-                        onClick = { filter = kind; showTrash = false },
+                        selected = !showTrash && !showCollections && filter == kind,
+                        onClick = {
+                            filter = kind
+                            showTrash = false
+                            showCollections = false
+                            collectionId = null
+                        },
                         compact = true,
                     )
                 }
+                EssenciaPill(
+                    label = "Collections",
+                    count = collections.count { it.kind != "smart" },
+                    selected = showCollections,
+                    onClick = {
+                        showCollections = !showCollections
+                        showTrash = false
+                        if (showCollections) {
+                            filter = null
+                        } else {
+                            collectionId = null
+                        }
+                    },
+                    compact = true,
+                )
                 EssenciaPill(
                     label = "Trash",
                     count = processor.trashedNotes.size,
@@ -150,17 +181,19 @@ fun LibraryScreen(
                         if (showTrash) {
                             filter = null
                             collectionId = null
+                            showCollections = false
                         }
                     },
                     compact = true,
                 )
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            // Collections row (ADR-0079): manual collections as toggle
-            // pills (name only — member counts would describe loaded
-            // pages, not the workspace), plus the create/manage pill.
-            // Hidden in Trash view: collections filter active notes.
-            if (!showTrash) {
+            // Collections sub-tab row (ADR-0079, moved 2026-12-14):
+            // manual collections as toggle pills (name only — member
+            // counts would describe loaded pages, not the workspace),
+            // plus the create/manage pill. Shown only while the
+            // Collections sub-tab is active; hidden in Trash view.
+            if (showCollections && !showTrash) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
@@ -183,8 +216,8 @@ fun LibraryScreen(
                         compact = true,
                     )
                 }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         }
         if (filtered.isEmpty()) {
             EssenciaEmptyState(
