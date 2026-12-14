@@ -98,6 +98,9 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
     var presetNameError by remember { mutableStateOf<String?>(null) }
     var pickerPresetId by remember { mutableStateOf<String?>(null) }
     var pickerTask by remember { mutableStateOf<ModelTask?>(null) }
+    // Preset configure sheet (2026-12-14): follow-up to creating a
+    // preset, and the target of incomplete presets' Configure button.
+    var configuringPresetId by remember { mutableStateOf<String?>(null) }
     var pendingDeletePreset by remember { mutableStateOf<ModelPreset?>(null) }
     var pendingDeleteCustom by remember { mutableStateOf<CustomModel?>(null) }
     var downloadingId by remember { mutableStateOf<String?>(null) }
@@ -492,11 +495,16 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
 
         // Named presets (ADR-0081): a preset is one chosen model per
         // task. Slots start empty; the picker lists installed files.
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        // Section separation (2026-12-14): generous lg above the
+        // label (away from Active models), tight sm below it to
+        // the first card; md only between preset cards.
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
         EssenciaSectionLabel("MODEL PRESETS")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        presets.forEach { preset ->
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        presets.forEachIndexed { presetIndex, preset ->
+            if (presetIndex > 0) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            }
             EssenciaCard(padding = EssenciaSpacing.md) {
                 val presetExpanded = preset.id in expandedPresets
                 Row(
@@ -562,6 +570,18 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                         variant = EssenciaButtonVariant.Secondary,
                         enabled = false,
                         onClick = {},
+                    )
+                } else if (ModelTask.entries.any { task ->
+                        val ref = preset.refFor(task)
+                        ref == null || presetSlotMissing(ref)
+                    }) {
+                    // Incomplete presets cannot activate (2026-12-14):
+                    // unset or missing parts route to configuration.
+                    EssenciaButton(
+                        label = "Configure this preset",
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = EssenciaButtonVariant.Secondary,
+                        onClick = { configuringPresetId = preset.id },
                     )
                 } else {
                     EssenciaButton(
@@ -634,7 +654,10 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
+                        horizontalArrangement = Arrangement.spacedBy(
+                            EssenciaSpacing.md,
+                            Alignment.End,
+                        ),
                     ) {
                         EssenciaButton(
                             label = "Rename",
@@ -1079,7 +1102,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             Text(
                 if (renamingPresetId == null) {
-                    "Slots start empty — set text, speech, and vision with Change."
+                    "Next you'll choose a model for each job."
                 } else {
                     "The preset's model picks stay the same."
                 },
@@ -1117,16 +1140,17 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     try {
                         val cleanName = ModelRegistry.sanitizePresetName(presetNameDraft)
                         val renameId = renamingPresetId
+                        var createdPresetId: String? = null
                         if (renameId == null) {
-                            registry.addPreset(
-                                ModelPreset(
-                                    id = UUID.randomUUID().toString(),
-                                    name = cleanName,
-                                    textRef = null,
-                                    speechRef = null,
-                                    visionRef = null,
-                                ),
+                            val newPreset = ModelPreset(
+                                id = UUID.randomUUID().toString(),
+                                name = cleanName,
+                                textRef = null,
+                                speechRef = null,
+                                visionRef = null,
                             )
+                            registry.addPreset(newPreset)
+                            createdPresetId = newPreset.id
                         } else {
                             val existing = registry.presetById(renameId)
                                 ?: return@EssenciaButton
@@ -1135,11 +1159,94 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                         presets = registry.presets()
                         activeConfigKey = registry.activeConfigKey
                         showPresetNameSheet = false
+                        // Follow-up (2026-12-14): a fresh preset opens
+                        // straight into its configure sheet.
+                        createdPresetId?.let { configuringPresetId = it }
                         refreshTick++
                     } catch (e: IllegalArgumentException) {
                         presetNameError = e.message ?: "Could not save this preset."
                     }
                 },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        }
+    }
+
+    // Preset configure sheet (2026-12-14): inspector-like follow-up
+    // to creating a preset, and where incomplete presets route
+    // their Configure button — one model per task via the picker.
+    val configuringPreset = configuringPresetId?.let { registry.presetById(it) }
+    if (configuringPreset != null) {
+        EssenciaModalSheet(onDismiss = { configuringPresetId = null }) {
+            Text(
+                configuringPreset.name,
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                "Choose a model for each job. A preset can be " +
+                    "activated once every part is installed.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            ModelTask.entries.forEachIndexed { index, task ->
+                if (index > 0) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+                }
+                val ref = configuringPreset.refFor(task)
+                val missing = presetSlotMissing(ref)
+                EssenciaSectionLabel(task.name)
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (missing) {
+                                "${presetSlotName(ref)} (missing)"
+                            } else {
+                                presetSlotName(ref)
+                            },
+                            color = if (missing) {
+                                colors.textMuted
+                            } else {
+                                colors.textPrimary
+                            },
+                            fontSize = EssenciaTypeSizes.body,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (task == ModelTask.VISION && ref != null) {
+                            Text(
+                                "Must match the text model",
+                                color = colors.textSecondary,
+                                fontSize = EssenciaTypeSizes.caption,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    EssenciaButton(
+                        label = "Change",
+                        variant = EssenciaButtonVariant.Ghost,
+                        onClick = {
+                            pickerPresetId = configuringPreset.id
+                            pickerTask = task
+                        },
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            EssenciaButton(
+                label = "Done",
+                variant = EssenciaButtonVariant.Primary,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { configuringPresetId = null },
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         }
@@ -1254,7 +1361,10 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(
+                    EssenciaSpacing.md,
+                    Alignment.End,
+                ),
             ) {
                 EssenciaButton(
                     label = "Cancel",
@@ -1307,7 +1417,10 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(
+                    EssenciaSpacing.md,
+                    Alignment.End,
+                ),
             ) {
                 EssenciaButton(
                     label = "Cancel",

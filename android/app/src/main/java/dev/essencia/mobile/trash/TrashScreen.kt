@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
@@ -278,14 +277,16 @@ fun TrashScreen(
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(
+                    EssenciaSpacing.md,
+                    Alignment.End,
+                ),
             ) {
                 EssenciaButton(
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Ghost,
                     onClick = { pendingEmptyTrash = false },
                 )
-                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
                 EssenciaButton(
                     label = "Empty trash",
                     variant = EssenciaButtonVariant.Destructive,

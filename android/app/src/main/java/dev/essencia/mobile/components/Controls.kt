@@ -351,7 +351,11 @@ fun EssenciaTextField(
             focusedContainerColor = containerColor ?: colors.surface,
             unfocusedContainerColor = containerColor ?: colors.surface,
             disabledContainerColor = containerColor ?: colors.surfaceRaised,
-            focusedBorderColor = focusedBorderColor ?: colors.focusRing,
+            // Root rule (2026-12-14): no blue focus anywhere — the
+            // default focused border is the neutral strong hairline,
+            // never the parity-only `focusRing` token. Fields inside
+            // filled containers pass that fill for every state.
+            focusedBorderColor = focusedBorderColor ?: colors.dividerStrong,
             unfocusedBorderColor = unfocusedBorderColor ?: colors.dividerSubtle,
             disabledBorderColor = unfocusedBorderColor ?: colors.dividerSubtle,
             cursorColor = textColor ?: colors.textPrimary,

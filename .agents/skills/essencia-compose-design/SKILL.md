@@ -69,6 +69,18 @@ of truth** for every color hex, spacing step, radius, and type size.
      `small = 6.dp` for inputs, `pill = CircleShape`).
    - Every interactive control MUST have a minimum `48.dp × 48.dp` touch target
      and a `contentDescription` for TalkBack.
+   - **Button-pair gap (root rule):** adjacent `EssenciaButton`s are
+     always separated by `EssenciaSpacing.md` — `Arrangement.spacedBy(md)`
+     (with `Alignment.End` for end-aligned action rows) or a
+     `Spacer` of `md` in stacks. Never butt-joined (2026-12-14 audit:
+     Delete-preset dialog, inspector Edit/Trash/Process row).
+   - **No blue focus (root rule):** text fields never use the
+     `focusRing` token or Material defaults. `EssenciaTextField`
+     defaults to the neutral `dividerStrong` border; fields inside
+     filled containers pass that container's fill for every border
+     state (composer/search blend, ADR-0062/0063). `focusRing` stays
+     in Tokens.kt for desktop parity only — grep must show zero uses
+     in `components/` outside the token definitions.
 
 6. **Reusable primitives only — zero ad-hoc screen styling.**
    - Build screens from `components/` primitives (`EssenciaCard`,

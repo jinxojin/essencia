@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
@@ -323,14 +322,16 @@ fun LibraryScreen(
             Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(
+                    EssenciaSpacing.md,
+                    Alignment.End,
+                ),
             ) {
                 EssenciaButton(
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Secondary,
                     onClick = { pendingDeleteCollection = null },
                 )
-                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
                 EssenciaButton(
                     label = "Delete collection",
                     variant = EssenciaButtonVariant.Destructive,

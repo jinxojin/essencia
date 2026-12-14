@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -474,9 +473,14 @@ fun CaptureInspectorSheet(
                 }
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            // Root button-pair rule (2026-12-14): spacedBy(md)
+            // between whichever conditional actions render.
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(
+                    EssenciaSpacing.md,
+                    Alignment.End,
+                ),
             ) {
                 if (editing) {
                     // Desktop editor actions: routine saves are
@@ -524,7 +528,6 @@ fun CaptureInspectorSheet(
                             enabled = !processing,
                             onClick = onRestore,
                         )
-                        Spacer(modifier = Modifier.width(EssenciaSpacing.md))
                     }
                     if (onDeleteForever != null) {
                         EssenciaButton(
@@ -567,14 +570,16 @@ fun CaptureInspectorSheet(
                 Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(
+                        EssenciaSpacing.md,
+                        Alignment.End,
+                    ),
                 ) {
                     EssenciaButton(
                         label = "Cancel",
                         variant = EssenciaButtonVariant.Ghost,
                         onClick = { showDeleteForeverConfirm = false },
                     )
-                    Spacer(modifier = Modifier.width(EssenciaSpacing.md))
                     EssenciaButton(
                         label = "Delete permanently",
                         variant = EssenciaButtonVariant.Destructive,
