@@ -115,6 +115,17 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   ADR-0029). `compact` renders the slimmer filter form (36.dp visual
   pill centered in a transparent 48.dp hit area, tighter padding, small
   text) — used by the Library filter row (ADR-0018).
+- **Swipe-to-act rows (Library collections list)** — manual collection
+  rows swipe right = Rename, left = Delete via `SwipeToDismissBox`
+  (`positionalThreshold` 35%): the reveal chrome is ours (Rename =
+  `highlightFill`/`highlightInk`, Delete = `error` fill, `medium` clip,
+  SemiBold label at the revealed edge) and `confirmValueChange` always
+  returns false so rows **snap back** and open their rename/edit or
+  delete-confirm sheets — a swipe never deletes directly. Smart
+  collections are not swipeable (derived membership). The New sheet is
+  create-only; no Manage toggle exists for row actions (maintainer
+  call, 2026-12-14 — the floating-Manage/inline-buttons step was
+  superseded same-day).
 - **`EssenciaSwitch(checked, onCheckedChange, contentDescription)`** — Flat
   monochrome track + crisp thumb, `48.dp` touch target, zero Material ripple
   bleed.

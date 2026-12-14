@@ -1,5 +1,6 @@
 package dev.essencia.mobile.library
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
@@ -19,16 +21,22 @@ import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -39,13 +47,13 @@ import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaCollapsingSection
-import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.rememberScrollCollapseFraction
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.home.CaptureProcessor
+import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -58,6 +66,7 @@ import java.io.File
  * over a true two-column staggered masonry of desktop capture cards.
  * Tap a card to open the inspector sheet.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     notes: List<CaptureFfi>,
@@ -91,9 +100,6 @@ fun LibraryScreen(
     // returns to the list. Leaving the sub-tab (or picking a
     // kind/All/Trash) clears collectionId.
     var showCollections by remember { mutableStateOf(false) }
-    // Manage mode (2026-12-14): inline Rename/Delete on list rows
-    // stay hidden until the floating Manage button reveals them.
-    var manageMode by remember { mutableStateOf(false) }
     var collectionId by remember { mutableStateOf<String?>(null) }
     var showCollectionSheet by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
@@ -252,9 +258,11 @@ fun LibraryScreen(
             // picked. Tap a row to open its grid; the Collections
             // pill then returns here. (Field-reported: showing all
             // captures first read as the pill doing nothing.)
-            // Manual rows carry Rename/Delete manage actions inline,
-            // revealed only by the floating Manage button below
-            // (smart rows stay read-only auto).
+            // Manual rows are swipe-to-act (2026-12-14): swipe
+            // right = Rename, left = Delete, both snap back and
+            // open their confirm/edit sheets (no Manage mode, no
+            // inline buttons). Smart rows stay read-only auto and
+            // are not swipeable (membership is derived).
             if (collections.isEmpty()) {
                 EssenciaEmptyState(
                     title = "No collections yet",
@@ -268,67 +276,123 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
                 ) {
                     collections.forEach { collection ->
-                        EssenciaCard(padding = EssenciaSpacing.md) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .semantics {
-                                        contentDescription =
-                                            "Open collection ${collection.name}"
-                                    }
-                                    .clickable {
-                                        collectionId = collection.id
-                                        manageMode = false
-                                    },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(
-                                    EssenciaSpacing.sm,
-                                ),
-                            ) {
-                                Text(
-                                    text = collection.name,
-                                    color = colors.textPrimary,
-                                    fontSize = EssenciaTypeSizes.body,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (collection.kind == "smart") {
-                                    Text(
-                                        text = "auto",
-                                        color = colors.textSecondary,
-                                        fontSize = EssenciaTypeSizes.caption,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
-                                } else if (manageMode) {
-                                    // Manage actions on the row,
-                                    // revealed by the floating Manage
-                                    // button (2026-12-14): rename /
-                                    // delete without opening the
-                                    // New-collection manage sheet.
-                                    // Smart stays read-only (derived).
-                                    EssenciaButton(
-                                        label = "Rename",
-                                        variant = EssenciaButtonVariant.Secondary,
-                                        onClick = {
+                        key(collection.id) {
+                            // Swipe-to-act state: confirmValueChange
+                            // always returns false, so the row snaps
+                            // back after firing — the rename/delete
+                            // sheets own the actual action (delete
+                            // behind its confirm sheet, never direct).
+                            val swipeState = rememberSwipeToDismissBoxState(
+                                confirmValueChange = { value ->
+                                    when (value) {
+                                        SwipeToDismissBoxValue.StartToEnd -> {
                                             renameName = collection.name
                                             pendingRenameCollection = collection
-                                        },
-                                    )
-                                    EssenciaButton(
-                                        label = "Delete",
-                                        variant = EssenciaButtonVariant.Destructive,
-                                        onClick = {
+                                        }
+                                        SwipeToDismissBoxValue.EndToStart -> {
                                             pendingDeleteCollection = collection
-                                        },
-                                    )
+                                        }
+                                        SwipeToDismissBoxValue.Settled -> Unit
+                                    }
+                                    false
+                                },
+                                positionalThreshold = { total -> total * 0.35f },
+                            )
+                            SwipeToDismissBox(
+                                state = swipeState,
+                                enableDismissFromStartToEnd =
+                                    collection.kind != "smart",
+                                enableDismissFromEndToStart =
+                                    collection.kind != "smart",
+                                backgroundContent = {
+                                    val direction = swipeState.dismissDirection
+                                    if (direction != null) {
+                                        val renameReveal =
+                                            direction ==
+                                                SwipeToDismissBoxValue.StartToEnd
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(
+                                                    RoundedCornerShape(
+                                                        EssenciaRadius.medium,
+                                                    ),
+                                                )
+                                                .background(
+                                                    if (renameReveal) {
+                                                        colors.highlightFill
+                                                    } else {
+                                                        colors.error
+                                                    },
+                                                )
+                                                .padding(
+                                                    horizontal = EssenciaSpacing.md,
+                                                ),
+                                            contentAlignment =
+                                                if (renameReveal) {
+                                                    Alignment.CenterStart
+                                                } else {
+                                                    Alignment.CenterEnd
+                                                },
+                                        ) {
+                                            Text(
+                                                text = if (renameReveal) {
+                                                    "Rename"
+                                                } else {
+                                                    "Delete"
+                                                },
+                                                color = if (renameReveal) {
+                                                    colors.highlightInk
+                                                } else {
+                                                    colors.background
+                                                },
+                                                fontSize = EssenciaTypeSizes.body,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                    }
+                                },
+                            ) {
+                                EssenciaCard(padding = EssenciaSpacing.md) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .semantics {
+                                                contentDescription =
+                                                    "Open collection ${collection.name}"
+                                            }
+                                            .clickable {
+                                                collectionId = collection.id
+                                            },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(
+                                            EssenciaSpacing.sm,
+                                        ),
+                                    ) {
+                                        Text(
+                                            text = collection.name,
+                                            color = colors.textPrimary,
+                                            fontSize = EssenciaTypeSizes.body,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (collection.kind == "smart") {
+                                            Text(
+                                                text = "auto",
+                                                color = colors.textSecondary,
+                                                fontSize = EssenciaTypeSizes.caption,
+                                                fontFamily = FontFamily.Monospace,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                     // Bottom clearance for the floating dock plus
-                    // the floating New/Manage buttons above it.
+                    // the floating New button above it.
                     Spacer(
                         modifier = Modifier.height(
                             EssenciaSpacing.xxxl +
@@ -396,42 +460,29 @@ fun LibraryScreen(
             }
         }
     }
-        // Floating New/Manage above the dock (2026-12-14), shown
-        // only in the Collections list view: New opens the
-        // create/manage sheet; Manage (constant label, Primary
-        // while active) reveals/hides the inline Rename/Delete on
-        // manual rows. Bottom inset clears the 80dp dock
+        // Floating New above the dock (2026-12-14), shown only in
+        // the Collections list view: opens the create-only New
+        // sheet. (The Manage toggle that revealed inline row
+        // buttons was removed the same day — swipe-to-act on the
+        // rows replaced it.) Bottom inset clears the 80dp dock
         // (xxxl+md) plus an lg gap.
         if (showCollections && !showTrash && collectionId == null) {
-            Row(
+            EssenciaButton(
+                label = "New",
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(
                         bottom = EssenciaSpacing.xxxl + EssenciaSpacing.lg,
                     ),
-                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
-            ) {
-                EssenciaButton(
-                    label = "New",
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = { showCollectionSheet = true },
-                )
-                EssenciaButton(
-                    label = "Manage",
-                    variant = if (manageMode) {
-                        EssenciaButtonVariant.Primary
-                    } else {
-                        EssenciaButtonVariant.Secondary
-                    },
-                    onClick = { manageMode = !manageMode },
-                )
-            }
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = { showCollectionSheet = true },
+            )
         }
     }
 
-    // Create/manage collections (ADR-0079): name field + create,
-    // existing manual collections with rename/delete, smart
-    // collections listed as auto (membership derived elsewhere).
+    // New collection (ADR-0079): CREATE-ONLY sheet (2026-12-14) —
+    // name field + create. Rename/delete live on the collections
+    // list rows as swipe actions, not in this sheet.
     if (showCollectionSheet) {
         EssenciaModalSheet(onDismiss = { showCollectionSheet = false }) {
             Text(
@@ -460,52 +511,6 @@ fun LibraryScreen(
                     showCollectionSheet = false
                 },
             )
-            if (collections.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                collections.forEachIndexed { index, collection ->
-                    if (index > 0) {
-                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                    ) {
-                        Text(
-                            text = collection.name,
-                            color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.body,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (collection.kind == "smart") {
-                            Text(
-                                text = "auto",
-                                color = colors.textSecondary,
-                                fontSize = EssenciaTypeSizes.caption,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                        } else {
-                            EssenciaButton(
-                                label = "Rename",
-                                variant = EssenciaButtonVariant.Secondary,
-                                onClick = {
-                                    renameName = collection.name
-                                    pendingRenameCollection = collection
-                                },
-                            )
-                            EssenciaButton(
-                                label = "Delete",
-                                variant = EssenciaButtonVariant.Destructive,
-                                onClick = { pendingDeleteCollection = collection },
-                            )
-                        }
-                    }
-                }
-            }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         }
     }

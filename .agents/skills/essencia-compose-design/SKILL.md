@@ -82,6 +82,16 @@ of truth** for every color hex, spacing step, radius, and type size.
      MUST be wrapped in a single `Column` — bare children overlap
      and `Spacer`s between them silently measure nothing (the actual
      cause of the glued updater buttons, 2026-12-14).
+   - **Swipe-to-act rows (root rule):** swipe gestures on list rows
+     (Library collections: right = Rename, left = Delete) use
+     `SwipeToDismissBox` with our own reveal chrome and
+     `confirmValueChange` always returning false — rows snap back
+     and open confirm/edit sheets; a swipe NEVER executes directly,
+     least of all delete. Threshold 35% of row width. Read-only/
+     derived rows (smart collections) are not swipeable. No
+     Manage-mode toggles for row actions (maintainer call,
+     2026-12-14: floating Manage + inline buttons were tried and
+     rejected for swipe-to-act).
    - **No blue focus (root rule):** text fields never use the
      `focusRing` token or Material defaults. `EssenciaTextField`
      defaults to the neutral `dividerStrong` border; fields inside
