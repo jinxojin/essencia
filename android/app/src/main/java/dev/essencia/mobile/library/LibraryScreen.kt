@@ -222,7 +222,7 @@ fun LibraryScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             EssenciaButton(
                 label = "Create collection",
                 variant = EssenciaButtonVariant.Primary,
@@ -235,9 +235,9 @@ fun LibraryScreen(
                 },
             )
             if (collections.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 collections.forEachIndexed { index, collection ->
                     if (index > 0) {
                         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
@@ -291,7 +291,7 @@ fun LibraryScreen(
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
             )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
@@ -313,7 +313,6 @@ fun LibraryScreen(
                     },
                 )
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         }
     }
 }

@@ -89,7 +89,7 @@ internal fun SettingsCapturePage(
             fontSize = EssenciaTypeSizes.small,
         )
         if (!accessibilityOn) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             EssenciaButton(
                 label = "Open Android Accessibility settings",
                 modifier = Modifier.fillMaxWidth(),

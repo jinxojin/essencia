@@ -111,7 +111,7 @@ fun TrashScreen(
     ) {
         if (onBack != null) {
             EssenciaBackHeader(groupLabel = "Storage", onBack = onBack)
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         }
         Text(
             "Trashed notes stay here until you restore them, delete them " +
@@ -120,7 +120,7 @@ fun TrashScreen(
             fontSize = EssenciaTypeSizes.small,
             color = colors.textSecondary,
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         error?.let { msg ->
             EssenciaBanner(message = msg, tone = EssenciaBannerTone.Error)
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -242,9 +242,9 @@ fun TrashScreen(
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
             )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             EssenciaDivider()
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
@@ -301,9 +301,9 @@ fun TrashScreen(
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
             )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             EssenciaDivider()
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,

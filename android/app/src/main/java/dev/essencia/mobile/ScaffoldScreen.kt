@@ -506,13 +506,17 @@ internal fun EssenciaScaffoldScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(EssenciaSpacing.lg),
+                    .padding(
+                        start = EssenciaSpacing.md,
+                        end = EssenciaSpacing.md,
+                        top = EssenciaSpacing.md,
+                    ),
             ) {
                 dev.essencia.mobile.components.EssenciaBackHeader(
                     groupLabel = "Storage",
                     onBack = { showTrash = false },
                 )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 EssenciaBanner(
                     message = startupError ?: "Opening workspace…",
                     tone = if (startupError != null) {

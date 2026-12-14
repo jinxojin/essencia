@@ -294,11 +294,11 @@ fun PairingScreen(
         // Settings drill-down back header (ADR-0035); system Back is
         // handled by the scaffold swap in MainActivity.
         EssenciaBackHeader(groupLabel = "Sync", onBack = onBack)
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
         EssenciaSectionLabel("SHOW CODE")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaCard(padding = EssenciaSpacing.lg) {
+        EssenciaCard(padding = EssenciaSpacing.md) {
             val bitmap = qrBitmap
             Box(
                 modifier = Modifier.fillMaxWidth(),
@@ -315,7 +315,7 @@ fun PairingScreen(
                 }
             }
             fingerprint?.let { fp ->
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 EssenciaFingerprintBadge(fingerprint = fp)
                 Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Text(
@@ -360,13 +360,13 @@ fun PairingScreen(
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
         EssenciaSectionLabel("SCAN")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaCard(padding = EssenciaSpacing.lg) {
+        EssenciaCard(padding = EssenciaSpacing.md) {
             Text(
                 "Scan the other device's code, or paste it below.",
                 fontSize = EssenciaTypeSizes.small,
                 color = colors.textSecondary,
             )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             EssenciaButton(
                 label = "Scan pairing QR",
                 modifier = Modifier.fillMaxWidth(),

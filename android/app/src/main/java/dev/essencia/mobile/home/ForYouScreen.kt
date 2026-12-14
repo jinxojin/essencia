@@ -195,7 +195,7 @@ private fun PendingTasksHero(pending: List<TaskFfi>, overdue: Int) {
                 fontFamily = FontFamily.Monospace,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
-            Spacer(modifier = Modifier.width(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = if (count == 1) "pending task" else "pending tasks",
@@ -283,7 +283,7 @@ private fun DueTaskRow(
         Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
         Text(
             text = taskDueLabel(task, now),
-            color = if (overdue) colors.error else colors.textMuted,
+            color = if (overdue) colors.error else colors.textSecondary,
             fontSize = EssenciaTypeSizes.caption,
             fontFamily = FontFamily.Monospace,
             style = TextStyle(fontFeatureSettings = "tnum"),
