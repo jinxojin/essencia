@@ -123,3 +123,29 @@ fun upcomingTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
     pendingTasks(tasks)
         .filter { taskDueDate(it)?.isAfter(today) == true }
         .sortedBy { it.dueAt.orEmpty() }
+
+/**
+ * Pending tasks due exactly [today] + 1 (the Tomorrow pill
+ * bucket, 2026-12-14 filter rework), earliest first.
+ */
+fun tomorrowsTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
+    pendingTasks(tasks)
+        .filter { taskDueDate(it) == today.plusDays(1) }
+        .sortedBy { it.dueAt.orEmpty() }
+
+/**
+ * Pending tasks due after tomorrow (the Future pill bucket),
+ * earliest first.
+ */
+fun futureTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
+    pendingTasks(tasks)
+        .filter { taskDueDate(it)?.isAfter(today.plusDays(1)) == true }
+        .sortedBy { it.dueAt.orEmpty() }
+
+/**
+ * Completed tasks (the Past pill bucket), most recently due
+ * first; undated completions last. Deleted rows never show.
+ */
+fun completedTasks(tasks: List<TaskFfi>): List<TaskFfi> =
+    tasks.filter { !it.deleted && it.status == "completed" }
+        .sortedByDescending { it.dueAt.orEmpty() }

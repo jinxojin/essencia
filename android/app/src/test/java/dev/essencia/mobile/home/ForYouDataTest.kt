@@ -92,6 +92,35 @@ class ForYouDataTest {
     }
 
     @Test
+    fun tomorrowFutureAndCompletedBucketsPartitionPendingTasks() {
+        // Filter-pill buckets (2026-12-14): Tomorrow is exactly
+        // today+1, Future is after that, Past is completed tasks
+        // newest-due first (undated last, deleted excluded).
+        val tasks = listOf(
+            task("in-10-days", dueAt = "2026-12-21T09:00:00"),
+            task("tomorrow", dueAt = "2026-12-12T09:00:00"),
+            task("in-3-days", dueAt = "2026-12-14T09:00:00"),
+            task("today-task", dueAt = "2026-12-11T09:00:00"),
+            task("done-old", status = "completed", dueAt = "2026-12-01T09:00:00"),
+            task("done-recent", status = "completed", dueAt = "2026-12-10T09:00:00"),
+            task("done-undated", status = "completed"),
+            task("done-deleted", status = "completed", deleted = true, dueAt = "2026-12-10T09:00:00"),
+        )
+        assertEquals(
+            listOf("tomorrow"),
+            tomorrowsTasks(tasks, today).map { it.id },
+        )
+        assertEquals(
+            listOf("in-3-days", "in-10-days"),
+            futureTasks(tasks, today).map { it.id },
+        )
+        assertEquals(
+            listOf("done-recent", "done-old", "done-undated"),
+            completedTasks(tasks).map { it.id },
+        )
+    }
+
+    @Test
     fun dueDateParsesWireShapesAndRejectsFreeform() {
         assertEquals(today, taskDueDate(task("x", dueAt = "2026-12-11T18:00:00")))
         assertEquals(today, taskDueDate(task("x", dueAt = "2026-12-11 18:00")))

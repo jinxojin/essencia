@@ -67,6 +67,9 @@ fun LibraryScreen(
     val context = LocalContext.current
     val blobDir = remember { File(context.filesDir, "blobs") }
     var filter by remember { mutableStateOf<String?>(null) }
+    // Trash pill (2026-12-14): shows trashed captures in the same
+    // grid; restore/delete-forever stays in Settings > Storage > Trash.
+    var showTrash by remember { mutableStateOf(false) }
     var collectionId by remember { mutableStateOf<String?>(null) }
     var showCollectionSheet by remember { mutableStateOf(false) }
     var collectionName by remember { mutableStateOf("") }
@@ -76,7 +79,9 @@ fun LibraryScreen(
     // loaded subset only before the first count load lands.
     val derivedCounts = remember(notes) { notes.groupingBy { it.kind }.eachCount() }
     val counts = processor.captureKindCounts.ifEmpty { derivedCounts }
-    val filtered = notes.filter { note ->
+    LaunchedEffect(Unit) { processor.refreshTrashedNotes() }
+    val sourceNotes = if (showTrash) processor.trashedNotes else notes
+    val filtered = sourceNotes.filter { note ->
         (filter == null || note.kind == filter) &&
             (collectionId == null || note.collectionIds.contains(collectionId))
     }
@@ -88,15 +93,15 @@ fun LibraryScreen(
         snapshotFlow {
             gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
         }.collect { last ->
-            if (filtered.isNotEmpty() && last >= filtered.size - 6) {
+            if (!showTrash && filtered.isNotEmpty() && last >= filtered.size - 6) {
                 processor.loadMoreNotes()
             }
         }
     }
     // A filter matching nothing loaded yet may still match older
     // pages: keep loading until it matches or the workspace ends.
-    LaunchedEffect(filter, collectionId, notes.size, processor.hasMoreNotes, processor.loadingMoreNotes) {
-        if (filtered.isEmpty() && processor.hasMoreNotes && !processor.loadingMoreNotes) {
+    LaunchedEffect(filter, collectionId, showTrash, notes.size, processor.hasMoreNotes, processor.loadingMoreNotes) {
+        if (!showTrash && filtered.isEmpty() && processor.hasMoreNotes && !processor.loadingMoreNotes) {
             processor.loadMoreNotes()
         }
     }
@@ -111,57 +116,79 @@ fun LibraryScreen(
             EssenciaPill(
                 label = "All",
                 count = counts.values.sum(),
-                selected = filter == null,
-                onClick = { filter = null },
+                selected = filter == null && !showTrash,
+                onClick = { filter = null; showTrash = false },
                 compact = true,
             )
             counts.entries.sortedBy { it.key }.forEach { (kind, count) ->
                 EssenciaPill(
                     label = captureKindTitle(kind),
                     count = count,
-                    selected = filter == kind,
-                    onClick = { filter = kind },
+                    selected = !showTrash && filter == kind,
+                    onClick = { filter = kind; showTrash = false },
                     compact = true,
                 )
             }
+            EssenciaPill(
+                label = "Trash",
+                count = processor.trashedNotes.size,
+                selected = showTrash,
+                onClick = {
+                    showTrash = !showTrash
+                    if (showTrash) {
+                        filter = null
+                        collectionId = null
+                    }
+                },
+                compact = true,
+            )
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         // Collections row (ADR-0079): manual collections as toggle
         // pills (name only — member counts would describe loaded
         // pages, not the workspace), plus the create/manage pill.
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-        ) {
-            collections.filter { it.kind != "smart" }.forEach { collection ->
+        // Hidden in Trash view: collections filter active notes.
+        if (!showTrash) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+            ) {
+                collections.filter { it.kind != "smart" }.forEach { collection ->
+                    EssenciaPill(
+                        label = collection.name,
+                        selected = collectionId == collection.id,
+                        onClick = {
+                            collectionId =
+                                if (collectionId == collection.id) null else collection.id
+                        },
+                        compact = true,
+                    )
+                }
                 EssenciaPill(
-                    label = collection.name,
-                    selected = collectionId == collection.id,
-                    onClick = {
-                        collectionId =
-                            if (collectionId == collection.id) null else collection.id
-                    },
+                    label = "New collection",
+                    selected = false,
+                    onClick = { showCollectionSheet = true },
                     compact = true,
                 )
             }
-            EssenciaPill(
-                label = "New collection",
-                selected = false,
-                onClick = { showCollectionSheet = true },
-                compact = true,
-            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         if (filtered.isEmpty()) {
             EssenciaEmptyState(
                 title = when {
+                    showTrash -> "Trash is empty"
                     collectionId != null -> "Nothing in this collection"
                     filter == null -> "No captures yet"
                     else -> "No captures of this kind"
                 },
-                body = "Switch the filter or capture something new.",
+                body = if (showTrash) {
+                    "Trashed notes are kept for 30 days in " +
+                        "Settings → Storage → Trash."
+                } else {
+                    "Switch the filter or capture something new."
+                },
             )
-            if (processor.hasMoreNotes && notes.isNotEmpty()) {
+            if (!showTrash && processor.hasMoreNotes && notes.isNotEmpty()) {
                 EssenciaButton(
                     // Constant label (essencia-design-eng): busy = disabled.
                     label = "Load more",

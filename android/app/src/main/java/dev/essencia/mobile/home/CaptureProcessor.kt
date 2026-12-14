@@ -147,6 +147,11 @@ class CaptureProcessor(
     var loadingMoreNotes by mutableStateOf(false)
     var captureKindCounts by mutableStateOf<Map<String, Int>>(emptyMap())
 
+    // Trashed captures for the Library Trash pill (2026-12-14):
+    // the active notes list never contains them; loaded on
+    // demand (Trash screen stays the restore/delete surface).
+    var trashedNotes by mutableStateOf<List<CaptureFfi>>(emptyList())
+
     // Voice capture (ADR-0012 hotkeys + assistant): recorder state is
     // scaffold-owned since the For You rework (ADR-0017) removed the
     // in-app capture UI — hotkey voice requests land here directly and
@@ -354,6 +359,20 @@ class CaptureProcessor(
         captureKindCounts = counts.associate { it.kind to it.count.toInt() }
         hasMoreNotes = list.size >= wanted
         notesLoaded = true
+    }
+
+    /** Loads the trashed captures behind the Library Trash pill. */
+    suspend fun refreshTrashedNotes() {
+        val current = getHandle() ?: return
+        try {
+            trashedNotes = withContext(Dispatchers.IO) {
+                current.listTrashedCaptures(500u)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            trashedNotes = emptyList()
+        }
     }
 
     /** Append the next Library page after the last loaded capture. */

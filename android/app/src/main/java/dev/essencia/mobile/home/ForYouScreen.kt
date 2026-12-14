@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,11 +33,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
+import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -83,6 +87,13 @@ fun ForYouScreen(
     val overdue = remember(tasks, today) { overdueTasks(tasks, today) }
     val todays = remember(tasks, today) { todaysTasks(tasks, today) }
     val upcoming = remember(tasks, today) { upcomingTasks(tasks, today) }
+    // Filter pills (2026-12-14 rework, official Tasks style):
+    // null = the full partitioned home; a bucket shows only that
+    // bucket's section. Past = completed tasks.
+    val tomorrows = remember(tasks, today) { tomorrowsTasks(tasks, today) }
+    val future = remember(tasks, today) { futureTasks(tasks, today) }
+    val completed = remember(tasks) { completedTasks(tasks) }
+    var bucket by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -92,44 +103,146 @@ fun ForYouScreen(
             bottom = EssenciaSpacing.xxxl + EssenciaSpacing.xl,
         ),
     ) {
+        // Filter pills on top (2026-12-14): bucket counts ride
+        // superscript on the labels; tapping the selected pill
+        // again clears back to the full home.
+        item {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(
+                    EssenciaSpacing.sm,
+                ),
+            ) {
+                EssenciaPill(
+                    label = "Overdue",
+                    count = overdue.size,
+                    selected = bucket == "overdue",
+                    onClick = { bucket = if (bucket == "overdue") null else "overdue" },
+                    compact = true,
+                )
+                EssenciaPill(
+                    label = "Today",
+                    count = todays.size,
+                    selected = bucket == "today",
+                    onClick = { bucket = if (bucket == "today") null else "today" },
+                    compact = true,
+                )
+                EssenciaPill(
+                    label = "Tomorrow",
+                    count = tomorrows.size,
+                    selected = bucket == "tomorrow",
+                    onClick = { bucket = if (bucket == "tomorrow") null else "tomorrow" },
+                    compact = true,
+                )
+                EssenciaPill(
+                    label = "Future",
+                    count = future.size,
+                    selected = bucket == "future",
+                    onClick = { bucket = if (bucket == "future") null else "future" },
+                    compact = true,
+                )
+                EssenciaPill(
+                    label = "Past",
+                    count = completed.size,
+                    selected = bucket == "past",
+                    onClick = { bucket = if (bucket == "past") null else "past" },
+                    compact = true,
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        }
         item {
             PendingTasksHero(pending = pending, overdue = overdueTaskCount(tasks, today))
         }
-        // ADR-0070: pending tasks partitioned by due date —
-        // overdue (yesterday and earlier) only when present, then
-        // today (always, with its empty state), then upcoming
-        // (tomorrow and later) only when present.
-        if (overdue.isNotEmpty()) {
+        if (bucket == null) {
+            // ADR-0070: pending tasks partitioned by due date —
+            // overdue (yesterday and earlier) only when present, then
+            // today (always, with its empty state), then upcoming
+            // (tomorrow and later) only when present.
+            if (overdue.isNotEmpty()) {
+                item {
+                    DueTasksSection(
+                        title = "OVERDUE TASKS",
+                        tasks = overdue,
+                        now = now,
+                        onToggleTask = onToggleTask,
+                        onOpenCapture = onOpenCapture,
+                    )
+                }
+            }
             item {
                 DueTasksSection(
-                    title = "OVERDUE TASKS",
-                    tasks = overdue,
+                    title = "TODAY'S TASKS",
+                    tasks = todays,
                     now = now,
+                    emptyTitle = "Nothing due today",
+                    emptyBody = "Tasks due today will appear here.",
                     onToggleTask = onToggleTask,
                     onOpenCapture = onOpenCapture,
                 )
             }
-        }
-        item {
-            DueTasksSection(
-                title = "TODAY'S TASKS",
-                tasks = todays,
-                now = now,
-                emptyTitle = "Nothing due today",
-                emptyBody = "Tasks due today will appear here.",
-                onToggleTask = onToggleTask,
-                onOpenCapture = onOpenCapture,
-            )
-        }
-        if (upcoming.isNotEmpty()) {
+            if (upcoming.isNotEmpty()) {
+                item {
+                    DueTasksSection(
+                        title = "UPCOMING TASKS",
+                        tasks = upcoming,
+                        now = now,
+                        onToggleTask = onToggleTask,
+                        onOpenCapture = onOpenCapture,
+                    )
+                }
+            }
+        } else {
+            // One bucket at a time (2026-12-14): the selected
+            // filter's section, with its own empty state.
             item {
-                DueTasksSection(
-                    title = "UPCOMING TASKS",
-                    tasks = upcoming,
-                    now = now,
-                    onToggleTask = onToggleTask,
-                    onOpenCapture = onOpenCapture,
-                )
+                when (bucket) {
+                    "overdue" -> DueTasksSection(
+                        title = "OVERDUE TASKS",
+                        tasks = overdue,
+                        now = now,
+                        emptyTitle = "Nothing overdue",
+                        emptyBody = "Overdue tasks will appear here.",
+                        onToggleTask = onToggleTask,
+                        onOpenCapture = onOpenCapture,
+                    )
+                    "tomorrow" -> DueTasksSection(
+                        title = "TOMORROW'S TASKS",
+                        tasks = tomorrows,
+                        now = now,
+                        emptyTitle = "Nothing due tomorrow",
+                        emptyBody = "Tasks due tomorrow will appear here.",
+                        onToggleTask = onToggleTask,
+                        onOpenCapture = onOpenCapture,
+                    )
+                    "future" -> DueTasksSection(
+                        title = "FUTURE TASKS",
+                        tasks = future,
+                        now = now,
+                        emptyTitle = "Nothing coming up",
+                        emptyBody = "Tasks due after tomorrow will appear here.",
+                        onToggleTask = onToggleTask,
+                        onOpenCapture = onOpenCapture,
+                    )
+                    "past" -> DueTasksSection(
+                        title = "PAST TASKS",
+                        tasks = completed,
+                        now = now,
+                        emptyTitle = "Nothing completed yet",
+                        emptyBody = "Completed tasks will appear here.",
+                        onToggleTask = onToggleTask,
+                        onOpenCapture = onOpenCapture,
+                    )
+                    else -> DueTasksSection(
+                        title = "TODAY'S TASKS",
+                        tasks = todays,
+                        now = now,
+                        emptyTitle = "Nothing due today",
+                        emptyBody = "Tasks due today will appear here.",
+                        onToggleTask = onToggleTask,
+                        onOpenCapture = onOpenCapture,
+                    )
+                }
             }
         }
     }
@@ -247,7 +360,10 @@ private fun DueTaskRow(
     onOpen: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
-    val overdue = taskIsOverdue(task, now)
+    // Completed rows (the Past bucket): filled checkbox, reopen
+    // semantics, never red for a past due label.
+    val completed = task.status == "completed"
+    val overdue = !completed && taskIsOverdue(task, now)
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
@@ -255,7 +371,9 @@ private fun DueTaskRow(
                 .clip(CircleShape)
                 .clickable { onToggle() }
                 .semantics {
-                    contentDescription = "Complete task: ${task.title}"
+                    contentDescription =
+                        if (completed) "Reopen task: ${task.title}"
+                        else "Complete task: ${task.title}"
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -263,6 +381,10 @@ private fun DueTaskRow(
                 modifier = Modifier
                     .size(24.dp)
                     .clip(RoundedCornerShape(EssenciaRadius.small))
+                    .background(
+                        if (completed) colors.highlightFill else colors.surface,
+                        RoundedCornerShape(EssenciaRadius.small),
+                    )
                     .border(1.dp, colors.dividerStrong, RoundedCornerShape(EssenciaRadius.small)),
             )
         }
@@ -274,8 +396,9 @@ private fun DueTaskRow(
         ) {
             Text(
                 text = task.title.ifBlank { "(untitled task)" },
-                color = colors.textPrimary,
+                color = if (completed) colors.textSecondary else colors.textPrimary,
                 fontSize = EssenciaTypeSizes.body,
+                textDecoration = if (completed) TextDecoration.LineThrough else TextDecoration.None,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
