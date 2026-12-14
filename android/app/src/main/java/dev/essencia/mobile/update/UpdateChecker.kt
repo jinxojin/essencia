@@ -292,11 +292,17 @@ object AppUpdater {
                 session.fsync(out)
             }
             val callback = Intent(context, UpdateInstallActivity::class.java)
+            // MUST be mutable: PackageInstaller fills in EXTRA_STATUS
+            // etc. on the callback intent at commit/status time —
+            // FLAG_IMMUTABLE makes commit() throw IllegalStateException
+            // ("status receiver should come from a mutable PendingIntent",
+            // field-reported 2026-12-14; this was also the original
+            // updater crash before failures were caught).
             val pending = PendingIntent.getActivity(
                 context,
                 0,
                 callback,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
             )
             session.commit(pending.intentSender)
             committed = true
