@@ -47,6 +47,7 @@ import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
+import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.home.taskDueLabel
@@ -392,6 +393,12 @@ fun CaptureInspectorSheet(
             }
             if (collections.any { it.kind != "smart" }) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                // Discoverability label (2026-12-14): the pills toggle
+                // membership directly, but nothing said so — a small
+                // muted label above them, unlike the removed DETAIL /
+                // BODY meta headers (ADR-0020).
+                EssenciaSectionLabel("ADD TO A COLLECTION")
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),

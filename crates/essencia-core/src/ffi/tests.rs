@@ -633,3 +633,54 @@ fn handle_rejects_bad_inputs_without_panicking() {
     assert!(handle.get_capture("not-a-uuid".into()).is_err());
     assert!(handle.outbound_batch_json("short".into(), 0, 10).is_err());
 }
+
+/// Regression (2026-12-14): creating a manual collection must not
+/// implicitly member new captures — membership is explicit toggles
+/// only (inspector pills), never a creation side effect.
+#[test]
+fn captures_created_after_collection_creation_stay_unmembered() {
+    let (handle, _device_id, _) = handle();
+    let collection = handle
+        .save_collection(CollectionFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            name: "Memoir".into(),
+            kind: "manual".into(),
+            rule: None,
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+    let note = handle.save_note("after".into(), "b".into(), None).unwrap();
+    assert!(
+        note.collection_ids.is_empty(),
+        "note: {:?}",
+        note.collection_ids
+    );
+    let listed = handle.list_captures(10).unwrap();
+    for c in &listed {
+        assert!(
+            c.collection_ids.is_empty(),
+            "listed {} -> {:?}",
+            c.id,
+            c.collection_ids
+        );
+    }
+    // Round-trip through save_capture with the listed FFI (processor path).
+    let mut round = listed.iter().find(|c| c.id == note.id).unwrap().clone();
+    round.title = "after2".into();
+    let saved = handle.save_capture(round).unwrap();
+    assert!(
+        saved.collection_ids.is_empty(),
+        "roundtrip: {:?}",
+        saved.collection_ids
+    );
+    let got = handle.get_capture(note.id.clone()).unwrap().unwrap();
+    assert!(
+        got.collection_ids.is_empty(),
+        "stored: {:?}",
+        got.collection_ids
+    );
+    let _ = collection;
+}
