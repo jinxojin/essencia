@@ -323,14 +323,16 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
 ## Release — v1.0 blockers
 
 - [ ] **Signing verification (ADR-0077)**: keystore generated and all
-  four `ESSENCIA_*` secrets set 2026-12-15; CI `workflow_dispatch`
-  dry-run reached `packageRelease` but failed "keystore password was
-  incorrect" (run 49499800096). Pending maintainer-side `keytool
-  -list` diagnostic (store password correct locally?) or secret
-  re-set; regenerating the keystore is free until the first signed
-  artifact ships. Then: green dry-run with `signed=true`, local
-  signed-build signer check, and the one-time signer-change
-  reinstall walk (full backup export first).
+  four `ESSENCIA_*` secrets set 2026-12-15. First dry-run failed at
+  `packageRelease` ("keystore password was incorrect", run
+  49499800096 — GitHub-side store-password secret diverged from the
+  locally-verified one). Secrets re-set 2026-12-15; dry-run
+  `49550144884` then went **green** (`signed=true`): artifact
+  signer `CN=Essencia, O=Essencia Project`, SHA-256
+  `7d82e12f7ef9bf0a5501c06e8a3831a67ad79d6bdf2988d38bfb7a5b16532d43`,
+  checksum verified, minified APK 15 MB. Remaining: first signed
+  tag build + the one-time signer-change reinstall walk (full
+  backup export first, then uninstall debug-signed build).
 - [x] CI dispatch versionCode bug fixed 2026-12-15 (`be8bf34`):
   the `v0.0.0-dev.N` fallback derived code 0 and died at Gradle
   configuration before any signing task ran.
