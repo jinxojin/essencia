@@ -64,8 +64,12 @@ capture shortcuts.
   = **adaptive icons** (`drawable-night-v26/*.xml`): a
   `widgetSurface` `#1B1B1B` background layer that fills the
   launcher's circle mask edge-to-edge, with a white glyph
-  foreground (`ic_shortcut_*_fg.png`, generated at 62% for
-  the adaptive safe zone). Two failed predecessors, both
+  foreground (`ic_shortcut_*_fg.png`, generated at 36% of
+  the canvas: this launcher renders adaptive foregrounds
+  larger than their canvas fraction, so the first cut at
+  62% read oversized on device — 36% lands at Light-mode
+  glyph proportions, field-measured 2026-12-15). Two failed
+  predecessors, both
   field-verified: transparent white night glyphs vanished
   on the launcher's white circle (empty white circles), and
   opaque `#1B1B1B` PNG tiles were shrunk by the launcher

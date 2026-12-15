@@ -7,8 +7,11 @@ Shortcut icons — Light: transparent-background BLACK glyphs
 ADAPTIVE icons (drawable-night-v26/*.xml) whose background
 is `widgetSurface` #1B1B1B and whose foreground is the
 white glyph PNGs generated here (`ic_shortcut_*_fg.png`,
-transparent, glyph at 62% of the canvas
-to sit inside the adaptive safe zone). The launcher
+transparent, glyph at 36% of the canvas — this launcher
+renders adaptive foregrounds larger than their canvas
+fraction, so 62% read oversized on device (field-measured
+2026-12-15); 36% lands at Light-mode glyph proportions).
+The launcher
 backgrounds transparent glyphs with its own WHITE circle in
 both modes (transparent white vanished, transparent black
 read identical to Light), and it SHRINKS plain PNG tiles
@@ -136,7 +139,7 @@ for name, glyph in SHORTCUT_ICONS.items():
             RES / density_dir / f"{name}_fg.png",
             size_px,
             ink="#FFFFFF",
-            glyph_fraction=0.62,
+            glyph_fraction=0.36,
         )
 for name, glyph in PREVIEW_TILES.items():
     for density_dir, size_px in DENSITIES.items():
