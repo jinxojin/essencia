@@ -353,6 +353,13 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   caption-style post-training loses task extraction (490M
   parse-fails outright). Lite adopted Q6_K (`68157e9`); Standard
   stays Q4_K_M pending a 2B bench.
+- [x] **0.x patch-increment versioning (2026-12-15, maintainer
+  scheme):** v1.0.0 shipped early (2026-12-15); iterations now stay
+  on the 0.x line, third digit +1 per ship (`v0.1.1`, `v0.1.2`, …),
+  until the maintainer calls 1.x ready. Workflow CODE = `10000 +
+  MAJOR*10000 + MINOR*100 + PATCH` keeps codes ahead of the shipped
+  v1.0.0/10000 (`0.1.1`→10101, `0.2.0`→10200, dispatch
+  `0.1.0-dev.N`→10100) and puts the eventual 1.x line at 20000+.
 - [x] **Version bump + first full release** ✅ 2026-12-15:
   0.1.0 → 1.0.0 (`43186b3`) and signed tag `v1.0.0` shipped as a
   full release (single-line updater path, ADR-0092 as amended);

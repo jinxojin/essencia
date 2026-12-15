@@ -169,13 +169,14 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 - **`EssenciaFingerprintBadge(fingerprint)`** — Monospace `abcd-ef01` pairing
   verification badge (`fontFeatureSettings = "tnum"`), copyable and high
   contrast for side-by-side desktop↔phone confirmation.
-- **`EssenciaAiBadge(label)`** — Essential Yellow AI-activity pill
-  (desktop `ai_processing_badge`): `essentialYellowSurface` fill,
-  `essentialYellowText` hairline + semibold label, solid
-  `essentialYellow` dot. Transient busy states only ("DOWNLOADING",
-  "EXPORTING") — never a standing status chip. Capture *processing*
-  no longer uses it (the orbiting border carries that state,
-  ADR-0066).
+- **No yellow busy pill (2026-12-15, maintainer call superseding
+  ADR-0022/0066's retention):** the former `EssenciaAiBadge`
+  ("DOWNLOADING"/"EXPORTING") is removed. Busy states are a plain
+  secondary status line ("Downloading… 42%", "Exporting…") plus
+  progress hairline and disabled controls — one signal, no yellow
+  label competing with it. Essential Yellow stays reserved for
+  Execute fills, the progress hairline, the processing orbit
+  border, and the composer bar.
 - **`Modifier.processingOrbitBorder(active, fixedPhase?)`** —
   (`components/ProcessingBorder.kt`, ADR-0066) Glowing Essential Yellow
   comet orbiting a card's border clockwise over 3s/rev, speed-warped by

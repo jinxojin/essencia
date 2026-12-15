@@ -146,6 +146,11 @@ object ModelCatalog {
 
     fun modelById(id: String): CatalogModel? =
         PACKS.asSequence().flatMap { it.models.asSequence() }.firstOrNull { it.id == id }
+
+    /** Pack owning [modelId], or null — the text/vision pairing key:
+     *  a pack's projector only matches that pack's text model. */
+    fun packIdForModel(modelId: String): String? =
+        PACKS.firstOrNull { pack -> pack.models.any { it.id == modelId } }?.id
 }
 
 /** Human-readable size for UI copy (MB/GB). */

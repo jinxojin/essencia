@@ -31,7 +31,6 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.theme.EssenciaRadius
@@ -165,46 +164,6 @@ fun EssenciaStatusChip(
             fontSize = EssenciaTypeSizes.caption,
             fontFamily = FontFamily.Monospace,
             style = TextStyle(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/**
- * Essential Yellow AI-activity badge (desktop `ai_processing_badge`):
- * tinted `essentialYellowSurface` fill, `essentialYellowText` hairline and
- * label, solid `essentialYellow` dot. For transient AI/busy states only
- * ("DOWNLOADING", "EXPORTING") — never a standing status chip. Capture
- * processing no longer uses it: the card's orbiting yellow border
- * (ADR-0066) replaced the "AI PROCESSING" label.
- */
-@Composable
-fun EssenciaAiBadge(
-    label: String,
-    modifier: Modifier = Modifier,
-) {
-    val colors = EssenciaTheme.colors
-    Row(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(colors.essentialYellowSurface, CircleShape)
-            .border(1.dp, colors.essentialYellowText, CircleShape)
-            .padding(horizontal = EssenciaSpacing.smd, vertical = EssenciaSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .clip(CircleShape)
-                .background(colors.essentialYellow),
-        )
-        Spacer(modifier = Modifier.padding(horizontal = EssenciaSpacing.xs))
-        Text(
-            text = label,
-            color = colors.essentialYellowText,
-            fontSize = EssenciaTypeSizes.caption,
-            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

@@ -74,6 +74,45 @@ class ModelPresetTest {
     }
 
     @Test
+    fun presetPairingErrorForbidsCrossPackCatalogPairs() {
+        // Same-pack catalog pairs pair up (any quant of the pack's
+        // text model with that pack's projector).
+        assertNull(
+            ModelRegistry.presetPairingError(
+                "qwen3.5-0.8b-q6", "qwen3.5-0.8b-mmproj-f16",
+            ),
+        )
+        assertNull(
+            ModelRegistry.presetPairingError(
+                "qwen3.5-2b-q4", "qwen3.5-2b-mmproj-f16",
+            ),
+        )
+        // Cross-pack pairs are forbidden in both directions.
+        assertEquals(
+            "The vision projector must match the text model's pack.",
+            ModelRegistry.presetPairingError(
+                "qwen3.5-0.8b-q6", "qwen3.5-2b-mmproj-f16",
+            ),
+        )
+        assertEquals(
+            "The vision projector must match the text model's pack.",
+            ModelRegistry.presetPairingError(
+                "qwen3.5-2b-q4", "qwen3.5-0.8b-mmproj-f16",
+            ),
+        )
+    }
+
+    @Test
+    fun presetPairingErrorIgnoresCustomOrUnsetSlots() {
+        // Customs can't be verified without GGUF probing — allowed.
+        assertNull(ModelRegistry.presetPairingError("custom:t.gguf", "qwen3.5-2b-mmproj-f16"))
+        assertNull(ModelRegistry.presetPairingError("qwen3.5-2b-q4", "custom:mmproj.gguf"))
+        assertNull(ModelRegistry.presetPairingError(null, "qwen3.5-2b-mmproj-f16"))
+        assertNull(ModelRegistry.presetPairingError("qwen3.5-2b-q4", null))
+        assertNull(ModelRegistry.presetPairingError("unknown-id", "qwen3.5-2b-mmproj-f16"))
+    }
+
+    @Test
     fun refForAndWithRefCoverAllTasks() {
         val p = preset(speech = "custom:w.bin")
         assertEquals("custom:big.gguf", p.refFor(ModelTask.TEXT))

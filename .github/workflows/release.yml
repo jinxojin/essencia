@@ -3,7 +3,9 @@ name: Release APK
 # Tag-driven signed release (ADR-0077): push a `v*.*.*` tag to build
 # the arm64 release APK and publish it — as a full release for stable
 # tags (so the updater's Stable channel sees it) or a prerelease for
-# suffixed tags like v1.0.0-rc.1.
+# suffixed tags like v1.0.0-rc.1. Iterations use the 0.x line with
+# the third digit bumped per ship (v0.1.1, v0.1.2, …) until the
+# maintainer calls the line ready to publish as 1.x.
 # Signing is optional-by-secret: when ESSENCIA_KEYSTORE_BASE64 and
 # friends are configured the APK is signed with them; otherwise the
 # (unsigned) release APK is published so the pipeline is exercised
@@ -93,7 +95,14 @@ jobs:
           VERSION="${TAG#v}"
           CORE="${VERSION%%-*}"
           IFS='.' read -r MAJOR MINOR PATCH <<< "$CORE"
-          CODE=$(( ${MAJOR:-0} * 10000 + ${MINOR:-0} * 100 + ${PATCH:-0} ))
+          # 0.x patch-increment scheme (2026-12-15, maintainer call):
+          # every ship bumps the third digit by one on the 0.x line
+          # (v0.1.0 → v0.1.1 → v0.1.2 …) until the maintainer calls
+          # 1.x ready. CODE = 10000 + MAJOR*10000 + MINOR*100 + PATCH
+          # keeps every code ahead of the already-shipped v1.0.0
+          # (10000): 0.1.1→10101, 0.2.0→10200, and the eventual 1.x
+          # line starts at 20000+.
+          CODE=$(( 10000 + ${MAJOR:-0} * 10000 + ${MINOR:-0} * 100 + ${PATCH:-0} ))
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
@@ -172,8 +181,9 @@ jobs:
           Third-party notices (incl. MPL-2.0 terms for UniFFI and how to obtain its source): see the THIRD_PARTY_NOTICES.md asset (ADR-0100)."
           # Stable tags publish as FULL releases (clean release
           # page); suffixed tags (v1.0.0-rc.1) stay prereleases.
-          # The single-line updater reads the whole release list,
-          # so both kinds are visible to it (ADR-0092 as amended).
+          # The single-line updater
+          # reads the whole release list, so both kinds are visible
+          # to it (ADR-0092 as amended).
           if [[ "$TAG" == *-* ]]; then
             PRE_FLAG="--prerelease"; IS_PRE="true"
           else

@@ -10,7 +10,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import dev.essencia.mobile.components.EssenciaAiBadge
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
@@ -78,9 +77,13 @@ val context = LocalContext.current
                 "changes win, nothing is deleted.",
         )
         if (backupExporting || backupImporting) {
+            // Plain busy line only (2026-12-15): no yellow pill —
+            // the disabled controls carry the state.
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaAiBadge(
-                if (backupImporting) "IMPORTING" else "EXPORTING",
+            Text(
+                if (backupImporting) "Importing…" else "Exporting…",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
             )
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
@@ -97,7 +100,7 @@ val context = LocalContext.current
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         // Constant label (essencia-design-eng): busy state is the
-        // EXPORTING badge above + disabled, never a text swap.
+        // plain status line above + disabled, never a text swap.
         EssenciaButton(
             label = "Export backup",
             modifier = Modifier.fillMaxWidth(),

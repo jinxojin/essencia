@@ -170,6 +170,12 @@ class ModelRegistry(context: Context) {
                 throw IllegalArgumentException("Unknown model for ${task.name.lowercase()}.")
             }
         }
+        // Pairing guard (2026-12-15): catalog text/vision must come
+        // from the same pack — a mismatched projector fails to load
+        // in mtmd and vision silently degrades to text-only.
+        presetPairingError(preset.textRef, preset.visionRef)?.let {
+            throw IllegalArgumentException(it)
+        }
         return preset.copy(name = name)
     }
 
@@ -364,6 +370,31 @@ class ModelRegistry(context: Context) {
         const val MIGRATED_PRESET_NAME = "My models"
 
         fun customRef(fileName: String): String = "custom:$fileName"
+
+        /**
+         * Pack id of a catalog ref, or null for unset/custom/unknown
+         * refs — the pairing key the slot picker greys mismatches
+         * against (custom imports can't be verified as matching or
+         * mismatching without probing GGUF metadata, so they stay
+         * selectable under the picker's hint text).
+         */
+        fun catalogPackIdForRef(ref: String?): String? {
+            if (ref == null || ref.startsWith("custom:")) return null
+            return ModelCatalog.packIdForModel(ref)
+        }
+
+        /** User-facing error when catalog text+vision refs come from
+         *  different packs, else null. Pure counterpart of the
+         *  picker's disabled rows. */
+        fun presetPairingError(textRef: String?, visionRef: String?): String? {
+            val textPack = catalogPackIdForRef(textRef) ?: return null
+            val visionPack = catalogPackIdForRef(visionRef) ?: return null
+            return if (textPack != visionPack) {
+                "The vision projector must match the text model's pack."
+            } else {
+                null
+            }
+        }
 
         fun overrideKey(task: ModelTask): String = when (task) {
             ModelTask.TEXT -> KEY_OVERRIDE_TEXT

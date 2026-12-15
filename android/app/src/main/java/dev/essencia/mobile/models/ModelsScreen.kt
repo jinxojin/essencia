@@ -40,7 +40,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.essencia.mobile.components.EssenciaAiBadge
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
@@ -103,6 +102,9 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
     var configuringPresetId by remember { mutableStateOf<String?>(null) }
     var pendingDeletePreset by remember { mutableStateOf<ModelPreset?>(null) }
     var pendingDeleteCustom by remember { mutableStateOf<CustomModel?>(null) }
+    // Pack model files delete behind a confirm (2026-12-15): the
+    // per-file Delete button used to erase up to ~1.3 GB instantly.
+    var pendingDeletePackModel by remember { mutableStateOf<CatalogModel?>(null) }
     var downloadingId by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableStateOf(0f) }
     var benchRunning by remember { mutableStateOf(false) }
@@ -883,9 +885,11 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                             val isDownloading = downloadingId == model.id
                             when {
                                 isDownloading -> {
+                                    // One downloading signal only
+                                    // (2026-12-15): progress hairline +
+                                    // percentage + Cancel — no yellow
+                                    // DOWNLOADING pill on top.
                                     Column(modifier = Modifier.weight(1f)) {
-                                        EssenciaAiBadge("DOWNLOADING")
-                                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                                         EssenciaProgressBar(progress = downloadProgress)
                                         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                                         Text(
@@ -899,7 +903,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                                         )
                                         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                                         EssenciaButton(
-                                            label = "Cancel download",
+                                            label = "Cancel",
                                             modifier = Modifier.fillMaxWidth(),
                                             variant = EssenciaButtonVariant.Ghost,
                                             onClick = { cancelFlag.set(true) },
@@ -911,15 +915,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                                         label = "Delete",
                                         modifier = Modifier.weight(1f),
                                         variant = EssenciaButtonVariant.Destructive,
-                                        onClick = {
-                                            scope.launch {
-                                                withContext(Dispatchers.IO) {
-                                                    File(modelsDir, model.fileName).delete()
-                                                }
-                                                refreshInstalledModels()
-                                                refreshTick++
-                                            }
-                                        },
+                                        onClick = { pendingDeletePackModel = model },
                                     )
                                 }
                                 else -> {
@@ -1257,14 +1253,29 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
     val pickerTaskValue = pickerTask
     if (pickerPreset != null && pickerTaskValue != null) {
         val task = pickerTaskValue
+        // Pairing guard (2026-12-15): a catalog pick for one of
+        // text/vision forbids catalog picks from the other pack for
+        // the other slot (customs stay allowed — unverifiable here).
+        val otherPackId = ModelRegistry.catalogPackIdForRef(
+            when (task) {
+                ModelTask.TEXT -> pickerPreset.visionRef
+                ModelTask.VISION -> pickerPreset.textRef
+                ModelTask.SPEECH -> null
+            },
+        )
         val candidates = buildList {
-            add(null to "Not set")
+            add(Triple(null as String?, "Not set", true))
             customs.filter { ModelImport.kindSupportsTask(it.kind, task) }.forEach { custom ->
-                add(ModelRegistry.customRef(custom.fileName) to custom.displayName)
+                add(Triple(ModelRegistry.customRef(custom.fileName), custom.displayName, true))
             }
-            ModelCatalog.PACKS.asSequence().flatMap { it.models.asSequence() }
-                .filter { it.task == task && isInstalled(it) }
-                .forEach { model -> add(model.id to model.displayName) }
+            ModelCatalog.PACKS.forEach { pack ->
+                pack.models
+                    .filter { it.task == task && isInstalled(it) }
+                    .forEach { model ->
+                        val enabled = otherPackId == null || pack.id == otherPackId
+                        add(Triple(model.id as String?, model.displayName, enabled))
+                    }
+            }
         }
         EssenciaModalSheet(
             onDismiss = {
@@ -1282,22 +1293,32 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                 fontSize = EssenciaTypeSizes.body,
                 fontWeight = FontWeight.SemiBold,
             )
-            if (task == ModelTask.VISION) {
+            val pairingHint = when (task) {
+                ModelTask.VISION -> "Must match the preset's text model."
+                ModelTask.TEXT ->
+                    if (ModelRegistry.catalogPackIdForRef(pickerPreset.visionRef) != null) {
+                        "Must match the preset's vision projector."
+                    } else {
+                        null
+                    }
+                ModelTask.SPEECH -> null
+            }
+            if (pairingHint != null) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Text(
-                    "Must match the preset's text model.",
+                    pairingHint,
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.small,
                 )
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            candidates.forEach { (ref, label) ->
+            candidates.forEach { (ref, label, enabled) ->
                 val selected = ref == pickerPreset.refFor(task)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
-                        .clickable {
+                        .clickable(enabled = enabled) {
                             val wasActiveText =
                                 task == ModelTask.TEXT && registry.isPresetActive(pickerPreset.id)
                             val changedText =
@@ -1314,18 +1335,28 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                             refreshTick++
                             if (changedText) maybeAutoBench()
                         }
-                        .semantics { contentDescription = label },
+                        .semantics {
+                            contentDescription = if (enabled) label else "$label, doesn't match"
+                        },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         label,
-                        color = colors.textPrimary,
+                        color = if (enabled) colors.textPrimary else colors.textMuted,
                         fontSize = EssenciaTypeSizes.body,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    if (!enabled && !selected) {
+                        Text(
+                            "Doesn't match",
+                            color = colors.textMuted,
+                            fontSize = EssenciaTypeSizes.caption,
+                            maxLines = 1,
+                        )
+                    }
                     if (selected) {
                         Icon(
                             painter = painterResource(
@@ -1441,6 +1472,55 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                             activeConfigKey = registry.activeConfigKey
                             pendingDeleteCustom = null
                             refreshTick++
+                        }
+                    },
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        }
+    }
+
+    // Delete pack model file confirm (2026-12-15): same sheet shape
+    // as the preset/custom deletes above.
+    pendingDeletePackModel?.let { model ->
+        EssenciaModalSheet(onDismiss = { pendingDeletePackModel = null }) {
+            Text(
+                "Delete model?",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                "\"${model.displayName}\" will be deleted from this " +
+                    "phone. You can download it again any time.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(
+                    EssenciaSpacing.md,
+                    Alignment.End,
+                ),
+            ) {
+                EssenciaButton(
+                    label = "Cancel",
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = { pendingDeletePackModel = null },
+                )
+                EssenciaButton(
+                    label = "Delete model",
+                    variant = EssenciaButtonVariant.Destructive,
+                    onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                File(modelsDir, model.fileName).delete()
+                            }
+                            refreshInstalledModels()
+                            refreshTick++
+                            pendingDeletePackModel = null
                         }
                     },
                 )
