@@ -8,10 +8,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import dev.essencia.mobile.components.EssenciaBanner
-import dev.essencia.mobile.components.EssenciaBannerTone
+import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
@@ -137,12 +137,12 @@ val context = LocalContext.current
                     },
             )
         }
-        backupError?.let { msg ->
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            EssenciaBanner(
-                message = msg,
-                tone = EssenciaBannerTone.Error,
-            )
+        // Floating global toasts (2026-12-15): pinned until dismissed.
+        LaunchedEffect(backupError) {
+            backupError?.let { AppToasts.show(it) }
+        }
+        LaunchedEffect(backupImportError) {
+            backupImportError?.let { AppToasts.show(it) }
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
@@ -160,13 +160,6 @@ val context = LocalContext.current
         backupImportResult?.let { result ->
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             SettingsMonoPanel(result)
-        }
-        backupImportError?.let { msg ->
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            EssenciaBanner(
-                message = msg,
-                tone = EssenciaBannerTone.Error,
-            )
         }
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))

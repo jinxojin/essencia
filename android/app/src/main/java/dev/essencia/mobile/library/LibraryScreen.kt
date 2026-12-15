@@ -420,6 +420,7 @@ fun LibraryScreen(
             if (!showTrash && processor.hasMoreNotes && notes.isNotEmpty()) {
                 EssenciaButton(
                     // Constant label (essencia-design-eng): busy = disabled.
+                    modifier = Modifier.fillMaxWidth(),
                     label = "Load more",
                     enabled = !processor.loadingMoreNotes,
                     variant = EssenciaButtonVariant.Secondary,
@@ -533,17 +534,16 @@ fun LibraryScreen(
             Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(
-                    EssenciaSpacing.md,
-                    Alignment.End,
-                ),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
                 EssenciaButton(
+                    modifier = Modifier.weight(1f),
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Secondary,
                     onClick = { pendingDeleteCollection = null },
                 )
                 EssenciaButton(
+                    modifier = Modifier.weight(1f),
                     label = "Delete collection",
                     variant = EssenciaButtonVariant.Destructive,
                     onClick = {
@@ -580,17 +580,16 @@ fun LibraryScreen(
             Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(
-                    EssenciaSpacing.md,
-                    Alignment.End,
-                ),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
                 EssenciaButton(
+                    modifier = Modifier.weight(1f),
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Secondary,
                     onClick = { pendingRenameCollection = null },
                 )
                 EssenciaButton(
+                    modifier = Modifier.weight(1f),
                     label = "Save name",
                     variant = EssenciaButtonVariant.Primary,
                     enabled = renameName.isNotBlank() &&

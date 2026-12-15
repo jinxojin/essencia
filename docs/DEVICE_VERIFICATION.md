@@ -18,42 +18,42 @@ the maintainer's eyeball/ear verdict, dated, against a build
   ADR-0065): hold Essential Key (hold action = Voice), wait for the
   composer/meter, speak, let go. Expected: recording submits on
   lift and the screenshot+audio capture lands completed.
-- [ ] **Power-button tap-to-talk** (ADR-0102): long-press power
+- [x] **Power-button tap-to-talk** (ADR-0102): long-press power
   (Essencia is the assistant), let go at once, speak a >10 s
   sentence hands-free, tap the yellow send button. Expected:
   completes with no restart (holding POWER ~10 s force-reboots
   Android — device-verified 2026-12-15), no stuck recording.
   Power entries never arm hold-to-talk at any toggle state.
-- [ ] **Hold-to-talk OFF regression (Essential Key)**: with
+- [x] **Hold-to-talk OFF regression (Essential Key)**: with
   Settings → Capture → Hold to talk off, holding the Essential
   Key to start voice must NOT submit on lift (tap-send only);
   toggling back on restores submit-on-release.
-- [ ] **Text entry never arms**: hold-to-talk on, enter composer in
+- [x] **Text entry never arms**: hold-to-talk on, enter composer in
   Text mode (double press), switch to voice in-sheet, release sends
   nothing (tap-send only, draft text survives the round trip).
-- [ ] **Meter 3× feel** (ADR-0064): record ordinary speech. Expected:
+- [x] **Meter 3× feel** (ADR-0064): record ordinary speech. Expected:
   lively segments without pinning at all 12 on normal volume;
   silence lights ≤1. If it saturates too easily, drop
   `RECORDING_LEVEL_GAIN` toward 2.5×.
 - [ ] **Composer entry feel with physical presses**: shrink-in +
   dock glide after midpoint; note any first-frame hitch
   (also capture with `scripts/device-perf.sh entry`).
-- [ ] **Crop drag with a finger**: corners resize on the rounded
+- [x] **Crop drag with a finger**: corners resize on the rounded
   border, inside moves, outside starts a new selection; send saves
   only the crop.
-- [ ] **Per-gesture presets** (ADR-0037/0038): single / hold /
+- [x] **Per-gesture presets** (ADR-0037/0038): single / hold /
   double / triple each fire their assigned Text/Voice/Open/None;
   single stays gated until Essential Space handlers are freed.
 - [x] **Capture page organisation (ADR-0084; toolkit button
   removed 2026-12-14)**: four blocks in order (Accessibility
   service → Essential Key presses → Other capture methods →
   Single press (Nothing phones)).
-- [ ] **Single-press freeing paths**: App info → Disable for
+- [x] **Single-press freeing paths**: App info → Disable for
   Essential Space (greyed-out → Allow restricted settings first)
   frees single press; the Advanced ADB block's setup explanation
   (platform-tools, USB/Wireless debugging) and commands work as
   written.
-- [ ] **Clipboard suggestion — text (ADR-0089)**: copy text in
+- [x] **Clipboard suggestion — text (ADR-0089)**: copy text in
   another app, open Essencia. Expected: CLIPBOARD DETECTED banner
   (mono preview ≤240 chars) above the current tab; Capture to
   library saves a note titled from the first line, full text as
@@ -63,11 +63,11 @@ the maintainer's eyeball/ear verdict, dated, against a build
   force-stop** (persisted hashed keys) — until the clipboard
   changes. Trashing a capture likewise shows no "Moved to Trash"
   notice (2026-12-13).
-- [ ] **Clipboard suggestion — image (ADR-0089)**: copy an image
+- [x] **Clipboard suggestion — image (ADR-0089)**: copy an image
   (e.g. gallery share → Copy), open Essencia. Expected: banner
   reads "Copied image"; Capture saves an image capture that
   renders in Library and processes like a shared image.
-- [ ] **Clipboard toggle + sensitive clips (ADR-0089)**: Settings
+- [x] **Clipboard toggle + sensitive clips (ADR-0089)**: Settings
   → Capture → Clipboard suggestions off → reopening Essencia
   shows no banner and a showing one clears at once; on again →
   probes immediately. A clip copied from a password manager
@@ -75,12 +75,12 @@ the maintainer's eyeball/ear verdict, dated, against a build
 
 ## Viewing & playback
 
-- [ ] **Image viewer pinch** (two fingers, adb cannot): zoom 1–5×
+- [x] **Image viewer pinch** (two fingers, adb cannot): zoom 1–5×
   about the pinch focal point, drag pan clamps at edges,
   double-tap toggles fit ↔ 2.5×; back arrow and system Back close.
-- [ ] **Voice player on a screenshot+voice combo**: plays, seeks,
+- [x] **Voice player on a screenshot+voice combo**: plays, seeks,
   EOF pauses with cursor held, play-at-end restarts (ADR-0052).
-- [ ] **Processing orbit feel** (ADR-0066): comet slow at the top,
+- [x] **Processing orbit feel** (ADR-0066): comet slow at the top,
   faster falling down the right flank, tail smooth (no scalloping);
   stops with a grey border on completion, silently (ADR-0067).
 
@@ -89,14 +89,14 @@ the maintainer's eyeball/ear verdict, dated, against a build
 - [ ] **Deep paging**: with >50 captures, scroll Library to the end
   (pages append; footer shows while loading; pill counts match the
   workspace total, not 50).
-- [ ] **Search beyond page one**: search a word that only exists in
+- [x] **Search beyond page one**: search a word that only exists in
   an older capture (body word via FTS; tag word via loaded pages)
   and open it from the results (inspector by-id fetch).
-- [ ] **For You task source**: tap a task whose capture is older
+- [x] **For You task source**: tap a task whose capture is older
   than the first Library page; the inspector opens.
 - [ ] **Collections**: create a collection, add/remove captures
   from the inspector, filter Library by it; sync carries membership.
-- [ ] **Inspector parity (ADR-0086)**: open a capture with extracted
+- [x] **Inspector parity (ADR-0086)**: open a capture with extracted
   tasks/links/tags — links open in the browser, linked-task rows
   toggle (strikethrough + live due label) and delete (×) for good,
   smart rows show
@@ -111,30 +111,30 @@ the maintainer's eyeball/ear verdict, dated, against a build
   (switches, Active models, pack grid, imported files); nothing
   feels airy or clipped at largest font scale, chevrons/buttons
   keep 48dp targets.
-- [ ] **Engine configuration (ADR-0084/0085)**: starts collapsed
+- [x] **Engine configuration (ADR-0084/0085)**: starts collapsed
   ("Advanced" header; "Customised" once any value changes); extra
   instructions visibly steer a processed capture (e.g. short
   titles); Context 16,384 on a very long note still completes;
   Reset to defaults restores Auto/0.1/empty and processing is
   unchanged.
 
-- [ ] **Combined pack box (ADR-0082)**: one "Model packs" card —
+- [x] **Combined pack box (ADR-0082)**: one "Model packs" card —
   "Lite selected" greyed beside "Use Standard"; the single chevron
   expands both packs' models in two columns (Lite | Standard) as
   aligned grid rows — Download/Delete buttons line up across the
   columns, installed models show Delete only (no "Installed"
   label); "Use Standard" auto-expands and downloads sequentially
   (do not trigger the 2.1 GB live unless intended).
-- [ ] **Existence re-check (ADR-0082)**: delete a pack model file
+- [x] **Existence re-check (ADR-0082)**: delete a pack model file
   outside the app (or via its Delete button), then run the engine
   check / collapse+expand the pack box — the cell flips to
   Download at the next check.
-- [ ] **Manage imported files (ADR-0082)**: Custom models card shows
+- [x] **Manage imported files (ADR-0082)**: Custom models card shows
   "Manage imported files" + count collapsed; expanding lists each
   imported file (kind · size, used-by line, Delete); empty state
   shows only when expanded with zero files.
 
-- [ ] **Create preset**: slots start empty; Change → picker lists
+- [x] **Create preset**: slots start empty; Change → picker lists
   only installed files for that task (vision shows the match hint);
   pick custom text + speech (+ projector), activate, and the engine
   check **auto-runs** for the new preset.
@@ -144,7 +144,7 @@ the maintainer's eyeball/ear verdict, dated, against a build
 - [ ] **Delete referenced custom**: delete a file used by a preset →
   confirm lists the preset/slots; slots clear; Active models shows
   “None”, and a file deleted outside the app shows “(missing)”.
-- [ ] **Rename/delete preset**: duplicate name rejected inline;
+- [x] **Rename/delete preset**: duplicate name rejected inline;
   deleting the active preset falls back to the last builtin pack.
 
 ## Pairing & sync (ADR-0007/0088)
@@ -178,14 +178,14 @@ the maintainer's eyeball/ear verdict, dated, against a build
 
 ## Task reminders (ADR-0099)
 
-- [ ] **Opt-in flow**: Settings → Capture → Task reminders on →
+- [x] **Opt-in flow**: Settings → Capture → Task reminders on →
   notification permission prompt and/or exact-alarm system
   settings deep-link appear as needed; returning re-arms without
   toggling again. Off by default on fresh install.
-- [ ] **T−30 fire**: a timed pending task due in ~35 min notifies
+- [x] **T−30 fire**: a timed pending task due in ~35 min notifies
   once at due−30 min (title + live due label, tap opens app);
   reopening/rescheduling does not re-notify the same task@due.
-- [ ] **Never notifies**: undated tasks, date-only dues, derived
+- [x] **Never notifies**: undated tasks, date-only dues, derived
   today-slot times, completed/trashed tasks, and already-overdue
   tasks at fire time.
 - [ ] **Re-arm**: reboot and timezone change keep the chain
@@ -219,13 +219,13 @@ the maintainer's eyeball/ear verdict, dated, against a build
 
 ## Themes & system bars
 
-- [ ] **Light mode with system dark**: status/navigation bar icons
+- [x] **Light mode with system dark**: status/navigation bar icons
   are dark on the light bar (the pre-ADR-0080 white-on-light bug);
   yellow selected tab/pill/switch readable; Primary ≡ Execute
   collision in Light is acceptable.
 - [x] **Extra Dark**: pure-black background, dock/cards delineated
   by hairlines only.
-- [ ] **Composer bars**: both system bars hidden during the
+- [x] **Composer bars**: both system bars hidden during the
   presentation (transient swipe reveals), screenshot's frozen bar
   hands over in place on cancel/send.
 
@@ -255,3 +255,4 @@ the maintainer's eyeball/ear verdict, dated, against a build
 | Date | Build | Device | Rows passed | Notes |
 | --- | --- | --- | --- | --- |
 | 2026-12-15 | `987c382` (dogfood `android-debug-2026-12-15-widget-dark-glyph-size`) | Nothing phone (A059, Android 17) | Homescreen widgets & shortcuts — all rows | Maintainer-verified on device across the ADR-0097 saga (`f469623`→`987c382`): theme flips, launch-task hygiene (trampoline affinity + `CLEAR_TASK` morph), adaptive dark shortcut icons at final glyph size. |
+| 2026-12-15 | `0.1.10`/`0.1.11` releases (10110/10111) + spike dev builds | Nothing phone (A059, Android 17) | Capture gestures (hold-to-talk, hold-off, text-never-arms, per-gesture presets, single-press freeing), meter (5x retest pending on 0.1.11 — user verdict good), capture page org, clipboard text/image/toggle, viewer pinch, voice player, orbit feel, crop drag, deep search, For You source, inspector parity, collections local, engine config, pack box, existence re-check, manage imported, create preset, rename/delete preset, reminders opt-in/T-30 fire/never-notifies, themes (Extra Dark, Light+system-dark), composer bars | Maintainer finger/ear pass. Notes: T-30 fired exactly at due−30 (task due 19:05, fired 18:35) after a power-hold reboot incident earlier (Android ~10s power-hold forced reboot → ADR-0102 tap-to-talk). Sensitive-clip sub-check unexercised (no password-manager clip handy). Deep paging/library-scroll deferred (needs >50 active captures; workspace ~9). Migration n/a on current installs. Vault merge still pending (post-reinstall re-pair). Delete-referenced-custom + picker-kind probe + manage redesign + entry-bar transparency: fixes built after 0.1.11, retest on next tag. No due-time editing exists in mobile UI (recorded gap). |

@@ -40,8 +40,7 @@ import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.ui.text.style.TextOverflow
 import dev.essencia.mobile.components.EssenciaBackHeader
-import dev.essencia.mobile.components.EssenciaBanner
-import dev.essencia.mobile.components.EssenciaBannerTone
+import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
@@ -389,16 +388,12 @@ fun PairingScreen(
             )
         }
 
-        message?.let { msg ->
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaBanner(
-                message = msg,
-                tone = if (messageIsError) {
-                    EssenciaBannerTone.Error
-                } else {
-                    EssenciaBannerTone.Neutral
-                },
-            )
+        // Floating global toast (2026-12-15): pinned until dismissed;
+        // dismissing clears the pairing message state.
+        LaunchedEffect(message) {
+            message?.let { msg ->
+                AppToasts.show(msg) { message = null }
+            }
         }
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
@@ -650,6 +645,7 @@ fun PairingScreen(
                     if (blocked && !pendingEraseArmed) {
                         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                         EssenciaButton(
+                            modifier = Modifier.fillMaxWidth(),
                             label = "Erase this phone instead",
                             variant = EssenciaButtonVariant.Secondary,
                             onClick = { pendingEraseArmed = true },

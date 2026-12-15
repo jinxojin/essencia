@@ -142,6 +142,14 @@ class CaptureComposerActivity : ComponentActivity() {
             systemBarsBehavior =
                 WindowInsetsControllerCompat
                     .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            // Synchronous attempt (2026-12-15): hide before first
+            // frame so bars are transparent/gone when the entry
+            // animation starts, not folding during it. May no-op
+            // pre-attach (see onWindowFocusChanged) — harmless.
+            hide(
+                WindowInsetsCompat.Type.statusBars() or
+                    WindowInsetsCompat.Type.navigationBars(),
+            )
         }
         window.decorView.post {
             insetsController.hide(

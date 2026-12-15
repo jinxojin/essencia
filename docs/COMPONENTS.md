@@ -95,7 +95,17 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   - **Button-pair spacing (root rule):** adjacent buttons are never
     butt-joined. Side-by-side rows use `Arrangement.spacedBy(md)` (equal
     `weight(1f)` per button when they should share the width — e.g. the
-    inspector's Share/Edit/Trash `Secondary` row). Vertically stacked
+    inspector's Share/Edit/Trash `Secondary` row). **Sweep
+    (2026-12-15): every action pair/modal row is equal-weight
+    full-width (Cancel/Dismiss + confirming action, Copy/Dismiss,
+    Rename/Delete), and standalone block buttons are `fillMaxWidth`
+    (Reset to defaults, Load more, banner Copy) — hug-width
+    end-aligned pairs are a visual mismatch and banned. Exceptions
+    are inline trailing row actions (Stop-with-timer, slot Change,
+    imported-file Delete, Unpair, App info) and the platform
+    AlertDialog slots in pairing, which hug by convention.** Labels
+    never wrap (`maxLines = 1` + ellipsis in the primitive).
+    Vertically stacked
     full-width buttons are separated by `EssenciaSpacing.lg` (Settings →
     About updater stack: Check → Allow installs → Download-and-install
     (the same button turns yellow Execute "Install" once the installer
@@ -155,7 +165,10 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 ## 4. Feedback & sync (`components/Feedback.kt`)
 
 - **`EssenciaBanner(message, tone = Neutral, copyText?, onDismiss?)`** —
-  Honest status/error banner (`Neutral`, `Warning`, `Error`). Body wrapped
+  Honest status/error banner (`Neutral`, `Warning`, `Error`). Since
+  2026-12-15 all feedback floats via `AppToasts` below; this inline
+  banner survives only for the startup/loading placeholder (a
+  blocking full-screen state, not a toast). Body wrapped
   in `SelectionContainer` with an optional one-tap Copy button so users can
   always copy errors or pairing fingerprints. When `onDismiss` is set, a
   muted close × (48dp hit area, "Dismiss" semantics) renders at the

@@ -1,6 +1,9 @@
 package dev.essencia.mobile.models
 
+import android.app.Activity
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -16,10 +19,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,8 +46,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaBanner
-import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
@@ -103,6 +106,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
     var configuringPresetId by remember { mutableStateOf<String?>(null) }
     var pendingDeletePreset by remember { mutableStateOf<ModelPreset?>(null) }
     var pendingDeleteCustom by remember { mutableStateOf<CustomModel?>(null) }
+    var pendingConsentCustom by remember { mutableStateOf<CustomModel?>(null) }
     // Pack model files delete behind a confirm (2026-12-15): the
     // per-file Delete button used to erase up to ~1.3 GB instantly.
     var pendingDeletePackModel by remember { mutableStateOf<CatalogModel?>(null) }
@@ -162,28 +166,27 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
         // (2026-12-15): the disabled button alone read as "stuck".
         AppToasts.show("Running engine check…")
         scope.launch {
-            try {
+            // Result reports through the floating global toast
+            // (2026-12-15): pinned above the dock until dismissed,
+            // winner + every candidate tried; only the winner
+            // summary is persisted. The inline page banner is no
+            // longer used for bench outcomes (easy to scroll past).
+            val report = try {
                 val outcome = withContext(Dispatchers.IO) {
                     currentTransport.benchmarkTextModel(path)
                 }
                 registry.benchSummary = outcome.summary
                 registry.benchBackend = outcome.backend.ifEmpty { null }
                 registry.benchThreads = outcome.threads.toInt()
-                // Banner shows the winner + every candidate tried
-                // (2026-12-15 diagnostics); only the winner summary
-                // is persisted above.
-                message = outcome.summary +
+                outcome.summary +
                     outcome.candidates.takeIf { it.isNotEmpty() }?.let { "\n$it" }.orEmpty()
-                messageIsError = outcome.backend.isEmpty()
             } catch (e: Exception) {
-                message = e.message ?: "engine check failed"
-                messageIsError = true
-            } finally {
-                benchRunning = false
-                AppToasts.hide("Running engine check…")
-                refreshInstalledModels()
-                refreshTick++
+                e.message ?: "engine check failed"
             }
+            benchRunning = false
+            AppToasts.show(report)
+            refreshInstalledModels()
+            refreshTick++
         }
     }
 
@@ -351,6 +354,79 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
         refreshTick++
     }
 
+    // Two-tier custom removal (2026-12-15): Remove from app deletes
+    // only the app-private copy (+ unregisters, clears slots);
+    // Delete from phone also deletes the Downloads original via
+    // MediaStore (direct delete, else the system consent dialog).
+    fun removeCustomFromApp(custom: CustomModel, doneMessage: String) {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                File(customDir, custom.fileName).delete()
+            }
+            registry.removeCustom(custom.fileName)
+            customs = registry.customs()
+            presets = registry.presets()
+            activeConfigKey = registry.activeConfigKey
+            pendingDeleteCustom = null
+            pendingConsentCustom = null
+            refreshTick++
+            message = doneMessage
+            messageIsError = false
+        }
+    }
+
+    val deleteConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult(),
+    ) { result ->
+        val custom = pendingConsentCustom
+        pendingConsentCustom = null
+        if (custom != null) {
+            val granted = result.resultCode == Activity.RESULT_OK
+            removeCustomFromApp(
+                custom,
+                if (granted) {
+                    "Deleted ${custom.displayName} from this phone."
+                } else {
+                    "Removed ${custom.displayName} from Essencia. Download kept."
+                },
+            )
+        } else {
+            pendingDeleteCustom = null
+        }
+    }
+
+    fun requestDeleteFromPhone(custom: CustomModel) {
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) { findDownloadCopy(context, custom) }
+            if (uri == null) {
+                removeCustomFromApp(custom, "Deleted ${custom.displayName} from this phone.")
+                return@launch
+            }
+            try {
+                val deleted = withContext(Dispatchers.IO) {
+                    context.contentResolver.delete(uri, null, null) > 0
+                }
+                removeCustomFromApp(
+                    custom,
+                    if (deleted) {
+                        "Deleted ${custom.displayName} from this phone."
+                    } else {
+                        "Removed ${custom.displayName} from Essencia. Download kept."
+                    },
+                )
+            } catch (e: SecurityException) {
+                pendingConsentCustom = custom
+                val request = MediaStore.createDeleteRequest(
+                    context.contentResolver,
+                    listOf(uri),
+                )
+                deleteConsentLauncher.launch(
+                    IntentSenderRequest.Builder(request.intentSender).build(),
+                )
+            }
+        }
+    }
+
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -371,7 +447,10 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                         ?: throw ModelDownloadException("could not open selected file")
                     input.use { stream -> target.outputStream().use { stream.copyTo(it) } }
                     val header = target.inputStream().use { stream ->
-                        val bytes = ByteArray(4)
+                        // 16 MiB window: magic check needs 4 bytes, the
+                        // GGUF text/projector probe needs the header
+                        // (metadata + tensor names).
+                        val bytes = ByteArray(16 * 1024 * 1024)
                         var offset = 0
                         while (offset < bytes.size) {
                             val read = stream.read(bytes, offset, bytes.size - offset)
@@ -380,7 +459,13 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                         }
                         bytes
                     }
-                    val kind = ModelImport.detectKind(header)
+                    val kind = ModelImport.detectKind(header)?.let { detected ->
+                        if (detected == CustomModelKind.GGUF) {
+                            ModelImport.classifyGguf(header, fileName)
+                        } else {
+                            detected
+                        }
+                    }
                     if (kind == null) {
                         target.delete()
                         throw ModelDownloadException(
@@ -467,12 +552,13 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
             )
         }
 
-        message?.let { msg ->
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            EssenciaBanner(
-                message = msg,
-                tone = if (messageIsError) EssenciaBannerTone.Error else EssenciaBannerTone.Neutral,
-            )
+        // Floating global toast (2026-12-15): every Models message
+        // (import results, errors) reports above the dock, pinned
+        // until dismissed; dismissing clears the message state.
+        LaunchedEffect(message) {
+            message?.let { msg ->
+                AppToasts.show(msg) { message = null }
+            }
         }
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -665,12 +751,10 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(
-                            EssenciaSpacing.md,
-                            Alignment.End,
-                        ),
+                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
                     ) {
                         EssenciaButton(
+                            modifier = Modifier.weight(1f),
                             label = "Rename",
                             variant = EssenciaButtonVariant.Ghost,
                             onClick = {
@@ -681,6 +765,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                             },
                         )
                         EssenciaButton(
+                            modifier = Modifier.weight(1f),
                             label = "Delete",
                             variant = EssenciaButtonVariant.Destructive,
                             onClick = { pendingDeletePreset = preset },
@@ -1040,56 +1125,41 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     EssenciaDivider()
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    Text(
-                        custom.displayName,
-                        color = colors.textPrimary,
-                        fontSize = EssenciaTypeSizes.body,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                    Text(
-                        "${custom.kind.name} · ${formatModelSize(custom.sizeBytes)}",
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.caption,
-                        fontFamily = FontFamily.Monospace,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                    Text(
-                        usedByLine(custom),
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.caption,
-                        fontFamily = FontFamily.Monospace,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-                    EssenciaButton(
-                        label = "Delete",
-                        variant = EssenciaButtonVariant.Destructive,
-                        onClick = {
-                            val ref = ModelRegistry.customRef(custom.fileName)
-                            val referenced = presets.any { preset ->
-                                ModelTask.entries.any { preset.refFor(it) == ref }
-                            }
-                            if (referenced) {
-                                pendingDeleteCustom = custom
-                            } else {
-                                scope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        File(customDir, custom.fileName).delete()
-                                    }
-                                    registry.removeCustom(custom.fileName)
-                                    customs = registry.customs()
-                                    refreshTick++
-                                }
-                            }
-                        },
-                    )
+                    // Clean list row (2026-12-15): name + one meta
+                    // line left, Delete trailing — replaces the
+                    // stacked name/kind/used-by + block-button pile.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                custom.displayName,
+                                color = colors.textPrimary,
+                                fontSize = EssenciaTypeSizes.body,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                            Text(
+                                "${ModelImport.kindLabel(custom.kind)} · " +
+                                    "${formatModelSize(custom.sizeBytes)} · " +
+                                    usedByLine(custom),
+                                color = colors.textSecondary,
+                                fontSize = EssenciaTypeSizes.caption,
+                                fontFamily = FontFamily.Monospace,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                        EssenciaButton(
+                            label = "Delete",
+                            variant = EssenciaButtonVariant.Destructive,
+                            onClick = { pendingDeleteCustom = custom },
+                        )
+                    }
                 }
             }
         }
@@ -1401,17 +1471,16 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(
-                    EssenciaSpacing.md,
-                    Alignment.End,
-                ),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
                 EssenciaButton(
+                    modifier = Modifier.weight(1f),
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Secondary,
                     onClick = { pendingDeletePreset = null },
                 )
                 EssenciaButton(
+                    modifier = Modifier.weight(1f),
                     label = "Delete preset",
                     variant = EssenciaButtonVariant.Destructive,
                     onClick = {
@@ -1427,7 +1496,8 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
         }
     }
 
-    // Delete referenced custom model confirm (ADR-0081): slots clear.
+    // Remove/delete custom model (2026-12-15 two-tier): see
+    // removeCustomFromApp/requestDeleteFromPhone above.
     pendingDeleteCustom?.let { custom ->
         val ref = ModelRegistry.customRef(custom.fileName)
         val usedBy = presets.flatMap { preset ->
@@ -1441,50 +1511,51 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
         }
         EssenciaModalSheet(onDismiss = { pendingDeleteCustom = null }) {
             Text(
-                "Delete model?",
+                "Remove model?",
                 color = colors.textPrimary,
                 fontSize = EssenciaTypeSizes.body,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             Text(
-                "\"${custom.displayName}\" will be deleted from this phone. " +
-                    "It is used in ${usedBy.joinToString(", ")} — those slots " +
-                    "will be cleared.",
+                "\"${custom.displayName}\"." +
+                    if (usedBy.isEmpty()) {
+                        ""
+                    } else {
+                        " It is used in ${usedBy.joinToString(", ")} — " +
+                            "those slots will be cleared."
+                    } +
+                    " Remove from app keeps your downloaded file. " +
+                    "Delete from phone also deletes that download.",
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            Row(
+            EssenciaButton(
+                label = "Remove from app",
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(
-                    EssenciaSpacing.md,
-                    Alignment.End,
-                ),
-            ) {
-                EssenciaButton(
-                    label = "Cancel",
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = { pendingDeleteCustom = null },
-                )
-                EssenciaButton(
-                    label = "Delete model",
-                    variant = EssenciaButtonVariant.Destructive,
-                    onClick = {
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                File(customDir, custom.fileName).delete()
-                            }
-                            registry.removeCustom(custom.fileName)
-                            customs = registry.customs()
-                            presets = registry.presets()
-                            activeConfigKey = registry.activeConfigKey
-                            pendingDeleteCustom = null
-                            refreshTick++
-                        }
-                    },
-                )
-            }
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = {
+                    removeCustomFromApp(
+                        custom,
+                        "Removed ${custom.displayName} from Essencia.",
+                    )
+                },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            EssenciaButton(
+                label = "Delete from phone",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Destructive,
+                onClick = { requestDeleteFromPhone(custom) },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            EssenciaButton(
+                label = "Cancel",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Ghost,
+                onClick = { pendingDeleteCustom = null },
+            )
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         }
     }
@@ -1509,17 +1580,16 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(
-                    EssenciaSpacing.md,
-                    Alignment.End,
-                ),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
                 EssenciaButton(
+                    modifier = Modifier.weight(1f),
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Secondary,
                     onClick = { pendingDeletePackModel = null },
                 )
                 EssenciaButton(
+                    modifier = Modifier.weight(1f),
                     label = "Delete model",
                     variant = EssenciaButtonVariant.Destructive,
                     onClick = {
@@ -1552,6 +1622,37 @@ private fun ModelsCardTitle(text: String) {
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
+}
+
+/** Finds the Downloads original of an imported custom by display
+ *  name (+ file name) and exact size — the file Delete-from-phone
+ *  targets. Best-effort: imports copied from elsewhere (share
+ *  intents, cloud providers) simply find nothing. */
+private fun findDownloadCopy(
+    context: android.content.Context,
+    custom: CustomModel,
+): android.net.Uri? {
+    val resolver = context.contentResolver
+    val projection = arrayOf(MediaStore.MediaColumns._ID)
+    val selection = "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND " +
+        "${MediaStore.MediaColumns.SIZE}=?"
+    for (name in listOf(custom.displayName, custom.fileName).distinct()) {
+        resolver.query(
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            projection,
+            selection,
+            arrayOf(name, custom.sizeBytes.toString()),
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                return android.content.ContentUris.withAppendedId(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    cursor.getLong(0),
+                )
+            }
+        }
+    }
+    return null
 }
 
 private fun queryDisplayName(context: android.content.Context, uri: android.net.Uri): String? {

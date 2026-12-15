@@ -1,0 +1,108 @@
+package dev.essencia.mobile.models
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** GGUF header probe (2026-12-15): text vs vision-projector classification. */
+class ModelImportTest {
+
+    private fun gguf(tensors: List<String>, withArrayKv: Boolean = false): ByteArray {
+        val out = ByteArrayOutputStream()
+        fun w(b: ByteBuffer) {
+            out.write(b.array())
+        }
+        fun u32(v: Int) = w(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(v))
+        fun u64(v: Long) = w(ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(v))
+        fun str(s: String) {
+            val bytes = s.toByteArray(Charsets.UTF_8)
+            u64(bytes.size.toLong())
+            out.write(bytes)
+        }
+        out.write(byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte()))
+        u32(3) // version
+        u64(tensors.size.toLong())
+        u64(if (withArrayKv) 2 else 1)
+        // KV 1: general.architecture = "qwen3" (STRING = type 8)
+        str("general.architecture")
+        u32(8)
+        str("qwen3")
+        if (withArrayKv) {
+            // KV 2: tokenizer merges-style STRING array (type 9, elem 8)
+            str("tokenizer.ggml.merges")
+            u32(9)
+            u32(8)
+            u64(2)
+            str("a b")
+            str("c d")
+        }
+        for (name in tensors) {
+            str(name)
+            u32(2) // n_dims
+            u64(8)
+            u64(4)
+            u32(0) // type F32
+            u64(0) // offset
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun textModelClassifiesAsText() {
+        val header = gguf(listOf("token_embd.weight", "blk.0.attn_q.weight"))
+        assertEquals(ModelImport.GgufProbe.TEXT, ModelImport.probeGguf(header))
+        assertEquals(
+            CustomModelKind.GGUF_TEXT,
+            ModelImport.classifyGguf(header, "model.gguf"),
+        )
+    }
+
+    @Test
+    fun projectorClassifiesAsVision() {
+        val header = gguf(listOf("v.blk.0.attn_q.weight", "mm_in_proj.weight"))
+        assertEquals(ModelImport.GgufProbe.VISION, ModelImport.probeGguf(header))
+        assertEquals(
+            CustomModelKind.GGUF_VISION,
+            ModelImport.classifyGguf(header, "mmproj-F16.gguf"),
+        )
+    }
+
+    @Test
+    fun combinedFileClassifiesAsTextWithArrayMetadataSkipped() {
+        val header = gguf(
+            listOf("token_embd.weight", "v.blk.0.attn_q.weight"),
+            withArrayKv = true,
+        )
+        assertEquals(ModelImport.GgufProbe.TEXT, ModelImport.probeGguf(header))
+    }
+
+    @Test
+    fun truncatedOrForeignBytesFallBackToFileName() {
+        assertEquals(ModelImport.GgufProbe.UNKNOWN, ModelImport.probeGguf(byteArrayOf(1, 2, 3)))
+        assertEquals(
+            CustomModelKind.GGUF_VISION,
+            ModelImport.classifyGguf(byteArrayOf(1, 2, 3), "mmproj-thing.gguf"),
+        )
+        assertEquals(
+            CustomModelKind.GGUF,
+            ModelImport.classifyGguf(byteArrayOf(1, 2, 3), "mystery.gguf"),
+        )
+    }
+
+    @Test
+    fun kindSupportsOnlyItsOwnSlotOnceProbed() {
+        assertTrue(ModelImport.kindSupportsTask(CustomModelKind.GGUF_TEXT, ModelTask.TEXT))
+        assertFalse(ModelImport.kindSupportsTask(CustomModelKind.GGUF_TEXT, ModelTask.VISION))
+        assertTrue(ModelImport.kindSupportsTask(CustomModelKind.GGUF_VISION, ModelTask.VISION))
+        assertFalse(ModelImport.kindSupportsTask(CustomModelKind.GGUF_VISION, ModelTask.TEXT))
+        // Legacy unprobed GGUF still serves both (pre-probe imports).
+        assertTrue(ModelImport.kindSupportsTask(CustomModelKind.GGUF, ModelTask.TEXT))
+        assertTrue(ModelImport.kindSupportsTask(CustomModelKind.GGUF, ModelTask.VISION))
+        assertTrue(ModelImport.kindSupportsTask(CustomModelKind.WHISPER_BIN, ModelTask.SPEECH))
+        assertFalse(ModelImport.kindSupportsTask(CustomModelKind.WHISPER_BIN, ModelTask.TEXT))
+    }
+}

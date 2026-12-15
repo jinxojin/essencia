@@ -233,8 +233,48 @@ class ModelRegistry(context: Context) {
 
     // -- Customs -----------------------------------------------------------
 
-    fun customs(): List<CustomModel> =
-        deserializeCustoms(prefs.getString(KEY_CUSTOMS, null))
+    fun customs(): List<CustomModel> {
+        val loaded = deserializeCustoms(prefs.getString(KEY_CUSTOMS, null))
+        // One-time kind upgrade (2026-12-15): pre-probe GGUF imports
+        // serve both slots; re-classify from the file header when
+        // present and persist, so pickers stop offering text files
+        // as projectors. Probe failures keep the legacy kind.
+        if (loaded.any { it.kind == CustomModelKind.GGUF }) {
+            val upgraded = loaded.map { custom ->
+                if (custom.kind != CustomModelKind.GGUF) {
+                    custom
+                } else {
+                    val probed = probeCustomKind(custom)
+                    if (probed == CustomModelKind.GGUF) custom else custom.copy(kind = probed)
+                }
+            }
+            if (upgraded != loaded) {
+                prefs.edit().putString(KEY_CUSTOMS, serializeCustoms(upgraded)).commit()
+                return upgraded
+            }
+        }
+        return loaded
+    }
+
+    /** Reads the first 16 MiB of a custom file and classifies its GGUF kind. */
+    private fun probeCustomKind(custom: CustomModel): CustomModelKind {
+        val file = java.io.File(customDir(), custom.fileName)
+        if (!file.isFile) return CustomModelKind.GGUF
+        return try {
+            val window = ByteArray(16 * 1024 * 1024)
+            var offset = 0
+            file.inputStream().use { stream ->
+                while (offset < window.size) {
+                    val read = stream.read(window, offset, window.size - offset)
+                    if (read < 0) break
+                    offset += read
+                }
+            }
+            ModelImport.classifyGguf(window.copyOf(offset), custom.fileName)
+        } catch (e: Exception) {
+            CustomModelKind.GGUF
+        }
+    }
 
     fun addCustom(model: CustomModel) {
         val updated = customs().filter { it.fileName != model.fileName } + model

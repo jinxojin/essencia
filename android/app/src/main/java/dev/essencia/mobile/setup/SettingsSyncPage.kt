@@ -8,12 +8,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import dev.essencia.mobile.components.EssenciaBanner
-import dev.essencia.mobile.components.EssenciaBannerTone
+import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
@@ -47,9 +47,9 @@ internal fun SettingsSyncPage(
 ) {
     val colors = EssenciaTheme.colors
 
-    syncPrefsError?.let { message ->
-        EssenciaBanner(message = message, tone = EssenciaBannerTone.Error)
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    // Floating global toast (2026-12-15): pinned until dismissed.
+    LaunchedEffect(syncPrefsError) {
+        syncPrefsError?.let { AppToasts.show(it) }
     }
 
     if (deviceId != null) {

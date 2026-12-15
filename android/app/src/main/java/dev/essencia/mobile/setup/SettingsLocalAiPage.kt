@@ -265,6 +265,7 @@ private fun EngineConfigurationCard() {
         if (config != EngineConfig()) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             EssenciaButton(
+                modifier = Modifier.fillMaxWidth(),
                 label = "Reset to defaults",
                 variant = EssenciaButtonVariant.Ghost,
                 onClick = {

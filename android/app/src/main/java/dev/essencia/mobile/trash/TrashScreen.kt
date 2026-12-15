@@ -26,8 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import dev.essencia.mobile.components.EssenciaBackHeader
-import dev.essencia.mobile.components.EssenciaBanner
-import dev.essencia.mobile.components.EssenciaBannerTone
+import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
@@ -162,9 +161,9 @@ fun TrashScreen(
             color = colors.textSecondary,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        error?.let { msg ->
-            EssenciaBanner(message = msg, tone = EssenciaBannerTone.Error)
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        // Floating global toast (2026-12-15): pinned until dismissed.
+        LaunchedEffect(error) {
+            error?.let { AppToasts.show(it) }
         }
         if (items.isNotEmpty()) {
             EssenciaButton(
@@ -284,17 +283,16 @@ fun TrashScreen(
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(
-                    EssenciaSpacing.md,
-                    Alignment.End,
-                ),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
                 EssenciaButton(
+                    modifier = Modifier.weight(1f),
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Ghost,
                     onClick = { pendingEmptyTrash = false },
                 )
                 EssenciaButton(
+                    modifier = Modifier.weight(1f),
                     label = "Empty trash",
                     variant = EssenciaButtonVariant.Destructive,
                     onClick = {

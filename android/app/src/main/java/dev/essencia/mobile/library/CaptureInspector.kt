@@ -537,13 +537,11 @@ fun CaptureInspectorSheet(
                 // permanently behind the confirm sheet below.
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(
-                        EssenciaSpacing.md,
-                        Alignment.End,
-                    ),
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
                 ) {
                     if (onRestore != null) {
                         EssenciaButton(
+                            modifier = Modifier.weight(1f),
                             label = "Restore",
                             variant = EssenciaButtonVariant.Primary,
                             enabled = !processing,
@@ -552,6 +550,7 @@ fun CaptureInspectorSheet(
                     }
                     if (onDeleteForever != null) {
                         EssenciaButton(
+                            modifier = Modifier.weight(1f),
                             label = "Delete permanently",
                             variant = EssenciaButtonVariant.Destructive,
                             enabled = !processing,
@@ -621,17 +620,16 @@ fun CaptureInspectorSheet(
                 Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(
-                        EssenciaSpacing.md,
-                        Alignment.End,
-                    ),
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
                 ) {
                     EssenciaButton(
+                        modifier = Modifier.weight(1f),
                         label = "Cancel",
                         variant = EssenciaButtonVariant.Ghost,
                         onClick = { showDeleteForeverConfirm = false },
                     )
                     EssenciaButton(
+                        modifier = Modifier.weight(1f),
                         label = "Delete permanently",
                         variant = EssenciaButtonVariant.Destructive,
                         onClick = {

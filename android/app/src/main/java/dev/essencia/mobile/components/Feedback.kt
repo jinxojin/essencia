@@ -136,6 +136,7 @@ fun EssenciaBanner(
         }
         EssenciaButton(
             label = "Copy",
+            modifier = Modifier.fillMaxWidth(),
             onClick = {
                 clipboard.setText(AnnotatedString(copyText ?: message))
             },
@@ -270,8 +271,18 @@ fun EssenciaProgressBar(
  */
 object AppToasts {
 
-    private val _message = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
-    val message: kotlinx.coroutines.flow.StateFlow<String?> = _message.asStateFlow()
+    /** One showing toast: [text] plus an optional [onDismiss] that
+     *  clears the underlying state (e.g. scaffold error/notice) so
+     *  dismissing the pill also resets the source of truth. */
+    data class ToastRequest(
+        val text: String,
+        val onDismiss: (() -> Unit)? = null,
+    )
+
+    private val _current =
+        kotlinx.coroutines.flow.MutableStateFlow<ToastRequest?>(null)
+    val current: kotlinx.coroutines.flow.StateFlow<ToastRequest?> =
+        _current.asStateFlow()
 
     @Volatile
     private var uiConsumers = 0
@@ -286,15 +297,23 @@ object AppToasts {
         uiConsumers--
     }
 
-    fun show(text: String) {
-        _message.value = text
+    fun show(text: String, onDismiss: (() -> Unit)? = null) {
+        _current.value = ToastRequest(text, onDismiss)
     }
 
     /** Hides [text] if it is still the showing message (null = any). */
     fun hide(text: String? = null) {
-        if (text == null || _message.value == text) {
-            _message.value = null
+        val showing = _current.value
+        if (showing != null && (text == null || showing.text == text)) {
+            _current.value = null
         }
+    }
+
+    /** User pressed Dismiss: hide, then run the source cleanup. */
+    fun dismissCurrent() {
+        val showing = _current.value ?: return
+        _current.value = null
+        showing.onDismiss?.invoke()
     }
 
     /** One-shot toast: in-app pill when UI is composed, else system Toast. */
@@ -320,7 +339,8 @@ object AppToasts {
 fun AppToastHost() {
     val colors = EssenciaTheme.colors
     val clipboard = LocalClipboardManager.current
-    val text by AppToasts.message.collectAsState()
+    val request by AppToasts.current.collectAsState()
+    val text = request?.text
     DisposableEffect(Unit) {
         AppToasts.registerUi()
         onDispose { AppToasts.unregisterUi() }
@@ -377,7 +397,7 @@ fun AppToastHost() {
                         label = "Dismiss",
                         modifier = Modifier.weight(1f),
                         variant = EssenciaButtonVariant.Secondary,
-                        onClick = { AppToasts.hide() },
+                        onClick = { AppToasts.dismissCurrent() },
                     )
                 }
             }

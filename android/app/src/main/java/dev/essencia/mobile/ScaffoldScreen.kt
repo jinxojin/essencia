@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -738,19 +739,18 @@ internal fun EssenciaScaffoldScreen(
         ) {
         // No app/device header (ADR-0018): content starts at the top;
         // banners and recording chrome follow when active.
-        processor.error?.let { msg ->
-            EssenciaBanner(
-                message = msg,
-                tone = EssenciaBannerTone.Error,
-                onDismiss = { processor.error = null },
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        } ?: processor.notice?.let { msg ->
-            EssenciaBanner(
-                message = msg,
-                onDismiss = { processor.notice = null },
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        // Scaffold errors/notices float as the global toast
+        // (2026-12-15, ADR-0068 semantics preserved): pinned until
+        // dismissed, Dismiss clears the underlying state. Error
+        // keeps precedence over notice, as the inline banner did.
+        val scaffoldToast = processor.error ?: processor.notice
+        LaunchedEffect(scaffoldToast) {
+            if (scaffoldToast != null) {
+                dev.essencia.mobile.components.AppToasts.show(scaffoldToast) {
+                    processor.error = null
+                    processor.notice = null
+                }
+            }
         }
 
         // Hotkey voice recording chrome (ADR-0012/0017): recording is
@@ -817,15 +817,18 @@ internal fun EssenciaScaffoldScreen(
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
                 ) {
                     EssenciaButton(
                         label = "Capture to library",
+                        modifier = Modifier.weight(1f),
                         variant = EssenciaButtonVariant.Secondary,
                         onClick = { processor.captureClipboardSuggestion() },
                     )
                     EssenciaButton(
                         label = "Dismiss",
+                        modifier = Modifier.weight(1f),
                         variant = EssenciaButtonVariant.Ghost,
                         onClick = { processor.dismissClipboardSuggestion() },
                     )
