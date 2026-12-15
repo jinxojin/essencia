@@ -93,3 +93,15 @@ on-device by `collapse_repeated_list_tasks`.
   before/after. Prompt unit tests pin the new needles.
 - User extra instructions (ADR-0084) still append after the
   built-in prompt, capped at 500 chars, never replacing it.
+
+**Amendment (v4, examples removed; quant interaction, 2026-12-15):**
+Cross-quant benching (35-case set, seeds 42/7/123) showed the
+worked examples hijack high-fidelity quants: Q6_K/Q8_0 regurgitate
+example entities/tasks (dentist/shopping) over the actual
+utterance, scoring 16/35 with examples vs 24/35 without. Q4_K_M
+also scores higher without them on the expanded set (21.7 vs 19.7
+avg). The shipped prompt therefore drops both worked examples and
+keeps only rules (style block, must-extract, bracket-only
+non-speech, anti-invention). VisionPsy2-850M is the opposite
+interaction (examples are its only format anchor, 15/35 with vs
+6/35 without) — one more reason it is not a pack candidate.

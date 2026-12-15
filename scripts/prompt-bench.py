@@ -82,13 +82,15 @@ def complete_vision(port, system, utterance, image_path, seed):
 
 def parse_json(content):
     c = content.strip().strip('`')
+    def as_dict(value):
+        return value if isinstance(value, dict) else None
     try:
-        return json.loads(c)
+        return as_dict(json.loads(c))
     except Exception:
         m = re.search(r'\{.*\}', c, re.S)
         if m:
             try:
-                return json.loads(m.group(0))
+                return as_dict(json.loads(m.group(0)))
             except Exception:
                 return None
         return None
@@ -148,6 +150,8 @@ def main():
     ap.add_argument("--label", default="model", help="label for the summary line")
     ap.add_argument("--port", type=int, default=18099)
     ap.add_argument("--prompt-rev", default=None, help="git rev to take SYSTEM_PROMPT from (default: worktree)")
+    ap.add_argument("--strip-examples", action="store_true",
+                    help="truncate the prompt at the first EXAMPLE block (keep rules, drop worked examples)")
     ap.add_argument("--seeds", default="42", help="comma-separated seeds")
     ap.add_argument("--filter", default="", help="only run cases whose id contains this")
     ap.add_argument("--strict", action="store_true", help="exit 1 if any case fails")
@@ -157,6 +161,11 @@ def main():
     if args.filter:
         cases = [c for c in cases if args.filter in c["id"]]
     system = load_prompt(args.prompt_rev)
+    if args.strip_examples and "EXAMPLE" in system:
+        system = system[:system.index("EXAMPLE")].rstrip() + (
+            " Follow this style: concrete sentence-case title, "
+            "complete-sentence summary, topical tags only."
+        )
     print(f"prompt chars={len(system)} cases={len(cases)} seeds={args.seeds} rev={args.prompt_rev or 'worktree'}")
 
     total_pass = total = 0
