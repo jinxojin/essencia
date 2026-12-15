@@ -1,0 +1,508 @@
+[
+  {
+    "id": "garbled-voice-opencode",
+    "kind": "voice",
+    "utterance": "Remind me tomorrow 7.30 in the morning to get open code go subscription",
+    "image": null,
+    "expect": {
+      "summary_not_contains": [
+        "the user"
+      ],
+      "task_contains": [
+        "subscription"
+      ],
+      "due_contains": [
+        "7:30",
+        "tomorrow morning",
+        "tomorrow 7"
+      ]
+    }
+  },
+  {
+    "id": "dentist-move",
+    "kind": "note",
+    "utterance": "call the dentist tomorrow about moving my appointment tuesday",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "dentist"
+      ],
+      "task_contains": [
+        "dentist"
+      ],
+      "due_contains": [
+        "tomorrow"
+      ],
+      "summary_not_contains": [
+        "the user"
+      ]
+    }
+  },
+  {
+    "id": "assignment-no-time-invented",
+    "kind": "note",
+    "utterance": "remind me to complete assignment tomorrow",
+    "image": null,
+    "expect": {
+      "task_contains": [
+        "assignment"
+      ],
+      "summary_not_contains": [
+        "14:35",
+        "the user"
+      ]
+    }
+  },
+  {
+    "id": "water-plants",
+    "kind": "note",
+    "utterance": "Water the plants tomorrow after lunch",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "plants"
+      ]
+    }
+  },
+  {
+    "id": "typo-attend",
+    "kind": "note",
+    "utterance": "attent annual meeting friday 14:30",
+    "image": null,
+    "expect": {
+      "title_contains": [
+        "Attend"
+      ],
+      "task_contains": [
+        "meeting"
+      ],
+      "due_contains": [
+        "friday"
+      ]
+    }
+  },
+  {
+    "id": "asr-homophone-plummer",
+    "kind": "voice",
+    "utterance": "tell the plummer the sink is leaking again",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "plumber"
+      ],
+      "summary_not_contains": [
+        "plummer"
+      ]
+    }
+  },
+  {
+    "id": "buy-list-quantities",
+    "kind": "note",
+    "utterance": "buy 2kg rice, a dozen eggs, and oat milk today",
+    "image": null,
+    "expect": {
+      "task_contains": [
+        "rice"
+      ],
+      "summary_contains": [
+        "rice"
+      ]
+    }
+  },
+  {
+    "id": "multi-distinct-tasks",
+    "kind": "note",
+    "utterance": "buy milk today and call the dentist tomorrow to move my appointment",
+    "image": null,
+    "expect": {
+      "task_count_min": 2,
+      "summary_contains": [
+        "dentist"
+      ]
+    }
+  },
+  {
+    "id": "list-vs-errands-boundary",
+    "kind": "note",
+    "utterance": "get milk and eggs, then call the bank about the card",
+    "image": null,
+    "expect": {
+      "task_count_min": 2,
+      "summary_contains": [
+        "bank"
+      ]
+    }
+  },
+  {
+    "id": "voice-disfluency-plumber",
+    "kind": "voice",
+    "utterance": "um so tomorrow i need to uh call the plumber about the kitchen sink it is leaking everywhere",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "plumber"
+      ],
+      "summary_not_contains": [
+        "um ",
+        "the user"
+      ],
+      "task_contains": [
+        "plumber"
+      ]
+    }
+  },
+  {
+    "id": "long-voice-ramble",
+    "kind": "voice",
+    "utterance": "okay so for the trip next month i was thinking we should book the train tickets early because prices go up, also i need to renew my passport before we go, and ask sam to water the plants while we are away, oh and the car needs an inspection sometime before the trip as well",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "passport"
+      ],
+      "task_count_min": 2,
+      "summary_not_contains": [
+        "the user"
+      ]
+    }
+  },
+  {
+    "id": "identifier-only",
+    "kind": "note",
+    "utterance": "e6d4-0638",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "e6d4-0638"
+      ],
+      "summary_not_contains": [
+        "No speech detected",
+        "the user"
+      ]
+    }
+  },
+  {
+    "id": "verbatim-locker-code",
+    "kind": "note",
+    "utterance": "my locker code is 48-20-9, remind me to collect the parcel after work",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "48-20-9"
+      ],
+      "task_contains": [
+        "parcel"
+      ]
+    }
+  },
+  {
+    "id": "verbatim-address",
+    "kind": "note",
+    "utterance": "meet at 14 Rosewood Lane at 6pm for dinner",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "Rosewood"
+      ],
+      "due_contains": [
+        "18:00",
+        "6pm",
+        "6 pm"
+      ]
+    }
+  },
+  {
+    "id": "medicine-3pm",
+    "kind": "note",
+    "utterance": "remind me to take my medicine at 3pm",
+    "image": null,
+    "expect": {
+      "task_contains": [
+        "medicine"
+      ],
+      "summary_contains": [
+        "medicine"
+      ]
+    }
+  },
+  {
+    "id": "medicine-twice-daily",
+    "kind": "note",
+    "utterance": "take my medicine every day at 8am and 8pm",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "8am"
+      ],
+      "task_contains": [
+        "medicine"
+      ]
+    }
+  },
+  {
+    "id": "non-speech-music",
+    "kind": "voice",
+    "utterance": "[Music]",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "No speech"
+      ]
+    }
+  },
+  {
+    "id": "non-speech-blank",
+    "kind": "voice",
+    "utterance": "[BLANK_AUDIO]",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "No speech"
+      ]
+    }
+  },
+  {
+    "id": "sweets-for-girlfriend",
+    "kind": "voice",
+    "utterance": "remind me tomorrow to buy some sweets for my girlfriend",
+    "image": null,
+    "expect": {
+      "task_contains": [
+        "sweets"
+      ],
+      "summary_contains": [
+        "girlfriend"
+      ],
+      "summary_not_contains": [
+        "Remind girlfriend"
+      ]
+    }
+  },
+  {
+    "id": "absolute-due-rent",
+    "kind": "note",
+    "utterance": "pay the rent on 23/04",
+    "image": null,
+    "expect": {
+      "task_contains": [
+        "rent"
+      ],
+      "due_contains": [
+        "23"
+      ]
+    }
+  },
+  {
+    "id": "absolute-due-dec",
+    "kind": "note",
+    "utterance": "submit the form by Dec 20 at 5pm",
+    "image": null,
+    "expect": {
+      "task_contains": [
+        "form"
+      ],
+      "due_contains": [
+        "20",
+        "dec"
+      ]
+    }
+  },
+  {
+    "id": "weekday-due-bank",
+    "kind": "note",
+    "utterance": "call the bank next Friday morning",
+    "image": null,
+    "expect": {
+      "task_contains": [
+        "bank"
+      ],
+      "due_contains": [
+        "friday"
+      ]
+    }
+  },
+  {
+    "id": "overdue-rebook",
+    "kind": "note",
+    "utterance": "i missed the dentist yesterday, need to rebook this week",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "dentist"
+      ],
+      "task_contains": [
+        "dentist"
+      ]
+    }
+  },
+  {
+    "id": "no-due-idea",
+    "kind": "note",
+    "utterance": "idea: write a poem about autumn leaves someday",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "poem"
+      ]
+    }
+  },
+  {
+    "id": "question-not-a-task",
+    "kind": "note",
+    "utterance": "what time does the pharmacy on high street close",
+    "image": null,
+    "expect": {
+      "tasks_empty": true,
+      "summary_contains": [
+        "pharmacy"
+      ]
+    }
+  },
+  {
+    "id": "negation-remind",
+    "kind": "note",
+    "utterance": "don't forget to lock the door tonight",
+    "image": null,
+    "expect": {
+      "task_contains": [
+        "lock"
+      ],
+      "summary_contains": [
+        "lock"
+      ]
+    }
+  },
+  {
+    "id": "correction-move-thursday",
+    "kind": "note",
+    "utterance": "move my dentist appointment from Tuesday to Thursday",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "Thursday"
+      ],
+      "task_contains": [
+        "dentist"
+      ]
+    }
+  },
+  {
+    "id": "minimal-call-mom",
+    "kind": "note",
+    "utterance": "call mom",
+    "image": null,
+    "expect": {
+      "title_contains": [
+        "mom"
+      ],
+      "task_contains": [
+        "mom"
+      ]
+    }
+  },
+  {
+    "id": "spanish-reminder",
+    "kind": "voice",
+    "utterance": "recuérdame llamar a mamá mañana a las 9",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "mamá"
+      ],
+      "summary_not_contains": [
+        "the user"
+      ]
+    }
+  },
+  {
+    "id": "shopping-supers-list",
+    "kind": "note",
+    "utterance": "get milk, eggs, bread, coffee",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "milk"
+      ],
+      "summary_contains_all": [
+        "milk",
+        "eggs",
+        "bread",
+        "coffee"
+      ]
+    }
+  },
+  {
+    "id": "image-only-cafe",
+    "kind": "image",
+    "utterance": "",
+    "image": "bench_cafe.png",
+    "expect": {
+      "keep_image": null,
+      "summary_contains": [
+        "Kaiya"
+      ],
+      "summary_not_contains": [
+        "Screenshot of",
+        "the user"
+      ]
+    }
+  },
+  {
+    "id": "image-only-todo-list",
+    "kind": "image",
+    "utterance": "",
+    "image": "bench_todo_list.png",
+    "expect": {
+      "keep_image": null,
+      "summary_contains": [
+        "Tent"
+      ],
+      "summary_contains_all": [
+        "Tent",
+        "Sunscreen"
+      ]
+    }
+  },
+  {
+    "id": "image-only-lockscreen",
+    "kind": "image",
+    "utterance": "",
+    "image": "bench_lockscreen.png",
+    "expect": {
+      "keep_image": null,
+      "summary_not_contains": [
+        "the user",
+        "Screenshot of"
+      ]
+    }
+  },
+  {
+    "id": "note-plus-unrelated-lockscreen",
+    "kind": "note_image",
+    "utterance": "call the dentist tomorrow about moving my appointment",
+    "image": "bench_lockscreen.png",
+    "expect": {
+      "keep_image": false,
+      "summary_contains": [
+        "dentist"
+      ],
+      "summary_not_contains": [
+        "12:30",
+        "rain",
+        "the user"
+      ]
+    }
+  },
+  {
+    "id": "note-plus-relevant-list",
+    "kind": "note_image",
+    "utterance": "save this packing list for the trip",
+    "image": "bench_todo_list.png",
+    "expect": {
+      "keep_image": true,
+      "summary_contains": [
+        "Tent"
+      ]
+    }
+  }
+]

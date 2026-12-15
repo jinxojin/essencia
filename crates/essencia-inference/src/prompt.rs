@@ -216,4 +216,45 @@ mod tests {
             ]
         );
     }
+    #[test]
+    fn bench_dataset_is_wellformed_and_covers_categories() {
+        // scripts/prompt_bench_cases.json is the committed bench corpus
+        // (scripts/prompt-bench.py runs it against a local server). Keep
+        // it parseable and category-complete; model quality itself is
+        // benched on-device/desktop, not in CI.
+        let raw = include_str!("../../../scripts/prompt_bench_cases.json");
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(raw).expect("bench dataset must be valid JSON");
+        assert!(
+            cases.len() >= 30,
+            "dataset shrank below 30 cases: {}",
+            cases.len()
+        );
+        let mut ids = std::collections::HashSet::new();
+        let mut kinds = std::collections::HashSet::new();
+        let mut vision_cases = 0;
+        for case in &cases {
+            let id = case["id"].as_str().expect("case id");
+            assert!(ids.insert(id.to_string()), "duplicate case id {id}");
+            let kind = case["kind"].as_str().expect("case kind");
+            kinds.insert(kind.to_string());
+            assert!(case["utterance"].is_string(), "case {id} utterance");
+            if let Some(image) = case["image"].as_str() {
+                vision_cases += 1;
+                assert!(
+                    [
+                        "bench_cafe.png",
+                        "bench_todo_list.png",
+                        "bench_lockscreen.png"
+                    ]
+                    .contains(&image),
+                    "case {id} references unknown fixture {image}"
+                );
+            }
+        }
+        for required in ["note", "voice", "image", "note_image"] {
+            assert!(kinds.contains(required), "missing kind {required}");
+        }
+        assert!(vision_cases >= 5, "vision coverage shrank: {vision_cases}");
+    }
 }
