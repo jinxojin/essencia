@@ -173,10 +173,20 @@ class VoiceRecorder(context: Context) {
         return true
     }
 
-    /** Stops, patches the WAV header, returns the duration in ms. */
+    /** Stops, patches the WAV header, returns the duration in ms.
+     *  Idempotent and safe from any partial-start state: a failed
+     *  start (recorder created but never recording) or a second
+     *  stop must clean up without throwing. */
     fun stop(): Long {
         val wasRecording = recording.getAndSet(false)
-        thread?.join(2_000)
+        val recThread = thread
+        if (recThread !== Thread.currentThread()) {
+            try {
+                recThread?.join(2_000)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
         thread = null
         val dataSize = dataBytes.get().toInt()
         try {
@@ -204,8 +214,18 @@ class VoiceRecorder(context: Context) {
                 // best effort stands.
             }
         }
-        audioRecord?.stop()
-        audioRecord?.release()
+        try {
+            audioRecord?.stop()
+        } catch (e: Exception) {
+            // Never started (or already stopped): release below is
+            // the cleanup that matters; a throw here used to crash
+            // the caller out of stop() entirely.
+        }
+        try {
+            audioRecord?.release()
+        } catch (e: Exception) {
+            // Already released.
+        }
         audioRecord = null
         currentFile = null
         levelInternal = 0f

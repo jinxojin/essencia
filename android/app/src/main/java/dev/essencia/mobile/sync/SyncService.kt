@@ -16,8 +16,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.identity.DeviceIdentityStore
 import java.io.File
+import java.util.Collections
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_mobile.TransportHandle
 import uniffi.essencia_mobile.newTransportHandle
@@ -34,10 +37,16 @@ import uniffi.essencia_mobile.newTransportHandle
 class SyncService : Service() {
 
     private val executor = Executors.newFixedThreadPool(2)
-    private val futures = mutableListOf<Future<*>>()
+    // Worker threads append (status poller) while the main thread
+    // iterates (onDestroy): the list itself must be thread-safe.
+    private val futures =
+        Collections.synchronizedList(mutableListOf<Future<*>>())
 
-    @Volatile
-    private var sessionRunning = false
+    // Re-entrancy gate: exactly one sync session at a time. A
+    // second start while one runs is refused instead of racing a
+    // second syncPeer on the same handles (double-tap on Sync, a
+    // shortcut sync during a manual session, ...).
+    private val sessionActive = AtomicBoolean(false)
 
     // Cold-open handles owned by this service instance (shortcut
     // "Sync now" with the app closed — no SyncStateHolder entries).
@@ -72,6 +81,18 @@ class SyncService : Service() {
             return START_NOT_STICKY
         }
 
+        if (!sessionActive.compareAndSet(false, true)) {
+            // A session is already running: refuse the duplicate.
+            // Re-assert foreground state for this start command,
+            // then leave the running session alone.
+            startForeground(
+                NOTIFICATION_ID,
+                buildNotification("Sync already in progress…", ongoing = true),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+            return START_NOT_STICKY
+        }
+
         // Must reach the foreground state promptly after
         // startForegroundService, before any validation below.
         startForeground(
@@ -85,79 +106,88 @@ class SyncService : Service() {
         // app-shortcut background sync) runs on the worker: opening
         // the vault must not block the main thread past the prompt
         // startForeground above.
-        futures += executor.submit {
-            val resolved = resolveCoreTransport()
-            if (resolved == null) {
-                finishWith("Sync failed: workspace or paired device unavailable")
-                return@submit
-            }
-            val (core, transport) = resolved
-            val peerNodeId = requestedPeer?.takeIf { it.isNotBlank() }
-                ?: try {
-                    core.pairedDevices().firstOrNull { it.nodeId != null }?.nodeId
-                } catch (e: Exception) {
-                    null
-                }
-            if (peerNodeId.isNullOrBlank()) {
-                closeOwnedColdHandles()
-                finishWith("Sync failed: no paired device yet")
-                return@submit
-            }
-
-            sessionRunning = true
-            acquireMulticastLock()
-
-            // Status poller: refreshes the notification from the live
-            // transport snapshot while the session runs.
+        try {
             futures += executor.submit {
-                while (sessionRunning) {
-                    try {
-                        val status = transport.status()
-                        if (status.phase == "syncing") {
-                            notifyNow(
-                                buildNotification(
-                                    "Syncing… applied ${status.applied}, " +
-                                        "blobs ${status.blobsReceived}",
-                                    ongoing = true,
-                                ),
-                            )
+                try {
+                    val resolved = resolveCoreTransport()
+                    if (resolved == null) {
+                        finishWith("Sync failed: workspace or paired device unavailable", startId)
+                        return@submit
+                    }
+                    val (core, transport) = resolved
+                    val peerNodeId = requestedPeer?.takeIf { it.isNotBlank() }
+                        ?: try {
+                            core.pairedDevices().firstOrNull { it.nodeId != null }?.nodeId
+                        } catch (e: Exception) {
+                            null
+                        }
+                    if (peerNodeId.isNullOrBlank()) {
+                        closeOwnedColdHandles()
+                        finishWith("Sync failed: no paired device yet", startId)
+                        return@submit
+                    }
+
+                    acquireMulticastLock()
+
+                    // Status poller: refreshes the notification from the live
+                    // transport snapshot while the session runs.
+                    futures += executor.submit {
+                        while (sessionActive.get()) {
+                            try {
+                                val status = transport.status()
+                                if (status.phase == "syncing") {
+                                    notifyNow(
+                                        buildNotification(
+                                            "Syncing… applied ${status.applied}, " +
+                                                "blobs ${status.blobsReceived}",
+                                            ongoing = true,
+                                        ),
+                                    )
+                                }
+                            } catch (e: Exception) {
+                                break
+                            }
+                            try {
+                                Thread.sleep(STATUS_POLL_MS)
+                            } catch (e: InterruptedException) {
+                                break
+                            }
+                        }
+                    }
+
+                    val finalText = try {
+                        val blobDir = File(filesDir, BLOB_DIR_NAME).apply { mkdirs() }
+                        // No shell-computed wanted list: the transport runs
+                        // the blob phase AFTER the batches (`BatchesDone`)
+                        // and recomputes wants from the post-batch workspace
+                        // filtered by the synced SyncPrefs, so media and
+                        // prefs synced in this session take effect in the
+                        // same session. Hashes are re-verified on transfer.
+                        val outcome = transport.syncPeer(
+                            peerNodeId,
+                            blobDir.absolutePath,
+                            emptyList(),
+                        )
+                        if (outcome.cancelled) {
+                            "Sync cancelled"
+                        } else {
+                            "Sync finished: ${outcome.applied} applied, " +
+                                "${outcome.blobsReceived} blob(s) received"
                         }
                     } catch (e: Exception) {
-                        break
+                        "Sync failed: ${e.message ?: "unknown error"}"
                     }
-                    try {
-                        Thread.sleep(STATUS_POLL_MS)
-                    } catch (e: InterruptedException) {
-                        break
-                    }
+                    sessionActive.set(false)
+                    closeOwnedColdHandles()
+                    finishWith(finalText, startId)
+                } finally {
+                    sessionActive.set(false)
                 }
             }
-
-            val finalText = try {
-                val blobDir = File(filesDir, BLOB_DIR_NAME).apply { mkdirs() }
-                // No shell-computed wanted list: the transport runs
-                // the blob phase AFTER the batches (`BatchesDone`)
-                // and recomputes wants from the post-batch workspace
-                // filtered by the synced SyncPrefs, so media and
-                // prefs synced in this session take effect in the
-                // same session. Hashes are re-verified on transfer.
-                val outcome = transport.syncPeer(
-                    peerNodeId,
-                    blobDir.absolutePath,
-                    emptyList(),
-                )
-                if (outcome.cancelled) {
-                    "Sync cancelled"
-                } else {
-                    "Sync finished: ${outcome.applied} applied, " +
-                        "${outcome.blobsReceived} blob(s) received"
-                }
-            } catch (e: Exception) {
-                "Sync failed: ${e.message ?: "unknown error"}"
-            }
-            sessionRunning = false
-            closeOwnedColdHandles()
-            finishWith(finalText)
+        } catch (e: RejectedExecutionException) {
+            // Destroyed concurrently (onDestroy shut the
+            // executor down): nothing left to run.
+            sessionActive.set(false)
         }
         return START_NOT_STICKY
     }
@@ -202,7 +232,7 @@ class SyncService : Service() {
     }
 
     override fun onDestroy() {
-        sessionRunning = false
+        sessionActive.set(false)
         try {
             SyncStateHolder.transport?.cancel()
             ownedTransport?.cancel()
@@ -210,17 +240,23 @@ class SyncService : Service() {
             // Best effort only.
         }
         closeOwnedColdHandles()
-        futures.forEach { it.cancel(true) }
+        synchronized(futures) {
+            futures.forEach { it.cancel(true) }
+        }
         executor.shutdownNow()
         releaseMulticastLock()
         super.onDestroy()
     }
 
-    private fun finishWith(text: String) {
+    private fun finishWith(text: String, startId: Int) {
         notifyNow(buildNotification(text, ongoing = false))
         stopForeground(STOP_FOREGROUND_REMOVE)
         releaseMulticastLock()
-        stopSelf()
+        // Only the start that owns this session may stop the
+        // service (stopSelf() would also kill a session started
+        // after this one — impossible behind the gate, but the
+        // startId makes the ownership explicit and race-free).
+        stopSelfResult(startId)
     }
 
     private fun notifyNow(notification: android.app.Notification) {

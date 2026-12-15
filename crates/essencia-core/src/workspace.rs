@@ -59,8 +59,18 @@ impl Workspace {
     /// Locks the workspace for one synchronous operation. Callers must
     /// not hold the guard across async boundaries, blocking calls, or
     /// foreign callbacks.
+    ///
+    /// Poison recovery: a caller panicking while holding the guard
+    /// used to brick the workspace — every later FFI operation would
+    /// fail with `Poisoned` for the rest of the process lifetime.
+    /// Recover the inner state instead: engine writes go through
+    /// SQLite transactions and the engine clock resumes from
+    /// persisted state, so continuing beats permanent failure.
     pub fn lock(&self) -> Result<MutexGuard<'_, CoreInner>, WorkspaceError> {
-        self.inner.lock().map_err(|_| WorkspaceError::Poisoned)
+        Ok(self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()))
     }
 
     /// Runs `f` under the lock and returns its value.
@@ -125,5 +135,24 @@ mod tests {
             .with(|db, _engine| db.list_captures(50).unwrap().len())
             .unwrap();
         assert_eq!(count, 8);
+    }
+
+    #[test]
+    fn poisoned_lock_recovers_instead_of_bricking() {
+        let ws = workspace();
+        let panicking = Arc::clone(&ws);
+        let joined = std::thread::spawn(move || {
+            let _guard = panicking.lock().unwrap();
+            panic!("boom while holding the workspace lock");
+        })
+        .join();
+        assert!(joined.is_err());
+        // Recovered: the workspace still saves and lists afterwards.
+        ws.with(|db, engine| {
+            let mut capture = Capture::note("After poison", "body", SyncStamp::legacy());
+            engine.save_capture(db, &mut capture).unwrap();
+            assert_eq!(db.list_captures(10).unwrap().len(), 1);
+        })
+        .unwrap();
     }
 }

@@ -7,6 +7,8 @@ import android.net.wifi.WifiManager
 import dev.essencia.mobile.identity.DeviceIdentityStore
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_mobile.TransportHandle
 import uniffi.essencia_mobile.newTransportHandle
@@ -29,23 +31,52 @@ class BackgroundSyncJobService : JobService() {
 
     private val executor = Executors.newSingleThreadExecutor()
 
+    // One job at a time on this service instance: a second
+    // onStartJob while a sync is running finishes immediately
+    // instead of queueing a duplicate sync behind it.
+    private val jobRunning = AtomicBoolean(false)
+
     @Volatile
     private var activeTransport: TransportHandle? = null
 
     override fun onStartJob(params: JobParameters?): Boolean {
         val jobParams = params ?: return false
-        executor.execute {
-            try {
-                runSyncOnce()
-            } catch (e: Exception) {
-                // Silent periodic job: nothing to surface, no retry
-                // storm — the next scheduled period is the retry.
-            } finally {
-                jobFinished(jobParams, false)
+        if (!jobRunning.compareAndSet(false, true)) {
+            jobFinished(jobParams, false)
+            return false
+        }
+        try {
+            executor.execute {
+                try {
+                    runSyncOnce()
+                } catch (e: Exception) {
+                    // Silent periodic job: nothing to surface, no retry
+                    // storm — the next scheduled period is the retry.
+                } finally {
+                    jobRunning.set(false)
+                    jobFinished(jobParams, false)
+                }
             }
+        } catch (e: RejectedExecutionException) {
+            // Service is being destroyed (executor shut down).
+            jobRunning.set(false)
+            jobFinished(jobParams, false)
+            return false
         }
         // Work continues asynchronously on the executor.
         return true
+    }
+
+    override fun onDestroy() {
+        try {
+            activeTransport?.cancel()
+        } catch (e: Exception) {
+            // Session is ending regardless.
+        }
+        // The executor was never shut down: its thread leaked for
+        // the life of the process on every service recreation.
+        executor.shutdownNow()
+        super.onDestroy()
     }
 
     override fun onStopJob(params: JobParameters?): Boolean {
