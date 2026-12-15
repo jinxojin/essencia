@@ -20,6 +20,10 @@ import androidx.compose.ui.unit.sp
  * Light takes Essential Yellow + ink, Dark/ExtraDark keep the light
  * fill. And `greyStrong` (ADR-0072) — one grey level darker than
  * `dividerStrong`, retained as the strongest grey fill tier.
+ * And `widgetSurface` (ADR-0097) — homescreen widget card fill:
+ * white in Light, `#1B1B1B` in Dark/ExtraDark (maintainer-
+ * selected to match neighboring widgets' dark grey; the
+ * resource mirrors live in drawable-night/bg_widget_card.xml).
  * ParityTest only checks fields present in the TOML, so these do
  * not drift it.
  */
@@ -54,6 +58,12 @@ data class EssenciaColorPalette(
      * level; Dark/ExtraDark define it for palette completeness.
      */
     val greyStrong: Color,
+    /**
+     * Homescreen widget card fill (ADR-0097): white in Light,
+     * `#1B1B1B` in Dark/ExtraDark. Mobile-only pending a desktop
+     * TOKENS.toml entry; widget drawables mirror these values.
+     */
+    val widgetSurface: Color,
 )
 
 object EssenciaTokens {
@@ -84,6 +94,7 @@ object EssenciaTokens {
         highlightFill = Color(0xFFF5C400),
         highlightInk = Color(0xFF111111),
         greyStrong = Color(0xFF999999),
+        widgetSurface = Color(0xFFFFFFFF),
     )
 
     val Dark: EssenciaColorPalette = EssenciaColorPalette(
@@ -110,6 +121,7 @@ object EssenciaTokens {
         highlightFill = Color(0xFFEDEDED),
         highlightInk = Color(0xFF111111),
         greyStrong = Color(0xFF555555),
+        widgetSurface = Color(0xFF1B1B1B),
     )
 
     val ExtraDark: EssenciaColorPalette = EssenciaColorPalette(
@@ -136,6 +148,7 @@ object EssenciaTokens {
         highlightFill = Color(0xFFEDEDED),
         highlightInk = Color(0xFF000000),
         greyStrong = Color(0xFF4D4D4D),
+        widgetSurface = Color(0xFF1B1B1B),
     )
 }
 
