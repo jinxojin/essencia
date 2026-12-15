@@ -529,6 +529,9 @@ internal fun EssenciaScaffoldScreen(
             // Keep the homescreen next-task widget current whenever
             // the task list reloads (ADR-0097; no-op when unplaced).
             dev.essencia.mobile.widget.NextTaskWidgetRefresher.refresh(context)
+            // Same reload re-arms the due-task reminder chain
+            // (ADR-0099; no-op when reminders are opted out).
+            dev.essencia.mobile.home.TaskReminderScheduler.rescheduleAsync(context)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {

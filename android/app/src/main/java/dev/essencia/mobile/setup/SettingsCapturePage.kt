@@ -13,8 +13,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,6 +34,7 @@ import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaPillRow
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
+import dev.essencia.mobile.home.TaskReminderScheduler
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -36,7 +44,8 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
  * 1. Accessibility service status (the prerequisite).
  * 2. Essential Key presses (the main configuration).
  * 3. Other capture methods (assistant action first, then volume
- *    shortcut, hold-to-talk, clipboard suggestions, notification).
+ *    shortcut, hold-to-talk, clipboard suggestions, notification,
+ *    task reminders).
  * 4. Freeing single press on Nothing phones (optional, last) —
  *    explained as optional because double/triple/press-and-hold
  *    already work without it.
@@ -63,6 +72,41 @@ internal fun SettingsCapturePage(
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
+
+    // Task reminders (ADR-0099): opt-in exact-alarm chain. State is
+    // re-read on resume so returning from the system exact-alarm
+    // settings re-arms scheduling without a page revisit.
+    var taskReminders by remember {
+        mutableStateOf(TaskReminderScheduler.isEnabled(context))
+    }
+    var exactAlarmsAllowed by remember {
+        mutableStateOf(TaskReminderScheduler.canScheduleExact(context))
+    }
+    val openExactAlarmSettings = {
+        try {
+            context.startActivity(
+                Intent(
+                    AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:${context.packageName}"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (e: ActivityNotFoundException) {
+            // No settings surface on this build; the switch stays
+            // off-scheduled and the button remains the explanation.
+        }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                taskReminders = TaskReminderScheduler.isEnabled(context)
+                exactAlarmsAllowed = TaskReminderScheduler.canScheduleExact(context)
+                if (taskReminders) TaskReminderScheduler.rescheduleAsync(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val singleFreed = nothingPackages.isEmpty() || singlePressFreed
 
     // 1. Prerequisite status.
@@ -274,6 +318,38 @@ internal fun SettingsCapturePage(
                 }
             },
         )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        SettingsSwitchSection(
+            title = "Task reminders",
+            description = "Notify 30 minutes before a task's due " +
+                "time, for tasks with a due time only. Off by " +
+                "default; needs notification and exact-alarm " +
+                "permission.",
+            checked = taskReminders,
+            onCheckedChange = { enabled ->
+                taskReminders = enabled
+                TaskReminderScheduler.setEnabled(context, enabled)
+                if (enabled) {
+                    if (notifPermissionNeeded) {
+                        onRequestCaptureNotifPermission()
+                    }
+                    exactAlarmsAllowed =
+                        TaskReminderScheduler.canScheduleExact(context)
+                    if (!exactAlarmsAllowed) openExactAlarmSettings()
+                }
+            },
+        )
+        if (taskReminders && !exactAlarmsAllowed) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaButton(
+                label = "Allow exact alarms",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = openExactAlarmSettings,
+            )
+        }
     }
 
     // 4. Optional Nothing-only step, kept last and clearly optional.

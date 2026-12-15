@@ -173,6 +173,22 @@ the maintainer's eyeball/ear verdict, dated, against a build
   paired on the fresh DB. (Destructive — run only against a
   disposable/backup-backed workspace.)
 
+## Task reminders (ADR-0099)
+
+- [ ] **Opt-in flow**: Settings → Capture → Task reminders on →
+  notification permission prompt and/or exact-alarm system
+  settings deep-link appear as needed; returning re-arms without
+  toggling again. Off by default on fresh install.
+- [ ] **T−30 fire**: a timed pending task due in ~35 min notifies
+  once at due−30 min (title + live due label, tap opens app);
+  reopening/rescheduling does not re-notify the same task@due.
+- [ ] **Never notifies**: undated tasks, date-only dues, derived
+  today-slot times, completed/trashed tasks, and already-overdue
+  tasks at fire time.
+- [ ] **Re-arm**: reboot and timezone change keep the chain
+  (next timed due still fires once); turning the toggle off
+  cancels the pending alarm.
+
 ## Homescreen widgets & shortcuts (ADR-0097)
 
 - [x] **Placement + live content**: both 2×2 widgets place from the

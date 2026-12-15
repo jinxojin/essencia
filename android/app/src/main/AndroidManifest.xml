@@ -22,6 +22,11 @@
     </queries>
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Opt-in due-task reminders (ADR-0099): exact-alarm grant is
+         user-approved in system settings; boot/time broadcasts let
+         the single alarm chain re-arm after reboot or clock changes. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Microphone only while the user-visible recorder runs (M1 voice notes). -->
@@ -256,6 +261,19 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_capture_info" />
+        </receiver>
+
+        <!-- Due-task reminder chain (ADR-0099, opt-in): alarm fires
+             + boot/time-change re-arms. Exported for the protected
+             system broadcasts; our own alarm intent is explicit. -->
+        <receiver
+            android:name=".home.TaskReminderReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
         </receiver>
 
         <!-- Self-update install callbacks (ADR-0092): receiver stores
