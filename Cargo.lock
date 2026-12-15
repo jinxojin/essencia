@@ -831,7 +831,7 @@ dependencies = [
 
 [[package]]
 name = "essencia-core"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -850,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "essencia-inference"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "chrono",
  "essencia-core",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "essencia-mobile-ffi"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "essencia-core",
@@ -877,7 +877,7 @@ dependencies = [
 
 [[package]]
 name = "essencia-transport"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "essencia-whisper-ffi"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "essencia-inference",
 ]

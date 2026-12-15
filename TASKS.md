@@ -28,7 +28,8 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   confirmed via the Phase A core adoption (§M4); capture relations
   sync-vs-derive still awaits a desktop ADR (D2); `audio_asset` core
   field landed (domain + store, desktop Phase B3 blob store);
-  vault-key recovery UX (§6), MPL-2.0 `uniffi` license review (§10),
+  vault-key recovery UX (§6), MPL-2.0 `uniffi` license review
+  (ADR-0100, closed 2026-12-15; §10),
   and Compose token generation from desktop `TOKENS.toml` remain open.
 - [ ] `essencia-node` spec + dependency ADR (storage, retention, token
   provisioning) — separate from client work.
@@ -300,8 +301,9 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   (sync-vs-derive), extracted links and MCP-sourced rows in sync scope
   (desktop ADR). Trash↔tombstone is settled (Phase B2/D8).
 - [ ] End-to-end test: phone capture → desktop AI tags → phone sees tags.
-  Desktop side is ready; blocked on the real phone↔desktop LAN gate
-  (§M3, ADR-0003 §5).
+  LAN gate itself passed 2026-12-13 (pairing + sync convergence,
+  §M3/ADR-0003 §5); the desktop-AI-tag round trip specifically
+  still wants an explicit confirmation run.
 - [ ] Desktop mirror of vault-conflict choice (ADR-0090): when
   desktop pairs with a phone holding a different vault and both
   sides have data, offer merge (core `rewrap_vault` now exists in
@@ -333,24 +335,40 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   checksum verified, minified APK 15 MB. **v1.0.0 shipped
   2026-12-15** (tag `v1.0.0`, full release, versionCode 10000,
   asset signer verified against the fingerprint above).
-  Remaining: the one-time signer-change reinstall walk on the
-  maintainer's phone (full backup export first, then uninstall
-  debug-signed build, install v1.0.0, import backup).
+  Signer-change reinstall walk done 2026-12-15 via adb
+  (maintainer backup pre-exported; debug build uninstalled,
+  v1.0.0 installed, Essential Key service restored/bound).
+  Remaining on-device: backup import + desktop re-pair (Merge)
+  + Q6 pack download.
 - [x] CI dispatch versionCode bug fixed 2026-12-15 (`be8bf34`):
   the `v0.0.0-dev.N` fallback derived code 0 and died at Gradle
   configuration before any signing task ran.
-- [ ] **Model pack selection bench**: Q4_K_M (current) vs Q5_K_M /
-  UD-Q5_K_XL vs Artemis Q5_K_M vs VisionPsy2-850M/490M (Dec 2026
-  Qwen3.5-backbone fine-tunes, Qsw8 mmproj) on the 12-case desktop
-  extraction bench (prompt v3). Pick Lite/Standard quants from
-  measured quality/size/speed, then update `ModelCatalog` (URLs,
-  SHA-256, sizes from HF API records).
-- [ ] **Version bump + first full release**: 0.1.0 → 1.0.0 and the
-  first signed `v*.*.*` tag (activates the single-line updater's
-  full-release path, ADR-0092 as amended); release-APK/R8 smoke row
-  in `docs/DEVICE_VERIFICATION.md`.
-- [ ] Scope calls: `essencia-node` mailbox (build vs LAN-only claim)
-  and the MPL-2.0 `uniffi` §5.2 pre-release review / notices.
+- [x] **Model pack selection bench** ✅ 2026-12-15: expanded to a
+  committed 35-case dataset (`scripts/prompt_bench_cases.json` +
+  `scripts/prompt-bench.py`) across Q4_K_M / Q5_K_M / UD-Q5_K_XL /
+  Artemis Q5_K_M / Q6_K / Q8_0 / VisionPsy2-850M/490M. Findings:
+  prompt worked examples hijack high-fidelity quants (prompt v4
+  rules-only + v5 voice rule, ADR-0098); precision saturates at
+  Q6 (Q8 identical score/failures at +173 MB); VisionPsy2
+  caption-style post-training loses task extraction (490M
+  parse-fails outright). Lite adopted Q6_K (`68157e9`); Standard
+  stays Q4_K_M pending a 2B bench.
+- [x] **Version bump + first full release** ✅ 2026-12-15:
+  0.1.0 → 1.0.0 (`43186b3`) and signed tag `v1.0.0` shipped as a
+  full release (single-line updater path, ADR-0092 as amended);
+  CI R8/minify/shrink green and asset signer verified. The
+  release-APK smoke row in `docs/DEVICE_VERIFICATION.md` still
+  wants its on-device capture/process/pair pass.
+- [ ] Scope calls: `essencia-node` mailbox (build vs LAN-only claim).
+- [x] MPL-2.0 `uniffi` review (ADR-0100) ✅ maintainer-approved
+  2026-12-15: all nine `uniffi*` 0.33.0 crates are the only MPL in
+  the graph, none carries Exhibit B, Larger-Work-under-GPL permitted
+  via MPL §3.3 (operative clauses §3.1–§3.4; "§5.2" was a mislabel —
+  §5.2 is patent-litigation termination). Notices file corrected to
+  list the whole family; `THIRD_PARTY_NOTICES.md` now ships as a
+  release asset (workflow + retro-attached to v1.0.0) with source
+  notes in the release text, and About gained an "Open-source
+  licenses" disclosure (notices + source links).
 - [ ] Remaining formal device-verification rows
   (`docs/DEVICE_VERIFICATION.md` — most rows still unchecked;
   homescreen widgets section completed 2026-12-15).

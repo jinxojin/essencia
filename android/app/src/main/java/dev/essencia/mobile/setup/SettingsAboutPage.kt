@@ -351,4 +351,55 @@ internal fun SettingsAboutPage() {
             }
         }
     }
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+
+    // Open-source disclosure (ADR-0100, MPL §3.2(a)): recipients of
+    // the APK are told here — not only on the release page — that
+    // Essencia is GPL-3.0-or-later, that the UniFFI portions are
+    // MPL-2.0 (further distributable under MPL-2.0 or GPL-3.0),
+    // and where the source form of everything is obtained. The
+    // full notices text ships as a release asset; these buttons
+    // open the same file and the repository in the browser.
+    EssenciaCard(padding = EssenciaSpacing.md) {
+        SettingsCardTitle("Open-source licenses")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        SettingsCardDescription(
+            "Essencia is free software under GPL-3.0-or-later. " +
+                "Third-party notices — including the MPL-2.0 terms " +
+                "for the UniFFI library and where to obtain its " +
+                "source — are in the notices document.",
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        EssenciaButton(
+            label = "Third-party notices",
+            modifier = Modifier.fillMaxWidth(),
+            variant = EssenciaButtonVariant.Secondary,
+            onClick = {
+                context.startActivity(
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse(
+                            "https://github.com/jinxojin/essencia/blob/master/THIRD_PARTY_NOTICES.md",
+                        ),
+                    ),
+                )
+            },
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        EssenciaButton(
+            label = "Source code",
+            modifier = Modifier.fillMaxWidth(),
+            variant = EssenciaButtonVariant.Secondary,
+            onClick = {
+                context.startActivity(
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/jinxojin/essencia"),
+                    ),
+                )
+            },
+        )
+    }
 }

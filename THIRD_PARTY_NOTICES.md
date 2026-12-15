@@ -20,10 +20,32 @@ transitive graph is in `Cargo.lock`.
 | libsqlite3-sys | 0.40.0 | MIT | via rusqlite `bundled` |
 | serde / serde_json | 1.0.230 / 1.0.157 | MIT OR Apache-2.0 | |
 | thiserror | 2.0.21 | MIT OR Apache-2.0 | |
-| uniffi | 0.33.0 | **MPL-2.0** | UniFFI boundary. **License-review item:** ADR-0001 described the set as "MIT/Apache-2.0 or dual" — `uniffi` is MPL-2.0. Its notices must ship with distributions and the combination needs explicit MPL §5.2 review before first release (see TASKS pre-M1). |
+| uniffi + family (uniffi, uniffi_bindgen, uniffi_core, uniffi_internal_macros, uniffi_macros, uniffi_meta, uniffi_parse_rs, uniffi_pipeline, uniffi_udl) | 0.33.0 | **MPL-2.0** | UniFFI boundary (behind the optional `ffi` feature in `essencia-core`; desktop consumes the core with `default-features = false` and links none of it). Reviewed 2026-12-15 in ADR-0100: Essencia is a Larger Work under MPL §3.3 distributed under GPL-3.0-or-later; no crate in the family carries the Exhibit B "Incompatible With Secondary Licenses" notice, so recipients may further distribute the `uniffi` portions under MPL-2.0 **or** GPL-3.0-or-later. See "MPL-2.0 (`uniffi` family)" below. |
 | uuid | 1.29.3 | Apache-2.0 OR MIT | v7 ids |
 | x25519-dalek | 3.0.0 | BSD-3-Clause | Device identity |
 | zeroize | 1.9.2 | Apache-2.0 OR MIT | Key hygiene |
+
+## MPL-2.0 (`uniffi` family)
+
+The nine `uniffi*` 0.33.0 crates above are used **unmodified**
+(pinned in `Cargo.lock`, fetched from crates.io; no patches or
+vendoring). This Source Code Form is subject to the terms of the
+Mozilla Public License, v. 2.0. If a copy of the MPL was not
+distributed with this file, you can obtain one at
+https://mozilla.org/MPL/2.0/ (Exhibit A notice, reproduced per
+MPL §3.4).
+
+How to obtain the Source Code Form (MPL §3.1/§3.2): each crate at
+version 0.33.0 from crates.io (`cargo` registry source
+`index.crates.io`) or from the upstream project,
+https://github.com/mozilla/uniffi, at the 0.33.0 release. This
+project's own GPL-3.0-or-later source for any release is the public
+repository at that release tag, with `Cargo.lock` pinning the exact
+`uniffi*` versions above. Essencia as a whole is a Larger Work
+(MPL §3.3): it is distributed under GPL-3.0-or-later, and because
+no `uniffi*` crate is "Incompatible With Secondary Licenses", you
+may further distribute the `uniffi` portions under MPL-2.0 or
+under GPL-3.0-or-later, at your option. Full review: ADR-0100.
 
 ## Transport dependencies (`crates/essencia-transport`, feature-gated)
 

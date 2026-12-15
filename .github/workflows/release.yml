@@ -140,6 +140,10 @@ jobs:
           fi
           NAME="essencia-${{ steps.version.outputs.version }}-arm64.apk"
           cp "$SRC" "dist/$NAME"
+          # License notices ship with every distribution (ADR-0100,
+          # MPL §3.2(a)): recipients must be told the UniFFI portions
+          # are MPL-2.0 and how to obtain their source form.
+          cp THIRD_PARTY_NOTICES.md dist/THIRD_PARTY_NOTICES.md
           (cd dist && sha256sum "$NAME" > "$NAME.sha256")
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           cat "dist/$NAME.sha256"
@@ -163,7 +167,9 @@ jobs:
           if [ "$SIGNED" = "true" ]; then SIGNING="signed release build"; else SIGNING="unsigned release build (no signing secrets configured)"; fi
           NOTES="Essencia Android $VERSION ($TAG), arm64-v8a, $SIGNING.
           SHA-256: $(cut -d' ' -f1 dist/$NAME.sha256)
-          Built by the tag-driven release workflow (ADR-0077) from $(git rev-parse --short HEAD)."
+          Built by the tag-driven release workflow (ADR-0077) from $(git rev-parse --short HEAD).
+          Source code (GPL-3.0-or-later): https://github.com/jinxojin/essencia/tree/$TAG
+          Third-party notices (incl. MPL-2.0 terms for UniFFI and how to obtain its source): see the THIRD_PARTY_NOTICES.md asset (ADR-0100)."
           # Stable tags publish as FULL releases (clean release
           # page); suffixed tags (v1.0.0-rc.1) stay prereleases.
           # The single-line updater reads the whole release list,
@@ -174,9 +180,9 @@ jobs:
             PRE_FLAG=""; IS_PRE="false"
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "dist/$NAME" "dist/$NAME.sha256" --clobber
+            gh release upload "$TAG" "dist/$NAME" "dist/$NAME.sha256" "dist/THIRD_PARTY_NOTICES.md" --clobber
             gh release edit "$TAG" --prerelease="$IS_PRE"
           else
-            gh release create "$TAG" "dist/$NAME" "dist/$NAME.sha256" \
+            gh release create "$TAG" "dist/$NAME" "dist/$NAME.sha256" "dist/THIRD_PARTY_NOTICES.md" \
               $PRE_FLAG --title "Essencia Android $VERSION (arm64)" --notes "$NOTES"
           fi

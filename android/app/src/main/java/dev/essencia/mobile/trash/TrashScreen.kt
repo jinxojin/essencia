@@ -44,6 +44,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CoreHandle
+import uniffi.essencia_core.TaskFfi
 
 /**
  * Current local time in the floating `YYYY-MM-DDTHH:MM:SS` shape the
@@ -78,6 +79,10 @@ fun TrashScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
+    // All tasks, for the inspector's linked-task rows: a trashed
+    // capture keeps its tasks visible HERE (desktop parity) even
+    // though active lists hide them while trashed.
+    var allTasks by remember { mutableStateOf<List<TaskFfi>>(emptyList()) }
     // Tapping a row opens the same trash-tailored inspector as
     // the Library Trash pill (Restore / Delete permanently).
     var selected by remember { mutableStateOf<CaptureFfi?>(null) }
@@ -94,9 +99,10 @@ fun TrashScreen(
             val purged = runCatching {
                 core.purgeExpiredTrash(localTimestampNow())
             }.getOrDefault(0u)
-            purged to core.listTrashedCaptures(50u)
+            Triple(purged, core.listTrashedCaptures(50u), core.listTasks(500u))
         }
         items = loaded.second
+        allTasks = loaded.third
         if (loaded.first > 0u) onChanged()
     }
 
@@ -247,6 +253,7 @@ fun TrashScreen(
             onTrash = null,
             onRestore = { restoreCapture(note) },
             onDeleteForever = { deleteCaptureForever(note) },
+            tasks = allTasks.filter { it.captureId == note.id },
             onClose = { selected = null },
         )
     }
