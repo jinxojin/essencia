@@ -37,4 +37,13 @@ whisper-rs = { version = "0.16.0", optional = true }
 default = []
 native = ["native-llama", "native-whisper"]
 native-llama = ["dep:llama-cpp-2"]
+# Vulkan GPU backend spike (2026-12-15): same llama.cpp, GGML_VULKAN
+# on. Android cross-build additionally needs VULKAN_INCLUDE_DIR /
+# SPIRV_HEADERS_DIR / SPIRV_HEADERS_INCLUDE_DIR / glslc (see
+# llama-cpp-sys-2 build.rs). Off by default; CPU stays the fallback.
+native-llama-vulkan = ["dep:llama-cpp-2", "llama-cpp-2/vulkan"]
+# OpenCL/Adreno spike (2026-12-15): ggml-opencl carries Qualcomm's
+# Adreno kernels upstream. Android cross-build needs
+# OPENCL_INCLUDE_DIR + OPENCL_LIBRARY (NDK ships neither).
+native-llama-opencl = ["dep:llama-cpp-2", "llama-cpp-2/opencl"]
 native-whisper = ["dep:whisper-rs"]

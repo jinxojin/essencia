@@ -165,7 +165,11 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                 registry.benchSummary = outcome.summary
                 registry.benchBackend = outcome.backend.ifEmpty { null }
                 registry.benchThreads = outcome.threads.toInt()
-                message = outcome.summary
+                // Banner shows the winner + every candidate tried
+                // (2026-12-15 diagnostics); only the winner summary
+                // is persisted above.
+                message = outcome.summary +
+                    outcome.candidates.takeIf { it.isNotEmpty() }?.let { "\n$it" }.orEmpty()
                 messageIsError = outcome.backend.isEmpty()
             } catch (e: Exception) {
                 message = e.message ?: "engine check failed"

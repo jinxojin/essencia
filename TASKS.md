@@ -132,7 +132,12 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   on engagement (workspace ready/field focus/record), unload after
   120 s idle or tab dispose (idle unload disabled by the "Keep AI
   engine always on" toggle, ADR-0034); host spike proves
-  warm→generate×2→unload. Remaining: Vulkan A/B (maintainer phone).
+  warm→generate×2→unload. GPU spike ✅ 2026-12-15 (ADR-0101):
+  Vulkan fails three ways on the Adreno 810 driver (device-lost +
+  driver segfault in fault-info, then shader-link rejects);
+  OpenCL completes the bench but loses to CPU (cool baseline
+  prefill 69 / decode 10 tok/s). CPU stays shipped; GPU features
+  remain opt-in plumbing. Follow-up: panic-proof bench FFI.
   Parity study: `docs/AI_PROCESSING.md`. Slices in the ADR.
 - [x] Persistent identity: device secret + vault key AES-GCM-wrapped under
   Android Keystore key (`DeviceIdentityStore`), on-disk `essencia.db`;

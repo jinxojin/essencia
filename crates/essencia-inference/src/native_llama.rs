@@ -62,7 +62,43 @@ pub struct GenerationStats {
 fn backend() -> Result<&'static LlamaBackend, InferenceError> {
     static BACKEND: OnceLock<llama_cpp_2::Result<LlamaBackend>> = OnceLock::new();
     BACKEND
-        .get_or_init(LlamaBackend::init)
+        .get_or_init(|| {
+            // Vulkan spike (2026-12-15, device-confirmed): the first
+            // Vulkan build lost the Adreno device on submit, and
+            // ggml's device-fault print then crashed inside the
+            // Qualcomm driver (vkGetDeviceFaultInfoEXT). The fragile
+            // shader paths on Adreno are the coopmat family, so keep
+            // them off unless a later device retest proves them safe.
+            // ggml reads these once at Vulkan device init, which
+            // happens inside LlamaBackend::init below; setting them
+            // here (single init thread, before any backend exists)
+            // is the only ordering that matters.
+            #[cfg(feature = "native-llama-vulkan")]
+            {
+                for name in [
+                    "GGML_VK_DISABLE_COOPMAT",
+                    "GGML_VK_DISABLE_COOPMAT2",
+                    "GGML_VK_DISABLE_COOPMAT2_DECODE_VECTOR",
+                    "GGML_VK_DISABLE_INTEGER_DOT_PRODUCT",
+                    "GGML_VK_DISABLE_BFLOAT16",
+                    "GGML_VK_DISABLE_DOT2",
+                    // Iteration 3 (2026-12-15): with the coopmat
+                    // family off, Adreno rejected shader *links*
+                    // ("Failed to link shaders / Pipeline create
+                    // failed") — plausibly ggml's graph-optimized
+                    // fused kernels exceeding the Adreno compiler.
+                    "GGML_VK_DISABLE_GRAPH_OPTIMIZE",
+                ] {
+                    // SAFETY: runs inside the OnceLock initializer —
+                    // exactly one thread, before the backend exists,
+                    // and no other thread can be reading the
+                    // environment yet (every engine call goes
+                    // through backend() first).
+                    unsafe { std::env::set_var(name, "1") };
+                }
+            }
+            LlamaBackend::init()
+        })
         .as_ref()
         .map_err(|err| InferenceError::Unavailable(format!("llama.cpp backend init failed: {err}")))
 }
@@ -462,7 +498,14 @@ pub fn benchmark_text_model(model_path: &str, thread_counts: &[u32]) -> Vec<Back
         .map(|&threads| (BackendKind::Cpu, threads, 0))
         .collect();
     if supports_gpu_offload() {
-        let threads = thread_counts.first().copied().unwrap_or(4);
+        // GPU candidates at the largest CPU thread count (CPU-side
+        // tokenization of partial graphs needs the threads), in two
+        // splits (2026-12-15 OpenCL deep-dive): partial offload is
+        // frequently the Adreno winner — all-GPU forces fp32-heavy
+        // kernels for every layer, partial keeps sensitive ops on
+        // the dotprod CPU path. The correctness probe gates both.
+        let threads = thread_counts.last().copied().unwrap_or(4);
+        candidates.push((BackendKind::Gpu, threads, 16));
         candidates.push((BackendKind::Gpu, threads, 999));
     }
     candidates

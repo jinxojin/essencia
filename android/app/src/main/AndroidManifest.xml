@@ -56,6 +56,15 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Essencia">
 
+        <!-- OpenCL GPU spike (2026-12-15): the vendor libOpenCL.so
+             lives outside the app namespace; without this the
+             OpenCL-linked bridge .so fails dlopen at launch
+             (UnsatisfiedLinkError, device-confirmed). required=false
+             keeps CPU builds unaffected on devices without it. -->
+        <uses-library
+            android:name="libOpenCL.so"
+            android:required="false" />
+
         <!-- Share-sheet exports (2026-12-14): staged files under
              cache/share/ handed to other apps via content URIs;
              the provider itself is never exported. -->

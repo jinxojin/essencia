@@ -125,7 +125,7 @@ val repoRoot: File = rootDir.parentFile
 val jniLibsDir: File = layout.projectDirectory.dir("src/main/jniLibs").asFile
 val generatedJavaDir: File = layout.projectDirectory.dir("src/main/java").asFile
 
-fun cargoEnvironment(): Map<String, String> = mapOf(
+fun cargoEnvironment(): Map<String, String> = mutableMapOf(
     "PATH" to "${System.getProperty("user.home")}/.cargo/bin:" + (System.getenv("PATH") ?: ""),
     "ANDROID_HOME" to (System.getenv("ANDROID_HOME")
         ?: "${System.getProperty("user.home")}/Android/Sdk"),
@@ -138,7 +138,17 @@ fun cargoEnvironment(): Map<String, String> = mapOf(
     // check (NativeCpuGate), so older CPUs keep the fallback instead
     // of executing unsupported instructions. Ignored on x86_64.
     "GGML_CPU_ARM_ARCH" to "armv8.2-a+dotprod+fp16",
-)
+).also { env ->
+    // Vulkan spike (2026-12-15): forward the header/shader-compiler
+    // locations when the caller provides them (llama-cpp-sys-2's
+    // Android Vulkan branch reads exactly these names). Absent on
+    // normal builds, where the vulkan feature stays off anyway.
+    listOf(
+        "VULKAN_INCLUDE_DIR", "VULKAN_GLSLC",
+        "SPIRV_HEADERS_DIR", "SPIRV_HEADERS_INCLUDE_DIR",
+        "OPENCL_INCLUDE_DIR", "OPENCL_LIBRARY", "PYTHON3_EXECUTABLE",
+    ).forEach { name -> System.getenv(name)?.let { env[name] = it } }
+}
 
 // cargo-ndk copies every cdylib in the dep graph into jniLibs (core, iroh,
 // iroh-relay alongside the bridge). Verified via llvm-readelf: the bridge
@@ -160,6 +170,18 @@ val essenciaAbis: List<String> = (findProperty("essenciaAbis") as? String)
     ?.filter { it.isNotEmpty() }
     ?: listOf("arm64-v8a", "x86_64")
 
+// GPU-backend spike opt-ins (2026-12-15): -PessenciaVulkan=true or
+// -PessenciaOpencl=true adds the matching bridge feature (OpenCL
+// wins if both are set — never built together). Default builds
+// stay CPU-only.
+val essenciaVulkan: Boolean = (findProperty("essenciaVulkan") as? String) == "true"
+val essenciaOpencl: Boolean = (findProperty("essenciaOpencl") as? String) == "true"
+val bridgeFeatures: String = when {
+    essenciaOpencl -> "native,opencl"
+    essenciaVulkan -> "native,vulkan"
+    else -> "native"
+}
+
 val cargoNdkDebug by tasks.registering(Exec::class) {
     group = "essencia"
     description = "Build essencia-mobile-ffi (debug) for Android ABIs via cargo-ndk."
@@ -174,7 +196,7 @@ val cargoNdkDebug by tasks.registering(Exec::class) {
             listOf(
                 "-P", "31",
                 "-o", jniLibsDir.absolutePath,
-                "build", "-p", "essencia-mobile-ffi", "--features", "native",
+                "build", "-p", "essencia-mobile-ffi", "--features", bridgeFeatures,
             ),
     )
     doLast { removeDepCdylibs() }
@@ -191,7 +213,7 @@ val cargoNdkRelease by tasks.registering(Exec::class) {
             listOf(
                 "-P", "31",
                 "-o", jniLibsDir.absolutePath,
-                "build", "--release", "-p", "essencia-mobile-ffi", "--features", "native",
+                "build", "--release", "-p", "essencia-mobile-ffi", "--features", bridgeFeatures,
             ),
     )
     doLast { removeDepCdylibs() }

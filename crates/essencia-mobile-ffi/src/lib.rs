@@ -130,6 +130,11 @@ pub struct BenchOutcomeFfi {
     /// Winning thread count (0 when nothing passed).
     pub threads: u32,
     pub summary: String,
+    /// Per-candidate diagnostics (2026-12-15): one line per bench
+    /// candidate actually tried — backend, threads, GPU layers,
+    /// load/correctness, prefill/decode/TTFT. The shell shows it in
+    /// the engine-check result banner but persists only `summary`.
+    pub candidates: String,
 }
 
 /// Basic engine tuning from Settings > Local AI (ADR-0084):
@@ -1031,6 +1036,26 @@ impl TransportHandle {
         {
             let results =
                 essencia_inference::native_llama::benchmark_text_model(&model_path, &[1, 2, 4]);
+            let candidates = results
+                .iter()
+                .map(|r| {
+                    format!(
+                        "{} {}t L{}: prefill {:.0} tok/s decode {:.0} tok/s \
+                         ttft {} ms load_ok={} correct={}",
+                        r.backend.as_str(),
+                        r.threads,
+                        r.gpu_layers
+                            .map(|l| l.to_string())
+                            .unwrap_or_else(|| "-".into()),
+                        r.prefill_tok_s,
+                        r.decode_tok_s,
+                        r.time_to_first_token_ms,
+                        r.load_ok,
+                        r.correct_text,
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
             let file_name = Path::new(&model_path)
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
@@ -1041,6 +1066,7 @@ impl TransportHandle {
                         backend: config.backend.as_str().to_owned(),
                         threads: config.threads,
                         summary: config.summary,
+                        candidates,
                     },
                     None => BenchOutcomeFfi {
                         backend: String::new(),
@@ -1049,6 +1075,7 @@ impl TransportHandle {
                                   on this device. Processing will use the deterministic \
                                   fallback."
                             .to_owned(),
+                        candidates,
                     },
                 },
             )
@@ -1061,6 +1088,7 @@ impl TransportHandle {
                 threads: 0,
                 summary: "Engine check unavailable in this build (native engine not compiled in)."
                     .to_owned(),
+                candidates: String::new(),
             })
         }
     }

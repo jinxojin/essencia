@@ -15,6 +15,10 @@ default = []
 # Gradle cargo-ndk tasks pass --features native. Whisper stays OUT
 # (separate facade .so, slice 4 — two ggml copies cannot link together).
 native = ["essencia-inference/native-llama"]
+# Vulkan spike (2026-12-15): implies the text engine with GGML_VULKAN.
+vulkan = ["essencia-inference/native-llama-vulkan"]
+# OpenCL/Adreno spike (2026-12-15): text engine with GGML_OPENCL.
+opencl = ["essencia-inference/native-llama-opencl"]
 
 [dependencies]
 base64.workspace = true
