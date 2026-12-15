@@ -264,7 +264,10 @@ object TaskReminderScheduler {
             identity.vaultKeyBase64,
         )
         return try {
-            core.listTasks(200u)
+            // Visibility parity with desktop visible_tasks: tasks
+            // extracted from a trashed capture never remind.
+            val hidden = core.listTrashedCaptures(500u).map { it.id }.toSet()
+            core.listTasks(200u).filter { it.captureId !in hidden }
         } finally {
             core.close()
         }

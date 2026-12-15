@@ -18,6 +18,7 @@ class ForYouDataTest {
         dueAt: String? = null,
         dueLabel: String = "",
         deleted: Boolean = false,
+        captureId: String? = null,
     ) = TaskFfi(
         id = id,
         sourceId = "local",
@@ -25,7 +26,7 @@ class ForYouDataTest {
         dueAt = dueAt,
         dueLabel = dueLabel,
         status = status,
-        captureId = null,
+        captureId = captureId,
         hlc = "0-0",
         originDevice = "dev",
         deleted = deleted,
@@ -173,5 +174,27 @@ class ForYouDataTest {
         // …but a task due today is not in the OVERDUE section/count
         // (date partition, ADR-0070) — it renders red in TODAY'S.
         assertEquals(0, overdueTaskCount(listOf(task), today))
+    }
+    @Test
+    fun trashedCaptureTasksHiddenFromPendingAndCompleted() {
+        // Desktop visible_tasks parity: trash hides linked tasks
+        // by visibility (rows remain; restore reveals them).
+        val tasks = listOf(
+            task("visible", captureId = "cap-live"),
+            task("hidden", captureId = "cap-trashed"),
+            task("hidden-done", status = "completed", captureId = "cap-trashed"),
+            task("visible-done", status = "completed", captureId = "cap-live"),
+        )
+        val hidden = setOf("cap-trashed")
+        assertEquals(
+            listOf("visible"),
+            pendingTasks(tasks, hidden).map { it.id },
+        )
+        assertEquals(
+            listOf("visible-done"),
+            completedTasks(tasks, hidden).map { it.id },
+        )
+        // Default (no hidden set) keeps legacy behaviour.
+        assertEquals(2, pendingTasks(tasks).size)
     }
 }

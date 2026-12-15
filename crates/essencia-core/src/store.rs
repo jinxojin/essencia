@@ -488,6 +488,18 @@ impl Database {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Non-deleted tasks extracted from one capture, in write order
+    /// (the permanent-delete cascade in `SyncEngine::delete_capture`).
+    pub fn tasks_for_capture(&self, capture_id: &str) -> Result<Vec<Task>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT task_id, source_id, title, due_label, status, capture_id,
+                    due_at, hlc, origin_device, deleted
+             FROM tasks WHERE deleted = 0 AND capture_id = ?1 ORDER BY rowid",
+        )?;
+        let rows = stmt.query_map(params![capture_id], row_to_task)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Most recently written active collections, newest first.
     pub fn list_collections(&self, limit: usize) -> Result<Vec<Collection>, StoreError> {
         let mut stmt = self.conn.prepare(

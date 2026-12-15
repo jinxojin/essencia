@@ -214,6 +214,15 @@ impl SyncEngine {
         db: &mut Database,
         capture: &mut Capture,
     ) -> Result<SyncEvent, EngineError> {
+        // Permanent purge also tombstones tasks extracted from this
+        // capture (desktop DeleteCapture parity): they must not
+        // outlive their origin capture as visible orphans on any
+        // device. Trash deliberately does NOT do this — shells hide
+        // linked tasks by visibility until restore (desktop
+        // `visible_tasks` / `task_hidden_by_trash`).
+        for mut task in db.tasks_for_capture(&capture.id.to_string())? {
+            self.delete_task(db, &mut task)?;
+        }
         capture.stamp = self.stamp(db, true)?;
         let event = SyncEvent::capture_upsert(&self.vault, capture)?;
         db.upsert_capture_logged(capture, &event, None)?;
@@ -936,6 +945,45 @@ mod tests {
         assert!(db.list_captures(10).unwrap().is_empty());
         assert!(db.list_trashed_captures(10).unwrap().is_empty());
         assert!(db.capture_raw(&capture.id).unwrap().is_some());
+    }
+
+    #[test]
+    fn purge_tombstones_linked_tasks_trash_does_not() {
+        let mut db = Database::open_in_memory().unwrap();
+        let (mut engine, _) = node(&mut db);
+        let mut capture = Capture::note("paperwork", "file the forms", SyncStamp::legacy());
+        engine.save_capture(&mut db, &mut capture).unwrap();
+        let mut task = crate::domain::Task {
+            id: crate::ids::EntityId::new(),
+            source_id: "local".to_string(),
+            title: "File forms".to_string(),
+            due_at: None,
+            due_label: String::new(),
+            status: crate::domain::TaskStatus::Upcoming,
+            capture_id: Some(capture.id.clone()),
+            stamp: SyncStamp::legacy(),
+        };
+        engine.save_task(&mut db, &mut task).unwrap();
+
+        // Trash is visibility-only (shells hide linked tasks);
+        // the task row itself is untouched and survives restore.
+        engine.trash_capture(&mut db, &mut capture).unwrap();
+        assert_eq!(db.list_tasks(10).unwrap().len(), 1);
+        engine.restore_capture(&mut db, &mut capture).unwrap();
+        assert_eq!(db.list_tasks(10).unwrap().len(), 1);
+
+        // Permanent purge tombstones the linked task (synced), so
+        // it cannot outlive its capture as a visible orphan.
+        engine.trash_capture(&mut db, &mut capture).unwrap();
+        engine.delete_capture(&mut db, &mut capture).unwrap();
+        assert!(db.list_tasks(10).unwrap().is_empty());
+        assert!(
+            db.local_stamp(EntityKind::Task, &task.id.to_string())
+                .unwrap()
+                .unwrap()
+                .deleted,
+            "linked task is tombstoned, not erased"
+        );
     }
 
     #[test]

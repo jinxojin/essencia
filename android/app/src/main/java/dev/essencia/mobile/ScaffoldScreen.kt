@@ -180,6 +180,10 @@ internal fun EssenciaScaffoldScreen(
     // capture list refreshes (startup, processing, resume), so counts
     // and lists always derive from the workspace store, never hardcode.
     var tasks by remember { mutableStateOf<List<TaskFfi>>(emptyList()) }
+    // Captures currently in Trash: their linked tasks are hidden
+    // from For You/counts/widgets/reminders until restored
+    // (desktop visible_tasks parity, ADR-0099-era fix 2026-12-15).
+    var trashedCaptureIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var startupError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -523,9 +527,13 @@ internal fun EssenciaScaffoldScreen(
     LaunchedEffect(notes, handle) {
         val current = handle ?: return@LaunchedEffect
         try {
-            tasks = withContext(Dispatchers.IO) {
-                current.listTasks(100u)
+            val loaded = withContext(Dispatchers.IO) {
+                val loadedTasks = current.listTasks(100u)
+                val hidden = current.listTrashedCaptures(500u).map { it.id }.toSet()
+                loadedTasks to hidden
             }
+            tasks = loaded.first
+            trashedCaptureIds = loaded.second
             // Keep the homescreen next-task widget current whenever
             // the task list reloads (ADR-0097; no-op when unplaced).
             dev.essencia.mobile.widget.NextTaskWidgetRefresher.refresh(context)
@@ -911,6 +919,7 @@ internal fun EssenciaScaffoldScreen(
                 EssenciaDestination.ForYou -> {
                     dev.essencia.mobile.home.ForYouScreen(
                         tasks = tasks,
+                        trashedCaptureIds = trashedCaptureIds,
                         onToggleTask = toggleTask,
                         onOpenCapture = { captureId ->
                             // May name a capture beyond the loaded

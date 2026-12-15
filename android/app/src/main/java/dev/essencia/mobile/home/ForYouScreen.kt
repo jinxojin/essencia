@@ -69,6 +69,7 @@ import uniffi.essencia_core.TaskFfi
 @Composable
 fun ForYouScreen(
     tasks: List<TaskFfi>,
+    trashedCaptureIds: Set<String> = emptySet(),
     onToggleTask: (TaskFfi) -> Unit,
     onOpenCapture: (String) -> Unit,
 ) {
@@ -86,16 +87,16 @@ fun ForYouScreen(
         }
     }
     val today = now.toLocalDate()
-    val pending = remember(tasks) { pendingTasks(tasks) }
-    val overdue = remember(tasks, today) { overdueTasks(tasks, today) }
-    val todays = remember(tasks, today) { todaysTasks(tasks, today) }
-    val upcoming = remember(tasks, today) { upcomingTasks(tasks, today) }
+    val pending = remember(tasks, trashedCaptureIds) { pendingTasks(tasks, trashedCaptureIds) }
+    val overdue = remember(tasks, today, trashedCaptureIds) { overdueTasks(tasks, today, trashedCaptureIds) }
+    val todays = remember(tasks, today, trashedCaptureIds) { todaysTasks(tasks, today, trashedCaptureIds) }
+    val upcoming = remember(tasks, today, trashedCaptureIds) { upcomingTasks(tasks, today, trashedCaptureIds) }
     // Filter pills (2026-12-14 rework, official Tasks style):
     // null = the full partitioned home; a bucket shows only that
     // bucket's section. Past = completed tasks.
-    val tomorrows = remember(tasks, today) { tomorrowsTasks(tasks, today) }
-    val future = remember(tasks, today) { futureTasks(tasks, today) }
-    val completed = remember(tasks) { completedTasks(tasks) }
+    val tomorrows = remember(tasks, today, trashedCaptureIds) { tomorrowsTasks(tasks, today, trashedCaptureIds) }
+    val future = remember(tasks, today, trashedCaptureIds) { futureTasks(tasks, today, trashedCaptureIds) }
+    val completed = remember(tasks, trashedCaptureIds) { completedTasks(tasks, trashedCaptureIds) }
     var bucket by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val pillsFraction = rememberScrollCollapseFraction(
@@ -164,7 +165,7 @@ fun ForYouScreen(
                 ),
             ) {
             item {
-                PendingTasksHero(pending = pending, overdue = overdueTaskCount(tasks, today))
+                PendingTasksHero(pending = pending, overdue = overdueTaskCount(tasks, today, trashedCaptureIds))
             }
             if (bucket == null) {
                 // ADR-0070: pending tasks partitioned by due date —

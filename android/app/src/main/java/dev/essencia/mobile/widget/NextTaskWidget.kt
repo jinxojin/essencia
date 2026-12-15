@@ -25,8 +25,12 @@ import uniffi.essencia_core.TaskFfi
  * earliest overdue one (most urgent); failing that the first
  * undated pending task. Completed/deleted never qualify.
  */
-internal fun nextUpcomingTask(tasks: List<TaskFfi>, now: LocalDateTime): TaskFfi? {
-    val pending = pendingTasks(tasks)
+internal fun nextUpcomingTask(
+    tasks: List<TaskFfi>,
+    now: LocalDateTime,
+    hiddenCaptureIds: Set<String> = emptySet(),
+): TaskFfi? {
+    val pending = pendingTasks(tasks, hiddenCaptureIds)
     val dated = pending
         .mapNotNull { task -> taskDueDateTime(task)?.let { task to it } }
         .sortedBy { it.second }
@@ -93,7 +97,8 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
             identity.vaultKeyBase64,
         )
         return try {
-            nextUpcomingTask(core.listTasks(200u), LocalDateTime.now())
+            val hidden = core.listTrashedCaptures(500u).map { it.id }.toSet()
+            nextUpcomingTask(core.listTasks(200u), LocalDateTime.now(), hidden)
         } finally {
             core.close()
         }

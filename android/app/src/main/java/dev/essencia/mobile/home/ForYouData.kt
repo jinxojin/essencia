@@ -29,10 +29,18 @@ private val dueStampFormatter: DateTimeFormatter =
  * is the only authority (undated pending tasks count in the hero
  * only).
  */
-fun pendingTasks(tasks: List<TaskFfi>): List<TaskFfi> =
-    tasks.filter { !it.deleted && it.status != "completed" }
+fun pendingTasks(
+    tasks: List<TaskFfi>,
+    hiddenCaptureIds: Set<String> = emptySet(),
+): List<TaskFfi> =
+    tasks.filter {
+        !it.deleted && it.status != "completed" && it.captureId !in hiddenCaptureIds
+    }
 
-fun pendingTaskCount(tasks: List<TaskFfi>): Int = pendingTasks(tasks).size
+fun pendingTaskCount(
+    tasks: List<TaskFfi>,
+    hiddenCaptureIds: Set<String> = emptySet(),
+): Int = pendingTasks(tasks, hiddenCaptureIds).size
 
 /**
  * Pending tasks in the OVERDUE TASKS section (ADR-0070): due date
@@ -41,8 +49,11 @@ fun pendingTaskCount(tasks: List<TaskFfi>): Int = pendingTasks(tasks).size
  * [taskIsOverdue] at `now` — a task due earlier today renders red
  * in TODAY'S TASKS without joining this count.)
  */
-fun overdueTaskCount(tasks: List<TaskFfi>, today: LocalDate): Int =
-    overdueTasks(tasks, today).size
+fun overdueTaskCount(
+    tasks: List<TaskFfi>,
+    today: LocalDate,
+    hiddenCaptureIds: Set<String> = emptySet(),
+): Int = overdueTasks(tasks, today, hiddenCaptureIds).size
 
 /** The structured due timestamp, per [taskDueDate]'s parsing rules. */
 fun taskDueDateTime(task: TaskFfi): LocalDateTime? {
@@ -101,8 +112,12 @@ fun taskIsOverdue(task: TaskFfi, now: LocalDateTime): Boolean {
 }
 
 /** Pending tasks due on [today], earliest due timestamp first. */
-fun todaysTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
-    pendingTasks(tasks)
+fun todaysTasks(
+    tasks: List<TaskFfi>,
+    today: LocalDate,
+    hiddenCaptureIds: Set<String> = emptySet(),
+): List<TaskFfi> =
+    pendingTasks(tasks, hiddenCaptureIds)
         .filter { taskDueDate(it) == today }
         .sortedBy { it.dueAt.orEmpty() }
 
@@ -110,8 +125,12 @@ fun todaysTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
  * Pending tasks due before [today] (yesterday and earlier),
  * earliest (most overdue) first.
  */
-fun overdueTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
-    pendingTasks(tasks)
+fun overdueTasks(
+    tasks: List<TaskFfi>,
+    today: LocalDate,
+    hiddenCaptureIds: Set<String> = emptySet(),
+): List<TaskFfi> =
+    pendingTasks(tasks, hiddenCaptureIds)
         .filter { taskDueDate(it)?.isBefore(today) == true }
         .sortedBy { it.dueAt.orEmpty() }
 
@@ -119,8 +138,12 @@ fun overdueTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
  * Pending tasks due after [today] (tomorrow and later),
  * earliest due timestamp first.
  */
-fun upcomingTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
-    pendingTasks(tasks)
+fun upcomingTasks(
+    tasks: List<TaskFfi>,
+    today: LocalDate,
+    hiddenCaptureIds: Set<String> = emptySet(),
+): List<TaskFfi> =
+    pendingTasks(tasks, hiddenCaptureIds)
         .filter { taskDueDate(it)?.isAfter(today) == true }
         .sortedBy { it.dueAt.orEmpty() }
 
@@ -128,8 +151,12 @@ fun upcomingTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
  * Pending tasks due exactly [today] + 1 (the Tomorrow pill
  * bucket, 2026-12-14 filter rework), earliest first.
  */
-fun tomorrowsTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
-    pendingTasks(tasks)
+fun tomorrowsTasks(
+    tasks: List<TaskFfi>,
+    today: LocalDate,
+    hiddenCaptureIds: Set<String> = emptySet(),
+): List<TaskFfi> =
+    pendingTasks(tasks, hiddenCaptureIds)
         .filter { taskDueDate(it) == today.plusDays(1) }
         .sortedBy { it.dueAt.orEmpty() }
 
@@ -137,8 +164,12 @@ fun tomorrowsTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
  * Pending tasks due after tomorrow (the Future pill bucket),
  * earliest first.
  */
-fun futureTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
-    pendingTasks(tasks)
+fun futureTasks(
+    tasks: List<TaskFfi>,
+    today: LocalDate,
+    hiddenCaptureIds: Set<String> = emptySet(),
+): List<TaskFfi> =
+    pendingTasks(tasks, hiddenCaptureIds)
         .filter { taskDueDate(it)?.isAfter(today.plusDays(1)) == true }
         .sortedBy { it.dueAt.orEmpty() }
 
@@ -146,6 +177,11 @@ fun futureTasks(tasks: List<TaskFfi>, today: LocalDate): List<TaskFfi> =
  * Completed tasks (the Past pill bucket), most recently due
  * first; undated completions last. Deleted rows never show.
  */
-fun completedTasks(tasks: List<TaskFfi>): List<TaskFfi> =
-    tasks.filter { !it.deleted && it.status == "completed" }
+fun completedTasks(
+    tasks: List<TaskFfi>,
+    hiddenCaptureIds: Set<String> = emptySet(),
+): List<TaskFfi> =
+    tasks.filter {
+        !it.deleted && it.status == "completed" && it.captureId !in hiddenCaptureIds
+    }
         .sortedByDescending { it.dueAt.orEmpty() }

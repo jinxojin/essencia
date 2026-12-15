@@ -15,6 +15,7 @@ class NextTaskWidgetTest {
         status: String = "upcoming",
         dueAt: String? = null,
         deleted: Boolean = false,
+        captureId: String? = null,
     ) = TaskFfi(
         id = id,
         sourceId = "local",
@@ -22,7 +23,7 @@ class NextTaskWidgetTest {
         dueAt = dueAt,
         dueLabel = "",
         status = status,
-        captureId = null,
+        captureId = captureId,
         hlc = "0-0",
         originDevice = "dev",
         deleted = deleted,
@@ -67,5 +68,17 @@ class NextTaskWidgetTest {
         )
         assertNull(nextUpcomingTask(tasks, now))
         assertNull(nextUpcomingTask(emptyList(), now))
+    }
+    @Test
+    fun trashedCaptureTaskIsSkipped() {
+        val tasks = listOf(
+            task("hidden", dueAt = "2026-12-14T13:00:00", captureId = "cap-trashed"),
+            task("next", dueAt = "2026-12-14T15:00:00"),
+        )
+        assertEquals(
+            "next",
+            nextUpcomingTask(tasks, now, setOf("cap-trashed"))?.id,
+        )
+        assertNull(nextUpcomingTask(tasks.take(1), now, setOf("cap-trashed")))
     }
 }
