@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark-system launch background (2026-12-15): without this the
+         starting window/splash paints the Light parent's white
+         windowBackground for a frame before Compose draws the dark
+         canvas — the visible white flash on dark-mode launches.
+         Light values live in values/themes.xml; MainActivity also
+         paints the resolved palette canvas in onCreate for the
+         app-dark-with-system-light case. -->
+    <style name="Theme.Essencia" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowSplashScreenBackground">@android:color/black</item>
+    </style>
+</resources>

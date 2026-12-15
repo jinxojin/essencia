@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
@@ -101,17 +102,29 @@ fun SearchScreen(
         // mode already names the screen.
         when {
             query.isBlank() -> {
-                EssenciaEmptyState(
-                    title = "Search captures",
-                    body = "Type in the search bar to find notes by " +
-                        "title, summary, transcript or tag.",
-                )
+                // Centered in the tab (2026-12-15): title + subtext
+                // sit mid-screen, not hugging the top under the dock.
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    EssenciaEmptyState(
+                        title = "Search captures",
+                        body = "Type in the search bar to find notes by " +
+                            "title, summary, transcript or tag.",
+                    )
+                }
             }
             results.isEmpty() -> {
-                EssenciaEmptyState(
-                    title = "No matches",
-                    body = "Nothing matches \u201C$query\u201D. Try a different word.",
-                )
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    EssenciaEmptyState(
+                        title = "No matches",
+                        body = "Nothing matches \u201C$query\u201D. Try a different word.",
+                    )
+                }
             }
             else -> {
                 EssenciaSectionLabel("RESULTS")

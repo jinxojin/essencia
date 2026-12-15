@@ -790,53 +790,6 @@ internal fun EssenciaScaffoldScreen(
         // (like the recording chrome), so it offers capture on
         // whichever tab the user lands on; Capture/Dismiss own
         // the handled-state dedup in the processor.
-        processor.clipboardSuggestion?.let { suggestion ->
-            EssenciaCard(padding = EssenciaSpacing.md) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    EssenciaSectionLabel("CLIPBOARD DETECTED")
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = "Clipboard",
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.caption,
-                        fontFamily = FontFamily.Monospace,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        maxLines = 1,
-                    )
-                }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                Text(
-                    text = when (suggestion.kind) {
-                        ClipboardKind.TEXT ->
-                            clipboardPreviewDisplay(suggestion.text.orEmpty())
-                        ClipboardKind.IMAGE -> "Copied image"
-                    },
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.small,
-                    fontFamily = FontFamily.Monospace,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
-                ) {
-                    EssenciaButton(
-                        label = "Capture to library",
-                        modifier = Modifier.weight(1f),
-                        variant = EssenciaButtonVariant.Secondary,
-                        onClick = { processor.captureClipboardSuggestion() },
-                    )
-                    EssenciaButton(
-                        label = "Dismiss",
-                        modifier = Modifier.weight(1f),
-                        variant = EssenciaButtonVariant.Ghost,
-                        onClick = { processor.dismissClipboardSuggestion() },
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        }
-
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -860,10 +813,12 @@ internal fun EssenciaScaffoldScreen(
                         return@pointerInput
                     }
                     var accumulated = 0f
-                    // Incoming tab mounts at 40dp of drag (perf
-                    // pass): earlier mounts paid a second full
-                    // screen composition for drags that snap back.
-                    val deadzonePx = 40.dp.toPx()
+                    // Incoming tab mounts at 27dp of drag (was 40dp;
+                    // sensitivity +50% per maintainer 2026-12-15 —
+                    // the 40dp deadzone read as effortful. Earlier
+                    // mounts paid a second full screen composition
+                    // for drags that snap back; accepted.)
+                    val deadzonePx = 27.dp.toPx()
                     detectHorizontalDragGestures(
                         onHorizontalDrag = { _, dragAmount ->
                             accumulated += dragAmount
@@ -898,9 +853,13 @@ internal fun EssenciaScaffoldScreen(
                         },
                         onDragEnd = {
                             val width = transitionWidthPx
+                            // Commit at 20% of width (was 30%):
+                            // sensitivity +50% (maintainer
+                            // 2026-12-15) — shorter drags complete
+                            // instead of snapping back.
                             val complete =
                                 dragTarget != null && width > 0f &&
-                                    kotlin.math.abs(dragPx) > width * 0.30f
+                                    kotlin.math.abs(dragPx) > width * 0.20f
                             if (dragTarget != null || dragPx != 0f) {
                                 settleTransition(complete)
                             }
@@ -1316,6 +1275,9 @@ internal fun EssenciaScaffoldScreen(
         EssenciaBottomBar(
             destination = destination,
             onSelect = selectDestinationAnimated,
+            // Highlight anticipates the swipe target (2026-12-15):
+            // moves at the deadzone, settles when the gesture ends.
+            highlightDestination = dragTarget ?: destination,
             // Search-input mode only (ADR-0016): the dock carries
             // imePadding and rises with the keyboard; in tab mode the
             // modifier has no IME padding at all — pinned at the bottom
@@ -1336,8 +1298,68 @@ internal fun EssenciaScaffoldScreen(
             onActivateSearch = { searchActive = true },
             searchFocusRequester = searchFocusRequester,
         )
-        // Global toast overlay (2026-12-15): floats just above the
-        // dock; last child so it draws over content and dock alike.
-        AppToastHost()
+        // Floating bottom overlay (2026-12-15): clipboard card +
+        // global toast stacked just above the dock — every banner/
+        // toast in the app floats here, never inline in content.
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(
+                    start = EssenciaSpacing.md,
+                    end = EssenciaSpacing.md,
+                    bottom = EssenciaSpacing.xxxl + EssenciaSpacing.md,
+                ),
+            verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+        ) {
+            val suggestion = processor.clipboardSuggestion
+            androidx.compose.animation.AnimatedVisibility(
+                visible = suggestion != null,
+                enter = androidx.compose.animation.fadeIn() +
+                    androidx.compose.animation.slideInVertically { it / 2 },
+                exit = androidx.compose.animation.fadeOut() +
+                    androidx.compose.animation.slideOutVertically { it / 2 },
+            ) {
+                suggestion?.let { suggestion ->
+                    // Clipboard card (ADR-0089): no section label
+                    // (2026-12-15); Capture & Process is the one
+                    // documented unequal-pair exception — Execute
+                    // yellow at 1.5 weight, Dismiss ghost smaller.
+                    EssenciaCard(padding = EssenciaSpacing.md) {
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(
+                                text = when (suggestion.kind) {
+                                    ClipboardKind.TEXT ->
+                                        clipboardPreviewDisplay(suggestion.text.orEmpty())
+                                    ClipboardKind.IMAGE -> "Copied image"
+                                },
+                                color = colors.textPrimary,
+                                fontSize = EssenciaTypeSizes.small,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                        ) {
+                            EssenciaButton(
+                                label = "Capture & Process",
+                                modifier = Modifier.weight(1.5f),
+                                variant = EssenciaButtonVariant.Execute,
+                                onClick = { processor.captureClipboardSuggestion() },
+                            )
+                            EssenciaButton(
+                                label = "Dismiss",
+                                modifier = Modifier.weight(1f),
+                                variant = EssenciaButtonVariant.Ghost,
+                                onClick = { processor.dismissClipboardSuggestion() },
+                            )
+                        }
+                    }
+                }
+            }
+            AppToastHost()
+        }
     }
 }

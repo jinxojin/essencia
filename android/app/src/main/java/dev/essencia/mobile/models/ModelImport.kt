@@ -87,7 +87,7 @@ object ModelImport {
     fun probeGguf(bytes: ByteArray): GgufProbe {
         return try {
         val r = Reader(bytes)
-        if (!r.bytes(4).contentEquals(byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte()))) {
+        if (!r.bytes(4).contentEquals(byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'U'.code.toByte(), 'F'.code.toByte()))) {
             return GgufProbe.UNKNOWN
         }
         val version = r.u32()

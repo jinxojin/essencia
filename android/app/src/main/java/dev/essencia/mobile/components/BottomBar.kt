@@ -1,5 +1,8 @@
 package dev.essencia.mobile.components
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +30,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -74,6 +78,12 @@ enum class EssenciaDestination(val label: String, val iconRes: Int) {
 fun EssenciaBottomBar(
     destination: EssenciaDestination,
     onSelect: (EssenciaDestination) -> Unit,
+    // Visual highlight destination (2026-12-15 touch-up): during a
+    // content tab-swipe the scaffold passes its drag target so the
+    // pill anticipates the destination and settles on it when the
+    // gesture concludes, instead of jumping only at settle. Actual
+    // selection semantics stay on [destination].
+    highlightDestination: EssenciaDestination = destination,
     modifier: Modifier = Modifier,
     searchActive: Boolean = false,
     searchQuery: String = "",
@@ -163,6 +173,18 @@ fun EssenciaBottomBar(
         ) {
             for (tab in EssenciaDestination.entries) {
                 val selected = tab == destination
+                val visualSelected = tab == highlightDestination
+                // Settle bounce (2026-12-15): the incoming highlight
+                // springs 0.96 → 1.0 with a slight overshoot, the
+                // outgoing eases back — the pill lands with a touch.
+                val highlightScale by animateFloatAsState(
+                    targetValue = if (visualSelected) 1f else 0.96f,
+                    animationSpec = spring(
+                        dampingRatio = 0.65f,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                    label = "dockHighlightSettle",
+                )
                 Column(
                     modifier = Modifier
                         // Equal quarters: the four tabs together cover the
@@ -170,12 +192,16 @@ fun EssenciaBottomBar(
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .clip(CircleShape)
+                        .graphicsLayer {
+                            scaleX = highlightScale
+                            scaleY = highlightScale
+                        }
                         .background(
                             // Highlight fill marks the active tab
                             // (ADR-0071: grey in Light, light fill in
                             // Dark/ExtraDark — never accent, never a
                             // black block in Light).
-                            if (selected) colors.highlightFill else Color.Transparent,
+                            if (visualSelected) colors.highlightFill else Color.Transparent,
                             CircleShape,
                         )
                         .clickable {
@@ -198,12 +224,12 @@ fun EssenciaBottomBar(
                     Icon(
                         painter = painterResource(tab.iconRes),
                         contentDescription = tab.label,
-                        tint = if (selected) colors.highlightInk else colors.textMuted,
+                        tint = if (visualSelected) colors.highlightInk else colors.textMuted,
                         modifier = Modifier.size(24.dp),
                     )
                     Text(
                         text = tab.label,
-                        color = if (selected) colors.highlightInk else colors.textMuted,
+                        color = if (visualSelected) colors.highlightInk else colors.textMuted,
                         fontSize = EssenciaTypeSizes.caption,
                     )
                 }

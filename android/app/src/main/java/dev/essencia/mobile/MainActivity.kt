@@ -21,8 +21,10 @@ import androidx.compose.ui.Modifier
 import androidx.activity.compose.LocalActivity
 import androidx.core.view.WindowInsetsControllerCompat
 import android.content.Intent
+import androidx.compose.ui.graphics.toArgb
 import dev.essencia.mobile.theme.EssenciaPalette
 import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.toColorPalette
 
 class MainActivity : ComponentActivity() {
 
@@ -66,6 +68,33 @@ class MainActivity : ComponentActivity() {
         val themePrefs = getSharedPreferences("essencia_theme", MODE_PRIVATE)
         themeModeState.value = themePrefs.getString("theme_mode", "system") ?: "system"
         extraDarkState.value = themePrefs.getBoolean("extra_dark", false)
+        // Launch flash fix (2026-12-15): paint the window with the
+        // resolved palette canvas before the first frame so dark
+        // palettes never flash the starting window's white. Mirrors
+        // the composition palette resolution below (theme prefs +
+        // system night); values-night covers the splash itself.
+        val startSystemDark =
+            (resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val startPalette = when (themeModeState.value) {
+            "light" -> EssenciaPalette.Light
+            "dark" -> if (extraDarkState.value) {
+                EssenciaPalette.ExtraDark
+            } else {
+                EssenciaPalette.Dark
+            }
+            else -> if (startSystemDark) {
+                if (extraDarkState.value) EssenciaPalette.ExtraDark else EssenciaPalette.Dark
+            } else {
+                EssenciaPalette.Light
+            }
+        }
+        window.setBackgroundDrawable(
+            android.graphics.drawable.ColorDrawable(
+                startPalette.toColorPalette().background.toArgb(),
+            ),
+        )
         sharedTextState.value = extractSharedText(intent)
         captureModeState.value = extractMode(intent)
         pendingImageUris.value = extractImageUris(intent)

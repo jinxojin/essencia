@@ -336,7 +336,7 @@ object AppToasts {
  * presence for [AppToasts.notify]'s system-Toast fallback.
  */
 @Composable
-fun AppToastHost() {
+fun AppToastHost(modifier: Modifier = Modifier) {
     val colors = EssenciaTheme.colors
     val clipboard = LocalClipboardManager.current
     val request by AppToasts.current.collectAsState()
@@ -347,23 +347,14 @@ fun AppToastHost() {
     }
     val shape = RoundedCornerShape(EssenciaRadius.medium)
     val shown = text
-    Box(modifier = Modifier.fillMaxSize()) {
-        AnimatedVisibility(
-            visible = shown != null,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                // Dock footprint: sm bottom margin + sm row padding
-                // + 48dp tab + sm = 72dp; md more floats the card
-                // just above it (xxxl 64 + md 16 = 80dp from bottom).
-                .padding(
-                    start = EssenciaSpacing.md,
-                    end = EssenciaSpacing.md,
-                    bottom = EssenciaSpacing.xxxl + EssenciaSpacing.md,
-                )
-                .fillMaxWidth(),
-            enter = fadeIn() + slideInVertically { it / 2 },
-            exit = fadeOut() + slideOutVertically { it / 2 },
-        ) {
+    // No outer Box: the scaffold places this in its bottom overlay
+    // column (above the dock, stacked with the clipboard card).
+    AnimatedVisibility(
+        visible = shown != null,
+        modifier = modifier.fillMaxWidth(),
+        enter = fadeIn() + slideInVertically { it / 2 },
+        exit = fadeOut() + slideOutVertically { it / 2 },
+    ) {
             Column(
                 modifier = Modifier
                     .clip(shape)
@@ -401,6 +392,5 @@ fun AppToastHost() {
                     )
                 }
             }
-        }
     }
 }

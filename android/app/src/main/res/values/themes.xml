@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Compose provides its own theming; this is only the host window theme. -->
-    <style name="Theme.Essencia" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.Essencia" parent="android:Theme.Material.Light.NoActionBar">
+        <!-- Launch flash fix (2026-12-15): explicit starting-window
+             backgrounds per system mode (night override in
+             values-night) + palette canvas painted in onCreate. -->
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:windowSplashScreenBackground">@android:color/white</item>
+    </style>
 
     <!-- Screenshot composer (ADR-0039, presentation ADR-0040): a
          translucent, undimmed window so the app behind stays visible.

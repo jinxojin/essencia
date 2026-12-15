@@ -3,8 +3,10 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Stacked layers (system tints the fill). -->
+    <!-- Stacked layers (system tints the fill). Bounds 2.5..22.5 x
+         2.5..21.5 — the previous third layer reached y=25 and was
+         clipped by the 24dp viewport (device-verified 2026-12-15). -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M12,2.5 L22,7.5 L12,12.5 L2,7.5 Z M2,11.5 L12,16.5 L22,11.5 L22,14 L12,19 L2,14 Z M2,17.5 L12,22.5 L22,17.5 L22,20 L12,25 L2,20 Z" />
+        android:pathData="M12,2.5 L21.5,7 L12,11.5 L2.5,7 Z M2.5,10.5 L12,15 L21.5,10.5 L21.5,13 L12,17.5 L2.5,13 Z M2.5,15.5 L12,20 L21.5,15.5 L21.5,18 L12,22.5 L2.5,18 Z" />
 </vector>

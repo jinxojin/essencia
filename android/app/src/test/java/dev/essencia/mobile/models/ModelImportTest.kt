@@ -23,7 +23,7 @@ class ModelImportTest {
             u64(bytes.size.toLong())
             out.write(bytes)
         }
-        out.write(byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'F'.code.toByte(), 'F'.code.toByte()))
+        out.write(byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'U'.code.toByte(), 'F'.code.toByte()))
         u32(3) // version
         u64(tensors.size.toLong())
         u64(if (withArrayKv) 2 else 1)

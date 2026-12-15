@@ -103,7 +103,10 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
     end-aligned pairs are a visual mismatch and banned. Exceptions
     are inline trailing row actions (Stop-with-timer, slot Change,
     imported-file Delete, Unpair, App info) and the platform
-    AlertDialog slots in pairing, which hug by convention.** Labels
+    AlertDialog slots in pairing, which hug by convention. One
+    unequal-pair exception (maintainer spec 2026-12-15): the
+    floating clipboard card's **Capture & Process** (Execute
+    yellow, weight 1.5) vs **Dismiss** (Ghost, weight 1.0).** Labels
     never wrap (`maxLines = 1` + ellipsis in the primitive).
     Vertically stacked
     full-width buttons are separated by `EssenciaSpacing.lg` (Settings →

@@ -1155,7 +1155,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                         }
                         Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
                         EssenciaButton(
-                            label = "Delete",
+                            label = "Remove",
                             variant = EssenciaButtonVariant.Destructive,
                             onClick = { pendingDeleteCustom = custom },
                         )
