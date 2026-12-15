@@ -85,7 +85,10 @@ jobs:
           if [ "${{ github.ref_type }}" = "tag" ]; then
             TAG="${{ github.ref_name }}"
           else
-            TAG="v0.0.0-dev.${{ github.run_number }}"
+            # Dispatch dry-run: base version must stay > 0.0.0 or
+            # the derived versionCode is 0 and Gradle rejects the
+            # configuration before any signing task runs.
+            TAG="v0.1.0-dev.${{ github.run_number }}"
           fi
           VERSION="${TAG#v}"
           CORE="${VERSION%%-*}"
