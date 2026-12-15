@@ -194,6 +194,14 @@ pub fn process_capture(
         .map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty());
     let utterance = utterance_text(&input.text, transcript.as_deref());
+    // Bracket-only transcripts ("[Music]", "[BLANK_AUDIO]") carry no
+    // spoken words: skip the model entirely (it narrates/hallucinates
+    // intent for them — field-scanned 2026-12-15) and let the honest
+    // no-speech fallback label the capture. The transcript itself is
+    // preserved on the output as evidence.
+    let bracket_only_audio = input.audio_path.is_some()
+        && input.text.trim().is_empty()
+        && transcript.as_deref().is_some_and(is_non_speech_transcript);
     let had_image = input.image_path.is_some();
 
     // Degraded ladder (desktop): extended → plain → text-only, retrying
@@ -207,7 +215,12 @@ pub fn process_capture(
     let system_prompt = system_prompt_with_extra_instructions(&input.extra_instructions);
     let mut corrected = false;
     let mut extraction_result: Option<LlmExtraction> = None;
-    'ladder: for attempt in attempt_ladder(had_image) {
+    let attempts = if bracket_only_audio {
+        Vec::new()
+    } else {
+        attempt_ladder(had_image)
+    };
+    'ladder: for attempt in attempts {
         let mut user_text = utterance.clone();
         loop {
             let request = ExtractionRequest {
@@ -272,15 +285,17 @@ fn fallback_output(
     let due = find_due_phrase(utterance, now);
     // Voice-only capture with no transcript: label honestly rather
     // than pretending a title was extracted.
-    let title =
-        if input.audio_path.is_some() && transcript.is_none() && input.text.trim().is_empty() {
-            VOICE_NO_SPEECH_LABEL.to_owned()
-        } else {
-            match due {
-                Some((_, cut)) => title_from_words(utterance, cut),
-                None => fallback_title(utterance),
-            }
-        };
+    let title = if input.audio_path.is_some()
+        && input.text.trim().is_empty()
+        && transcript.as_deref().is_none_or(is_non_speech_transcript)
+    {
+        VOICE_NO_SPEECH_LABEL.to_owned()
+    } else {
+        match due {
+            Some((_, cut)) => title_from_words(utterance, cut),
+            None => fallback_title(utterance),
+        }
+    };
     let extracted_tasks = due
         .map(|(due_at, _)| {
             let due_stamp = format_local_iso(due_at);
@@ -385,8 +400,9 @@ fn from_extraction(
     } else {
         None
     };
-    let voice_no_speech =
-        input.audio_path.is_some() && transcript.is_none() && input.text.trim().is_empty();
+    let voice_no_speech = input.audio_path.is_some()
+        && input.text.trim().is_empty()
+        && transcript.as_deref().is_none_or(is_non_speech_transcript);
     let (title, summary) = if voice_no_speech {
         (
             VOICE_NO_SPEECH_LABEL.to_owned(),
@@ -425,6 +441,27 @@ fn from_extraction(
         extracted_tasks,
         mode,
     }
+}
+
+/// True when a transcript carries no spoken words: empty, or only
+/// Whisper non-speech markers such as "[Music]" / "[BLANK_AUDIO]"
+/// (bracketed spans are stripped; any remaining alphanumeric
+/// character counts as speech).
+fn is_non_speech_transcript(text: &str) -> bool {
+    let mut rest = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '[' {
+            for inner in chars.by_ref() {
+                if inner == ']' {
+                    break;
+                }
+            }
+        } else {
+            rest.push(c);
+        }
+    }
+    !rest.chars().any(|c| c.is_alphanumeric())
 }
 
 /// The utterance the model sees: typed note, else the transcript.
@@ -1045,6 +1082,30 @@ mod tests {
         let out = process_capture(&inp, &mut backend, fixed_now());
         assert_eq!(out.title, VOICE_NO_SPEECH_LABEL);
         assert_eq!(out.summary, VOICE_NO_SPEECH_LABEL);
+        assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+    }
+
+    #[test]
+    fn bracket_only_transcript_skips_extraction_for_honest_label() {
+        assert!(is_non_speech_transcript("[BLANK_AUDIO]"));
+        assert!(is_non_speech_transcript("[Music] [silence]"));
+        assert!(!is_non_speech_transcript("[Music] play something"));
+        assert!(!is_non_speech_transcript("call the dentist"));
+        let mut backend = FakeBackend {
+            replies: vec![Ok(GOOD_JSON.to_owned())],
+            transcript: Some("[Music]".into()),
+            attempts: Vec::new(),
+            user_texts: Vec::new(),
+            system_prompts: Vec::new(),
+            temperatures: Vec::new(),
+        };
+        let mut inp = input("");
+        inp.audio_path = Some("/tmp/voice.wav".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert!(backend.attempts.is_empty());
+        assert_eq!(out.title, VOICE_NO_SPEECH_LABEL);
+        assert_eq!(out.summary, VOICE_NO_SPEECH_LABEL);
+        assert_eq!(out.transcript.as_deref(), Some("[Music]"));
         assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
     }
 
