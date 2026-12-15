@@ -320,6 +320,36 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   mobile-only, with a pre-feature decision checklist; keep its
   rows updated in the same commit as cross-platform features.
 
+## Release — v1.0 blockers
+
+- [ ] **Signing verification (ADR-0077)**: keystore generated and all
+  four `ESSENCIA_*` secrets set 2026-12-15; CI `workflow_dispatch`
+  dry-run reached `packageRelease` but failed "keystore password was
+  incorrect" (run 49499800096). Pending maintainer-side `keytool
+  -list` diagnostic (store password correct locally?) or secret
+  re-set; regenerating the keystore is free until the first signed
+  artifact ships. Then: green dry-run with `signed=true`, local
+  signed-build signer check, and the one-time signer-change
+  reinstall walk (full backup export first).
+- [x] CI dispatch versionCode bug fixed 2026-12-15 (`be8bf34`):
+  the `v0.0.0-dev.N` fallback derived code 0 and died at Gradle
+  configuration before any signing task ran.
+- [ ] **Model pack selection bench**: Q4_K_M (current) vs Q5_K_M /
+  UD-Q5_K_XL vs Artemis Q5_K_M vs VisionPsy2-850M/490M (Dec 2026
+  Qwen3.5-backbone fine-tunes, Qsw8 mmproj) on the 12-case desktop
+  extraction bench (prompt v3). Pick Lite/Standard quants from
+  measured quality/size/speed, then update `ModelCatalog` (URLs,
+  SHA-256, sizes from HF API records).
+- [ ] **Version bump + first full release**: 0.1.0 → 1.0.0 and the
+  first signed `v*.*.*` tag (activates the single-line updater's
+  full-release path, ADR-0092 as amended); release-APK/R8 smoke row
+  in `docs/DEVICE_VERIFICATION.md`.
+- [ ] Scope calls: `essencia-node` mailbox (build vs LAN-only claim)
+  and the MPL-2.0 `uniffi` §5.2 pre-release review / notices.
+- [ ] Remaining formal device-verification rows
+  (`docs/DEVICE_VERIFICATION.md` — most rows still unchecked;
+  homescreen widgets section completed 2026-12-15).
+
 ## Future — parked ideas (not scheduled)
 
 - [ ] **Meeting mode** (maintainer idea, 2026-12-12; deliberately
