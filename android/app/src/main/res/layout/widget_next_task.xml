@@ -24,7 +24,7 @@
         android:maxLines="3"
         android:text="No upcoming tasks"
         android:textColor="@color/widget_title"
-        android:textSize="20sp"
+        android:textSize="17sp"
         android:textStyle="normal" />
 
     <LinearLayout

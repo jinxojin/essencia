@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Capture Voice pill, device Dark: Dark surfaceRaised fill
-     (white mic glyph). -->
+<!-- Capture Voice pill, device Dark: ExtraDark surfaceRaised
+     #171717 — one tier darker than the #242424 card so the pill
+     still separates from it (white mic glyph). -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <corners android:radius="999dp" />
-    <solid android:color="#242424" />
+    <solid android:color="#171717" />
 </shape>

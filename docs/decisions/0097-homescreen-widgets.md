@@ -54,9 +54,12 @@ capture shortcuts.
   device Dark = white Text pill (black keyboard) over dark
   Voice pill (white mic); device Light = black Text pill
   (white keyboard) over light-grey Voice pill (black mic).
-  Shortcut icons stay black glyphs in both modes: the
-  launcher's circle surface is white regardless of mode
-  (field-verified), so white night glyphs vanished on it.
+  The device-Dark card is Dark `surfaceRaised` grey (`#242424`
+  + `dividerStrong` hairline), not pitch black — maintainer
+  request to match neighboring widgets' dark grey.
+  Shortcut icons shift with device theme too (maintainer
+  direction, 2026-12-15): black glyphs by default, white
+  glyphs under `drawable-night-*`; title text at 17sp.
 - **Shortcut icons are glyph-only PNGs** (transparent bg, black
   glyph): dark-tile icons read as a box inside the launcher's
   own circle mask (field-reported). Generated from the in-app
