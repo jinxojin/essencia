@@ -188,7 +188,9 @@ Run from the repo root before declaring work done:
 ```sh
 cargo fmt --check
 cargo check --workspace
-cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings
+# (not --all-features: the vulkan/opencl spike features, ADR-0101, need
+# host Vulkan/OpenCL headers and build Android-cross only.)
 cargo clippy -p essencia-core --no-default-features --all-targets -- -D warnings
 cargo clippy -p essencia-mobile-ffi --all-targets -- -D warnings
 cargo test --workspace

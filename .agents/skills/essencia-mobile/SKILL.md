@@ -58,7 +58,9 @@ Loaded for Rust core, transport, FFI, and Android platform work in
     ```sh
     cargo fmt --check
     cargo check --workspace
-    cargo clippy --workspace --all-targets --all-features -- -D warnings
+    cargo clippy --workspace --all-targets -- -D warnings
+     # (not --all-features: vulkan/opencl spike features, ADR-0101,
+     # need host Vulkan/OpenCL headers; Android-cross only.)
     cargo test --workspace
     cargo test -p essencia-core --no-default-features
     cargo test -p essencia-transport --features iroh
@@ -84,10 +86,11 @@ Loaded for Rust core, transport, FFI, and Android platform work in
 - `docs/DESIGN_SYNC.md` — living mobile↔desktop parity register
   (same / different-form / open-gap / divergence / platform-only);
   update its row in the same commit as any feature crossing platforms.
-- `docs/decisions/` — accepted ADRs (`0001`–`0095`, index:
-  `docs/decisions/README.md`; latest: `0094` composer yellow bar,
-  `0095` canonical radius 20; recent: `0090` vault merge,
-  `0091` pairing payload v2, `0092` in-app self-update;
+- `docs/decisions/` — accepted ADRs (`0001`–`0102`, index:
+  `docs/decisions/README.md`; latest: `0102` power-button
+  tap-to-talk, `0101` GPU spike (CPU stays), `0100` MPL-2.0 uniffi
+  review; recent: `0097` widgets, `0099` task reminders, `0095`
+  canonical radius 20, `0092` in-app self-update;
   `0006` FFI transport surface slices 1–7 done, `0007` QR pairing
   dependencies).
 - `../open-essential/design/TOKENS.toml` — canonical visual tokens (read-only

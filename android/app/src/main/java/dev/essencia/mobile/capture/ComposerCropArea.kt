@@ -499,6 +499,7 @@ internal fun CropImageArea(
                                     val fw = fit.width
                                     val fh = fit.height
                                     val pos = change.position
+                                    val corner = activeCorner
                                     when {
                                         creating -> {
                                             val l = minOf(anchor.x, pos.x) / fw
@@ -524,7 +525,7 @@ internal fun CropImageArea(
                                                 ),
                                             )
                                         }
-                                        activeCorner != null ->
+                                        corner != null ->
                                             // resizeCropRect sticks the
                                             // dragged edge at the image
                                             // bounds / opposite edge
@@ -533,7 +534,7 @@ internal fun CropImageArea(
                                             onCropChange(
                                                 resizeCropRect(
                                                     c,
-                                                    activeCorner!!,
+                                                    corner,
                                                     pos.x / fw,
                                                     pos.y / fh,
                                                 ),

@@ -394,9 +394,10 @@ internal fun ComposerContent(
                     bottom = EssenciaSpacing.xs,
                 ),
         ) {
-            if (loadError != null) {
+            val currentLoadError = loadError
+            if (currentLoadError != null) {
                 Text(
-                    loadError!!,
+                    currentLoadError,
                     color = colors.essentialYellowInk,
                     fontSize = EssenciaTypeSizes.body,
                 )
@@ -464,8 +465,10 @@ internal fun ComposerContent(
                                         // capture is created now, from
                                         // the (possibly cropped) temp.
                                         val saved = core.saveImageCapture(
-                                            (cropped ?: imageFile)!!
-                                                .absolutePath,
+                                            (cropped ?: imageFile)?.absolutePath
+                                                ?: error(
+                                                    "screenshot voice entry without an image file",
+                                                ),
                                             sourceTitle,
                                             File(
                                                 context.filesDir,
@@ -583,8 +586,10 @@ internal fun ComposerContent(
                                             newCaptureId = saved.id
                                         } else {
                                             val saved = core.saveImageCapture(
-                                                (cropped ?: imageFile)!!
-                                                    .absolutePath,
+                                                (cropped ?: imageFile)?.absolutePath
+                                                    ?: error(
+                                                        "screenshot text entry without an image file",
+                                                    ),
                                                 sourceTitle,
                                                 File(
                                                     context.filesDir,

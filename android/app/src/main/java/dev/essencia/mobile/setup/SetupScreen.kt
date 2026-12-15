@@ -596,7 +596,7 @@ fun SettingsScreen(
                     }
                 }
             } else {
-                val current = page!!
+                val current = checkNotNull(page) { "detail page requires a page" }
                 EssenciaBackHeader(
                     groupLabel = current.label,
                     onBack = { onPageChange(null) },

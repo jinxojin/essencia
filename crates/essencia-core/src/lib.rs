@@ -65,7 +65,10 @@ pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 mod tests {
     #[test]
     fn crate_exports_are_wired() {
-        assert_eq!(super::CORE_VERSION, "0.1.0");
+        // Wiring check, not a version pin: CORE_VERSION must track
+        // the crate version (a hardcoded literal went stale at the
+        // 1.0.0 bump and failed the suite until the 2026-12-15 sweep).
+        assert_eq!(super::CORE_VERSION, env!("CARGO_PKG_VERSION"));
         assert_eq!(super::domain::MAX_TAGS_PER_CAPTURE, 8);
     }
 }
