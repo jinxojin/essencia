@@ -105,3 +105,17 @@ keeps only rules (style block, must-extract, bracket-only
 non-speech, anti-invention). VisionPsy2-850M is the opposite
 interaction (examples are its only format anchor, 15/35 with vs
 6/35 without) — one more reason it is not a pack candidate.
+
+**Amendment (v5, narrator-voice fix, 2026-12-15):** on-device
+Q6_K still produced narrator summaries ("User requests…",
+"Remind user…") under v4 — the negative NEVER-rule is the weakest
+instruction form for small models, and the prompt's own "the
+user's note" phrasing primes the token. v5 adds an abstract
+positive-voice rule (imperative/first-person summaries, never
+start with "User"): on the 8-case narrator-prone Q6 subset it
+cut narrator summaries 4/8 → 1/8 with no entity hijack (a
+concrete voice example DID hijack — sweets summary became the
+dentist sentence — so the rule stays abstract). The pipeline
+also gained a deterministic narrator-prefix strip
+(`strip_narrator_prefix`) applied to title/summary/task titles,
+catching residual cases model-independently.

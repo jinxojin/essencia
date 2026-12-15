@@ -412,17 +412,18 @@ fn from_extraction(
         let title = if extraction.title.trim().is_empty() {
             fallback_title(utterance)
         } else {
-            extraction.title.trim().to_owned()
+            strip_narrator_prefix(extraction.title.trim())
         };
         let summary = if extraction.summary.trim().is_empty() {
             title.clone()
         } else {
-            extraction.summary.trim().to_owned()
+            strip_narrator_prefix(extraction.summary.trim())
         };
         (title, summary)
     };
     let mut extracted_tasks = tasks_from_candidates(&extraction.extracted_tasks, now);
     for task in &mut extracted_tasks {
+        task.title = strip_narrator_prefix(&task.title);
         task.title = enrich_verb_only_task_title(&task.title, &title, utterance);
     }
     let extracted_tasks = collapse_repeated_list_tasks(&extracted_tasks);
@@ -462,6 +463,51 @@ fn is_non_speech_transcript(text: &str) -> bool {
         }
     }
     !rest.chars().any(|c| c.is_alphanumeric())
+}
+
+/// Deterministic narrator-voice strip for model-written fields
+/// (title/summary/task titles): small models still slip into
+/// "User requests to …" / "Remind user to …" despite the prompt's
+/// voice rule (bench-measured residual), so the pipeline rewrites
+/// those leading patterns instead of trusting compliance. Only
+/// leading prefixes are touched; mid-sentence pronouns stay.
+fn strip_narrator_prefix(text: &str) -> String {
+    let trimmed = text.trim();
+    let lower = trimmed.to_lowercase();
+    let capitalize = |rest: &str| -> String {
+        let mut chars = rest.chars();
+        match chars.next() {
+            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+            None => String::new(),
+        }
+    };
+    if let Some(rest) = lower.strip_prefix("remind user to ") {
+        let _ = rest;
+        return format!("Remind me to {}", &trimmed["remind user to ".len()..]);
+    }
+    for verb in [
+        "requests",
+        "wants",
+        "needs",
+        "asks",
+        "requested",
+        "wanted",
+        "needed",
+        "asked",
+    ] {
+        for lead in ["the user ", "user "] {
+            let pattern = format!("{lead}{verb} to ");
+            if lower.starts_with(&pattern) {
+                return capitalize(&trimmed[pattern.len()..]);
+            }
+        }
+    }
+    for lead in ["the user ", "user "] {
+        if lower.starts_with(lead) {
+            return capitalize(&trimmed[lead.len()..]);
+        }
+    }
+    trimmed.to_string()
 }
 
 /// The utterance the model sees: typed note, else the transcript.
@@ -1134,5 +1180,30 @@ mod tests {
         assert_eq!(collapsed.len(), 2);
         assert_eq!(collapsed[0].title, "Get milk, eggs, bread");
         assert_eq!(collapsed[1].title, "Call the plumber");
+    }
+    #[test]
+    fn narrator_prefixes_are_stripped_from_model_fields() {
+        assert_eq!(
+            strip_narrator_prefix("User requests to call the dentist tomorrow."),
+            "Call the dentist tomorrow."
+        );
+        assert_eq!(
+            strip_narrator_prefix("The user wants to buy milk today."),
+            "Buy milk today."
+        );
+        assert_eq!(
+            strip_narrator_prefix("User missed the dentist yesterday and needs to rebook."),
+            "Missed the dentist yesterday and needs to rebook."
+        );
+        assert_eq!(
+            strip_narrator_prefix("Remind user to purchase sweets for their girlfriend."),
+            "Remind me to purchase sweets for their girlfriend."
+        );
+        // Untouched: ordinary field text and bare words.
+        assert_eq!(
+            strip_narrator_prefix("Call the dentist tomorrow."),
+            "Call the dentist tomorrow."
+        );
+        assert_eq!(strip_narrator_prefix("User"), "User");
     }
 }
