@@ -330,9 +330,12 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   `49550144884` then went **green** (`signed=true`): artifact
   signer `CN=Essencia, O=Essencia Project`, SHA-256
   `7d82e12f7ef9bf0a5501c06e8a3831a67ad79d6bdf2988d38bfb7a5b16532d43`,
-  checksum verified, minified APK 15 MB. Remaining: first signed
-  tag build + the one-time signer-change reinstall walk (full
-  backup export first, then uninstall debug-signed build).
+  checksum verified, minified APK 15 MB. **v1.0.0 shipped
+  2026-12-15** (tag `v1.0.0`, full release, versionCode 10000,
+  asset signer verified against the fingerprint above).
+  Remaining: the one-time signer-change reinstall walk on the
+  maintainer's phone (full backup export first, then uninstall
+  debug-signed build, install v1.0.0, import backup).
 - [x] CI dispatch versionCode bug fixed 2026-12-15 (`be8bf34`):
   the `v0.0.0-dev.N` fallback derived code 0 and died at Gradle
   configuration before any signing task ran.
