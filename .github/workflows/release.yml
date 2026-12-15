@@ -164,9 +164,10 @@ jobs:
           NOTES="Essencia Android $VERSION ($TAG), arm64-v8a, $SIGNING.
           SHA-256: $(cut -d' ' -f1 dist/$NAME.sha256)
           Built by the tag-driven release workflow (ADR-0077) from $(git rev-parse --short HEAD)."
-          # Stable tags publish as FULL releases so the updater's
-          # Stable channel (/releases/latest) can see them;
-          # suffixed tags (v1.0.0-rc.1) stay prereleases.
+          # Stable tags publish as FULL releases (clean release
+          # page); suffixed tags (v1.0.0-rc.1) stay prereleases.
+          # The single-line updater reads the whole release list,
+          # so both kinds are visible to it (ADR-0092 as amended).
           if [[ "$TAG" == *-* ]]; then
             PRE_FLAG="--prerelease"; IS_PRE="true"
           else

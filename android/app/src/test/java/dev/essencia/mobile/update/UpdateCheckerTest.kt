@@ -13,24 +13,6 @@ import org.junit.Test
  */
 class UpdateCheckerTest {
 
-    // -- versionCodeForTag: same formula as the release workflow ---
-
-    @Test
-    fun versionTagParsesToWorkflowCode() {
-        assertEquals(10_203, versionCodeForTag("v1.2.3"))
-        assertEquals(0, versionCodeForTag("v0.0.0"))
-        assertEquals(20_040, versionCodeForTag("v2.0.40"))
-        // Suffixes after the patch core still parse (workflow strips them).
-        assertEquals(1, versionCodeForTag("v0.0.1-dev.7"))
-    }
-
-    @Test
-    fun nonVersionTagsHaveNoCode() {
-        assertNull(versionCodeForTag("android-debug-2026-12-12-r9"))
-        assertNull(versionCodeForTag("1.2.3"))
-        assertNull(versionCodeForTag(""))
-    }
-
     // -- published_at parsing --------------------------------------
 
     @Test
@@ -41,63 +23,39 @@ class UpdateCheckerTest {
         assertNull(publishedAtEpochMs(null))
     }
 
-    // -- channel decision ------------------------------------------
+    // -- update decision (single newest-release line) ---------------
 
     private fun release(tag: String, publishedMs: Long) =
         ReleaseInfo(tag, publishedMs, emptyList())
 
     @Test
-    fun stableChannelComparesVersionCodes() {
-        // Installed v0.1.0 (code 100); build time irrelevant here.
-        assertTrue(
-            isUpdateAvailable(
-                UpdateChannel.STABLE, release("v0.2.0", 0L),
-                installedVersionCode = 100, buildTimeMs = Long.MAX_VALUE,
-            ),
-        )
-        assertFalse(
-            isUpdateAvailable(
-                UpdateChannel.STABLE, release("v0.1.0", Long.MAX_VALUE),
-                installedVersionCode = 100, buildTimeMs = 0L,
-            ),
-        )
-        assertFalse(
-            isUpdateAvailable(
-                UpdateChannel.STABLE, release("v0.0.9", Long.MAX_VALUE),
-                installedVersionCode = 100, buildTimeMs = 0L,
-            ),
-        )
-        // Dev-cut tags carry no version code: never an update on Stable.
-        assertFalse(
-            isUpdateAvailable(
-                UpdateChannel.STABLE, release("android-debug-2026-12-12-r9", Long.MAX_VALUE),
-                installedVersionCode = 1, buildTimeMs = 0L,
-            ),
-        )
-    }
-
-    @Test
-    fun latestChannelComparesPublicationToBuildTime() {
+    fun comparesPublicationToBuildTime() {
         val buildTime = 1_000_000L
         // Published after this build was made: update offered,
-        // whatever the tag shape.
+        // whatever the tag shape (dogfood cut or full release).
         assertTrue(
             isUpdateAvailable(
-                UpdateChannel.LATEST, release("android-debug-2026-12-12-r9", buildTime + 1),
-                installedVersionCode = 999_999, buildTimeMs = buildTime,
+                release("android-debug-2026-12-12-r9", buildTime + 1),
+                buildTimeMs = buildTime,
+            ),
+        )
+        assertTrue(
+            isUpdateAvailable(
+                release("v9.9.9", buildTime + 1),
+                buildTimeMs = buildTime,
             ),
         )
         // Published before (or exactly at) build time: already current.
         assertFalse(
             isUpdateAvailable(
-                UpdateChannel.LATEST, release("v9.9.9", buildTime),
-                installedVersionCode = 1, buildTimeMs = buildTime,
+                release("v9.9.9", buildTime),
+                buildTimeMs = buildTime,
             ),
         )
     }
 
     @Test
-    fun latestChannelDoesNotOfferTheInstalledBuildItself() {
+    fun doesNotOfferTheInstalledBuildItself() {
         // Field-reported 2026-12-14: a release is always published
         // after its build time, so published>built alone loops
         // forever offering the installed build. Digest identity
@@ -113,15 +71,15 @@ class UpdateCheckerTest {
         assertFalse(isSameAsInstalled(release, null))
         assertFalse(
             isUpdateAvailable(
-                UpdateChannel.LATEST, release,
-                installedVersionCode = 1, buildTimeMs = 1_000L,
+                release,
+                buildTimeMs = 1_000L,
                 installedDigest = digest,
             ),
         )
         assertTrue(
             isUpdateAvailable(
-                UpdateChannel.LATEST, release,
-                installedVersionCode = 1, buildTimeMs = 1_000L,
+                release,
+                buildTimeMs = 1_000L,
                 installedDigest = "b".repeat(64),
             ),
         )
@@ -165,8 +123,8 @@ class UpdateCheckerTest {
     """.trimIndent()
 
     @Test
-    fun parsesFirstReleaseFromListShape() {
-        val info = parseFirstRelease("[$sampleReleaseJson]")!!
+    fun parsesReleaseFromListShape() {
+        val info = parseNewestRelease("[$sampleReleaseJson]")!!
         assertEquals("android-debug-2026-12-12-r9", info.tagName)
         assertEquals(1_797_112_082_000L, info.publishedAtEpochMs)
         assertEquals(2, info.assets.size)
@@ -217,17 +175,9 @@ class UpdateCheckerTest {
 
     @Test
     fun malformedJsonYieldsNoRelease() {
-        assertNull(parseFirstRelease("{}"))
-        assertNull(parseFirstRelease("[]"))
-        assertNull(parseFirstRelease("garbage"))
+        assertNull(parseNewestRelease("{}"))
+        assertNull(parseNewestRelease("[]"))
+        assertNull(parseNewestRelease("garbage"))
     }
 
-    // -- channel pref mapping --------------------------------------
-
-    @Test
-    fun channelPrefDefaultsToStable() {
-        assertEquals(UpdateChannel.STABLE, UpdateChannel.fromPref(null))
-        assertEquals(UpdateChannel.STABLE, UpdateChannel.fromPref("bogus"))
-        assertEquals(UpdateChannel.LATEST, UpdateChannel.fromPref("latest"))
-    }
 }

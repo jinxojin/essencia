@@ -41,15 +41,12 @@ import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
-import dev.essencia.mobile.components.EssenciaPill
-import dev.essencia.mobile.components.EssenciaPillRow
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import dev.essencia.mobile.update.AppUpdater
 import dev.essencia.mobile.update.InstallConfirmationStore
 import dev.essencia.mobile.update.ReleaseInfo
-import dev.essencia.mobile.update.UpdateChannel
 import dev.essencia.mobile.update.isUpdateAvailable
 import dev.essencia.mobile.update.pickApkAsset
 import kotlinx.coroutines.Dispatchers
@@ -95,7 +92,6 @@ internal fun SettingsAboutPage() {
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
-    var channel by remember { mutableStateOf(AppUpdater.channel(context)) }
     var busy by remember { mutableStateOf(false) }
     var available by remember { mutableStateOf<ReleaseInfo?>(null) }
     var status by remember { mutableStateOf("Not checked yet.") }
@@ -155,14 +151,12 @@ internal fun SettingsAboutPage() {
     fun checkForUpdate() {
         busy = true
         available = null
-        status = "Checking ${channel.label.lowercase()} releases…"
+        status = "Checking releases…"
         scope.launch(Dispatchers.IO) {
             try {
-                val release = AppUpdater.fetchRelease(channel)
+                val release = AppUpdater.fetchRelease()
                 val update = isUpdateAvailable(
-                    channel,
                     release,
-                    BuildConfig.VERSION_CODE,
                     BuildConfig.ESSENCIA_BUILD_TIME_MS,
                     installedDigest = AppUpdater.installedApkSha256(context),
                 )
@@ -174,11 +168,7 @@ internal fun SettingsAboutPage() {
                         status = "Update available: ${release.tagName} " +
                             "(%.1f MB)".format(sizeMb)
                     } else {
-                        status = if (channel == UpdateChannel.STABLE) {
-                            "You're on the latest stable (${BuildConfig.VERSION_NAME})."
-                        } else {
-                            "This is the latest published build."
-                        }
+                        status = "This is the latest published build."
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -256,23 +246,7 @@ internal fun SettingsAboutPage() {
                 "nothing runs in the background. Downloads are " +
                 "checksum-verified before the system installer opens.",
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        EssenciaPillRow {
-            UpdateChannel.entries.forEach { option ->
-                EssenciaPill(
-                    label = option.label,
-                    selected = channel == option,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        channel = option
-                        AppUpdater.setChannel(context, option)
-                        available = null
-                        status = "Not checked yet."
-                    },
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         EssenciaDivider()
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         // Status text lives BELOW the button stack (moved

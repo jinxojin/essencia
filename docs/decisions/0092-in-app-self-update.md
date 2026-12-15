@@ -28,22 +28,23 @@ Two prerequisites landed first / are pending:
 
 ## Decision
 
-Settings → About gains an **App update** card: channel picker,
-manual **Check** button, status readout, and install handoff.
+Settings → About gains an **App update** card: manual **Check**
+button, status readout, and install handoff.
 No background polling, no wakelock, no service (PRINCIPLES §7) —
 checks happen only when the user taps, over whatever network is
 already up.
 
-- **Channels.** *Stable* queries
-  `GET /repos/jinxojin/essencia/releases/latest` and compares the
-  tag-derived version code (`vMAJOR.MINOR.PATCH` →
-  `MAJOR*10000 + MINOR*100 + PATCH`, the same formula the release
-  workflow uses) against the installed `versionCode`. *Latest
-  build* queries the release list (prereleases included — every
-  cut so far) and offers an update when the release's
-  `published_at` is after this build's baked-in build time
-  (`BuildConfig.ESSENCIA_BUILD_TIME_MS`). Channel choice persists
-  in `essencia_updates` prefs; Stable is the default.
+- **Single update line (amended 2026-12-15).** The original
+  Stable/Latest channel picker is dropped (maintainer call: one
+  developer cannot maintain two release lines). The updater
+  always queries the release **list** (prereleases included —
+  every cut, dogfood or full release) and offers the newest by
+  `published_at` when it is after this build's baked-in build
+  time (`BuildConfig.ESSENCIA_BUILD_TIME_MS`) and is not the
+  installed build itself (digest identity). Full releases win
+  by publication time whenever they are newest, so tagged
+  `v*.*.*` releases surface through the same path with no
+  separate Stable endpoint or version-code comparison.
 - **Fetch.** Unauthenticated GitHub REST API over HTTPS with the
   same `User-Agent` pattern as the model downloader. JSON parsing
   is a small purpose-built extractor for the fields needed (tag,
@@ -70,7 +71,7 @@ already up.
   the `REQUEST_INSTALL_PACKAGES` special-access grant, which the UI
   deep-links to. The platform itself enforces signer continuity.
 - **Honesty.** Every state is explicit in the card: current
-  version, checking, up-to-date (per channel), update available
+  version, checking, up-to-date, update available
   (tag/size), downloading %, install errors, and a copyable status
   line. A failed check/download/verify changes nothing on disk
   beyond the disposable cache file.

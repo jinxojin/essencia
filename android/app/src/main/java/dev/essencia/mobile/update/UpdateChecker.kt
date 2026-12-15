@@ -14,17 +14,11 @@ import java.time.Instant
 /** Self-update failures with secret-free, user-presentable messages. */
 class UpdateException(message: String) : Exception(message)
 
-/** Update channels (ADR-0092). Stable is the default. */
-enum class UpdateChannel(val prefValue: String, val label: String) {
-    STABLE("stable", "Stable"),
-    LATEST("latest", "Latest build"),
-    ;
-
-    companion object {
-        fun fromPref(value: String?): UpdateChannel =
-            entries.firstOrNull { it.prefValue == value } ?: STABLE
-    }
-}
+// Single update line (maintainer call, 2026-12-15): there is no
+// Stable/Latest channel split — the updater always considers the
+// newest published release (prereleases included). One dev, one
+// line of builds; full releases appear in the same list and win
+// by publication time whenever they are newest.
 
 /** One release asset (APK or checksum sidecar) from the GitHub API. */
 data class ReleaseAsset(
@@ -45,15 +39,6 @@ data class ReleaseInfo(
 // Pure helpers (JVM-unit-tested; no Android types touched).
 // ---------------------------------------------------------------------------
 
-/** `vMAJOR.MINOR.PATCH[-…]` → the workflow's version code, else null. */
-internal fun versionCodeForTag(tag: String): Int? {
-    val match = Regex("""^v(\d+)\.(\d+)\.(\d+)""").find(tag) ?: return null
-    val major = match.groupValues[1].toIntOrNull() ?: return null
-    val minor = match.groupValues[2].toIntOrNull() ?: return null
-    val patch = match.groupValues[3].toIntOrNull() ?: return null
-    return major * 10_000 + minor * 100 + patch
-}
-
 /** ISO-8601 `published_at` → epoch millis, or null when unparseable. */
 internal fun publishedAtEpochMs(iso: String?): Long? {
     if (iso.isNullOrBlank()) return null
@@ -65,27 +50,19 @@ internal fun publishedAtEpochMs(iso: String?): Long? {
 }
 
 /**
- * Is [release] newer than the installed build? Stable compares
- * tag-derived version codes; Latest compares publication time to
- * the build timestamp baked in at compile time (dev cuts have no
- * parseable version tag, but are always published after they were
- * built).
+ * Is [release] newer than the installed build? Publication time
+ * is compared against the build timestamp baked in at compile
+ * time (every cut — dogfood prerelease or full release — is
+ * published after it was built), and the installed build itself
+ * is excluded by digest identity (see [isSameAsInstalled]).
  */
 internal fun isUpdateAvailable(
-    channel: UpdateChannel,
     release: ReleaseInfo,
-    installedVersionCode: Int,
     buildTimeMs: Long,
     installedDigest: String? = null,
-): Boolean = when (channel) {
-    UpdateChannel.STABLE -> {
-        val code = versionCodeForTag(release.tagName) ?: return false
-        code > installedVersionCode
-    }
-    UpdateChannel.LATEST ->
-        !isSameAsInstalled(release, installedDigest) &&
-            release.publishedAtEpochMs > buildTimeMs
-}
+): Boolean =
+    !isSameAsInstalled(release, installedDigest) &&
+        release.publishedAtEpochMs > buildTimeMs
 
 /**
  * True when [installedDigest] is the SHA-256 of the release's own
@@ -184,9 +161,6 @@ internal fun topLevelObjects(json: String): List<String> {
     return objects
 }
 
-internal fun parseFirstRelease(json: String): ReleaseInfo? =
-    topLevelObjects(json).firstOrNull()?.let { parseReleaseObject(it) }
-
 /**
  * Newest release by `published_at` in a list response. GitHub's
  * list order is NOT chronological in practice (field-reported
@@ -256,23 +230,7 @@ internal fun parseReleaseObject(json: String): ReleaseInfo? {
 
 object AppUpdater {
     private const val REPO = "jinxojin/essencia"
-    private const val STABLE_URL = "https://api.github.com/repos/$REPO/releases/latest"
-    private const val LATEST_URL = "https://api.github.com/repos/$REPO/releases?per_page=100"
-    private const val PREFS_NAME = "essencia_updates"
-    private const val KEY_CHANNEL = "channel"
-
-    fun channel(context: Context): UpdateChannel =
-        UpdateChannel.fromPref(
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_CHANNEL, null),
-        )
-
-    fun setChannel(context: Context, channel: UpdateChannel) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_CHANNEL, channel.prefValue)
-            .commit()
-    }
+    private const val RELEASES_URL = "https://api.github.com/repos/$REPO/releases?per_page=100"
 
     private fun httpGet(url: String, okError: String): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -295,16 +253,11 @@ object AppUpdater {
         }
     }
 
-    /** Latest release on [channel]: Stable = the single latest object;
-     *  Latest = max published_at over the whole list (order untrusted). */
-    fun fetchRelease(channel: UpdateChannel): ReleaseInfo {
-        val parsed = when (channel) {
-            UpdateChannel.STABLE ->
-                parseFirstRelease(httpGet(STABLE_URL, "no stable release published yet"))
-            UpdateChannel.LATEST -> fetchNewestRelease()
-        }
-        return parsed ?: throw UpdateException("latest release has no usable metadata")
-    }
+    /** The newest published release overall (max published_at over
+     *  the whole list, order untrusted; prereleases included). */
+    fun fetchRelease(): ReleaseInfo =
+        fetchNewestRelease()
+            ?: throw UpdateException("latest release has no usable metadata")
 
     /**
      * Pages the release list (100/page, up to 3 pages) and merges
@@ -318,7 +271,7 @@ object AppUpdater {
     private fun fetchNewestRelease(): ReleaseInfo? {
         var best: ReleaseInfo? = null
         for (page in 1..3) {
-            val json = httpGet("$LATEST_URL&page=$page", "release list unavailable")
+            val json = httpGet("$RELEASES_URL&page=$page", "release list unavailable")
             best = newestRelease(listOf(best, parseNewestRelease(json)))
             if (topLevelObjects(json).size < 100) break
         }
@@ -360,7 +313,7 @@ object AppUpdater {
     /**
      * SHA-256 of the installed base APK (streamed; ~1s for a full
      * build). Compared against the release asset digest so the
-     * Latest channel can recognize "this release is already
+     * updater can recognize "this release is already
      * installed" instead of offering it forever.
      */
     fun installedApkSha256(context: Context): String? {
