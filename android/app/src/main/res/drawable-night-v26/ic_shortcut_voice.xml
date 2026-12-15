@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark-mode shortcut icon (ADR-0097): adaptive icon whose
+     widgetSurface #1B1B1B background fills the launcher's
+     circle mask edge-to-edge (the launcher shrinks plain PNG
+     tiles into its white circle; adaptive backgrounds are
+     masked full-bleed). White glyph foreground sits in the
+     safe zone. Light mode keeps the transparent black PNGs. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/widget_shortcut_bg" />
+    <foreground android:drawable="@drawable/ic_shortcut_voice_fg" />
+</adaptive-icon>

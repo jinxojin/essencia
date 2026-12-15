@@ -9,4 +9,9 @@
     <color name="widget_due_error">#C2141C</color>
     <color name="widget_text_icon">#FFFFFF</color>
     <color name="widget_voice_icon">#111111</color>
+    <!-- Night shortcut adaptive-icon background (drawable-night-v26
+         only): EssenciaTokens widgetSurface #1B1B1B. Defined in the
+         default values so the adaptive XML always links; it is only
+         ever resolved under device night mode. -->
+    <color name="widget_shortcut_bg">#1B1B1B</color>
 </resources>

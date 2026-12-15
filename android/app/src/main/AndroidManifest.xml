@@ -109,11 +109,19 @@
              so the launcher can deliver static-shortcut intents;
              routes to the composer / sync start and finishes.
              Any app can start it, but it only ever opens our own
-             capture/sync surfaces — no data leaves the device. -->
+             capture/sync surfaces — no data leaves the device.
+             Own taskAffinity (2026-12-15): with the default
+             affinity the trampoline's NEW_TASK launch found
+             MainActivity's existing task, brought the full app
+             forward under the composer, and revealed it again
+             when the composer finished — the app "opened again"
+             on quick-capture taps. Its own task keeps the full
+             app out of the capture round-trip entirely. -->
         <activity
             android:name=".widget.ShortcutTrampolineActivity"
             android:excludeFromRecents="true"
             android:exported="true"
+            android:taskAffinity="${applicationId}.trampoline"
             android:theme="@android:style/Theme.NoDisplay" />
 
         <!-- Standalone screenshot+text/voice composer (ADR-0039):

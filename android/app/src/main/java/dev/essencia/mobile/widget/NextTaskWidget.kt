@@ -138,17 +138,30 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_next_task_title, "No upcoming tasks")
             views.setTextViewText(R.id.widget_next_task_due, "All clear")
         }
-        // Deliberately a PLAIN launcher launch (no trampoline, no
-        // NO_ANIMATION, no CLEAR_TOP): the system morphs the app
-        // open from this widget's own bounds, start and return —
-        // the reference calendar-widget behavior. Capture widget/
-        // shortcuts keep the trampoline bottom-glide instead
-        // (maintainer call, 2026-12-14: morph-from-source only here).
+        // Deliberately a launcher launch (no trampoline, no
+        // NO_ANIMATION): the system morphs the app open from this
+        // widget's own bounds, start and return — the reference
+        // calendar-widget behavior. Capture widget/shortcuts keep
+        // the trampoline bottom-glide instead (maintainer call,
+        // 2026-12-14: morph-from-source only here).
+        //
+        // CLEAR_TASK (2026-12-15, regression fix): a plain NEW_TASK
+        // launch to an already-existing MainActivity task is a
+        // task-to-front transition — no launch bounds, so the
+        // start/end morph source vanished whenever the app task
+        // was alive in recents. Clearing the task makes every
+        // widget tap a fresh launch the morph can attach to; the
+        // widget entry always lands on the home tab anyway, so
+        // no in-app place is lost (the composer is its own task
+        // and is never cleared from here).
         val openApp = PendingIntent.getActivity(
             context,
             0,
             Intent(context, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TASK,
+                )
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )

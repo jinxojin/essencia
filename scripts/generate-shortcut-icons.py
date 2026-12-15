@@ -3,15 +3,19 @@ widget picker previews (ADR-0097).
 
 Shortcut icons — Light: transparent-background BLACK glyphs
 (#111111), unchanged (maintainer-approved as-is). Dark
-(night): opaque full-bleed `widgetSurface` tiles (#1B1B1B)
-with WHITE glyphs. The launcher backgrounds transparent
-glyphs with its own WHITE circle in both modes, so a
-transparent white glyph vanished on dark theme (field-
-verified twice) and a transparent black glyph read
-color-identical to Light. The opaque night tile inverts
-successfully: the launcher's circle mask clips the
-full-bleed tile to a dark circle with a readable white
-glyph.
+(night): the `@drawable/ic_shortcut_*` resources resolve to
+ADAPTIVE icons (drawable-night-v26/*.xml) whose background
+is `widgetSurface` #1B1B1B and whose foreground is the
+white glyph PNGs generated here (`ic_shortcut_*_fg.png`,
+transparent, glyph at 62% of the canvas
+to sit inside the adaptive safe zone). The launcher
+backgrounds transparent glyphs with its own WHITE circle in
+both modes (transparent white vanished, transparent black
+read identical to Light), and it SHRINKS plain PNG tiles
+into that circle (opaque #1B1B1B PNGs rendered as a small
+dark square floating in white — screenshot 2026-12-15).
+Adaptive backgrounds fill the masked circle edge-to-edge,
+which is what "extend the square background" requires.
 
 Widget preview fallback (pre-API31 previewImage): dark tile with
 white glyph, as before.
@@ -32,9 +36,6 @@ DENSITIES = {
     "drawable-xxxhdpi": 192,
 }
 TILE_RGB = (0x17, 0x17, 0x17)
-# Night shortcut tile fill: EssenciaTokens Dark/ExtraDark
-# widgetSurface #1B1B1B (ADR-0097), white glyph on top.
-NIGHT_TILE_RGB = (0x1B, 0x1B, 0x1B)
 
 
 def vector_to_svg(vector_xml: Path, ink: str) -> str:
@@ -82,16 +83,13 @@ def make_shortcut_icon(
     out_path: Path,
     size_px: int,
     ink: str = "#111111",
-    background_rgb=None,
+    glyph_fraction: float = 0.72,
 ) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    glyph_px = round(size_px * 0.72)
+    glyph_px = round(size_px * glyph_fraction)
     tmp_png = out_path.with_suffix(".glyph.png")
     glyph = render_glyph(glyph_xml, tmp_png, glyph_px, ink=ink)
-    background = (
-        background_rgb + (255,) if background_rgb is not None else (0, 0, 0, 0)
-    )
-    icon = Image.new("RGBA", (size_px, size_px), background)
+    icon = Image.new("RGBA", (size_px, size_px), (0, 0, 0, 0))
     offset = (size_px - glyph_px) // 2
     icon.alpha_composite(glyph, (offset, offset))
     icon.save(out_path)
@@ -129,13 +127,16 @@ PREVIEW_TILES = {
 for name, glyph in SHORTCUT_ICONS.items():
     for density_dir, size_px in DENSITIES.items():
         make_shortcut_icon(glyph, RES / density_dir / f"{name}.png", size_px)
-        night_dir = density_dir.replace("drawable-", "drawable-night-")
+        # Night adaptive foreground: white glyph, transparent bg, in
+        # the PLAIN density folders (lint MissingDefaultResource
+        # requires a default declaration; these are only referenced
+        # from the drawable-night-v26 adaptive XMLs, never in Light).
         make_shortcut_icon(
             glyph,
-            RES / night_dir / f"{name}.png",
+            RES / density_dir / f"{name}_fg.png",
             size_px,
             ink="#FFFFFF",
-            background_rgb=NIGHT_TILE_RGB,
+            glyph_fraction=0.62,
         )
 for name, glyph in PREVIEW_TILES.items():
     for density_dir, size_px in DENSITIES.items():
