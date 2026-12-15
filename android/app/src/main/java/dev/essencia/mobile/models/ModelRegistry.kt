@@ -59,6 +59,23 @@ class ModelRegistry(context: Context) {
 
     init {
         migrateIfNeeded()
+        retireCatalogFiles()
+    }
+
+    /**
+     * Deletes pack files retired from [ModelCatalog] (currently the
+     * Lite Q4_K_M text model, replaced by Q6_K in catalog v3).
+     * Pack files live in [modelsDir] root and resolve only through
+     * the catalog, so a retired name is unreachable by construction;
+     * custom imports live under custom/ and are never touched.
+     * Unlink is a metadata operation — safe on the constructing
+     * thread at registry creation.
+     */
+    private fun retireCatalogFiles() {
+        for (name in RETIRED_PACK_FILES) {
+            val file = java.io.File(modelsDir(), name)
+            if (file.isFile) file.delete()
+        }
     }
 
     fun modelsDir(): java.io.File = java.io.File(appFilesDir, "models")
@@ -326,6 +343,10 @@ class ModelRegistry(context: Context) {
     }
 
     companion object {
+        /** Pack text files retired from the catalog (deleted from
+         *  modelsDir root on init; see [retireCatalogFiles]). */
+        private val RETIRED_PACK_FILES = listOf("Qwen3.5-0.8B-Q4_K_M.gguf")
+
         const val PREFS_NAME = "essencia_models"
         private const val KEY_BENCH_SUMMARY = "bench_summary"
         private const val KEY_BENCH_BACKEND = "bench_backend"

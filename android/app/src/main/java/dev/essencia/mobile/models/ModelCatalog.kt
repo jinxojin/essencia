@@ -6,8 +6,11 @@ package dev.essencia.mobile.models
  * (`open-essential/src/integrations/ai/catalog.rs`) so a model
  * downloaded on one platform is the same artifact on the other:
  *
- * - **Lite** — desktop Lite: Qwen 3.5 0.8B Q4_K_M + fp16 vision
- *   projector + Whisper base Q5_1 (~797 MB). Runs on modest phones.
+ * - **Lite** — desktop Lite: Qwen 3.5 0.8B Q6_K + fp16 vision
+ *   projector + Whisper base Q5_1 (~904 MB). Runs on modest phones.
+ *   (Q6_K since 2026-12-15: bench-best with the rules-only prompt;
+ *   the retired Q4_K_M file is deleted on registry init unless a
+ *   custom import references it — customs live in custom/.)
  * - **Standard** — Qwen 3.5 2B Q4_K_M + its fp16 vision projector +
  *   Whisper small Q5_1 (~2.1 GB). Better text/vision quality and a
  *   step up in transcription accuracy over Lite's Whisper base.
@@ -44,7 +47,7 @@ data class ModelPack(
 }
 
 object ModelCatalog {
-    const val CATALOG_VERSION = 2
+    const val CATALOG_VERSION = 3
 
     // Desktop Lite preset's Whisper model (Lite pack only).
     private val whisperBaseQ5 = CatalogModel(
@@ -80,16 +83,16 @@ object ModelCatalog {
             displayName = "Lite",
             models = listOf(
                 CatalogModel(
-                    id = "qwen3.5-0.8b-q4",
+                    id = "qwen3.5-0.8b-q6",
                     task = ModelTask.TEXT,
-                    displayName = "Qwen 3.5 0.8B Q4_K_M (GGUF)",
+                    displayName = "Qwen 3.5 0.8B Q6_K (GGUF)",
                     downloadUrl = "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF" +
-                        "/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf",
+                        "/resolve/main/Qwen3.5-0.8B-Q6_K.gguf",
                     sourceUrl = "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF",
-                    sha256 = "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
-                    sizeBytes = 532_517_120,
+                    sha256 = "8408c5c222111cec253682b49eece2a02ed641ded68490001ec4ee160e71098e",
+                    sizeBytes = 639_029_504,
                     licenseLabel = "Apache-2.0",
-                    fileName = "Qwen3.5-0.8B-Q4_K_M.gguf",
+                    fileName = "Qwen3.5-0.8B-Q6_K.gguf",
                 ),
                 CatalogModel(
                     id = "qwen3.5-0.8b-mmproj-f16",

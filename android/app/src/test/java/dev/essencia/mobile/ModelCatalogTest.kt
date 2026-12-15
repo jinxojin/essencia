@@ -16,8 +16,8 @@ class ModelCatalogTest {
     @Test
     fun packsMirrorDesktopLiteAndStandard() {
         val lite = ModelCatalog.packById("lite")!!
-        // Desktop Lite preset: Qwen 3.5 0.8B Q4_K_M + fp16 projector + Whisper base-q5_1.
-        assertEquals("Qwen3.5-0.8B-Q4_K_M.gguf", lite.forTask(ModelTask.TEXT)?.fileName)
+        // Desktop Lite preset: Qwen 3.5 0.8B Q6_K + fp16 projector + Whisper base-q5_1.
+        assertEquals("Qwen3.5-0.8B-Q6_K.gguf", lite.forTask(ModelTask.TEXT)?.fileName)
         assertEquals("mmproj-Qwen3.5-0.8B-F16.gguf", lite.forTask(ModelTask.VISION)?.fileName)
         assertEquals("ggml-base-q5_1.bin", lite.forTask(ModelTask.SPEECH)?.fileName)
 
@@ -52,8 +52,8 @@ class ModelCatalogTest {
         for (pack in ModelCatalog.PACKS) {
             assertEquals(pack.models.sumOf { it.sizeBytes }, pack.totalSizeBytes)
         }
-        // Lite ~797 MB, Standard ~2.14 GB at catalog v2 sizes.
-        assertTrue(ModelCatalog.packById("lite")!!.totalSizeBytes in 750_000_000..850_000_000)
+        // Lite ~904 MB (Q6_K text), Standard ~2.14 GB at catalog v3 sizes.
+        assertTrue(ModelCatalog.packById("lite")!!.totalSizeBytes in 850_000_000..950_000_000)
         assertTrue(ModelCatalog.packById("standard")!!.totalSizeBytes in 2_100_000_000..2_200_000_000)
     }
 
