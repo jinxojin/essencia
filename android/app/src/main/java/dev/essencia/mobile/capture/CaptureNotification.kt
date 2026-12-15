@@ -6,7 +6,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import dev.essencia.mobile.MainActivity
 import dev.essencia.mobile.R
@@ -105,11 +104,10 @@ class CaptureActionReceiver : BroadcastReceiver() {
         if (service != null) {
             service.captureScreen(0, mode)
         } else {
-            Toast.makeText(
+            dev.essencia.mobile.components.AppToasts.notify(
                 context,
                 "Enable Essencia in Accessibility settings for screenshot capture",
-                Toast.LENGTH_LONG,
-            ).show()
+            )
         }
     }
 

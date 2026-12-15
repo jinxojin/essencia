@@ -163,6 +163,15 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   notices are never auto-cleared (ADR-0068); in-screen banners omit it
   and leave with their screen. Processing completion never uses this
   banner (silent, ADR-0067).
+- **`AppToasts` / `AppToastHost()`** — Global floating toast
+  (2026-12-15): one card just above the dock in the scaffold —
+  message (selectable) over equal full-width **Copy**/**Dismiss**
+  buttons, no close icon. `show()` pins until `hide()`;
+  `notify()` is the one-shot form (~3 s auto-hide) and falls back
+  to a system Toast when no app UI is composed (service/receiver
+  contexts). The single entry point for every toast in the app
+  (engine-check running state, gesture feedback, fallbacks).
+  Dismiss hides the pill only — it never cancels running work.
 - **`EssenciaStatusChip(label, activeDotColor?)`** — Compact tabular-mono
   status pill (`"LOCAL"`, `"SYNCING"`, `"PAIRED"`). Peer-sync status stays
   visually distinct from local capture state.

@@ -16,7 +16,6 @@ import android.provider.Settings
 import android.view.Display
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
-import android.widget.Toast
 import dev.essencia.mobile.MainActivity
 import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.CaptureComposerActivity
@@ -630,8 +629,11 @@ class EssentialKeyService : AccessibilityService() {
     }
 
     private fun toast(message: String) {
+        // Global toast entry point (2026-12-15): in-app card above
+        // the dock when Essencia's UI is composed, system Toast
+        // otherwise (gesture feedback while in another app).
         handler.post {
-            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+            dev.essencia.mobile.components.AppToasts.notify(this, message)
         }
     }
 }

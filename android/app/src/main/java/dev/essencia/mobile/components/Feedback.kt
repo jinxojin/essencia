@@ -1,11 +1,22 @@
 package dev.essencia.mobile.components
 
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -15,6 +26,9 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +51,7 @@ import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Banner tones. Error uses Signal Red as an accent dot only. */
 enum class EssenciaBannerTone {
@@ -239,5 +254,133 @@ fun EssenciaProgressBar(
                 .fillMaxHeight()
                 .background(colors.essentialYellow),
         )
+    }
+}
+
+/**
+ * Global in-app toast (2026-12-15): one floating card just above
+ * the dock for transient/running feedback — the single entry
+ * point for every toast in the app. [show] pins a message until
+ * [hide]; [notify] is the one-shot form (auto-hides after ~3 s)
+ * and falls back to a system Toast when no app UI is composed
+ * (accessibility-service / receiver contexts that fire while the
+ * user is in another app), so feedback is never lost to a
+ * backgrounded UI. Rendered by [AppToastHost] in the scaffold;
+ * only its Copy/Dismiss buttons consume touches.
+ */
+object AppToasts {
+
+    private val _message = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    val message: kotlinx.coroutines.flow.StateFlow<String?> = _message.asStateFlow()
+
+    @Volatile
+    private var uiConsumers = 0
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    internal fun registerUi() {
+        uiConsumers++
+    }
+
+    internal fun unregisterUi() {
+        uiConsumers--
+    }
+
+    fun show(text: String) {
+        _message.value = text
+    }
+
+    /** Hides [text] if it is still the showing message (null = any). */
+    fun hide(text: String? = null) {
+        if (text == null || _message.value == text) {
+            _message.value = null
+        }
+    }
+
+    /** One-shot toast: in-app pill when UI is composed, else system Toast. */
+    fun notify(context: Context, text: String) {
+        if (uiConsumers > 0) {
+            show(text)
+            mainHandler.postDelayed({ hide(text) }, 3_000)
+        } else {
+            Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+/**
+ * Floating toast card just above the dock (2026-12-15 maintainer
+ * spec): message on top, Copy/Dismiss as equal full-width buttons
+ * below — no close icon. Copy puts the message on the clipboard
+ * (honest copyable status); Dismiss hides the pill without
+ * cancelling any running work behind it. Host registers UI
+ * presence for [AppToasts.notify]'s system-Toast fallback.
+ */
+@Composable
+fun AppToastHost() {
+    val colors = EssenciaTheme.colors
+    val clipboard = LocalClipboardManager.current
+    val text by AppToasts.message.collectAsState()
+    DisposableEffect(Unit) {
+        AppToasts.registerUi()
+        onDispose { AppToasts.unregisterUi() }
+    }
+    val shape = RoundedCornerShape(EssenciaRadius.medium)
+    val shown = text
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = shown != null,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                // Dock footprint: sm bottom margin + sm row padding
+                // + 48dp tab + sm = 72dp; md more floats the card
+                // just above it (xxxl 64 + md 16 = 80dp from bottom).
+                .padding(
+                    start = EssenciaSpacing.md,
+                    end = EssenciaSpacing.md,
+                    bottom = EssenciaSpacing.xxxl + EssenciaSpacing.md,
+                )
+                .fillMaxWidth(),
+            enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 },
+        ) {
+            Column(
+                modifier = Modifier
+                    .clip(shape)
+                    .background(colors.surfaceRaised, shape)
+                    .border(1.dp, colors.dividerStrong, shape)
+                    .padding(EssenciaSpacing.md),
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = shown.orEmpty(),
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                ) {
+                    EssenciaButton(
+                        label = "Copy",
+                        modifier = Modifier.weight(1f),
+                        variant = EssenciaButtonVariant.Secondary,
+                        onClick = {
+                            clipboard.setText(AnnotatedString(shown.orEmpty()))
+                        },
+                    )
+                    EssenciaButton(
+                        label = "Dismiss",
+                        modifier = Modifier.weight(1f),
+                        variant = EssenciaButtonVariant.Secondary,
+                        onClick = { AppToasts.hide() },
+                    )
+                }
+            }
+        }
     }
 }

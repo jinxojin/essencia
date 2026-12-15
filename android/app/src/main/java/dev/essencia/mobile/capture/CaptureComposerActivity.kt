@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -116,6 +117,14 @@ class CaptureComposerActivity : ComponentActivity() {
         // restored; icons are always light because the surround is
         // always black (ExtraDark token), whatever the palette.
         enableEdgeToEdge()
+        // Device-verification 2026-12-15: the focus-gained hide below
+        // animates the live bars folding up at entry, competing with
+        // the shrink-in. FLAG_FULLSCREEN from creation should keep
+        // the status bar from ever appearing for this window (no
+        // fold to watch); the insets-controller hides remain for
+        // transient-swipe behavior. Needs on-device confirmation
+        // (ignored on some API 35+ edge-to-edge builds).
+        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         val insetsController =
             WindowInsetsControllerCompat(window, window.decorView)
         this.insetsController = insetsController

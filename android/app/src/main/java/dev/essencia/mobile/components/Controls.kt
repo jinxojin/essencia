@@ -102,7 +102,16 @@ fun EssenciaButton(
                 disabledContentColor = colors.textMuted,
             ),
         ) {
-            Text(label, fontSize = EssenciaTypeSizes.body)
+            // Labels never wrap (2026-12-15 device verdict: "Use
+            // Standard" / "Standard selected" grew a second line in
+            // the half-width pack row). One line, ellipsis if the
+            // surface is too narrow for the copy.
+            Text(
+                label,
+                fontSize = EssenciaTypeSizes.body,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
 
         EssenciaButtonVariant.Destructive -> Button(
@@ -122,7 +131,16 @@ fun EssenciaButton(
                 disabledContentColor = colors.textMuted,
             ),
         ) {
-            Text(label, fontSize = EssenciaTypeSizes.body)
+            // Labels never wrap (2026-12-15 device verdict: "Use
+            // Standard" / "Standard selected" grew a second line in
+            // the half-width pack row). One line, ellipsis if the
+            // surface is too narrow for the copy.
+            Text(
+                label,
+                fontSize = EssenciaTypeSizes.body,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
 
         EssenciaButtonVariant.Execute,
@@ -161,7 +179,16 @@ fun EssenciaButton(
                     disabledContentColor = colors.textMuted,
                 ),
             ) {
-                Text(label, fontSize = EssenciaTypeSizes.body)
+                // Labels never wrap (2026-12-15 device verdict: "Use
+            // Standard" / "Standard selected" grew a second line in
+            // the half-width pack row). One line, ellipsis if the
+            // surface is too narrow for the copy.
+            Text(
+                label,
+                fontSize = EssenciaTypeSizes.body,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             }
         }
     }

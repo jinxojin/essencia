@@ -53,6 +53,7 @@ import androidx.core.content.ContextCompat
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBottomBar
 import dev.essencia.mobile.components.EssenciaDestination
+import dev.essencia.mobile.components.AppToastHost
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
@@ -1332,5 +1333,8 @@ internal fun EssenciaScaffoldScreen(
             onActivateSearch = { searchActive = true },
             searchFocusRequester = searchFocusRequester,
         )
+        // Global toast overlay (2026-12-15): floats just above the
+        // dock; last child so it draws over content and dock alike.
+        AppToastHost()
     }
 }

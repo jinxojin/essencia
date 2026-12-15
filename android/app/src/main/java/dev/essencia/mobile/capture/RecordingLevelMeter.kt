@@ -24,12 +24,13 @@ const val RECORDING_SEGMENT_COUNT = 12
 
 /**
  * Display sensitivity gain (ADR-0055, raised 2× → 3× in
- * ADR-0064): the meter lights at `level × 3` (clamped) — raw RMS
- * sits low for normal speech, so the recorder keeps its honest
- * no-gain value (ADR-0048) and the gain lives only here, at the
- * display layer.
+ * ADR-0064; 3× → 5× on the 2026-12-15 device-verification verdict
+ * "too dull" at normal speech — retest on next build): the meter
+ * lights at `level × 5` (clamped) — raw RMS sits low for normal
+ * speech, so the recorder keeps its honest no-gain value
+ * (ADR-0048) and the gain lives only here, at the display layer.
  */
-const val RECORDING_LEVEL_GAIN = 3f
+const val RECORDING_LEVEL_GAIN = 5f
 
 /**
  * Lit segment count for a normalised RMS level: `ceil(level × count)`

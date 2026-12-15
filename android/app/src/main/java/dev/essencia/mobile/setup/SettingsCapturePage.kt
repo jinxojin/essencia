@@ -277,9 +277,11 @@ internal fun SettingsCapturePage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Hold to talk",
-            description = "Voice started by holding the Essential " +
-                "Key or power button submits when you let go. " +
-                "Off = tap send. Text captures are unaffected.",
+            description = "Holding the Essential Key to start " +
+                "voice submits when you let go. Power-button " +
+                "voice always tap-sends (holding power can " +
+                "restart the phone). Off = tap send. Text " +
+                "captures are unaffected.",
             checked = holdToTalk,
             onCheckedChange = { enabled ->
                 onHoldToTalkChange(enabled)

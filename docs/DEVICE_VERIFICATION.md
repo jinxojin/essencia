@@ -14,17 +14,20 @@ the maintainer's eyeball/ear verdict, dated, against a build
 
 ## Capture gestures & composer
 
-- [ ] **Essential Key hold → speak → release submits** (hold-to-talk,
+- [x] **Essential Key hold → speak → release submits** (hold-to-talk,
   ADR-0065): hold Essential Key (hold action = Voice), wait for the
   composer/meter, speak, let go. Expected: recording submits on
   lift and the screenshot+audio capture lands completed.
-- [ ] **Power-button hold → speak → release submits or falls back
-  cleanly** (ADR-0065): long-press power (Essencia is the assistant),
-  speak, let go. Expected: submits on lift if Nothing OS delivers
-  POWER ACTION_UP/onHide; otherwise the recording still saves via
-  the yellow send button — no stuck recording, no lost capture.
-- [ ] **Hold-to-talk OFF regression**: with Settings → Capture →
-  Hold to talk off, a held voice entry must NOT submit on lift.
+- [ ] **Power-button tap-to-talk** (ADR-0102): long-press power
+  (Essencia is the assistant), let go at once, speak a >10 s
+  sentence hands-free, tap the yellow send button. Expected:
+  completes with no restart (holding POWER ~10 s force-reboots
+  Android — device-verified 2026-12-15), no stuck recording.
+  Power entries never arm hold-to-talk at any toggle state.
+- [ ] **Hold-to-talk OFF regression (Essential Key)**: with
+  Settings → Capture → Hold to talk off, holding the Essential
+  Key to start voice must NOT submit on lift (tap-send only);
+  toggling back on restores submit-on-release.
 - [ ] **Text entry never arms**: hold-to-talk on, enter composer in
   Text mode (double press), switch to voice in-sheet, release sends
   nothing (tap-send only, draft text survives the round trip).
@@ -41,7 +44,7 @@ the maintainer's eyeball/ear verdict, dated, against a build
 - [ ] **Per-gesture presets** (ADR-0037/0038): single / hold /
   double / triple each fire their assigned Text/Voice/Open/None;
   single stays gated until Essential Space handlers are freed.
-- [ ] **Capture page organisation (ADR-0084; toolkit button
+- [x] **Capture page organisation (ADR-0084; toolkit button
   removed 2026-12-14)**: four blocks in order (Accessibility
   service → Essential Key presses → Other capture methods →
   Single press (Nothing phones)).
@@ -103,7 +106,7 @@ the maintainer's eyeball/ear verdict, dated, against a build
 
 ## Models & presets (ADR-0081/0082/0083/0084)
 
-- [ ] **Local AI density (ADR-0083)**: the whole Local AI page reads
+- [x] **Local AI density (ADR-0083)**: the whole Local AI page reads
   tighter — cards pad `md`, divider groups are `sm`+hairline+`sm`
   (switches, Active models, pack grid, imported files); nothing
   feels airy or clipped at largest font scale, chevrons/buttons
@@ -220,7 +223,7 @@ the maintainer's eyeball/ear verdict, dated, against a build
   are dark on the light bar (the pre-ADR-0080 white-on-light bug);
   yellow selected tab/pill/switch readable; Primary ≡ Execute
   collision in Light is acceptable.
-- [ ] **Extra Dark**: pure-black background, dock/cards delineated
+- [x] **Extra Dark**: pure-black background, dock/cards delineated
   by hairlines only.
 - [ ] **Composer bars**: both system bars hidden during the
   presentation (transient swipe reveals), screenshot's frozen bar

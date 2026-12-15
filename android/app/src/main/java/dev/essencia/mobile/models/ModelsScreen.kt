@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
@@ -157,6 +158,9 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
         if (benchRunning) return
         val path = registry.resolvedModelPath(ModelTask.TEXT) ?: return
         benchRunning = true
+        // Global toast floats above the dock for the whole run
+        // (2026-12-15): the disabled button alone read as "stuck".
+        AppToasts.show("Running engine check…")
         scope.launch {
             try {
                 val outcome = withContext(Dispatchers.IO) {
@@ -176,6 +180,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                 messageIsError = true
             } finally {
                 benchRunning = false
+                AppToasts.hide("Running engine check…")
                 refreshInstalledModels()
                 refreshTick++
             }
