@@ -61,6 +61,22 @@ Mobile prompt v2 (maintainer-approved divergence from desktop):
   reliably than abstract style rules, and the prompt previously
   contained zero examples.
 
+**Amendment (v3, bench-driven, 2026-12-15):** a desktop bench
+(Qwen3.5-0.8B, the 12 scan cases, seeds 42/7/123) showed v2
+clean on 8/12 vs v1 0/12, with seed-stable residuals: invented
+actions from garbled transcripts ("Call the user…" for
+"Remind me…get open code go subscription"), reminder notes
+losing their extracted tasks (medicine/sweets at every seed),
+the non-speech rule over-triggering on typed identifier notes,
+and title-echo summaries. v3 adds: a MUST-extract rule for
+reminders/requests/errands, a second example (reminder +
+list → one combined task), bracket-only wording for the
+non-speech rule ("any other words, codes, or identifiers …
+process its content"), an anti-invention clause, and an
+explicit no-title-echo summary rule. Raw list-splitting in
+model output persists but is deterministically collapsed
+on-device by `collapse_repeated_list_tasks`.
+
 ## Consequences / parity
 
 - **Divergence recorded** in `design/DESIGN_SYNC.md` (AI
