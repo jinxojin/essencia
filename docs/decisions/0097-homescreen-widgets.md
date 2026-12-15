@@ -59,15 +59,20 @@ capture shortcuts.
   `drawable-night/bg_widget_card.xml`) — maintainer-selected
   to match neighboring widgets' dark grey (pitch black and
   `#242424` both read wrong on device).
-  Shortcut icons are black glyphs in BOTH modes (tried
-  theme-shifting white night glyphs first: the launcher's
-  circles stay white in dark theme too, so white glyphs
-  rendered as empty white circles — field-verified twice);
-  title text at 17sp.
-- **Shortcut icons are glyph-only PNGs** (transparent bg, black
-  glyph): dark-tile icons read as a box inside the launcher's
-  own circle mask (field-reported). Generated from the in-app
-  vectors by `scripts/generate-shortcut-icons.py`.
+  Shortcut icons: Light = transparent black glyphs (approved
+  as-is). Dark (`drawable-night-*`) = opaque full-bleed
+  `widgetSurface` tiles (`#1B1B1B`) with white glyphs — the
+  launcher backgrounds transparent glyphs with its own white
+  circle in both modes, so transparent white night glyphs
+  rendered as empty white circles (field-verified twice) and
+  transparent black glyphs read color-identical to Light
+  (maintainer-reported). The full-bleed tile inverts
+  correctly because the launcher's circle mask clips it to a
+  dark circle; title text at 17sp.
+- **Shortcut icons** are generated from the in-app vectors by
+  `scripts/generate-shortcut-icons.py`: Light glyph-only
+  (transparent bg, black glyph), Dark opaque `#1B1B1B` tile
+  with white glyph (pixel-verified).
 
 ## Parity note
 

@@ -1,12 +1,17 @@
 """Rasterize Essencia vector glyphs for launcher shortcut icons +
 widget picker previews (ADR-0097).
 
-Shortcut icons: transparent-background BLACK glyphs (#111111)
-in every mode. The launcher masks them into its own WHITE
-circle in both device themes (field-verified twice: white
-night glyphs rendered as empty white circles on dark theme);
-black glyphs read correctly on that surface in both modes.
-(The widgets theme-shift; the shortcut circles do not.)
+Shortcut icons — Light: transparent-background BLACK glyphs
+(#111111), unchanged (maintainer-approved as-is). Dark
+(night): opaque full-bleed `widgetSurface` tiles (#1B1B1B)
+with WHITE glyphs. The launcher backgrounds transparent
+glyphs with its own WHITE circle in both modes, so a
+transparent white glyph vanished on dark theme (field-
+verified twice) and a transparent black glyph read
+color-identical to Light. The opaque night tile inverts
+successfully: the launcher's circle mask clips the
+full-bleed tile to a dark circle with a readable white
+glyph.
 
 Widget preview fallback (pre-API31 previewImage): dark tile with
 white glyph, as before.
@@ -27,6 +32,9 @@ DENSITIES = {
     "drawable-xxxhdpi": 192,
 }
 TILE_RGB = (0x17, 0x17, 0x17)
+# Night shortcut tile fill: EssenciaTokens Dark/ExtraDark
+# widgetSurface #1B1B1B (ADR-0097), white glyph on top.
+NIGHT_TILE_RGB = (0x1B, 0x1B, 0x1B)
 
 
 def vector_to_svg(vector_xml: Path, ink: str) -> str:
@@ -70,13 +78,20 @@ def render_glyph(glyph_xml: Path, out_png: Path, glyph_px: int, ink: str) -> Ima
 
 
 def make_shortcut_icon(
-    glyph_xml: Path, out_path: Path, size_px: int, ink: str = "#111111"
+    glyph_xml: Path,
+    out_path: Path,
+    size_px: int,
+    ink: str = "#111111",
+    background_rgb=None,
 ) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     glyph_px = round(size_px * 0.72)
     tmp_png = out_path.with_suffix(".glyph.png")
     glyph = render_glyph(glyph_xml, tmp_png, glyph_px, ink=ink)
-    icon = Image.new("RGBA", (size_px, size_px), (0, 0, 0, 0))
+    background = (
+        background_rgb + (255,) if background_rgb is not None else (0, 0, 0, 0)
+    )
+    icon = Image.new("RGBA", (size_px, size_px), background)
     offset = (size_px - glyph_px) // 2
     icon.alpha_composite(glyph, (offset, offset))
     icon.save(out_path)
@@ -114,6 +129,14 @@ PREVIEW_TILES = {
 for name, glyph in SHORTCUT_ICONS.items():
     for density_dir, size_px in DENSITIES.items():
         make_shortcut_icon(glyph, RES / density_dir / f"{name}.png", size_px)
+        night_dir = density_dir.replace("drawable-", "drawable-night-")
+        make_shortcut_icon(
+            glyph,
+            RES / night_dir / f"{name}.png",
+            size_px,
+            ink="#FFFFFF",
+            background_rgb=NIGHT_TILE_RGB,
+        )
 for name, glyph in PREVIEW_TILES.items():
     for density_dir, size_px in DENSITIES.items():
         make_preview_tile(glyph, RES / density_dir / f"{name}.png", size_px)
