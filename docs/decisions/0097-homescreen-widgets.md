@@ -140,10 +140,12 @@ the same standalone composer, not a new capture path.
   dock glide from the bottom — identical to service-launched
   Essential Key entries (field-reported: direct widget launches
   morphed from the widget's position and read as jank). The
-  **next-task widget keeps the tap-origin morph** (plain
-  MainActivity launch, start and return from the widget's own
-  bounds, like the reference calendar widget) — maintainer
-  request to revert the animation source for that widget only.
+  **next-task widget keeps the tap-origin morph** (direct
+  MainActivity launch — `CLEAR_TASK` fresh start per the
+  launch-task hygiene note above, start and return from the
+  widget's own bounds, like the reference calendar widget) —
+  maintainer request to revert the animation source for that
+  widget only.
 
 ## Consequences
 

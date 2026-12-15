@@ -173,6 +173,31 @@ the maintainer's eyeball/ear verdict, dated, against a build
   paired on the fresh DB. (Destructive — run only against a
   disposable/backup-backed workspace.)
 
+## Homescreen widgets & shortcuts (ADR-0097)
+
+- [x] **Placement + live content**: both 2×2 widgets place from the
+  picker (preview renders, not a placeholder); next-task shows the
+  live earliest pending due task (title ≤3 lines serif 17sp, mono due
+  label bottom-left, red tint only when overdue) and refreshes on
+  task reload / 30 min period.
+- [x] **Theme flip (resource theming)**: flipping device Light ↔ Dark
+  recolors both widgets immediately with no provider refresh — dark
+  device = dark widgets (`widgetSurface #1B1B1B` card + hairline, white
+  Text pill over dark Voice pill), light device = light widgets.
+- [x] **Quick capture (trampoline)**: tapping Text/Voice pills (and
+  long-press Text/Voice shortcuts) opens only the standalone composer
+  with the bottom dock glide; the full app never opens, including
+  after the composer finishes (trampoline own `taskAffinity`).
+- [x] **Next-task morph**: tapping the next-task widget morphs the app
+  open from the widget's bounds and back on return — including when
+  the app task already exists in recents (`CLEAR_TASK` fresh launch).
+- [x] **Shortcut icons**: Light = black glyphs on the launcher's white
+  circle (approved as-is); Dark = adaptive icons — `#1B1B1B` fills the
+  circle edge-to-edge with white glyphs at Light-mode proportions
+  (not invisible white-on-white, not black-on-white identical, not
+  oversized). Long-press **Sync now** runs in the background with no
+  app UI opening.
+
 ## Themes & system bars
 
 - [ ] **Light mode with system dark**: status/navigation bar icons
@@ -210,4 +235,4 @@ the maintainer's eyeball/ear verdict, dated, against a build
 
 | Date | Build | Device | Rows passed | Notes |
 | --- | --- | --- | --- | --- |
-| | | | (list row ids) | |
+| 2026-12-15 | `987c382` (dogfood `android-debug-2026-12-15-widget-dark-glyph-size`) | Nothing phone (A059, Android 17) | Homescreen widgets & shortcuts — all rows | Maintainer-verified on device across the ADR-0097 saga (`f469623`→`987c382`): theme flips, launch-task hygiene (trampoline affinity + `CLEAR_TASK` morph), adaptive dark shortcut icons at final glyph size. |

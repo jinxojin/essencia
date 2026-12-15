@@ -463,6 +463,23 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   (§0/essencia-compose-design intentional-direction rules); vague
   CTAs ("Submit", "OK") or verbs that change mid-flow (§1.12).
 - Fixed heights that break at largest font scale; long strings untested.
+- RemoteViews colors set as recorded actions with baked-in ints:
+  they never re-resolve on a device theme flip (widgets stuck on
+  first render). Widget theming lives in resources
+  (`@color/widget_*` + `values-night`, `drawable-night`) so the
+  launcher re-resolves it (ADR-0097).
+- Transparent-fill assumptions for launcher shortcut icons: the
+  launcher backgrounds transparent glyphs with its own white circle
+  in both modes and shrinks plain PNG tiles inside it. Dark-mode
+  shortcuts need adaptive icons (background layer fills the mask;
+  foreground fraction sized from device screenshots — this launcher
+  renders foregrounds above their canvas fraction).
+- Launch-task interference: a trampoline activity sharing
+  MainActivity's affinity brings the full app task forward under
+  the composer (and reveals it on finish), and a plain `NEW_TASK`
+  to a live task is task-to-front with no launch-bounds morph.
+  Trampolines get their own `taskAffinity`; morph-from-widget
+  entries launch fresh (`CLEAR_TASK`).
 
 ## §4 Review mode
 

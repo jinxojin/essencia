@@ -166,6 +166,9 @@ android/app/src/main/java/dev/essencia/mobile/
   trash/                     Trash screen (restore/purge)
   sync/                      foreground SyncService + state holder
   essentialkey/              AccessibilityService state machine + Shizuku gate (M2)
+  widget/                    Homescreen widgets (next-task + quick capture)
+                             + shortcut trampoline activity (ADR-0097)
+  update/                    In-app self-update checker + install receiver (ADR-0092)
   core/ (generated uniffi/)  generated UniFFI bindings (do not hand-edit)
 ```
 
