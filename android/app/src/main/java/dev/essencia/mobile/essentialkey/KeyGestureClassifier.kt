@@ -129,12 +129,15 @@ class KeyGestureClassifier(
      * Hold deadline reached while still down: fires the hold action
      * once (null = configured "none", gesture swallowed). Caller
      * schedules this [HOLD_MS] after each DOWN and cancels on UP.
+     * [candidateCount] stays intact — [onUp] needs it to decide
+     * whether the matching UP is consumed (a tap-then-hold on
+     * volume-down must swallow its UP, or the leaked key-release
+     * still steps the system volume after the hold fired).
      */
     fun onHoldTimeout(nowMs: Long): GestureAction? {
         if (!isDown || holdFired || nowMs - downAtMs < HOLD_MS) return null
         holdFired = true
         pressCount = 0
-        candidateCount = 0
         return holdActionProvider()
     }
 

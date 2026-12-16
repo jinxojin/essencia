@@ -139,6 +139,20 @@ class KeyGestureClassifierTest {
     }
 
     @Test
+    fun volumeTapThenHoldSwallowsTheRelease() {
+        // Regression (2026-12-16): onHoldTimeout used to reset
+        // candidateCount, so onUp evaluated candidateCount > 1 as
+        // false and leaked the second press's KEY_UP to the system —
+        // the volume stepped *after* the hold action fired.
+        val c = KeyGestureClassifier(KeySource.VOLUME_DOWN)
+        assertFalse(press(c, 0, 100)) // tap 1: passes through to volume
+        assertTrue(c.onDown(300, 0)) // tap 2 begins held: consumed
+        assertEquals(GestureAction.SCREENSHOT_VOICE, c.onHoldTimeout(900))
+        assertTrue(c.onUp()) // release consumed, not leaked to volume
+        assertNull(c.onDecisionTimeout()) // hold consumed the gesture
+    }
+
+    @Test
     fun repeatsDoNotDoubleCount() {
         val c = KeyGestureClassifier(KeySource.ESSENTIAL)
         c.onDown(0, 0)
