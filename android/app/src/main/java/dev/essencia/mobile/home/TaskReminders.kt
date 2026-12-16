@@ -107,7 +107,16 @@ object TaskReminderScheduler {
     private const val ACTION_FIRE = "dev.essencia.mobile.action.TASK_REMINDER"
     private const val REQUEST_CODE = 4702
     private const val CHANNEL_ID = "task_reminders"
-    private const val NOTIFICATION_ID_BASE = 4700
+    // Notification ids must stay disjoint from every other posted
+    // notification: CaptureNotification pins 4711, and the old base
+    // 4700 + hash band (0..1023) covered it — a reminder could have
+    // silently replaced the capture-in-progress notification. The
+    // 10_000 base tops out at 11_023, clear of every other id.
+    internal const val NOTIFICATION_ID_BASE = 10_000
+
+    /** The notification id one task's reminder occupies. */
+    internal fun reminderNotificationId(taskId: String): Int =
+        NOTIFICATION_ID_BASE + (taskId.hashCode() and 0x3FF)
 
     private const val PREFS_NAME = "essencia_task_reminders"
     private const val KEY_ENABLED = "enabled"
@@ -223,7 +232,7 @@ object TaskReminderScheduler {
             return
         }
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        manager.notify(NOTIFICATION_ID_BASE + (task.id.hashCode() and 0x3FF), notification)
+        manager.notify(reminderNotificationId(task.id), notification)
     }
 
     private fun ensureChannel(context: Context) {

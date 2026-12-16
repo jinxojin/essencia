@@ -108,4 +108,18 @@ class TaskRemindersTest {
         val notified = setOf(reminderKey(tasks[1]))
         assertTrue(dueSoonTasks(tasks, now, notified).isEmpty())
     }
+
+    @Test
+    fun notificationIdsAreDisjointFromCaptureNotification() {
+        // CaptureNotification pins id 4711; the old base 4700 + hash
+        // band (0..1023) covered it, so a reminder could replace the
+        // capture-in-progress notification. The 10_000 band must
+        // never reach 4711 and stays clear of SyncService id 41 too.
+        val ids = (0..5_000).map {
+            TaskReminderScheduler.reminderNotificationId("task-$it")
+        }
+        assertTrue(ids.none { it == 4711 })
+        assertTrue(ids.none { it == 41 })
+        assertTrue(ids.all { it in 10_000..11_023 })
+    }
 }
