@@ -156,6 +156,7 @@ class SyncService : Service() {
                         }
                     }
 
+                    var inboundChanges = false
                     val finalText = try {
                         val blobDir = File(filesDir, BLOB_DIR_NAME).apply { mkdirs() }
                         // No shell-computed wanted list: the transport runs
@@ -169,6 +170,10 @@ class SyncService : Service() {
                             blobDir.absolutePath,
                             emptyList(),
                         )
+                        inboundChanges = syncHasInboundChanges(
+                            outcome.applied,
+                            outcome.blobsReceived,
+                        )
                         if (outcome.cancelled) {
                             "Sync cancelled"
                         } else {
@@ -180,6 +185,12 @@ class SyncService : Service() {
                     }
                     sessionActive.set(false)
                     closeOwnedColdHandles()
+                    // Desktop-side task edits may have landed: refresh
+                    // the next-task widget and re-arm the reminder
+                    // chain after the cold handles are closed so both
+                    // refreshers can reopen the vault themselves
+                    // (ADR-0097/0099). Runs off the main thread here.
+                    if (inboundChanges) refreshAfterInboundSync(applicationContext)
                     finishWith(finalText, startId)
                 } finally {
                     sessionActive.set(false)

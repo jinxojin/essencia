@@ -42,7 +42,11 @@ class BackgroundSyncJobService : JobService() {
     override fun onStartJob(params: JobParameters?): Boolean {
         val jobParams = params ?: return false
         if (!jobRunning.compareAndSet(false, true)) {
-            jobFinished(jobParams, false)
+            // A sync is already running on this instance: finish this
+            // job synchronously. Returning false IS the completion
+            // signal — calling jobFinished here too would double-
+            // finish (and mis-signal the platform about the job that
+            // is genuinely still running).
             return false
         }
         try {
@@ -58,9 +62,10 @@ class BackgroundSyncJobService : JobService() {
                 }
             }
         } catch (e: RejectedExecutionException) {
-            // Service is being destroyed (executor shut down).
+            // Service is being destroyed (executor shut down): no
+            // work was scheduled, so the false return below already
+            // reports the job as done — no jobFinished call.
             jobRunning.set(false)
-            jobFinished(jobParams, false)
             return false
         }
         // Work continues asynchronously on the executor.
@@ -93,7 +98,9 @@ class BackgroundSyncJobService : JobService() {
         val liveCore = SyncStateHolder.core
         val liveTransport = SyncStateHolder.transport
         if (liveCore != null && liveTransport != null) {
-            syncWith(liveCore, liveTransport)
+            if (syncWith(liveCore, liveTransport)) {
+                refreshAfterInboundSync(applicationContext)
+            }
             return
         }
         // Cold start: open from the persisted identity, close after.
@@ -102,7 +109,7 @@ class BackgroundSyncJobService : JobService() {
         val dbPath = File(filesDir, "essencia.db").absolutePath
         val core = CoreHandle.open(dbPath, identity.deviceId, identity.vaultKeyBase64)
         val transport = newTransportHandle(core, identity.endpointSecretBase64)
-        try {
+        val inbound = try {
             syncWith(core, transport)
         } finally {
             try {
@@ -116,20 +123,27 @@ class BackgroundSyncJobService : JobService() {
                 // Already closed.
             }
         }
+        // Desktop-side task edits landed while the app was closed:
+        // refresh the widget + re-arm reminders only after the cold
+        // handles are closed, so both refreshers can reopen the
+        // vault themselves.
+        if (inbound) refreshAfterInboundSync(applicationContext)
     }
 
-    private fun syncWith(core: CoreHandle, transport: TransportHandle) {
+    /** True when the session applied inbound changes worth refreshing. */
+    private fun syncWith(core: CoreHandle, transport: TransportHandle): Boolean {
         val peer = core.pairedDevices().firstOrNull { it.nodeId != null }
-            ?: return
+            ?: return false
         val blobDir = File(filesDir, BLOB_DIR_NAME).apply { mkdirs() }
         val multicastLock = acquireMulticastLock()
         activeTransport = transport
         try {
-            transport.syncPeer(
+            val outcome = transport.syncPeer(
                 checkNotNull(peer.nodeId),
                 blobDir.absolutePath,
                 emptyList(),
             )
+            return syncHasInboundChanges(outcome.applied, outcome.blobsReceived)
         } finally {
             activeTransport = null
             releaseMulticastLock(multicastLock)
