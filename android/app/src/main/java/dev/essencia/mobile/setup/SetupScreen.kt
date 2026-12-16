@@ -684,6 +684,8 @@ fun SettingsScreen(
                                 }
                             }
                         } ?: "Measuring media…",
+                        onBackupErrorDismiss = { backupError = null },
+                        onBackupImportErrorDismiss = { backupImportError = null },
                     )
                     SetupPage.Sync -> SettingsSyncPage(
                         deviceId = deviceId,
@@ -706,6 +708,7 @@ fun SettingsScreen(
                         syncPrefsError = syncPrefsError,
                         syncFailures = syncFailures,
                         onClearSyncFailures = { clearSyncFailures() },
+                        onSyncPrefsErrorDismiss = { syncPrefsError = null },
                     )
                     SetupPage.About -> SettingsAboutPage()
                 }

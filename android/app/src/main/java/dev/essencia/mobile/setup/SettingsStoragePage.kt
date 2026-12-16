@@ -38,6 +38,10 @@ internal fun SettingsStoragePage(
     backupIncludeMedia: Boolean = true,
     onBackupIncludeMediaChange: (Boolean) -> Unit = {},
     backupMediaSummaryText: String? = null,
+    // Dismissal clears the SetupScreen-owned errors so an identical
+    // failure repeating later shows the toast again.
+    onBackupErrorDismiss: () -> Unit = {},
+    onBackupImportErrorDismiss: () -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
 val context = LocalContext.current
@@ -138,11 +142,13 @@ val context = LocalContext.current
             )
         }
         // Floating global toasts (2026-12-15): pinned until dismissed.
+        // Dismissal clears the owned error so a repeated identical
+        // failure re-triggers the toast.
         LaunchedEffect(backupError) {
-            backupError?.let { AppToasts.show(it) }
+            backupError?.let { AppToasts.show(it, onBackupErrorDismiss) }
         }
         LaunchedEffect(backupImportError) {
-            backupImportError?.let { AppToasts.show(it) }
+            backupImportError?.let { AppToasts.show(it, onBackupImportErrorDismiss) }
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()

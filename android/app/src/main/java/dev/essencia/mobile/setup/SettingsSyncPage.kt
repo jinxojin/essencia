@@ -44,12 +44,17 @@ internal fun SettingsSyncPage(
     syncPrefsError: String? = null,
     syncFailures: List<SyncFailureFfi> = emptyList(),
     onClearSyncFailures: () -> Unit = {},
+    // Dismissal clears the SetupScreen-owned error so an identical
+    // failure repeating later shows the toast again.
+    onSyncPrefsErrorDismiss: () -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
 
     // Floating global toast (2026-12-15): pinned until dismissed.
+    // Dismissal clears the owned error so a repeated identical
+    // failure re-triggers the toast.
     LaunchedEffect(syncPrefsError) {
-        syncPrefsError?.let { AppToasts.show(it) }
+        syncPrefsError?.let { AppToasts.show(it, onSyncPrefsErrorDismiss) }
     }
 
     if (deviceId != null) {

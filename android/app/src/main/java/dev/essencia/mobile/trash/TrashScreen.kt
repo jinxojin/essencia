@@ -93,16 +93,24 @@ fun TrashScreen(
         // 30-day retention sweep first (ADR-0075): anything trashed
         // over 30 days ago is purged forever before the list loads,
         // so expired items never render. The scaffold count refreshes
-        // when the sweep actually removed something.
-        val loaded = withContext(Dispatchers.IO) {
-            val purged = runCatching {
-                core.purgeExpiredTrash(localTimestampNow())
-            }.getOrDefault(0u)
-            Triple(purged, core.listTrashedCaptures(50u), core.listTasks(500u))
+        // when the sweep actually removed something. A failing vault
+        // read surfaces as the error toast instead of crashing the
+        // effect's coroutine (cancellation still propagates).
+        try {
+            val loaded = withContext(Dispatchers.IO) {
+                val purged = runCatching {
+                    core.purgeExpiredTrash(localTimestampNow())
+                }.getOrDefault(0u)
+                Triple(purged, core.listTrashedCaptures(50u), core.listTasks(500u))
+            }
+            items = loaded.second
+            allTasks = loaded.third
+            if (loaded.first > 0u) onChanged()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: "could not load the trash"
         }
-        items = loaded.second
-        allTasks = loaded.third
-        if (loaded.first > 0u) onChanged()
     }
 
     fun reload() {
@@ -162,8 +170,11 @@ fun TrashScreen(
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         // Floating global toast (2026-12-15): pinned until dismissed.
+        // Dismissal clears the source error, so an identical failure
+        // happening again re-triggers the toast (same value alone
+        // would not re-run the LaunchedEffect).
         LaunchedEffect(error) {
-            error?.let { AppToasts.show(it) }
+            error?.let { AppToasts.show(it) { error = null } }
         }
         if (items.isNotEmpty()) {
             EssenciaButton(
