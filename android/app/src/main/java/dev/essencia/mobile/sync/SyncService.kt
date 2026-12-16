@@ -75,6 +75,7 @@ class SyncService : Service() {
         if (intent?.action == ACTION_CANCEL) {
             try {
                 SyncStateHolder.transport?.cancel()
+                ownedTransport?.cancel()
             } catch (e: Exception) {
                 // Nothing to surface: the session is ending regardless.
             }
