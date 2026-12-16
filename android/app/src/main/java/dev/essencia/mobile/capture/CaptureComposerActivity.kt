@@ -265,7 +265,13 @@ class CaptureComposerActivity : ComponentActivity() {
         // Leaving without Stop discards the in-progress recording
         // (never attached); the temp screenshot is deleted either
         // way (saved captures own their blob copy by now — ADR-0052).
-        runCatching { recorder?.stop() }
+        // The recorder stop runs off the main thread: stop() joins
+        // the capture thread (up to 2s) and does file IO. The
+        // composer's own dispose deletes the discarded .wav (and a
+        // second stop here is idempotent under the recorder lock).
+        val abandonedRecorder = recorder
+        recorder = null
+        Thread { runCatching { abandonedRecorder?.stop() } }.start()
         tempImagePath?.let { runCatching { File(it).delete() } }
         super.onDestroy()
     }

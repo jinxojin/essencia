@@ -73,6 +73,14 @@ class VoiceRecorder(context: Context) {
 
     private val appContext = context.applicationContext
 
+    /** Guards [start]/[stop]/[stopInternal] together. The composer
+     *  starts the recorder on a short-lived thread and stops it from
+     *  dispose/onDestroy on another one, so the two can overlap;
+     *  unsynchronized they interleaved (stop cleared fields a
+     *  concurrent start was publishing), orphaning a recording
+     *  thread and its .wav file. */
+    private val lock = Any()
+
     private val recording = AtomicBoolean(false)
     private val dataBytes = AtomicLong(0)
     @Volatile private var startedAtMs: Long = 0
@@ -94,8 +102,11 @@ class VoiceRecorder(context: Context) {
     fun elapsedMs(): Long =
         if (recording.get()) System.currentTimeMillis() - startedAtMs else 0L
 
-    /** Starts recording into [file]; false when the mic cannot start. */
-    fun start(file: File): Boolean {
+    /** Starts recording into [file]; false when the mic cannot start.
+     *  Runs under [lock] together with [stop]/[stopInternal]. Every
+     *  failure path AFTER the .wav was created deletes it, so a
+     *  failed start never leaves an orphan file in filesDir/audio. */
+    fun start(file: File): Boolean = synchronized(lock) {
         if (recording.get()) return false
         if (
             ContextCompat.checkSelfPermission(
@@ -133,6 +144,9 @@ class VoiceRecorder(context: Context) {
             }
         } catch (e: Exception) {
             recorder.release()
+            // FileOutputStream creates the file even when the header
+            // write fails — a start that never began must not leak it.
+            runCatching { file.delete() }
             return false
         }
         audioRecord = recorder
@@ -143,6 +157,8 @@ class VoiceRecorder(context: Context) {
         startedAtMs = System.currentTimeMillis()
         recorder.startRecording()
         if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            // stopInternal releases mic + stream and deletes the
+            // abandoned .wav (caller holds [lock] via this block).
             stopInternal()
             return false
         }
@@ -170,15 +186,30 @@ class VoiceRecorder(context: Context) {
             isDaemon = true
             start()
         }
-        return true
+        true
     }
 
     /** Stops, patches the WAV header, returns the duration in ms.
      *  Idempotent and safe from any partial-start state: a failed
      *  start (recorder created but never recording) or a second
-     *  stop must clean up without throwing. */
-    fun stop(): Long {
+     *  stop must clean up without throwing. Runs under [lock]: a
+     *  concurrent start cannot publish half-set fields while this
+     *  teardown reads them. */
+    fun stop(): Long = synchronized(lock) {
         val wasRecording = recording.getAndSet(false)
+        // Stop the AudioRecord BEFORE the join: read() returns as
+        // soon as the recorder stops, so the capture thread ends
+        // within the join and every byte it wrote is counted before
+        // the header patch. Joining first could burn the whole
+        // timeout on a blocked read and then close the stream while
+        // the thread was still writing to it.
+        try {
+            audioRecord?.stop()
+        } catch (e: Exception) {
+            // Never started (or already stopped): release below is
+            // the cleanup that matters; a throw here used to crash
+            // the caller out of stop() entirely.
+        }
         val recThread = thread
         if (recThread !== Thread.currentThread()) {
             try {
@@ -215,13 +246,6 @@ class VoiceRecorder(context: Context) {
             }
         }
         try {
-            audioRecord?.stop()
-        } catch (e: Exception) {
-            // Never started (or already stopped): release below is
-            // the cleanup that matters; a throw here used to crash
-            // the caller out of stop() entirely.
-        }
-        try {
             audioRecord?.release()
         } catch (e: Exception) {
             // Already released.
@@ -236,6 +260,9 @@ class VoiceRecorder(context: Context) {
         }
     }
 
+    /** Abandons a partially-started recording (caller must hold
+     *  [lock]): releases the mic and stream AND deletes the
+     *  never-recorded .wav so filesDir/audio cannot leak. */
     private fun stopInternal() {
         recording.set(false)
         levelInternal = 0f
@@ -244,7 +271,11 @@ class VoiceRecorder(context: Context) {
         } catch (e: Exception) {
             // Not started yet; releasing below is enough.
         }
-        audioRecord?.release()
+        try {
+            audioRecord?.release()
+        } catch (e: Exception) {
+            // Already released.
+        }
         audioRecord = null
         try {
             output?.close()
@@ -252,6 +283,17 @@ class VoiceRecorder(context: Context) {
             // Already closed; nothing to surface during cleanup.
         }
         output = null
+        currentFile?.let { runCatching { it.delete() } }
+        currentFile = null
         thread = null
     }
+}
+
+/** Deletes a recorded .wav that never became a capture — cancel,
+ *  mode switch, failed save, or a start that completed after the
+ *  composer was already disposed. A submitted recording belongs to
+ *  the saved capture's `audio_path` and must stay. Idempotent. */
+internal fun deleteUnsubmittedRecording(file: File?, submitted: Boolean): Boolean {
+    if (submitted || file == null) return false
+    return runCatching { file.delete() }.getOrDefault(false)
 }

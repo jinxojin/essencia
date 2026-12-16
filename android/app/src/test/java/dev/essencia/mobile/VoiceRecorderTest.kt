@@ -1,9 +1,13 @@
 package dev.essencia.mobile
 
+import dev.essencia.mobile.capture.deleteUnsubmittedRecording
 import dev.essencia.mobile.capture.frameRmsLevel
 import dev.essencia.mobile.capture.wavHeader
+import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceRecorderTest {
@@ -66,5 +70,44 @@ class VoiceRecorderTest {
         val header = wavHeader(16_000, 0)
         assertEquals(36, intLe(header, 4))
         assertEquals(0, intLe(header, 40))
+    }
+
+    // Discarded-recording file lifecycle (race fix): every .wav that
+    // never became a capture (cancel / mode switch / failed save /
+    // failed start) is deleted from filesDir/audio; a submitted one
+    // belongs to the capture's audio_path and must survive.
+    private fun tempWav(): File =
+        File.createTempFile("voice-", ".wav").apply { writeBytes(wavHeader(16_000, 0)) }
+
+    @Test
+    fun unsubmittedRecordingFileIsDeleted() {
+        val file = tempWav()
+        try {
+            assertTrue(deleteUnsubmittedRecording(file, submitted = false))
+            assertFalse(file.exists())
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun submittedRecordingFileSurvives() {
+        val file = tempWav()
+        try {
+            assertFalse(deleteUnsubmittedRecording(file, submitted = true))
+            assertTrue(file.exists())
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun discardCleanupIsIdempotentAndNullSafe() {
+        val file = tempWav()
+        assertTrue(deleteUnsubmittedRecording(file, submitted = false))
+        // Second dispose pass (activity onDestroy + compose dispose):
+        // the file is gone, nothing throws, nothing reports a delete.
+        assertFalse(deleteUnsubmittedRecording(file, submitted = false))
+        assertFalse(deleteUnsubmittedRecording(null, submitted = false))
     }
 }

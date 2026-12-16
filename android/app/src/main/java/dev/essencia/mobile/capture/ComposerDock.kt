@@ -48,6 +48,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 import android.os.Handler
 import android.os.Looper
@@ -152,6 +153,12 @@ internal fun VoiceComposer(
     var saving by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
     var recordingFile by remember { mutableStateOf<File?>(null) }
+    // Set when this composer leaves composition. A background
+    // start() that lands after dispose raced the dispose-stop (the
+    // recorder lock makes stop() and start() atomic but cannot order
+    // them): that recording must undo itself instead of orphaning a
+    // live recording over the next mode.
+    val disposed = remember { AtomicBoolean(false) }
 
     // Single submit path (ADR-0065): the yellow send button and
     // the hold-to-talk key-lift both land here — stop, finalize
@@ -217,11 +224,23 @@ internal fun VoiceComposer(
         }
     }
 
+    // Background-start landing (see startRecording): if the composer
+    // already disposed, this start won the race against the
+    // dispose-stop — undo it (stop + delete) instead of recording
+    // live over the next mode.
+    fun handleStarted(file: File) {
+        if (disposed.get()) {
+            discardStartedRecording(recorder, file)
+        } else {
+            onRecordingStarted(file)
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         if (granted) {
-            startRecording(context, recorder) { file -> onRecordingStarted(file) }
+            startRecording(context, recorder, ::handleStarted)
         } else {
             denied = true
         }
@@ -233,7 +252,7 @@ internal fun VoiceComposer(
             Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            startRecording(context, recorder) { file -> onRecordingStarted(file) }
+            startRecording(context, recorder, ::handleStarted)
         } else {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -251,8 +270,21 @@ internal fun VoiceComposer(
     // (ADR-0042), exactly like Cancel/Back did: stop the recorder
     // so no orphan recording keeps running over the text mode.
     // stop() is idempotent, so the post-save dispose is a no-op.
+    // The stop AND the discarded-file delete run off the main
+    // thread: stop() joins the capture thread (up to 2s) and does
+    // file IO, and onDispose runs on the main thread. A recording
+    // that was submitted (saved) belongs to the capture's
+    // audio_path and is never deleted here.
     DisposableEffect(recorder) {
-        onDispose { runCatching { recorder.stop() } }
+        onDispose {
+            disposed.set(true)
+            val discardFile = recordingFile
+            val wasSubmitted = submitted
+            Thread {
+                runCatching { recorder.stop() }
+                deleteUnsubmittedRecording(discardFile, wasSubmitted)
+            }.start()
+        }
     }
 
     if (denied) {
@@ -337,8 +369,9 @@ internal fun startRecording(
 ) {
     // VoiceRecorder.start blocks on AudioRecord init; callers are
     // composition/permission callbacks — keep it off the main path
-    // via a short-lived thread (recorder itself is thread-safe
-    // around start/stop, matching CaptureProcessor's IO usage).
+    // via a short-lived thread (VoiceRecorder's start/stop are
+    // lock-synchronized against each other, matching Capture-
+    // Processor's IO usage).
     Thread {
         val dir = File(context.applicationContext.filesDir, "audio").apply { mkdirs() }
         val file = File(dir, "voice-${System.currentTimeMillis()}.wav")
@@ -346,5 +379,15 @@ internal fun startRecording(
         if (started) {
             Handler(Looper.getMainLooper()).post { onStarted(file) }
         }
+    }.start()
+}
+
+/** Undoes a start that landed after the composer was disposed (see
+ *  [disposed] in VoiceComposer): stops the recorder and deletes the
+ *  never-submitted .wav, both off the main thread. */
+internal fun discardStartedRecording(recorder: VoiceRecorder, file: File) {
+    Thread {
+        runCatching { recorder.stop() }
+        deleteUnsubmittedRecording(file, submitted = false)
     }.start()
 }
