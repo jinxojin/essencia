@@ -231,9 +231,11 @@ class MainActivity : ComponentActivity() {
                     service.captureScreen(
                         400,
                         dev.essencia.mobile.capture.CaptureComposerActivity.MODE_VOICE,
-                        // Assistant gesture = power still held:
-                        // hold-to-talk armed (ADR-0065).
-                        holdToTalk = true,
+                        // Power-button voice is tap-to-talk,
+                        // NEVER hold-to-talk (ADR-0102): holding
+                        // POWER while speaking crosses Android's
+                        // ~10s hardware forced-reboot threshold.
+                        holdToTalk = false,
                         pushToTalkSource =
                             dev.essencia.mobile.capture.PushToTalkSource
                                 .POWER_BUTTON,
