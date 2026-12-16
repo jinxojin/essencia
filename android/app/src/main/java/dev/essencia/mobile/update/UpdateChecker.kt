@@ -102,6 +102,16 @@ internal fun resolveSha256(asset: ReleaseAsset, checksumText: String?): String? 
     return token.takeIf { Regex("""^[0-9a-fA-F]{64}$""").matches(it) }?.lowercase()
 }
 
+/**
+ * Secret-free, user-presentable wording for a PackageInstaller
+ * status callback that is not success/confirmation-pending (see
+ * [UpdateInstallReceiver]). Prefers the installer's own
+ * `EXTRA_STATUS_MESSAGE`, falling back to the raw status code so a
+ * failure is never surfaced as a blank message. Pure.
+ */
+internal fun describeInstallStatus(status: Int, statusMessage: String?): String =
+    if (statusMessage.isNullOrBlank()) "Install failed (status $status)" else statusMessage
+
 // ---------------------------------------------------------------------------
 // Minimal GitHub-release JSON extraction. Deliberately field-scoped
 // (no general JSON parser): tag/published_at are the first matches,
@@ -165,11 +175,17 @@ internal fun topLevelObjects(json: String): List<String> {
  * Newest release by `published_at` in a list response. GitHub's
  * list order is NOT chronological in practice (field-reported
  * 2026-12-14: the newest cut came back last) — never trust
- * position; take the max publication time.
+ * position; take the max publication time. Releases with no
+ * installable APK asset are filtered out first: a notes-only or
+ * tarball-only cut is still the newest publication and would
+ * otherwise hijack the slot, then fail at download time with
+ * "no APK asset" (field-reported 2026-12-15).
  */
 internal fun parseNewestRelease(json: String): ReleaseInfo? =
     newestRelease(
-        topLevelObjects(json).mapNotNull { parseReleaseObject(it) },
+        topLevelObjects(json)
+            .mapNotNull { parseReleaseObject(it) }
+            .filter { pickApkAsset(it.assets) != null },
     )
 
 /** Newest candidate by publication time, ignoring nulls. Used to

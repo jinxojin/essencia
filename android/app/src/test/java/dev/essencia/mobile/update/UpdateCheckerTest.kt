@@ -180,4 +180,57 @@ class UpdateCheckerTest {
         assertNull(parseNewestRelease("garbage"))
     }
 
+    @Test
+    fun releaseWithoutApkAssetCannotHijackNewest() {
+        // Field-reported 2026-12-15: a notes/tarball-only cut is the
+        // newest publication by time, so picking it made every check
+        // fail with "release has no APK asset" while the real,
+        // installable cut sat behind it. Only APK-bearing releases
+        // compete for the newest slot now.
+        val notesOnly = """
+            {
+              "tag_name": "notes-only",
+              "published_at": "2026-12-15T09:00:00Z",
+              "assets": [
+                { "name": "release-notes.md", "size": 512, "browser_download_url": "https://example.invalid/notes.md" },
+                { "name": "essencia-source.tar.gz", "size": 12000, "browser_download_url": "https://example.invalid/src.tar.gz" }
+              ]
+            }
+        """.trimIndent()
+        val withApk = sampleReleaseJson.replace("android-debug-2026-12-12-r9", "apk-cut")
+        assertEquals("apk-cut", parseNewestRelease("[$withApk, $notesOnly]")?.tagName)
+        assertEquals("apk-cut", parseNewestRelease("[$notesOnly, $withApk]")?.tagName)
+        assertNull(parseNewestRelease("[$notesOnly]"))
+    }
+
+    // -- install-session failure forwarding (UpdateInstallReceiver) --
+
+    @Test
+    fun installFailureWordingPrefersInstallerMessage() {
+        // Literal PackageInstaller status codes: STATUS_FAILURE = 1,
+        // STATUS_FAILURE_INVALID = 6 (android.content.pm).
+        assertEquals(
+            "INVALID_APK: Unexpected magic value",
+            describeInstallStatus(6, "INVALID_APK: Unexpected magic value"),
+        )
+        assertEquals("Install failed (status 1)", describeInstallStatus(1, null))
+        assertEquals("Install failed (status 2)", describeInstallStatus(2, "   "))
+    }
+
+    @Test
+    fun failedInstallReachesConfirmationStore() {
+        // Failures used to be log-only: the About page stayed on
+        // "Installing…" with dead buttons forever. markFailed stores
+        // the message and wakes the UI listener.
+        var woken = 0
+        InstallConfirmationStore.failureListener = { woken++ }
+        InstallConfirmationStore.markFailed("Install failed (status 1)")
+        assertEquals("Install failed (status 1)", InstallConfirmationStore.failureMessage)
+        assertEquals(1, woken)
+        // A failed session must not leave a stale confirmation intent.
+        assertNull(InstallConfirmationStore.pendingConfirmation)
+        InstallConfirmationStore.failureListener = null
+        InstallConfirmationStore.failureMessage = null
+    }
+
 }

@@ -32,6 +32,16 @@ object InstallConfirmationStore {
     @Volatile
     var successListener: (() -> Unit)? = null
 
+    // Set on any failure status (see [UpdateInstallReceiver]) so the
+    // About page can reset its install buttons and surface the
+    // installer's message instead of hanging on "Installing…" —
+    // failures used to be log-only (field-reported 2026-12-15).
+    @Volatile
+    var failureMessage: String? = null
+
+    @Volatile
+    var failureListener: (() -> Unit)? = null
+
     fun offer(intent: Intent) {
         pendingConfirmation = intent
         listener?.invoke()
@@ -40,6 +50,14 @@ object InstallConfirmationStore {
     fun markSucceeded() {
         installSucceeded = true
         successListener?.invoke()
+    }
+
+    /** Records a PackageInstaller failure and wakes the UI. */
+    fun markFailed(message: String) {
+        failureMessage = message
+        // A failed session can never produce a usable confirmation.
+        pendingConfirmation = null
+        failureListener?.invoke()
     }
 
     fun take(): Intent? {
@@ -54,8 +72,10 @@ object InstallConfirmationStore {
  * (ADR-0092). `STATUS_PENDING_USER_ACTION` stores the system
  * installer intent for the UI's Confirm button (see
  * [InstallConfirmationStore]). On success the app process is
- * replaced by the system; relaunch main best-effort. Failures log
- * only — a callback must never crash the app.
+ * replaced by the system; relaunch main best-effort. Failure
+ * statuses are logged AND forwarded to
+ * [InstallConfirmationStore.markFailed] so the About page can
+ * recover; a callback must never crash the app.
  */
 class UpdateInstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -80,11 +100,18 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                         context.startActivity(launch)
                     }
                 }
-                else -> Log.w(
-                    "EssenciaUpdate",
-                    "install session status=$status message=" +
+                else -> {
+                    // Every failure status (FAILURE, ABORTED, BLOCKED,
+                    // INVALID, …) must reach the UI: log-only failures
+                    // left the About page stuck on "Installing…" with
+                    // the buttons dead (field-reported 2026-12-15).
+                    val message = describeInstallStatus(
+                        status,
                         intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE),
-                )
+                    )
+                    Log.w("EssenciaUpdate", "install session status=$status message=$message")
+                    InstallConfirmationStore.markFailed(message)
+                }
             }
         } catch (e: Exception) {
             Log.w("EssenciaUpdate", "install callback failed: ${e.message}")

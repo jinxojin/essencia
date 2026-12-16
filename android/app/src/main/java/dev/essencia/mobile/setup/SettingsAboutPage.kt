@@ -120,9 +120,21 @@ internal fun SettingsAboutPage() {
             installing = false
             status = "Updated."
         }
+        InstallConfirmationStore.failureListener = {
+            // PackageInstaller reported a failure (see
+            // UpdateInstallReceiver): drop out of the install
+            // buttons and surface the installer's message instead
+            // of hanging on "Installing…" forever.
+            busy = false
+            installing = false
+            confirmReady = false
+            status = "Install failed: " +
+                (InstallConfirmationStore.failureMessage ?: "unknown error")
+        }
         onDispose {
             InstallConfirmationStore.listener = null
             InstallConfirmationStore.successListener = null
+            InstallConfirmationStore.failureListener = null
         }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -187,6 +199,7 @@ internal fun SettingsAboutPage() {
     fun downloadAndInstall(release: ReleaseInfo) {
         InstallConfirmationStore.take()
         InstallConfirmationStore.installSucceeded = false
+        InstallConfirmationStore.failureMessage = null
         confirmReady = false
         installing = false
         busy = true
