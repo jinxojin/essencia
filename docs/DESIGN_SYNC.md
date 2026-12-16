@@ -49,6 +49,12 @@ read there, never restate from memory).
 6. **Desktop ADR wins by default.** Where a desktop ADR and this
    register disagree, the desktop ADR wins until a mobile ADR
    records the divergence (mobile `AGENTS.md`).
+7. **Bidirectional lockstep.** Whenever either desktop or mobile
+   ships a change to a shared contract (tokens, schema/migrations,
+   core/transport, AI extraction prompt/presets, backup, reminders,
+   or parity features), the sibling repo must either mirror it in
+   the same session or record an explicit follow-up row here and in
+   `TASKS.md` in the same commit — no silent drift.
 
 ## Decision checklist (run before building any cross-platform feature)
 
@@ -74,7 +80,7 @@ read there, never restate from memory).
 | Sync protocol, pairing, sealing, tombstones | Peer sync (Phase A/B) | Peer sync | **Same** wire; UI placement differs |
 | Backup format (`backup.json` + Markdown files, core-rendered) | Export (records-only) | Export via SAF + **import merge** (mobile-only, ADR-0075) + optional **`media/<hash>` sidecar** (default on, ADR-0096) | **Same JSON schema**; media sidecar + import are mobile-ahead — desktop adoption open |
 | Trash (30-day purge + empty) | Yes | Yes | **Same** semantics |
-| AI extraction contract (built-in prompt, JSON schema, fallback honesty) | Desktop prompt | Mobile prompt v3 (bench-tuned): same schema/gate/due/list hard rules + writing-style block (no narrator voice, sentence-case titles, complete-sentence summaries, topical-only tags), bracket-only non-speech rule, must-extract-reminders rule, no worked examples — bench showed examples hijack high-fidelity quants (ADR-0098 as amended); mobile *extra instructions* append locally, unsynced (ADR-0084) | **Recorded divergence** (ADR-0098): field scan of 70 processed captures showed narrator-voice/meta-leakage prose from the desktop-identical prompt on the small packs; semantics unchanged, wording may differ per platform until desktop adopts |
+| AI extraction contract (built-in prompt, JSON schema, fallback honesty) | **Prompt v6** (`src/integrations/ai/llm.rs`, 2026-12-16): rules-only ADR-0098 style block + v6 clock-time leak fix (`omit due_text` when untimed), explicit relevant-image `keep_image: true` branch, verbatim codes/addresses/URLs + input-language rule | **Prompt v6** (`crates/essencia-inference/src/prompt.rs`, 2026-12-16): identical rules to desktop (model-name clause names Qwen 3.5); mobile *extra instructions* append locally, unsynced (ADR-0084); 38-case strict bench (`scripts/prompt-bench.py`) | **Same** (Prompt v6 parity restored 2026-12-16, ADR-0098 as amended) |
 | AI field ownership on save/enrich | ADR-0005 | ADR-0005 | **Same** |
 | Smart-collection rules + related ranking | `derive` (source of policy) | Same `derive` via FFI | **Same** semantics (D2) |
 | Collections UI | Dedicated view, live counts, browse members | Manual + smart pills/toggles on the **Collections sub-tab** (list view first — collections only, no captures until one is picked; smart via core-derived `smart_collection_members`) + inspector smart rows; create from the create-only New sheet (floating **New** button above the dock in list view); **rename/delete by swiping list rows** (right = rename, left = delete, snap-back + confirm sheets; `rename_collection` FFI stamped+logged like delete) | **Open gap** (ADR-0079/0086) |
@@ -93,11 +99,11 @@ read there, never restate from memory).
 | Settings IA | Drill-down tabs (Appearance/Local AI/Hotkeys/Storage/Integrations/About) | Drill-down pages (Appearance/Local AI/Capture/Storage/Sync/About) | **Different form**; groups mirror jobs |
 | App self-update | None (package-manager updates) | Settings → About: manual check of public GitHub releases, checksum-verified PackageInstaller handoff (ADR-0092) | **Mobile-only platform feature**; repo made public 2026-12-14 to serve it; needs CI signing secrets for the production chain |
 | Homescreen widgets | — | 2×2 next-task (live vault read; tap morphs open/return from widget bounds via `CLEAR_TASK` fresh launch) + 2×2 Text/Voice quick-capture pill buttons via trampoline (own `taskAffinity` — full app never opens) into the standalone composer no-screenshot branch, bottom-glide only; long-press app shortcuts Text/Voice/Sync via the same trampoline (Sync runs in background via SyncService cold-open). Theming is resource-based and device-matched (dark card = mobile-only `widgetSurface #1B1B1B` token); shortcut icons: Light transparent black glyphs, Dark adaptive icons (`#1B1B1B` background fills the circle, white glyphs at Light proportions) (ADR-0097) | **Mobile-only platform feature** |
-| Due-task reminders | — | Opt-in (default off) exact-alarm notification 30 min before a timed due task; single-chain scheduler, deduped per task@due, vault-fresh reads (ADR-0099) | **Mobile-only platform feature** (desktop parity open) |
+| Due-task reminders | Opt-in (default off) T−30 lead + 15m grace window, `(task_id, due_at)` dedup, Settings → Appearance switch, global toast + Linux `notify-send` (Desktop ADR-0010) | Opt-in (default off) exact-alarm notification 30 min before a timed due task; single-chain scheduler, deduped per task@due, vault-fresh reads (ADR-0099) | **Same semantics**, different form (OS notification mechanism) |
 | Navigation IA | Sidebar (For you/Library/Collections) + Search overlay | Dock tabs (For You/Library/Search/Settings) | **Different form** |
 | Design tokens, palettes, Execute/red rules, type budgets | Canonical `TOKENS.toml` (`radius.medium = 20` since ADR-0095 overwrote the old 8px cap on both platforms) | Mirrored + verified by test | **Same** |
 | Capture composer bar | Hotkey/modal capture (no persistent bar) | Full-width yellow stadium bar, ink-on-yellow, ink send circle (ADR-0094) | **Different form** (platform); palette values canonical |
-| Accessibility bar | WCAG target; keyboard audit tracked desktop-side | WCAG + TalkBack/48dp/reduced-motion (ADR-0080) | **Same bar**, platform mechanics differ |
+| Accessibility bar | Automated WCAG 2.1 AA contrast suite (`src/ui/theme/mod.rs`), Tab/Shift+Tab focus fallback, media-only tooltips (`docs/ACCESSIBILITY.md`) | WCAG + TalkBack/48dp/reduced-motion (ADR-0080) | **Same bar**, platform mechanics differ |
 | Clipboard capture | Focus auto-probe (text, 4,096-char cap) + `CLIPBOARD DETECTED` banner; paste ingest in quick capture | Foreground-resume probe (text **+ image**) + scaffold banner; capture stores full text re-read at tap (ADR-0089) | **Same job, different form**; image probe + full-text body are mobile-ahead |
 | Capture entry (clipboard-adjacent) | Hotkeys/`--trigger` | + QS tile/notification/gesture Open foreground the app, which also probes | **Different form** (platform) |
 | Web-link captures | First-class kind + inspector links | Synced web captures render; no dedicated link intake | **Open gap** (minor) |

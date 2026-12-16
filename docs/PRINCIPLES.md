@@ -153,15 +153,22 @@ pre-M1 decision).
 
 ## Coordination protocol with the desktop repo
 
-The desktop repo is maintained by a separate agent. This repo's lead
-does not edit it. Cross-repo changes go through artifacts, in order:
-(1) mobile ADR recording the proposal, (2) a coordination item in
-mobile `TASKS.md` §M4 naming the exact desktop-side change (ADR needed
-there, migration allocation, ingress/dual-write), (3) `desktop_compat`
-test as the automated tripwire. Desktop-owned facts (tokens, migration
-numbers/text, MSRV floor, product identity) are read from the desktop
-repo, never restated from memory. The current itemized ask list for the
-desktop team is `docs/DESKTOP_HANDOFF.md` (D1–D12).
+Desktop (`open-essential`) and mobile (`essencia-mobile`) move in
+**bidirectional lockstep** on all shared contracts (design tokens,
+migrations, `essencia-core` / `essencia-transport`, AI extraction
+`SYSTEM_PROMPT` and model presets, backup format, due-task reminders,
+and user-facing parity features). When orchestrated jointly, mirror
+shared-contract changes in both repos in the same session and update
+`docs/DESIGN_SYNC.md` in the same commit. When a change is worked on in
+only one repo, cross-repo follow-ups go through artifacts immediately,
+in order: (1) ADR recording any deliberate divergence or contract
+change, (2) a `docs/DESIGN_SYNC.md` row update + coordination item in
+`TASKS.md` naming the exact sibling-repo action, (3) `desktop_compat`
+and `TokensParityTest` as automated tripwires. Desktop-owned facts
+(tokens, migration numbers/text, MSRV floor, product identity) are read
+from the desktop repo, never restated from memory. The historical
+itemized ask list for the desktop team is `docs/DESKTOP_HANDOFF.md`
+(D1–D12).
 
 ## Open decisions before M1 build-out (tracked in TASKS.md)
 

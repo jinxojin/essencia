@@ -92,7 +92,8 @@
       ],
       "summary_not_contains": [
         "plummer"
-      ]
+      ],
+      "due_empty": true
     }
   },
   {
@@ -104,6 +105,7 @@
       "task_contains": [
         "rice"
       ],
+      "task_count_max": 1,
       "summary_contains": [
         "rice"
       ]
@@ -128,6 +130,7 @@
     "image": null,
     "expect": {
       "task_count_min": 2,
+      "due_empty": true,
       "summary_contains": [
         "bank"
       ]
@@ -220,8 +223,9 @@
       "task_contains": [
         "medicine"
       ],
-      "summary_contains": [
-        "medicine"
+      "summary_contains_any": [
+        "medicine",
+        "medication"
       ]
     }
   },
@@ -397,7 +401,8 @@
       ],
       "task_contains": [
         "mom"
-      ]
+      ],
+      "due_empty": true
     }
   },
   {
@@ -420,6 +425,8 @@
     "utterance": "get milk, eggs, bread, coffee",
     "image": null,
     "expect": {
+      "task_count_max": 1,
+      "due_empty": true,
       "summary_contains": [
         "milk"
       ],
@@ -437,7 +444,7 @@
     "utterance": "",
     "image": "bench_cafe.png",
     "expect": {
-      "keep_image": null,
+      "keep_image": true,
       "summary_contains": [
         "Kaiya"
       ],
@@ -453,7 +460,7 @@
     "utterance": "",
     "image": "bench_todo_list.png",
     "expect": {
-      "keep_image": null,
+      "keep_image": true,
       "summary_contains": [
         "Tent"
       ],
@@ -469,7 +476,7 @@
     "utterance": "",
     "image": "bench_lockscreen.png",
     "expect": {
-      "keep_image": null,
+      "keep_image": false,
       "summary_not_contains": [
         "the user",
         "Screenshot of"
@@ -502,6 +509,49 @@
       "keep_image": true,
       "summary_contains": [
         "Tent"
+      ]
+    }
+  },
+  {
+    "id": "ref-wifi-password",
+    "kind": "note",
+    "utterance": "Studio Wi-Fi password is Kestrel-992",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "Kestrel-992"
+      ],
+      "tasks_empty": true
+    }
+  },
+  {
+    "id": "ref-url-crate",
+    "kind": "note",
+    "utterance": "check out https://docs.rs/iroh for peer relay docs later",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "https://docs.rs/iroh"
+      ],
+      "due_empty": true
+    }
+  },
+  {
+    "id": "email-snippet-event",
+    "kind": "note",
+    "utterance": "From: Alex — Hi, confirming our design review on Thursday at 10:30 in Room 4B. Please bring the Q3 metrics deck.",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "Room 4B"
+      ],
+      "task_contains": [
+        "design review",
+        "metrics"
+      ],
+      "due_contains": [
+        "thursday",
+        "10:30"
       ]
     }
   }

@@ -102,7 +102,7 @@ def style_flags(obj):
     f = []
     title = str(obj.get("title", "")); summary = str(obj.get("summary", ""))
     tags = [str(t) for t in obj.get("tags", [])] if isinstance(obj.get("tags"), list) else []
-    if re.search(r'\bthe user\b', summary, re.I): f.append("narrator")
+    if re.search(r'(^|\b)(the\s+user|user\s+(wants|requests|needs|missed|asked|is|provided)|remind\s+user)\b', summary, re.I) or re.match(r'^\s*user\b', summary, re.I): f.append("narrator")
     if re.search(r'\b(not a screenshot|extracted|provided|no specific task|not currently)\b', summary, re.I): f.append("meta")
     if title and title.strip().lower().rstrip('.') == summary.strip().lower().rstrip('.'): f.append("title==summary")
     if summary and not summary.rstrip().endswith(('.', '!', '?')): f.append("fragment")
@@ -123,9 +123,12 @@ def check_expectations(obj, expect):
     summary = str(obj.get("summary", "")).lower()
     tasks = obj.get("extracted_tasks") or []
     task_titles = [str(t.get("title", "")).lower() for t in tasks if isinstance(t, dict)]
-    dues = [str(t.get("due_text", "")).lower() for t in tasks if isinstance(t, dict)]
+    dues = [str(t.get("due_text", "")).strip().lower() for t in tasks if isinstance(t, dict) and t.get("due_text")]
     for needle in expect.get("summary_contains", []) + expect.get("summary_contains_all", []):
         if needle.lower() not in summary: fails.append(f"summary lacks {needle!r}")
+    if expect.get("summary_contains_any"):
+        if not any(n.lower() in summary for n in expect["summary_contains_any"]):
+            fails.append(f"summary lacks any of {expect['summary_contains_any']}")
     for needle in expect.get("summary_not_contains", []):
         if needle.lower() in summary: fails.append(f"summary contains {needle!r}")
     for needle in expect.get("title_contains", []):
@@ -135,8 +138,12 @@ def check_expectations(obj, expect):
             fails.append(f"no task containing {expect['task_contains']}")
     if "task_count_min" in expect and len(task_titles) < expect["task_count_min"]:
         fails.append(f"tasks {len(task_titles)} < min {expect['task_count_min']}")
+    if "task_count_max" in expect and len(task_titles) > expect["task_count_max"]:
+        fails.append(f"tasks {len(task_titles)} > max {expect['task_count_max']}")
     if expect.get("tasks_empty") and task_titles:
         fails.append(f"expected no tasks, got {task_titles}")
+    if expect.get("due_empty") and dues:
+        fails.append(f"expected no due_text, got {dues}")
     if expect.get("due_contains"):
         if not any(n.lower() in d for d in dues for n in expect["due_contains"]):
             fails.append(f"no due containing {expect['due_contains']} (dues={dues})")
@@ -168,10 +175,10 @@ def main():
         )
     print(f"prompt chars={len(system)} cases={len(cases)} seeds={args.seeds} rev={args.prompt_rev or 'worktree'}")
 
-    total_pass = total = 0
+    total_pass = total_clean = total = 0
     hard_flags = {"narrator", "meta", "PARSE-FAIL"}
     for seed in [int(s) for s in args.seeds.split(",") if s.strip()]:
-        passed = 0
+        passed = clean = 0
         for case in cases:
             expect = case.get("expect", {})
             t0 = time.time()
@@ -192,6 +199,7 @@ def main():
             hard = [f for f in flags if f in hard_flags]
             ok = not fails and not hard
             passed += 1 if ok else 0
+            clean += 1 if (ok and not flags) else 0
             tasks = (obj or {}).get("extracted_tasks") or []
             tstr = "; ".join(f"{t.get('title','')}@{t.get('due_text','')}".rstrip('@')
                              for t in tasks if isinstance(t, dict))
@@ -200,9 +208,9 @@ def main():
             print(f"[{case['id']}] ({dt:.1f}s) [{flag_str}]{fail_str} "
                   f"T={(obj or {}).get('title')!r} S={(obj or {}).get('summary')!r} "
                   f"tags={(obj or {}).get('tags')} tasks=[{tstr}] keep={(obj or {}).get('keep_image')}")
-        print(f"== {args.label} seed={seed}: pass {passed}/{len(cases)}")
-        total_pass += passed; total += len(cases)
-    print(f"== {args.label} TOTAL: {total_pass}/{total}")
+        print(f"== {args.label} seed={seed}: pass {passed}/{len(cases)} (clean_style {clean}/{len(cases)})")
+        total_pass += passed; total_clean += clean; total += len(cases)
+    print(f"== {args.label} TOTAL: {total_pass}/{total} (clean_style {total_clean}/{total})")
     sys.exit(1 if (args.strict and total_pass < total) else 0)
 
 

@@ -119,3 +119,20 @@ dentist sentence — so the rule stays abstract). The pipeline
 also gained a deterministic narrator-prefix strip
 (`strip_narrator_prefix`) applied to title/summary/task titles,
 catching residual cases model-independently.
+
+**Amendment (v6, bench-driven, desktop↔mobile parity restored, 2026-12-16):**
+A live 38-case strict bench on `Qwen3.5-0.8B-Q6_K` (seed 42) revealed that
+v5's inline clock-time examples (`"today 14:35"` / `"tomorrow 07:00"`)
+leaked verbatim onto untimed notes in 5 cases, and `"When in doubt, prefer
+keep_image: false"` biased 0.8B toward discarding content images. v6
+applies a surgical 3-point delta on v5: (1) removes the concrete clock
+times and explicitly instructs *"if no day or time is stated, omit
+`due_text`"*, (2) replaces the doubt-bias line with an explicit
+`keep_image: true` branch when the note refers to or depends on the image,
+and (3) adds a one-line verbatim (codes, numbers, addresses, URLs) and
+same-language rule. On `Qwen3.5-0.8B-Q6_K` (seed 42), v6 improved all
+metrics with zero latency cost: `24/35 → 25/35` original, `18/38 → 21/38`
+strict, `13/38 → 19/38` clean-style (zero flags), and `5 → 0` clock-time
+leaks. Both desktop (`src/integrations/ai/llm.rs`) and mobile
+(`crates/essencia-inference/src/prompt.rs`) ship Prompt v6 in lockstep
+(divergence closed in `docs/DESIGN_SYNC.md`).

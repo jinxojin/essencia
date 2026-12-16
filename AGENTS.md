@@ -25,6 +25,14 @@ capabilities — record unknowns as unknown and stop.
 1. **Verify before citing.** Never state file paths, line numbers, schema
    columns, or test counts from memory. Read or grep the file first, then cite
    only what you directly observed.
+2. **Bidirectional parity lockstep.** Whenever a change touches a shared
+   contract (AI extraction `SYSTEM_PROMPT`, model presets, `design/TOKENS.toml`
+   parity, `essencia-core`/`essencia-transport`, migrations, backup schema,
+   reminders, or user-facing parity features), keep desktop
+   (`~/Projects/open-essential`) and mobile in lockstep: mirror the change in
+   both repos when orchestrated jointly, or record the exact discrepancy/action
+   in `docs/DESIGN_SYNC.md` and `TASKS.md` in the **same commit**. Update
+   `docs/DESIGN_SYNC.md` whenever a gap closes so the register never goes stale.
 2. **Tight slice scope ("remaster", not overhaul).** Keep each task focused
    (typically 1–4 files, one clear responsibility). Do not opportunistically
    refactor unrelated modules, reformat untouched files, or broaden scope.
