@@ -2,6 +2,7 @@ package dev.essencia.mobile.models
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -105,6 +106,11 @@ object ModelDownloader {
         } catch (e: ModelDownloadException) {
             tmp.delete()
             throw e
+        } catch (e: IOException) {
+            // Transient network failure (dropped connection, premature
+            // EOF): keep the `.part` so the next attempt resumes with a
+            // Range request instead of restarting from zero.
+            throw ModelDownloadException("download failed: ${e.message ?: "network error"}")
         } catch (e: Exception) {
             tmp.delete()
             throw ModelDownloadException("download failed: ${e.message ?: "network error"}")
