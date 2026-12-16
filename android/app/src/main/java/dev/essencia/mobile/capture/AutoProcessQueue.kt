@@ -2,6 +2,7 @@ package dev.essencia.mobile.capture
 
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * Persistent FIFO queue for automatic on-device processing (ADR-0010).
@@ -9,6 +10,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
  * sequentially while the app is in the foreground; the queue survives
  * process death in plain SharedPreferences (capture ids are not
  * secrets). The pure encode/decode/list helpers are unit-tested.
+ *
+ * Every read-modify-write (enqueue/remove) and every read (peek/
+ * pending) runs under the object monitor: capture saves arrive from
+ * several threads (screenshot service, share intake, processor), and
+ * an unsynchronized read-then-write could drop a concurrent enqueue
+ * or resurrect a removed id. The [version] signal is bumped with the
+ * atomic `StateFlow.update` CAS, never a non-atomic `value += 1`.
  */
 object AutoProcessQueue {
 
@@ -24,6 +32,19 @@ object AutoProcessQueue {
      */
     val version = MutableStateFlow(0)
 
+    /**
+     * Queue-payload storage seam. The `SharedPreferences` backed
+     * implementation lives behind [storageFor]; the unit tests drive
+     * the synchronized helpers against an in-memory fake so the
+     * concurrent enqueue/remove behaviour is testable without
+     * Android classes.
+     */
+    internal interface QueueStorage {
+        fun read(): String?
+
+        fun write(raw: String)
+    }
+
     /** Automatic processing is on unless the user turned it off. */
     fun isEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_ENABLED, true)
@@ -32,27 +53,47 @@ object AutoProcessQueue {
         prefs(context).edit().putBoolean(KEY_ENABLED, enabled).commit()
     }
 
-    fun enqueue(context: Context, captureId: String) {
-        val queue = decode(prefs(context).getString(KEY_QUEUE, null)).toMutableList()
+    fun enqueue(context: Context, captureId: String) =
+        enqueueVia(storageFor(context), captureId)
+
+    @Synchronized
+    internal fun enqueueVia(storage: QueueStorage, captureId: String) {
+        val queue = decode(storage.read()).toMutableList()
         enqueueTo(queue, captureId)
-        save(context, queue)
-        version.value += 1
+        storage.write(encode(queue))
+        version.update { it + 1 }
     }
 
-    fun peek(context: Context): String? =
-        decode(prefs(context).getString(KEY_QUEUE, null)).firstOrNull()
+    fun peek(context: Context): String? = peekVia(storageFor(context))
 
-    fun remove(context: Context, captureId: String) {
-        val queue = decode(prefs(context).getString(KEY_QUEUE, null)).toMutableList()
+    @Synchronized
+    internal fun peekVia(storage: QueueStorage): String? =
+        decode(storage.read()).firstOrNull()
+
+    fun remove(context: Context, captureId: String) =
+        removeVia(storageFor(context), captureId)
+
+    @Synchronized
+    internal fun removeVia(storage: QueueStorage, captureId: String) {
+        val queue = decode(storage.read()).toMutableList()
         queue.remove(captureId)
-        save(context, queue)
+        storage.write(encode(queue))
     }
 
-    fun pending(context: Context): List<String> =
-        decode(prefs(context).getString(KEY_QUEUE, null))
+    fun pending(context: Context): List<String> = pendingVia(storageFor(context))
 
-    private fun save(context: Context, queue: List<String>) {
-        prefs(context).edit().putString(KEY_QUEUE, encode(queue)).commit()
+    @Synchronized
+    internal fun pendingVia(storage: QueueStorage): List<String> = decode(storage.read())
+
+    private fun storageFor(context: Context): QueueStorage {
+        val store = prefs(context)
+        return object : QueueStorage {
+            override fun read(): String? = store.getString(KEY_QUEUE, null)
+
+            override fun write(raw: String) {
+                store.edit().putString(KEY_QUEUE, raw).commit()
+            }
+        }
     }
 
     private fun prefs(context: Context) =
