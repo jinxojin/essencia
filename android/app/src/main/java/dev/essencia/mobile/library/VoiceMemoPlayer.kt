@@ -67,6 +67,22 @@ internal fun audioSeekMs(fraction: Float, durationMs: Int): Int =
 internal fun seekFractionFromOffset(xPx: Float, widthPx: Float): Float =
     if (widthPx <= 0f) 0f else (xPx / widthPx).coerceIn(0f, 1f)
 
+/** Transport outcome for a play/pause press: `pause` while playing;
+ *  `error` when a start attempt fails or nothing was ever prepared
+ *  (corrupt file — the player must show the honest idle state, never
+ *  a lie about playing); `play` only when prepared and the start
+ *  succeeded. Extracted so the MediaPlayer state gate is JVM-test-
+ *  able without Robolectric. */
+internal fun playerPlaybackOutcome(
+    playing: Boolean,
+    prepared: Boolean,
+    startSucceeded: Boolean,
+): String = when {
+    playing -> "pause"
+    !prepared || !startSucceeded -> "error"
+    else -> "play"
+}
+
 /**
  * The locally playable file for a voice capture, desktop-style: the
  * device-local `audio_path` when it still exists, else the synced
@@ -96,7 +112,10 @@ internal fun resolvePlayableAudio(
  * `essentialYellowInk` outline. M3 1.3's stock slider thumb is a
  * vertical dash, so the rail is drawn directly; tap or drag seeks.
  * EOF auto-pauses with the cursor held at the end, like desktop.
- * The [MediaPlayer] is released when the inspector sheet leaves
+ * A corrupt/undecodable file must not crash: setup is `runCatching`-
+ * wrapped, `OnErrorListener` keeps the transport out of the play
+ * state, and the fallback duration label stays the honest cue. The
+ * [MediaPlayer] is released when the inspector sheet leaves
  * composition.
  */
 @Composable
@@ -110,42 +129,69 @@ internal fun VoiceMemoPlayer(
     var positionMs by remember(file) { mutableIntStateOf(0) }
     var playing by remember(file) { mutableStateOf(false) }
     var scrubFraction by remember(file) { mutableStateOf<Float?>(null) }
+    // Gate the Play state on a transport that actually exists: a
+    // corrupt .wav can throw out of MediaPlayer setup (crash) or out
+    // of start() (state lying about playing), and both reset on the
+    // next [file] key.
+    var prepared by remember(file) { mutableStateOf(false) }
+    var errored by remember(file) { mutableStateOf(false) }
 
     val player = remember(file) {
-        MediaPlayer().apply {
-            setDataSource(file.absolutePath)
-            setOnPreparedListener { durationMs = it.duration.coerceAtLeast(0) }
-            setOnCompletionListener {
-                playing = false
-                positionMs = durationMs
+        runCatching {
+            MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                setOnPreparedListener {
+                    prepared = true
+                    durationMs = it.duration.coerceAtLeast(0)
+                }
+                setOnCompletionListener {
+                    playing = false
+                    positionMs = durationMs
+                }
+                setOnErrorListener { mp, what, extra ->
+                    // Undecodable stream: leave the transport idle and
+                    // honest — the fallback label keeps the duration cue.
+                    errored = true
+                    playing = false
+                    runCatching { mp.reset() }
+                    true
+                }
+                prepareAsync()
             }
-            prepareAsync()
-        }
+        }.getOrNull()
     }
     DisposableEffect(file) {
         onDispose {
-            runCatching { player.release() }
+            player?.let { runCatching { it.release() } }
         }
     }
     LaunchedEffect(playing) {
-        while (playing) {
+        while (playing && player != null) {
             delay(250)
             runCatching { positionMs = player.currentPosition.coerceAtLeast(0) }
         }
     }
 
     fun togglePlay() {
+        val transport = player ?: return
         if (playing) {
-            runCatching { player.pause() }
-            runCatching { positionMs = player.currentPosition.coerceAtLeast(0) }
+            runCatching { transport.pause() }
+            runCatching { positionMs = transport.currentPosition.coerceAtLeast(0) }
             playing = false
         } else {
             if (durationMs > 0 && positionMs >= durationMs) {
-                runCatching { player.seekTo(0) }
+                runCatching { transport.seekTo(0) }
                 positionMs = 0
             }
-            runCatching { player.start() }
-            playing = true
+            // An early tap (before prepareAsync landed) or a press on
+            // an errored transport must not claim Play: playing flips
+            // only when the transport is prepared AND start()
+            // genuinely succeeded.
+            playing = playerPlaybackOutcome(
+                playing = playing,
+                prepared = prepared && !errored,
+                startSucceeded = runCatching { transport.start() }.isSuccess,
+            ) == "play"
         }
     }
 
@@ -158,7 +204,7 @@ internal fun VoiceMemoPlayer(
     fun commitScrub(fraction: Float) {
         if (durationMs > 0) {
             val target = audioSeekMs(fraction, durationMs)
-            runCatching { player.seekTo(target) }
+            runCatching { player?.seekTo(target) }
             positionMs = target
         }
         scrubFraction = null

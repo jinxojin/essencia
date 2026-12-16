@@ -43,6 +43,22 @@ class VoiceMemoPlayerTest {
     }
 
     @Test
+    fun playGateRequiresPreparedAndSuccessfulStart() {
+        // Early tap before prepareAsync landed: must not claim Play.
+        assertEquals("error", playerPlaybackOutcome(playing = false, prepared = false, startSucceeded = false))
+        // Prepared but start() threw (corrupt/errored transport).
+        assertEquals("error", playerPlaybackOutcome(playing = false, prepared = true, startSucceeded = false))
+        // A start can succeed even after an error callback fired —
+        // the composable passes prepared=false in that case.
+        assertEquals("error", playerPlaybackOutcome(playing = false, prepared = false, startSucceeded = true))
+        // The only Play path: prepared AND start succeeded.
+        assertEquals("play", playerPlaybackOutcome(playing = false, prepared = true, startSucceeded = true))
+        // While playing, the press is a pause regardless of transport state.
+        assertEquals("pause", playerPlaybackOutcome(playing = true, prepared = true, startSucceeded = true))
+        assertEquals("pause", playerPlaybackOutcome(playing = true, prepared = false, startSucceeded = false))
+    }
+
+    @Test
     fun resolvePrefersExistingAudioPathThenBlob() {
         val local = File.createTempFile("voice", ".wav")
         val blobDir = File.createTempFile("blobs", "").apply { delete() }
