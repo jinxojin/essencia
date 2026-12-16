@@ -47,6 +47,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -259,15 +260,28 @@ fun EssenciaProgressBar(
 }
 
 /**
+ * True when [AppToasts.notify]'s in-app pill would actually reach
+ * the user: the toast host is composed ([uiConsumers]) *and* an
+ * Essencia activity is resumed ([resumedCount]). Compose keeps UI
+ * composed while the activity is only stopped, so the consumer
+ * count alone lets background-fired feedback pin an invisible pill
+ * instead of falling back to a system Toast (field-reported
+ * 2026-12-15). Pure — unit-tested.
+ */
+internal fun toastShowsInApp(resumedCount: Int, uiConsumers: Int): Boolean =
+    resumedCount > 0 && uiConsumers > 0
+
+/**
  * Global in-app toast (2026-12-15): one floating card just above
  * the dock for transient/running feedback — the single entry
  * point for every toast in the app. [show] pins a message until
  * [hide]; [notify] is the one-shot form (auto-hides after ~3 s)
- * and falls back to a system Toast when no app UI is composed
- * (accessibility-service / receiver contexts that fire while the
- * user is in another app), so feedback is never lost to a
- * backgrounded UI. Rendered by [AppToastHost] in the scaffold;
- * only its Copy/Dismiss buttons consume touches.
+ * and falls back to a system Toast when the pill cannot reach the
+ * user — no app UI composed or no activity resumed, e.g.
+ * accessibility-service / receiver contexts firing while the user
+ * is in another app — so feedback is never lost to a backgrounded
+ * UI. Rendered by [AppToastHost] in the scaffold; only its
+ * Copy/Dismiss buttons consume touches.
  */
 object AppToasts {
 
@@ -316,13 +330,22 @@ object AppToasts {
         showing.onDismiss?.invoke()
     }
 
-    /** One-shot toast: in-app pill when UI is composed, else system Toast. */
+    /**
+     * One-shot toast: in-app pill when the UI is visible (host
+     * composed AND an activity resumed, see [toastShowsInApp]),
+     * else a system Toast. The Toast is posted to the main thread
+     * (accessibility/receiver callbacks may fire off-main, and
+     * Toast requires a main-thread Looper) with the application
+     * context so a Service or Activity is never captured.
+     */
     fun notify(context: Context, text: String) {
-        if (uiConsumers > 0) {
+        if (toastShowsInApp(AutoSync.resumedCount, uiConsumers)) {
             show(text)
             mainHandler.postDelayed({ hide(text) }, 3_000)
         } else {
-            Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+            mainHandler.post {
+                Toast.makeText(context.applicationContext, text, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 }
