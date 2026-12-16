@@ -286,9 +286,32 @@ object AutoSync {
      * Foreground-only revision watch: polls `inboundRevision()` while
      * the listener runs and posts a main-thread UI refresh whenever
      * it advances (an inbound listener session applied changes).
-     * Exits as soon as the app backgrounds.
+     * Exits as soon as the app backgrounds, and on any exit tears
+     * the listener down in `finally` so a failed poll can never
+     * wedge the lock/endpoint (see [stopLanListenerNow]).
      */
     private fun watchInboundRevision(
+        transport: uniffi.essencia_mobile.TransportHandle,
+    ) {
+        try {
+            pollInboundRevision(transport)
+        } finally {
+            // The watch owns the listener until it exits. Any exit
+            // while listenerStarted is still set (a failed baseline
+            // or polling revision read, an interrupt, a background
+            // transition seen before markBackground's own stop) used
+            // to strand the listener: the MulticastLock stayed held,
+            // the endpoint stayed bound, and every later
+            // startLanListenerIfForeground became a silent no-op.
+            // Always clear the flag and release lock/listener here.
+            if (listenerStarted) {
+                listenerStarted = false
+                stopLanListenerNow(transport)
+            }
+        }
+    }
+
+    private fun pollInboundRevision(
         transport: uniffi.essencia_mobile.TransportHandle,
     ) {
         var lastRevision = try {
@@ -353,7 +376,14 @@ object AutoSync {
      * cancelled, so no sync starts (or retries) off-screen. A pause
      * that merely hands over to another resumed activity (composer
      * closing back to the main activity) leaves the timer intact.
+     *
+     * Shares the object monitor with [schedule]: a "already in
+     * progress" retry re-scheduled from the sync executor thread can
+     * never interleave a fresh pending runnable between this
+     * transition's cancel-and-clear, so nothing fires post-
+     * background.
      */
+    @Synchronized
     fun markBackground() {
         if (resumedCounter.decrement()) {
             pending?.let { handler.removeCallbacks(it) }
@@ -380,13 +410,27 @@ object AutoSync {
         executor.execute {
             val core = SyncStateHolder.core ?: return@execute
             val transport = SyncStateHolder.transport ?: return@execute
-            val peer = core.pairedDevices().firstOrNull { it.nodeId != null }
-                ?: return@execute
+            // pairedDevices() touches the (possibly already closed)
+            // core: an uncaught throw here would crash the process
+            // from the executor thread, so it is guarded like every
+            // other AutoSync failure.
+            val peer = try {
+                core.pairedDevices().firstOrNull { it.nodeId != null }
+            } catch (e: Exception) {
+                return@execute
+            } ?: return@execute
             val blobDir = File(context.filesDir, BLOB_DIR_NAME).apply { mkdirs() }
             // Same lock SyncService holds: without it the Wi-Fi chip
             // drops mDNS multicast and discovery never resolves.
             val multicastLock = acquireMulticastLock(context)
             try {
+                // Re-check foreground right before dialing out: the
+                // app may have backgrounded between the debounce
+                // firing and this worker reaching the sync (or this
+                // run may be an "already in progress" retry that
+                // raced markBackground). The finally releases the
+                // lock either way.
+                if (!resumedCounter.isForeground) return@execute
                 // Wanted hashes are recomputed post-batch by the
                 // transport from the live workspace + SyncPrefs;
                 // the shell passes none.
