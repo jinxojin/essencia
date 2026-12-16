@@ -176,6 +176,54 @@ class ForYouDataTest {
         assertEquals(0, overdueTaskCount(listOf(task), today))
     }
     @Test
+    fun mixedDueFormatsSortByParsedInstantNotRawText() {
+        // Desktop parity (for_you.rs): raw `due_at` is not an
+        // ordering — space-separated forms sort before `T` forms in
+        // text, and an RFC 3339 wire sorts by its characters rather
+        // than by the local instant it converts to. Pin the zone so
+        // the RFC 3339 conversions are deterministic.
+        val savedZone = java.util.TimeZone.getDefault()
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"))
+            val tasks = listOf(
+                task("space-evening", dueAt = "2026-12-11 18:00"),
+                task("wire-late", dueAt = "2026-12-11T23:30:00Z"),
+                task("t-morning", dueAt = "2026-12-11T09:00:00"),
+                task("wire-offset-morning", dueAt = "2026-12-11T07:00:00+02:00"),
+                task(
+                    "done-t-evening",
+                    status = "completed",
+                    dueAt = "2026-12-11T18:00:00",
+                ),
+                task(
+                    "done-space-evening",
+                    status = "completed",
+                    dueAt = "2026-12-11 18:00",
+                ),
+                task(
+                    "done-earlier",
+                    status = "completed",
+                    dueAt = "2026-12-09T10:00:00",
+                ),
+            )
+            // Parsed instants: 05:00 (offset), 09:00 (T), 18:00 (space),
+            // 23:30 (Z) — raw text would have put the 18:00 space form first.
+            assertEquals(
+                listOf("wire-offset-morning", "t-morning", "space-evening", "wire-late"),
+                todaysTasks(tasks, today).map { it.id },
+            )
+            // Past: most recently due first; the equal 18:00 tie breaks
+            // on raw `due_at` descending ("T…" > " 18:00"), T-form first.
+            assertEquals(
+                listOf("done-t-evening", "done-space-evening", "done-earlier"),
+                completedTasks(tasks).map { it.id },
+            )
+        } finally {
+            java.util.TimeZone.setDefault(savedZone)
+        }
+    }
+
+    @Test
     fun trashedCaptureTasksHiddenFromPendingAndCompleted() {
         // Desktop visible_tasks parity: trash hides linked tasks
         // by visibility (rows remain; restore reveals them).

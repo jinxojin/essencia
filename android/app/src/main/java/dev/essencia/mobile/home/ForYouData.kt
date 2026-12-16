@@ -111,6 +111,47 @@ fun taskIsOverdue(task: TaskFfi, now: LocalDateTime): Boolean {
     return due < now
 }
 
+/**
+ * Bucket ordering for pending rows, matching desktop `for_you.rs`
+ * `compare_due_ascending`: parsed due datetime ascending, undated
+ * tasks last, and the raw `due_at` string only as the tie-breaker
+ * between identical timestamps. Sorting raw strings alone is wrong —
+ * a space-separated form (`2026-12-07 14:30`) sorts before `T` forms,
+ * and an RFC 3339 wire sorts by its characters rather than by the
+ * local instant it converts to.
+ */
+private val compareDueAscending = Comparator<TaskFfi> { a, b ->
+    val aDue = taskDueDateTime(a)
+    val bDue = taskDueDateTime(b)
+    when {
+        aDue != null && bDue != null ->
+            aDue.compareTo(bDue).takeIf { it != 0 }
+                ?: a.dueAt.orEmpty().compareTo(b.dueAt.orEmpty())
+        aDue != null -> -1 // dated before undated
+        bDue != null -> 1
+        else -> a.dueAt.orEmpty().compareTo(b.dueAt.orEmpty())
+    }
+}
+
+/**
+ * Past-row ordering, matching desktop `for_you.rs`
+ * `compare_due_descending`: parsed due datetime descending (most
+ * recently due first), undated completions last, raw `due_at`
+ * descending as the tie-breaker.
+ */
+private val compareDueDescending = Comparator<TaskFfi> { a, b ->
+    val aDue = taskDueDateTime(a)
+    val bDue = taskDueDateTime(b)
+    when {
+        aDue != null && bDue != null ->
+            bDue.compareTo(aDue).takeIf { it != 0 }
+                ?: b.dueAt.orEmpty().compareTo(a.dueAt.orEmpty())
+        aDue != null -> -1 // dated before undated
+        bDue != null -> 1
+        else -> b.dueAt.orEmpty().compareTo(a.dueAt.orEmpty())
+    }
+}
+
 /** Pending tasks due on [today], earliest due timestamp first. */
 fun todaysTasks(
     tasks: List<TaskFfi>,
@@ -119,7 +160,7 @@ fun todaysTasks(
 ): List<TaskFfi> =
     pendingTasks(tasks, hiddenCaptureIds)
         .filter { taskDueDate(it) == today }
-        .sortedBy { it.dueAt.orEmpty() }
+        .sortedWith(compareDueAscending)
 
 /**
  * Pending tasks due before [today] (yesterday and earlier),
@@ -132,7 +173,7 @@ fun overdueTasks(
 ): List<TaskFfi> =
     pendingTasks(tasks, hiddenCaptureIds)
         .filter { taskDueDate(it)?.isBefore(today) == true }
-        .sortedBy { it.dueAt.orEmpty() }
+        .sortedWith(compareDueAscending)
 
 /**
  * Pending tasks due after [today] (tomorrow and later),
@@ -145,7 +186,7 @@ fun upcomingTasks(
 ): List<TaskFfi> =
     pendingTasks(tasks, hiddenCaptureIds)
         .filter { taskDueDate(it)?.isAfter(today) == true }
-        .sortedBy { it.dueAt.orEmpty() }
+        .sortedWith(compareDueAscending)
 
 /**
  * Pending tasks due exactly [today] + 1 (the Tomorrow pill
@@ -158,7 +199,7 @@ fun tomorrowsTasks(
 ): List<TaskFfi> =
     pendingTasks(tasks, hiddenCaptureIds)
         .filter { taskDueDate(it) == today.plusDays(1) }
-        .sortedBy { it.dueAt.orEmpty() }
+        .sortedWith(compareDueAscending)
 
 /**
  * Pending tasks due after tomorrow (the Future pill bucket),
@@ -171,7 +212,7 @@ fun futureTasks(
 ): List<TaskFfi> =
     pendingTasks(tasks, hiddenCaptureIds)
         .filter { taskDueDate(it)?.isAfter(today.plusDays(1)) == true }
-        .sortedBy { it.dueAt.orEmpty() }
+        .sortedWith(compareDueAscending)
 
 /**
  * Completed tasks (the Past pill bucket), most recently due
@@ -184,4 +225,4 @@ fun completedTasks(
     tasks.filter {
         !it.deleted && it.status == "completed" && it.captureId !in hiddenCaptureIds
     }
-        .sortedByDescending { it.dueAt.orEmpty() }
+        .sortedWith(compareDueDescending)
