@@ -204,10 +204,15 @@ private fun EngineConfigurationCard() {
         EssenciaTextField(
             value = config.extraInstructions,
             onValueChange = { raw ->
+                // Draft sanitizing while typing (no trim): trimming the
+                // keystroke ate trailing spaces/newlines, so they could
+                // never be entered (field-reported 2026-12-15). The
+                // save inside update() still trims via the persisted
+                // sanitizer.
                 update(
                     config.copy(
                         extraInstructions = EngineConfig
-                            .sanitizeExtraInstructions(raw),
+                            .sanitizeExtraInstructionsDraft(raw),
                     ),
                 )
             },

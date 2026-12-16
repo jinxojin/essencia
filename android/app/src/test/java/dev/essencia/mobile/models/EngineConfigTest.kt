@@ -47,4 +47,30 @@ class EngineConfigTest {
         val long = EngineConfig.sanitizeExtraInstructions("x".repeat(900))
         assertTrue(long.length == EngineConfig.MAX_EXTRA_INSTRUCTIONS_CHARS)
     }
+
+    @Test
+    fun draftKeepsWhitespaceWhileTyping() {
+        // Field-reported 2026-12-15: the editor ran the trimmed
+        // save-path sanitizer on every keystroke, so trailing
+        // spaces and paragraph breaks vanished as fast as they
+        // were typed. The draft must keep them verbatim…
+        assertEquals(
+            "Keep titles short.\n\n  ",
+            EngineConfig.sanitizeExtraInstructionsDraft(
+                "Keep titles short.\n\n  ",
+            ),
+        )
+        assertEquals(" a b ", EngineConfig.sanitizeExtraInstructionsDraft(" a b "))
+        // …while sharing the control-char filter and the cap.
+        assertEquals("ab\tc", EngineConfig.sanitizeExtraInstructionsDraft("a\u0007b\tc"))
+        val long = EngineConfig.sanitizeExtraInstructionsDraft("x".repeat(900))
+        assertEquals(EngineConfig.MAX_EXTRA_INSTRUCTIONS_CHARS, long.length)
+        // And the persisted path still trims what the draft kept.
+        assertEquals(
+            "Keep titles short.",
+            EngineConfig.sanitizeExtraInstructions(
+                EngineConfig.sanitizeExtraInstructionsDraft("Keep titles short.  "),
+            ),
+        )
+    }
 }

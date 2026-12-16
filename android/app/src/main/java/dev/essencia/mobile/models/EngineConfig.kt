@@ -55,6 +55,19 @@ data class EngineConfig(
             .trim()
             .take(MAX_EXTRA_INSTRUCTIONS_CHARS)
 
+        /**
+         * Keystroke sanitizing for the editor draft: the same
+         * control-char filter and length cap as
+         * [sanitizeExtraInstructions] but deliberately *without*
+         * the trim — trimming on every keystroke deletes the
+         * trailing space/line break the user just typed, making
+         * them impossible to enter (field-reported 2026-12-15).
+         * Whitespace is trimmed on the save/load path instead.
+         */
+        fun sanitizeExtraInstructionsDraft(raw: String): String = raw
+            .filter { it == '\n' || it == '\t' || !it.isISOControl() }
+            .take(MAX_EXTRA_INSTRUCTIONS_CHARS)
+
         /** Nearest offered option, or the default for unknown values. */
         fun clampContextTokens(value: Int): Int =
             if (value in CONTEXT_OPTIONS) value else DEFAULT_CONTEXT_TOKENS
