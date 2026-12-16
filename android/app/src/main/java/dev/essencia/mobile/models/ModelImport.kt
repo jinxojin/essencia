@@ -83,7 +83,8 @@ object ModelImport {
     enum class GgufProbe { TEXT, VISION, UNKNOWN }
 
     /** Minimal bounded GGUF v2/v3 header walker (metadata skipped,
-     *  tensor names scanned). Any structural surprise → UNKNOWN. */
+     *  tensor names scanned). Only v2/v3 are accepted — GGUF v1 used
+     *  a different layout. Any structural surprise → UNKNOWN. */
     fun probeGguf(bytes: ByteArray): GgufProbe {
         return try {
         val r = Reader(bytes)
@@ -91,9 +92,19 @@ object ModelImport {
             return GgufProbe.UNKNOWN
         }
         val version = r.u32()
-        val v3 = version >= 3
-        val tensorCount = if (v3) r.u64() else r.u32().toLong()
-        val kvCount = if (v3) r.u64() else r.u32().toLong()
+        // GGUF v1 used 32-bit string lengths and a different tensor-info
+        // layout; only v2/v3 share the walker Mobile accepts
+        // (desktop ai_catalog.rs `probe_gguf_header` parity).
+        if (version != 2L && version != 3L) {
+            return GgufProbe.UNKNOWN
+        }
+        // v2 and v3 share the wide layout: tensor/metadata counts,
+        // tensor dimensions and tensor offsets are all 64-bit, so
+        // `wide` keys on `version >= 2`, not `>= 3`. The 32-bit arms
+        // document v1's shape, which the version gate rejects.
+        val wide = version >= 2
+        val tensorCount = if (wide) r.u64() else r.u32().toLong()
+        val kvCount = if (wide) r.u64() else r.u32().toLong()
         if (tensorCount < 0 || kvCount < 0 || tensorCount > 100_000 || kvCount > 1_000_000) {
             return GgufProbe.UNKNOWN
         }
@@ -108,9 +119,9 @@ object ModelImport {
             val name = r.ggufString()
             val nDims = r.u32()
             if (nDims > 8) return GgufProbe.UNKNOWN
-            repeat(nDims.toInt()) { if (v3) r.u64() else r.u32() }
+            repeat(nDims.toInt()) { if (wide) r.u64() else r.u32() }
             r.u32() // tensor type
-            if (v3) r.u64() else r.u32() // offset
+            if (wide) r.u64() else r.u32() // offset
             when {
                 name == "token_embd.weight" -> hasEmbedding = true
                 name.startsWith("v.") || name.startsWith("mm.") ||

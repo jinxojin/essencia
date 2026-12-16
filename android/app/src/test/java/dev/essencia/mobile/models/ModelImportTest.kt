@@ -11,7 +11,11 @@ import java.nio.ByteOrder
 /** GGUF header probe (2026-12-15): text vs vision-projector classification. */
 class ModelImportTest {
 
-    private fun gguf(tensors: List<String>, withArrayKv: Boolean = false): ByteArray {
+    private fun gguf(
+        tensors: List<String>,
+        withArrayKv: Boolean = false,
+        version: Long = 3,
+    ): ByteArray {
         val out = ByteArrayOutputStream()
         fun w(b: ByteBuffer) {
             out.write(b.array())
@@ -23,10 +27,19 @@ class ModelImportTest {
             u64(bytes.size.toLong())
             out.write(bytes)
         }
+        // v2 and v3 already share the 64-bit counts/dims/offset layout
+        // (desktop `synthetic_gguf` parity); older versions keep the
+        // u32 shape the version gate rejects.
+        val wide = version >= 2
         out.write(byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'U'.code.toByte(), 'F'.code.toByte()))
-        u32(3) // version
-        u64(tensors.size.toLong())
-        u64(if (withArrayKv) 2 else 1)
+        u32(version.toInt())
+        if (wide) {
+            u64(tensors.size.toLong())
+            u64(if (withArrayKv) 2 else 1)
+        } else {
+            u32(tensors.size)
+            u32(if (withArrayKv) 2 else 1)
+        }
         // KV 1: general.architecture = "qwen3" (STRING = type 8)
         str("general.architecture")
         u32(8)
@@ -43,10 +56,15 @@ class ModelImportTest {
         for (name in tensors) {
             str(name)
             u32(2) // n_dims
-            u64(8)
-            u64(4)
+            if (wide) {
+                u64(8)
+                u64(4)
+            } else {
+                u32(8)
+                u32(4)
+            }
             u32(0) // type F32
-            u64(0) // offset
+            if (wide) u64(0) else u32(0) // offset
         }
         return out.toByteArray()
     }
@@ -78,6 +96,44 @@ class ModelImportTest {
             withArrayKv = true,
         )
         assertEquals(ModelImport.GgufProbe.TEXT, ModelImport.probeGguf(header))
+    }
+
+    @Test
+    fun ggufV2AndV3HeadersShareTheWideLayout() {
+        // Desktop parity (ai_catalog.rs): v2 already widened the
+        // counts, dimensions and offsets to 64-bit — probing only
+        // the v3 shape made real v2 files fall back to the name
+        // heuristic and appear as dual-slot legacy GGUF.
+        for (version in listOf(2L, 3L)) {
+            assertEquals(
+                "v$version text",
+                ModelImport.GgufProbe.TEXT,
+                ModelImport.probeGguf(
+                    gguf(listOf("token_embd.weight", "blk.0.attn_q.weight"), version = version),
+                ),
+            )
+            assertEquals(
+                "v$version vision",
+                ModelImport.GgufProbe.VISION,
+                ModelImport.probeGguf(
+                    gguf(listOf("v.blk.0.attn_q.weight", "mm_in_proj.weight"), version = version),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun unsupportedGgufVersionsAreRejected() {
+        // Unsupported versions are invalid files for this walker.
+        for (version in listOf(0L, 1L, 4L, 99L)) {
+            assertEquals(
+                "version $version must be rejected",
+                ModelImport.GgufProbe.UNKNOWN,
+                ModelImport.probeGguf(
+                    gguf(listOf("token_embd.weight"), version = version),
+                ),
+            )
+        }
     }
 
     @Test
