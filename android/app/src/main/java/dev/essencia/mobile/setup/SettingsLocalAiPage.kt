@@ -244,6 +244,29 @@ private fun EngineConfigurationCard() {
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        val isLitePack = dev.essencia.mobile.models.ModelRegistry.isPackActive("lite")
+        if (isLitePack) {
+            SettingsCardTitle("Reasoning")
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            Text(
+                "Off — disabled for the Lite (0.8B) pack.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+        } else {
+            SettingsSwitchSection(
+                title = "Reasoning",
+                description = "Low-effort thinking before JSON output. " +
+                    "Off by default on mobile to save battery and latency.",
+                checked = config.enableReasoning,
+                onCheckedChange = { enabled ->
+                    update(config.copy(enableReasoning = enabled))
+                },
+            )
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EngineChoiceRow(
             title = "Temperature",
             description = "Lower is steadier and more predictable. " +

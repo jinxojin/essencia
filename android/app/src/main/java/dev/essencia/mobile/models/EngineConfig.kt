@@ -22,11 +22,18 @@ data class EngineConfig(
     val contextTokens: Int = DEFAULT_CONTEXT_TOKENS,
     val maxTokens: Int = DEFAULT_MAX_TOKENS,
     val temperature: Float = DEFAULT_TEMPERATURE,
+    val enableReasoning: Boolean = DEFAULT_ENABLE_REASONING,
 ) {
     companion object {
         const val DEFAULT_CONTEXT_TOKENS = 4096
         const val DEFAULT_MAX_TOKENS = 1024
         const val DEFAULT_TEMPERATURE = 0.1f
+        /** Default OFF on mobile CPU (2.5x latency / 3.3x tokens); configurable in Advanced mode. */
+        const val DEFAULT_ENABLE_REASONING = false
+
+        /** Reasoning is always disabled for the Lite (0.8B) pack. */
+        fun effectiveReasoning(packId: String?, enableReasoning: Boolean): Boolean =
+            enableReasoning && packId != "lite"
 
         const val MAX_EXTRA_INSTRUCTIONS_CHARS = 500
 
@@ -69,6 +76,7 @@ object EngineConfigStore {
     private const val KEY_CONTEXT = "context_tokens"
     private const val KEY_MAX_TOKENS = "max_tokens"
     private const val KEY_TEMPERATURE = "temperature"
+    private const val KEY_ENABLE_REASONING = "enable_reasoning"
 
     fun load(context: Context): EngineConfig {
         val prefs = prefs(context)
@@ -85,6 +93,10 @@ object EngineConfigStore {
             temperature = EngineConfig.clampTemperature(
                 prefs.getFloat(KEY_TEMPERATURE, EngineConfig.DEFAULT_TEMPERATURE),
             ),
+            enableReasoning = prefs.getBoolean(
+                KEY_ENABLE_REASONING,
+                EngineConfig.DEFAULT_ENABLE_REASONING,
+            ),
         )
     }
 
@@ -97,6 +109,7 @@ object EngineConfigStore {
             .putInt(KEY_CONTEXT, EngineConfig.clampContextTokens(config.contextTokens))
             .putInt(KEY_MAX_TOKENS, EngineConfig.clampMaxTokens(config.maxTokens))
             .putFloat(KEY_TEMPERATURE, EngineConfig.clampTemperature(config.temperature))
+            .putBoolean(KEY_ENABLE_REASONING, config.enableReasoning)
             .commit()
     }
 
