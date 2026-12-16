@@ -244,7 +244,8 @@ private fun EngineConfigurationCard() {
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        val isLitePack = dev.essencia.mobile.models.ModelRegistry.isPackActive("lite")
+        val isLitePack =
+            dev.essencia.mobile.models.ModelRegistry(context).isPackActive("lite")
         if (isLitePack) {
             SettingsCardTitle("Reasoning")
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
