@@ -1,6 +1,11 @@
 package dev.essencia.mobile.pairing
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -41,6 +48,8 @@ import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.ui.text.style.TextOverflow
 import dev.essencia.mobile.components.EssenciaBackHeader
 import dev.essencia.mobile.components.AppToasts
+import dev.essencia.mobile.components.EssenciaBanner
+import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
@@ -127,6 +136,54 @@ fun PairingScreen(
     var showFingerprintModal by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
 
+    // Honest network gate for initial pairing (ADR-0003): LAN pairing
+    // discovers Desktop over mDNS on the same Wi-Fi network. On 5G or
+    // a VPN it only works when the relay opt-in is enabled on *both*
+    // devices, so warn up front instead of letting the pair request
+    // silently time out.
+    val context = LocalContext.current
+    var wifiConnected by remember { mutableStateOf(isOnWifiNetwork(context)) }
+    // Tri-state: null until sync prefs load, so the banner never
+    // claims "relay disabled" before the setting is actually known.
+    var allowRelay by remember { mutableStateOf<Boolean?>(null) }
+
+    // Relay opt-in (ADR-0003, default off) decides whether a 5G/VPN
+    // phone has any path to Desktop; a read failure shows the honest
+    // default (off => warn).
+    LaunchedEffect(core) {
+        allowRelay = withContext(Dispatchers.IO) {
+            try {
+                core.getSyncPrefs().allowRelay
+            } catch (e: Exception) {
+                false
+            }
+        }
+    }
+
+    // Follow the default network so turning Wi-Fi on/off updates the
+    // warning without polling (battery rule §7).
+    DisposableEffect(context) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        var callback: ConnectivityManager.NetworkCallback? = null
+        if (cm != null) {
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    wifiConnected = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                }
+
+                override fun onLost(network: Network) {
+                    wifiConnected = isOnWifiNetwork(context)
+                }
+            }
+            if (runCatching { cm.registerDefaultNetworkCallback(cb) }.isSuccess) {
+                callback = cb
+            }
+        }
+        onDispose {
+            callback?.let { cb -> runCatching { cm?.unregisterNetworkCallback(cb) } }
+        }
+    }
+
     fun reloadPeers() {
         scope.launch {
             try {
@@ -159,7 +216,15 @@ fun PairingScreen(
         var acceptedNodeId: String? = null
         try {
             val outcome = withContext(Dispatchers.IO) {
-                handle.requestPairing(nodeId, "Essencia Mobile", ownPublic)
+                // Android Wi-Fi chips drop multicast/mDNS packets unless
+                // an app holds this lock; live mutual pairing needs them
+                // (same pattern as SyncService/AutoSync).
+                val lock = acquirePairingMulticastLock(context)
+                try {
+                    handle.requestPairing(nodeId, "Essencia Mobile", ownPublic)
+                } finally {
+                    releasePairingMulticastLock(lock)
+                }
             }
             if (outcome.accepted) {
                 reloadPeers()
@@ -178,9 +243,13 @@ fun PairingScreen(
             throw e
         } catch (e: Exception) {
             reloadPeers()
+            val wifiHint = allowRelay
+                ?.let { relay -> pairingWifiWarning(wifiConnected, relay) }
+                ?.let { "\n\n$WIFI_PAIRING_WARNING" }
+                .orEmpty()
             message = "Paired with ${toPair.label}, but it could not be reached " +
                 "to confirm (${e.message ?: "network error"}). " +
-                "Sync manually when it is online."
+                "Sync manually when it is online." + wifiHint
             messageIsError = true
         }
         // Start sync outside the request try/catch so a service-start
@@ -303,6 +372,19 @@ fun PairingScreen(
         // handled by the scaffold swap in MainActivity.
         EssenciaBackHeader(groupLabel = "Sync", onBack = onBack)
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+
+        // Honest pairing path warning (5G/VPN with relay off): the
+        // pair request will not reach Desktop, so say why up front.
+        val relayPref = allowRelay
+        if (relayPref != null) {
+            pairingWifiWarning(wifiConnected, relayPref)?.let { warning ->
+                EssenciaBanner(
+                    message = warning,
+                    tone = EssenciaBannerTone.Warning,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            }
+        }
 
         EssenciaSectionLabel("QR")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
@@ -766,3 +848,66 @@ fun PairingScreen(
 }
 
 private const val QR_SIZE_PX = 720
+
+/** Wi-Fi/relay multicast lock tag sent with pairing requests. */
+private const val PAIRING_LOCK_TAG = "essencia-pairing"
+
+/** Honest copy for the banner and the post-pair failure message. */
+internal const val WIFI_PAIRING_WARNING: String =
+    "Wi-Fi is off and Allow relay is disabled, so this phone cannot reach " +
+        "Desktop over 5G or a VPN. Initial pairing needs both devices on the " +
+        "same Wi-Fi network, or turn on Allow relay (VPN & 5G) in Settings → " +
+        "Sync on both devices."
+
+/**
+ * Pure pairing network gate (unit-tested): LAN pairing discovers the
+ * desktop over mDNS on the same Wi-Fi network, so with Wi-Fi off and
+ * the relay opt-in (ADR-0003, default off) disabled there is no path
+ * to the peer and the user must be told. Returns null when pairing
+ * has a route (Wi-Fi connected or relay enabled).
+ */
+internal fun pairingWifiWarning(wifiConnected: Boolean, allowRelay: Boolean): String? =
+    if (wifiConnected || allowRelay) null else WIFI_PAIRING_WARNING
+
+/**
+ * True when the phone's current default network is Wi-Fi (checked via
+ * [NetworkCapabilities.TRANSPORT_WIFI]). A missing network or a
+ * non-default transport (5G, ethernet, VPN-only) reads as false.
+ */
+private fun isOnWifiNetwork(context: Context): Boolean = try {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    val network = cm?.activeNetwork
+    val caps = network?.let { cm.getNetworkCapabilities(it) }
+    caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+} catch (e: Exception) {
+    false
+}
+
+/**
+ * Best-effort multicast lock for live pairing: Android Wi-Fi chips
+ * drop mDNS packets while the app holds none (see SyncService /
+ * AutoSync). Null when the lock is unavailable — the pair request
+ * itself reports honestly if discovery fails.
+ */
+private fun acquirePairingMulticastLock(context: Context): WifiManager.MulticastLock? {
+    return try {
+        val wifi = context.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            ?: return null
+        wifi.createMulticastLock(PAIRING_LOCK_TAG).apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+private fun releasePairingMulticastLock(lock: WifiManager.MulticastLock?) {
+    try {
+        if (lock?.isHeld == true) {
+            lock.release()
+        }
+    } catch (e: Exception) {
+        // Already released.
+    }
+}
