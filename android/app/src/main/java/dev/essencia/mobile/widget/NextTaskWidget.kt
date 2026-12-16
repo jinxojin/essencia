@@ -104,24 +104,15 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
         }
     }
 
-    override fun onReceive(context: Context, intent: Intent?) {
-        super.onReceive(context, intent)
-        // Device night-mode flips re-render widgets (colors
-        // themselves re-resolve from resources in the launcher).
-        if (intent?.action == Intent.ACTION_CONFIGURATION_CHANGED) {
-            val manager = AppWidgetManager.getInstance(context)
-            val ids = manager.getAppWidgetIds(
-                ComponentName(context, NextTaskWidgetProvider::class.java),
-            )
-            if (ids.isNotEmpty()) onUpdate(context, manager, ids)
-        }
-    }
-
     private fun widgetViews(context: Context, task: TaskFfi?): RemoteViews {
         // Colors/backgrounds come from resources (layout +
         // values-night/drawable-night) so the launcher re-resolves
-        // them on device flips; only text/clicks are set here,
-        // plus the overdue due tint (state-dependent).
+        // them on device flips; only text/clicks are set here, plus
+        // the state-dependent due tint recorded as a COLOR RESOURCE
+        // (see widgetDueColorRes). No CONFIGURATION_CHANGED refresh:
+        // the widget host re-inflates the layout itself on a night
+        // flip, and every recorded color is a resource id, so there
+        // is nothing stale to re-render.
         val views = RemoteViews(context.packageName, R.layout.widget_next_task)
         val now = LocalDateTime.now()
         if (task != null) {
@@ -133,12 +124,11 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
                 R.id.widget_next_task_due,
                 taskDueLabel(task, now),
             )
-            if (taskIsOverdue(task, now)) {
-                views.setWidgetTextColor(
-                    R.id.widget_next_task_due,
-                    widgetDueErrorColor(context),
-                )
-            }
+            views.setColor(
+                R.id.widget_next_task_due,
+                "setTextColor",
+                widgetDueColorRes(taskIsOverdue(task, now)),
+            )
         } else {
             views.setTextViewText(R.id.widget_next_task_title, "No upcoming tasks")
             views.setTextViewText(R.id.widget_next_task_due, "All clear")
@@ -174,3 +164,13 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
         return views
     }
 }
+
+/** Due-label ink as a color RESOURCE id (ADR-0097): `RemoteViews.
+ *  setColor` records the resource id, which the widget host
+ *  re-resolves from values/values-night when it re-inflates on a
+ *  device night flip. The old `setInt("setTextColor", argb)` baked
+ *  the UiModeManager-matched hex into the recorded action, so a
+ *  flipped widget stayed stuck on its first-render tint.
+ *  Overdue paints the error red, otherwise the plain due ink. */
+internal fun widgetDueColorRes(overdue: Boolean): Int =
+    if (overdue) R.color.widget_due_error else R.color.widget_due

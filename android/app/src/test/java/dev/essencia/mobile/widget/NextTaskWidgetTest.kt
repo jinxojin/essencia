@@ -1,5 +1,6 @@
 package dev.essencia.mobile.widget
 
+import dev.essencia.mobile.R
 import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -80,5 +81,15 @@ class NextTaskWidgetTest {
             nextUpcomingTask(tasks, now, setOf("cap-trashed"))?.id,
         )
         assertNull(nextUpcomingTask(tasks.take(1), now, setOf("cap-trashed")))
+    }
+
+    @Test
+    fun dueTintUsesNightReResolvableColorResources() {
+        // RemoteViews.setColor records the RESOURCE id so the widget
+        // host re-resolves it from values-night on a night flip; the
+        // old recorded argb froze the first-render palette (ADR-0097
+        // field bug, 2026-12-14).
+        assertEquals(R.color.widget_due_error, widgetDueColorRes(overdue = true))
+        assertEquals(R.color.widget_due, widgetDueColorRes(overdue = false))
     }
 }

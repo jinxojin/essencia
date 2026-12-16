@@ -246,14 +246,18 @@
              + on task-list-change refresh) and quick text/voice
              capture shortcuts (2x2). Data is read live from the
              vault; no extra permissions, no exported surface beyond
-             the system widget host. -->
+             the system widget host. No CONFIGURATION_CHANGED
+             filter: the field report (2026-12-14) showed night
+             flips never reached these exported="false" widget
+             receivers — dead code anyway, since night flips
+             re-resolve the widget colors from the values/values-
+             night resources by themselves. -->
         <receiver
             android:name=".widget.NextTaskWidgetProvider"
             android:exported="false"
             android:label="@string/widget_next_task_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="android.intent.action.CONFIGURATION_CHANGED" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -265,7 +269,6 @@
             android:label="@string/widget_capture_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="android.intent.action.CONFIGURATION_CHANGED" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

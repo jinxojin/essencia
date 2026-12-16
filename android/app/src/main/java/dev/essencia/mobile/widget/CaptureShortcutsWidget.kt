@@ -3,7 +3,6 @@ package dev.essencia.mobile.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
@@ -13,8 +12,8 @@ import dev.essencia.mobile.capture.CaptureComposerActivity
 /**
  * 2x2 homescreen widget: two stacked full-width icon-only pill
  * buttons — Text over Voice, sharing the cell height equally —
- * quick capture shortcuts on a device-matched card
- * (see WidgetPalette)
+ * quick capture shortcuts on a device-matched card (colors come
+ * entirely from the `widget_*` resources, values-night overrides)
  * (ADR-0097). Taps route through ShortcutTrampolineActivity
  * (invisible NoDisplay window) into the standalone composer
  * (no screenshot attached — the composer's blank-image branch),
@@ -33,23 +32,13 @@ class CaptureShortcutsWidgetProvider : AppWidgetProvider() {
         }
     }
 
-    override fun onReceive(context: Context, intent: Intent?) {
-        super.onReceive(context, intent)
-        // Device night-mode flips re-render widgets (colors
-        // themselves re-resolve from resources in the launcher).
-        if (intent?.action == Intent.ACTION_CONFIGURATION_CHANGED) {
-            val manager = AppWidgetManager.getInstance(context)
-            val ids = manager.getAppWidgetIds(
-                ComponentName(context, CaptureShortcutsWidgetProvider::class.java),
-            )
-            if (ids.isNotEmpty()) onUpdate(context, manager, ids)
-        }
-    }
-
     private fun widgetViews(context: Context): RemoteViews {
         // Colors/backgrounds/tints come entirely from resources
         // (layout + values-night/drawable-night) so the launcher
         // re-resolves them on device flips; only clicks are set.
+        // No CONFIGURATION_CHANGED refresh: this widget records no
+        // colors at all, and the widget host re-inflates the layout
+        // itself on a night flip.
         val views = RemoteViews(context.packageName, R.layout.widget_capture)
         views.setOnClickPendingIntent(
             R.id.widget_capture_text_row,
