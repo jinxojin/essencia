@@ -1,5 +1,14 @@
 package dev.essencia.mobile.models
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -7,11 +16,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import uniffi.essencia_mobile.BenchOutcomeFfi
+import uniffi.essencia_mobile.NoHandle
+import uniffi.essencia_mobile.TransportHandle
 
 /**
  * Pure helpers backing ModelsController: the IO disk probes and the
  * deduplicated preset slot-row/candidate builders shared by the
- * expanded preset card and the configuring-preset sheet.
+ * expanded preset card and the configuring-preset sheet, plus the
+ * engine-check cancellation regression against the controller itself
+ * (strict fakes only — no Robolectric).
  */
 class ModelsControllerTest {
 
@@ -195,5 +209,174 @@ class ModelsControllerTest {
         assertNull(initial.message)
         assertEquals(setOf("model"), next.installedIds)
         assertEquals("Ready", next.message)
+    }
+
+    @Test
+    fun engineCheckCancellationClearsBenchFlagAndToast() {
+        runBlocking {
+            val filesDir = tempDir()
+            val customDir = File(filesDir, "models/custom").apply { mkdirs() }
+            File(customDir, "bench.gguf").writeBytes(byteArrayOf(1))
+            val context = FakeModelsContext(filesDir)
+            val registry = ModelRegistry(context)
+            registry.addCustom(
+                CustomModel(
+                    displayName = "Bench",
+                    fileName = "bench.gguf",
+                    kind = CustomModelKind.GGUF,
+                    sizeBytes = 1,
+                ),
+            )
+            registry.addPreset(
+                ModelPreset(
+                    id = "p1",
+                    name = "Bench cfg",
+                    textRef = "custom:bench.gguf",
+                    speechRef = null,
+                    visionRef = null,
+                ),
+            )
+            registry.activatePreset("p1")
+
+            val transport = CancellingBenchTransport()
+            val job = Job()
+            val controller = ModelsController(
+                context = context,
+                scope = CoroutineScope(job + Dispatchers.Default),
+                transport = transport,
+                onActiveConfigChange = {},
+            )
+
+            controller.runEngineCheck()
+            transport.benchStarted.await()
+            assertTrue(
+                "the bench flag is set while the check is in flight",
+                controller.state.value.benchRunning,
+            )
+            assertEquals("Running engine check…", controller.state.value.message)
+
+            job.cancel()
+            transport.release.complete(Unit)
+            job.join()
+
+            assertFalse(
+                "cancellation must clear benchRunning",
+                controller.state.value.benchRunning,
+            )
+            assertNull(
+                "cancellation must dismiss the 'Running engine check…' toast",
+                controller.state.value.message,
+            )
+            filesDir.deleteRecursively()
+        }
+    }
+}
+
+/**
+ * Transport fake whose `benchmarkTextModel` blocks mid-flight until the
+ * test cancels the run and releases the call, then reports cancellation —
+ * mirroring how cancellation surfaces around the blocking native bench.
+ */
+private class CancellingBenchTransport : TransportHandle(NoHandle) {
+    val benchStarted = CompletableDeferred<Unit>()
+    val release = CompletableDeferred<Unit>()
+
+    override fun benchmarkTextModel(modelPath: String): BenchOutcomeFfi {
+        benchStarted.complete(Unit)
+        runBlocking { release.await() }
+        throw CancellationException("engine check cancelled mid-bench")
+    }
+}
+
+/** JVM-safe Context: real temp filesDir, in-memory SharedPreferences. */
+private class FakeModelsContext(private val filesDir: File) : ContextWrapper(null) {
+    private val prefs = FakeSharedPreferences()
+
+    override fun getApplicationContext(): Context = this
+    override fun getFilesDir(): File = filesDir
+    override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = prefs
+}
+
+/** Minimal in-memory [SharedPreferences] — enough for [ModelRegistry]. */
+private class FakeSharedPreferences : SharedPreferences {
+    private val values = mutableMapOf<String, Any?>()
+
+    override fun getAll(): MutableMap<String, *> = values
+
+    override fun getString(key: String, defValue: String?): String? =
+        values[key] as? String ?: defValue
+
+    override fun getStringSet(
+        key: String,
+        defValues: MutableSet<String>?,
+    ): MutableSet<String>? {
+        val stored = values[key]
+        if (stored is Set<*>) return stored.mapTo(mutableSetOf()) { it as String }
+        return defValues
+    }
+
+    override fun getInt(key: String, defValue: Int): Int = values[key] as? Int ?: defValue
+
+    override fun getLong(key: String, defValue: Long): Long = values[key] as? Long ?: defValue
+
+    override fun getFloat(key: String, defValue: Float): Float = values[key] as? Float ?: defValue
+
+    override fun getBoolean(key: String, defValue: Boolean): Boolean =
+        values[key] as? Boolean ?: defValue
+
+    override fun contains(key: String): Boolean = key in values
+
+    override fun edit(): SharedPreferences.Editor = FakeEditor()
+
+    override fun registerOnSharedPreferenceChangeListener(
+        listener: SharedPreferences.OnSharedPreferenceChangeListener?,
+    ) = Unit
+
+    override fun unregisterOnSharedPreferenceChangeListener(
+        listener: SharedPreferences.OnSharedPreferenceChangeListener?,
+    ) = Unit
+
+    private inner class FakeEditor : SharedPreferences.Editor {
+        private val staged = mutableMapOf<String, Any?>()
+        private val dropped = mutableSetOf<String>()
+        private var cleared = false
+
+        override fun putString(key: String, value: String?) = apply { staged[key] = value }
+
+        override fun putStringSet(key: String, set: MutableSet<String>?) =
+            apply { staged[key] = set }
+
+        override fun putInt(key: String, value: Int) = apply { staged[key] = value }
+
+        override fun putLong(key: String, value: Long) = apply { staged[key] = value }
+
+        override fun putFloat(key: String, value: Float) = apply { staged[key] = value }
+
+        override fun putBoolean(key: String, value: Boolean) = apply { staged[key] = value }
+
+        override fun remove(key: String) = apply {
+            staged.remove(key)
+            dropped += key
+        }
+
+        override fun clear() = apply { cleared = true }
+
+        override fun commit(): Boolean {
+            flush()
+            return true
+        }
+
+        override fun apply() {
+            flush()
+        }
+
+        private fun flush() {
+            if (cleared) values.clear()
+            dropped.forEach { values.remove(it) }
+            staged.forEach { (key, value) -> values[key] = value }
+            cleared = false
+            dropped.clear()
+            staged.clear()
+        }
     }
 }

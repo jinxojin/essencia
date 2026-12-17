@@ -843,19 +843,19 @@ class ModelsController(
         // (2026-12-15): the disabled button alone read as "stuck".
         setMessage("Running engine check…")
         scope.launch {
-            val path = withContext(ioDispatcher) {
-                registry.resolvedModelPath(ModelTask.TEXT)
-            }
-            if (path == null) {
-                _state.update { it.copy(benchRunning = false) }
-                setMessage(null)
-                return@launch
-            }
-            // Result reports through the floating global toast
-            // (2026-12-15): pinned above the dock until dismissed,
-            // winner + every candidate tried; only the winner
-            // summary is persisted.
             val report = try {
+                val path = withContext(ioDispatcher) {
+                    registry.resolvedModelPath(ModelTask.TEXT)
+                }
+                if (path == null) {
+                    _state.update { it.copy(benchRunning = false) }
+                    setMessage(null)
+                    return@launch
+                }
+                // Result reports through the floating global toast
+                // (2026-12-15): pinned above the dock until dismissed,
+                // winner + every candidate tried; only the winner
+                // summary is persisted.
                 val outcome = withContext(ioDispatcher) {
                     currentTransport.benchmarkTextModel(path)
                 }
@@ -865,7 +865,11 @@ class ModelsController(
                 outcome.summary +
                     outcome.candidates.takeIf { it.isNotEmpty() }?.let { "\n$it" }.orEmpty()
             } catch (e: CancellationException) {
+                // Cancellation must dismiss the "Running engine
+                // check…" toast too — leaving it pinned reads as a
+                // stuck check after the run is gone.
                 _state.update { it.copy(benchRunning = false) }
+                setMessage(null)
                 throw e
             } catch (e: Exception) {
                 e.message ?: "engine check failed"
