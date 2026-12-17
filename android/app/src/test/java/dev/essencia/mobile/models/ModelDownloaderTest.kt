@@ -199,4 +199,75 @@ class ModelDownloaderTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun transientDropPreservesPartAndNextCallResumesViaRange() {
+        val dir = newTempDir()
+        val dest = File(dir, "model.gguf")
+        val part = File(dir, "model.gguf.part")
+        val resumeRequest =
+            java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val (server, worker) = startServer { socketServer ->
+            serveTruncated(socketServer.accept(), sentBytes = 64)
+            val socket = socketServer.accept()
+            resumeRequest.set(readRequestHead(socket))
+            val out = socket.getOutputStream()
+            val rest = payload.size - 64
+            out.write("HTTP/1.1 206 Partial Content\r\nContent-Length: $rest\r\n\r\n"
+                .toByteArray(Charsets.US_ASCII))
+            out.write(payload, 64, rest)
+            out.flush()
+            socket.close()
+        }
+        val url = "http://127.0.0.1:${server.localPort}/model.gguf"
+        try {
+            assertThrows(ModelDownloadException::class.java) {
+                ModelDownloader.download(url, dest, payloadSha, payload.size.toLong())
+            }
+            assertTrue("the .part must survive a transient drop", part.isFile)
+            assertEquals(64L, part.length())
+            val result = ModelDownloader.download(url, dest, payloadSha, payload.size.toLong())
+            assertTrue(
+                "second attempt must send Range: bytes=64-, was: ${resumeRequest.get()}",
+                resumeRequest.get()?.contains("Range: bytes=64-") == true,
+            )
+            assertEquals(dest, result)
+            assertArrayEquals(payload, result.readBytes())
+            assertFalse("a completed download leaves no .part behind", part.exists())
+        } finally {
+            runCatching { server.close() }
+            worker.join(5_000)
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun permanentHttpErrorDeletesPart() {
+        val dir = newTempDir()
+        val dest = File(dir, "model.gguf")
+        val part = File(dir, "model.gguf.part")
+        part.writeBytes(ByteArray(64))
+        val (server, worker) = startServer { socketServer ->
+            val socket = socketServer.accept()
+            readRequestHead(socket)
+            val out = socket.getOutputStream()
+            out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
+                .toByteArray(Charsets.US_ASCII))
+            out.flush()
+            socket.close()
+        }
+        val url = "http://127.0.0.1:${server.localPort}/model.gguf"
+        try {
+            val failure = assertThrows(ModelDownloadException::class.java) {
+                ModelDownloader.download(url, dest, payloadSha, payload.size.toLong())
+            }
+            assertTrue(failure.message!!.startsWith("download failed (HTTP 404)"))
+            assertFalse("a permanent HTTP error must discard the stale .part", part.exists())
+            assertFalse(dest.exists())
+        } finally {
+            runCatching { server.close() }
+            worker.join(5_000)
+            dir.deleteRecursively()
+        }
+    }
 }
