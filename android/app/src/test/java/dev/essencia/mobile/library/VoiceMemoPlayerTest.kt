@@ -2,11 +2,99 @@ package dev.essencia.mobile.library
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/**
+ * Strict JVM fake for the [AudioPlaybackTransport] OS seam. Like the
+ * real `MediaPlayer` it throws `IllegalStateException` if `start()`
+ * runs before the prepared callback landed, so a controller that ever
+ * skips its prepared gate hits the throw instead of lying about
+ * playing. Every call is counted so tests can prove the guarded path
+ * never reached the transport at all, and the callbacks are driven by
+ * hand (the real ones fire from the MediaPlayer's native thread).
+ */
+private class FakePlaybackTransport(
+    private val prepareThrows: Boolean = false,
+    private val startThrows: Boolean = false,
+    private val releaseThrows: Boolean = false,
+) : AudioPlaybackTransport {
+    override var onPrepared: ((durationMs: Int) -> Unit)? = null
+    override var onCompleted: (() -> Unit)? = null
+    override var onError: (() -> Unit)? = null
+
+    var preparedFired = false
+        private set
+    /** Counts every entry into start(), before the throw checks: the
+     *  guard tests assert this stays 0 on an early press. */
+    var startAttempts = 0
+        private set
+    var startCalls = 0
+        private set
+    var pauseCalls = 0
+        private set
+    var seekCalls = listOf<Int>()
+        private set
+    var resetCalls = 0
+        private set
+    var releaseCalls = 0
+        private set
+    var position = 0
+
+    override fun prepare(path: String) {
+        if (prepareThrows) throw IllegalStateException("corrupt file")
+    }
+
+    fun firePrepared(durationMs: Int) {
+        preparedFired = true
+        onPrepared?.invoke(durationMs)
+    }
+
+    fun fireCompleted() {
+        onCompleted?.invoke()
+    }
+
+    fun fireError() {
+        onError?.invoke()
+    }
+
+    override fun start() {
+        startAttempts++
+        if (!preparedFired) throw IllegalStateException("start() before onPrepared")
+        if (startThrows) throw IllegalStateException("start() failed")
+        startCalls++
+    }
+
+    override fun pause() {
+        pauseCalls++
+    }
+
+    override fun seekTo(ms: Int) {
+        seekCalls = seekCalls + ms
+    }
+
+    override fun reset() {
+        resetCalls++
+    }
+
+    override val currentPosition: Int
+        get() = position
+
+    override fun release() {
+        releaseCalls++
+        if (releaseThrows) throw IllegalStateException("double release")
+    }
+}
+
 /** Player math + source resolution (desktop parity): MM:SS clock,
- *  clamped fraction/seek, audio_path-before-blob precedence. */
+ *  clamped fraction/seek, audio_path-before-blob precedence — plus
+ *  stateful tests over the REAL playback path (the same
+ *  [AudioPlaybackController] + [prepareAudio] the composable runs):
+ *  a strict fake proves the prepared gate, the error quarter, the
+ *  completion rewind and the release-on-failed-setup cleanup. */
 class VoiceMemoPlayerTest {
 
     @Test
@@ -81,5 +169,131 @@ class VoiceMemoPlayerTest {
             blob.delete()
             blobDir.delete()
         }
+    }
+
+    @Test
+    fun setupThrowReleasesTransportAndNeverHandsOutAHalfBuiltOne() {
+        val fake = FakePlaybackTransport(prepareThrows = true)
+        assertNull(prepareAudio(File("corrupt.wav")) { fake })
+        assertEquals(1, fake.releaseCalls)
+        // A throwing release during cleanup must not escape either.
+        val strictRelease = FakePlaybackTransport(prepareThrows = true, releaseThrows = true)
+        assertNull(prepareAudio(File("corrupt.wav")) { strictRelease })
+        assertEquals(1, strictRelease.releaseCalls)
+    }
+
+    @Test
+    fun earlyPressBeforePreparedNeverTouchesStart() {
+        val fake = FakePlaybackTransport()
+        val transport = prepareAudio(File("memo.wav")) { fake }
+        assertNotNull(transport)
+        val controller = AudioPlaybackController(transport!!)
+        // The strict fake THROWS from start() before onPrepared: the
+        // controller's prepared gate must keep it out of the transport
+        // entirely — an attempt reaching the fake is a guard bug even
+        // though runCatching would swallow the crash.
+        assertFalse(controller.togglePlay())
+        assertEquals(0, fake.startAttempts)
+        assertEquals(0, fake.pauseCalls)
+        assertFalse(controller.playing)
+    }
+
+    @Test
+    fun playPauseResumeRoundTripThroughTransport() {
+        val fake = FakePlaybackTransport()
+        val controller = AudioPlaybackController(prepareAudio(File("memo.wav")) { fake }!!)
+        fake.firePrepared(5_000)
+        assertTrue(controller.prepared)
+        assertEquals(5_000, controller.durationMs)
+
+        assertTrue(controller.togglePlay())
+        assertTrue(controller.playing)
+        assertEquals(1, fake.startAttempts)
+        assertEquals(1, fake.startCalls)
+
+        fake.position = 1_200
+        assertFalse(controller.togglePlay())
+        assertFalse(controller.playing)
+        assertEquals(1, fake.pauseCalls)
+        assertEquals(1_200, controller.positionMs)
+
+        assertTrue(controller.togglePlay())
+        assertTrue(controller.playing)
+        assertEquals(2, fake.startCalls)
+    }
+
+    @Test
+    fun completionParksCursorAndReplayRewindsToZero() {
+        val fake = FakePlaybackTransport()
+        val controller = AudioPlaybackController(prepareAudio(File("memo.wav")) { fake }!!)
+        fake.firePrepared(4_000)
+        assertTrue(controller.togglePlay())
+        fake.position = 4_000
+        controller.refreshPosition()
+        assertEquals(4_000, controller.positionMs)
+
+        fake.fireCompleted()
+        assertFalse(controller.playing)
+        assertEquals(4_000, controller.positionMs)
+
+        // EOF press replays from the start, like desktop.
+        assertTrue(controller.togglePlay())
+        assertTrue(controller.playing)
+        assertEquals(listOf(0), fake.seekCalls)
+        assertEquals(0, controller.positionMs)
+        assertEquals(2, fake.startCalls)
+    }
+
+    @Test
+    fun errorCallbackQuartersTransportAndReset() {
+        val fake = FakePlaybackTransport()
+        val controller = AudioPlaybackController(prepareAudio(File("memo.wav")) { fake }!!)
+        fake.firePrepared(1_000)
+        fake.fireError()
+        assertTrue(controller.errored)
+        assertFalse(controller.playing)
+        assertEquals(1, fake.resetCalls)
+        // An errored transport stays honest idle even though it was
+        // prepared: no seek, no start.
+        assertFalse(controller.togglePlay())
+        assertEquals(0, fake.startAttempts)
+        assertEquals(0, fake.seekCalls.size)
+        assertFalse(controller.playing)
+    }
+
+    @Test
+    fun startFailureKeepsPlayingFalse() {
+        val fake = FakePlaybackTransport(startThrows = true)
+        val controller = AudioPlaybackController(prepareAudio(File("memo.wav")) { fake }!!)
+        fake.firePrepared(1_000)
+        assertFalse(controller.togglePlay())
+        assertFalse(controller.playing)
+        assertEquals(1, fake.startAttempts)
+        assertEquals(0, fake.startCalls)
+    }
+
+    @Test
+    fun positionPollingClampsNegativeReadouts() {
+        val fake = FakePlaybackTransport()
+        val controller = AudioPlaybackController(prepareAudio(File("memo.wav")) { fake }!!)
+        fake.firePrepared(1_000)
+        fake.position = -5
+        controller.refreshPosition()
+        assertEquals(0, controller.positionMs)
+        fake.position = 700
+        controller.refreshPosition()
+        assertEquals(700, controller.positionMs)
+    }
+
+    @Test
+    fun seekBeforeDurationIsIgnored() {
+        val fake = FakePlaybackTransport()
+        val controller = AudioPlaybackController(prepareAudio(File("memo.wav")) { fake }!!)
+        controller.seekTo(500)
+        assertEquals(0, fake.seekCalls.size)
+        fake.firePrepared(1_000)
+        controller.seekTo(400)
+        assertEquals(listOf(400), fake.seekCalls)
+        assertEquals(400, controller.positionMs)
     }
 }
