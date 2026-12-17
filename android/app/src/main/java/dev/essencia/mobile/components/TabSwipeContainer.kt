@@ -75,6 +75,7 @@ internal class TabSwipeState(
         if (tab != destination) {
             val dir = if (tab.ordinal > destination.ordinal) 1f else -1f
             selectDestination(tab)
+            destination = tab
             dockSlideActive = true
             scope.launch {
                 dockSlideAnim.snapTo(dir * (transitionWidthPx + tabGapPx))
@@ -110,7 +111,10 @@ internal class TabSwipeState(
                 destX,
                 tween(170, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)),
             )
-            if (complete && target != null) selectDestination(target)
+            if (complete && target != null) {
+                selectDestination(target)
+                destination = target
+            }
             dragTarget = null
             dragPx = 0f
             settling = false
@@ -118,8 +122,8 @@ internal class TabSwipeState(
             // Chain the latest coalesced request, if any, via the
             // instant dock commit.
             val next = pendingTab
-            if (complete && next != null && next != destination) {
-                pendingTab = null
+            pendingTab = null
+            if (next != null && next != destination) {
                 commitDockSelect(next)
             }
         }
