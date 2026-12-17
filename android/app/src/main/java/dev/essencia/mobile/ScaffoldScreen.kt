@@ -422,7 +422,16 @@ internal fun EssenciaScaffoldScreen(
         transport = transport,
         getNotes = { notes },
         setNotes = { notes = it },
-        onTrashed = { trashCount += 1 },
+        onTrashed = {
+            val current = handle
+            if (current != null) {
+                scope.launch {
+                    trashCount = withContext(Dispatchers.IO) {
+                        current.listTrashedCaptures(500u).size
+                    }
+                }
+            }
+        },
         sharedTextState = sharedTextState,
         captureModeState = captureModeState,
         pendingImageUrisState = pendingImageUrisState,
@@ -564,6 +573,8 @@ internal fun EssenciaScaffoldScreen(
                 }
                 tasks = tasks.map { if (it.id == updated.id) updated else it }
                 dev.essencia.mobile.sync.AutoSync.schedule(context)
+                dev.essencia.mobile.widget.NextTaskWidgetRefresher.refresh(context)
+                dev.essencia.mobile.home.TaskReminderScheduler.rescheduleAsync(context)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1205,6 +1216,8 @@ internal fun EssenciaScaffoldScreen(
                                     current.inspectorContext(inspectorNote.id)
                                 }
                                 dev.essencia.mobile.sync.AutoSync.schedule(context)
+                                dev.essencia.mobile.widget.NextTaskWidgetRefresher.refresh(context)
+                                dev.essencia.mobile.home.TaskReminderScheduler.rescheduleAsync(context)
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -1227,6 +1240,8 @@ internal fun EssenciaScaffoldScreen(
                                 }
                                 processor.refreshNotes()
                                 dev.essencia.mobile.sync.AutoSync.schedule(context)
+                                dev.essencia.mobile.widget.NextTaskWidgetRefresher.refresh(context)
+                                dev.essencia.mobile.home.TaskReminderScheduler.rescheduleAsync(context)
                             } catch (e: kotlinx.coroutines.CancellationException) {
                                 throw e
                             } catch (e: Exception) {
