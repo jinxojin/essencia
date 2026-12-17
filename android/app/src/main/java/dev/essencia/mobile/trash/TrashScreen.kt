@@ -45,6 +45,9 @@ import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.TaskFfi
 
+/** Shared page cap for trash list reads (scaffold count + Trash screen). */
+internal const val TRASH_LIST_LIMIT = 500u
+
 /**
  * Current local time in the floating `YYYY-MM-DDTHH:MM:SS` shape the
  * core's trash retention sweep expects (ADR-0075). Shared with the
@@ -101,7 +104,7 @@ fun TrashScreen(
                 val purged = runCatching {
                     core.purgeExpiredTrash(localTimestampNow())
                 }.getOrDefault(0u)
-                Triple(purged, core.listTrashedCaptures(50u), core.listTasks(500u))
+                Triple(purged, core.listTrashedCaptures(TRASH_LIST_LIMIT), core.listTasks(500u))
             }
             items = loaded.second
             allTasks = loaded.third

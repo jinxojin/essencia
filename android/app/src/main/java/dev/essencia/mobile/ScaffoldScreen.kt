@@ -70,6 +70,7 @@ import dev.essencia.mobile.sync.SyncStateHolder
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -369,7 +370,7 @@ internal fun EssenciaScaffoldScreen(
                 }
             }
             trashCount = withContext(Dispatchers.IO) {
-                result.core.listTrashedCaptures(50u).size
+                result.core.listTrashedCaptures(TRASH_LIST_LIMIT).size
             }
         } catch (e: Exception) {
             startupError = e.message ?: "core failed to open"
@@ -427,7 +428,7 @@ internal fun EssenciaScaffoldScreen(
             if (current != null) {
                 scope.launch {
                     trashCount = withContext(Dispatchers.IO) {
-                        current.listTrashedCaptures(500u).size
+                        current.listTrashedCaptures(TRASH_LIST_LIMIT).size
                     }
                 }
             }
@@ -518,7 +519,7 @@ internal fun EssenciaScaffoldScreen(
                         current.listTasks(100u)
                     }
                     trashCount = withContext(Dispatchers.IO) {
-                        current.listTrashedCaptures(50u).size
+                        current.listTrashedCaptures(TRASH_LIST_LIMIT).size
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
@@ -540,7 +541,7 @@ internal fun EssenciaScaffoldScreen(
         try {
             val loaded = withContext(Dispatchers.IO) {
                 val loadedTasks = current.listTasks(100u)
-                val hidden = current.listTrashedCaptures(500u).map { it.id }.toSet()
+                val hidden = current.listTrashedCaptures(TRASH_LIST_LIMIT).map { it.id }.toSet()
                 loadedTasks to hidden
             }
             tasks = loaded.first
@@ -697,7 +698,7 @@ internal fun EssenciaScaffoldScreen(
                     scope.launch {
                         processor.refreshNotes()
                         trashCount = withContext(Dispatchers.IO) {
-                            current.listTrashedCaptures(50u).size
+                            current.listTrashedCaptures(TRASH_LIST_LIMIT).size
                         }
                     }
                 },
@@ -1029,7 +1030,7 @@ internal fun EssenciaScaffoldScreen(
                                     processor.refreshNotes()
                                     loadCollections(current)
                                     trashCount = withContext(Dispatchers.IO) {
-                                        current.listTrashedCaptures(50u).size
+                                        current.listTrashedCaptures(TRASH_LIST_LIMIT).size
                                     }
                                 }
                             }

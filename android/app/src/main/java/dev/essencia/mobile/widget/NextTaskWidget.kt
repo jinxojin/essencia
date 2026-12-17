@@ -14,6 +14,7 @@ import dev.essencia.mobile.home.taskDueDateTime
 import dev.essencia.mobile.home.taskDueLabel
 import dev.essencia.mobile.home.taskIsOverdue
 import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import java.io.File
 import java.time.LocalDateTime
 import uniffi.essencia_core.CoreHandle
@@ -97,7 +98,7 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
             identity.vaultKeyBase64,
         )
         return try {
-            val hidden = core.listTrashedCaptures(500u).map { it.id }.toSet()
+            val hidden = core.listTrashedCaptures(TRASH_LIST_LIMIT).map { it.id }.toSet()
             nextUpcomingTask(core.listTasks(200u), LocalDateTime.now(), hidden)
         } finally {
             core.close()

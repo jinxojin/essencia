@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.MainActivity
 import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import java.io.File
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -275,7 +276,7 @@ object TaskReminderScheduler {
         return try {
             // Visibility parity with desktop visible_tasks: tasks
             // extracted from a trashed capture never remind.
-            val hidden = core.listTrashedCaptures(500u).map { it.id }.toSet()
+            val hidden = core.listTrashedCaptures(TRASH_LIST_LIMIT).map { it.id }.toSet()
             core.listTasks(200u).filter { it.captureId !in hidden }
         } finally {
             core.close()
