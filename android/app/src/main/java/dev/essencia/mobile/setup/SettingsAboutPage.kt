@@ -170,6 +170,7 @@ internal fun SettingsAboutPage() {
     }
 
     fun checkForUpdate() {
+        InstallConfirmationStore.failureMessage = null
         busy = true
         available = null
         status = "Checking releases…"
