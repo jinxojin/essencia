@@ -1,6 +1,5 @@
 package dev.essencia.mobile.setup
 
-
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -9,52 +8,164 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
+import dev.essencia.mobile.sync.BackgroundSyncScheduler
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.PairedDeviceFfi
 import uniffi.essencia_core.SyncFailureFfi
+import uniffi.essencia_mobile.TransportHandle
 
 @Composable
 internal fun SettingsSyncPage(
+    core: CoreHandle?,
     deviceId: String?,
+    transport: TransportHandle?,
     peers: List<PairedDeviceFfi>,
-    transportReady: Boolean,
     onSyncNow: () -> Unit,
     onOpenPairing: () -> Unit,
-    syncImages: Boolean = true,
-    syncAudio: Boolean = true,
-    onSyncImagesChange: (Boolean) -> Unit = {},
-    onSyncAudioChange: (Boolean) -> Unit = {},
-    allowRelay: Boolean = false,
-    onAllowRelayChange: (Boolean) -> Unit = {},
-    backgroundSync: Boolean = false,
-    onBackgroundSyncChange: (Boolean) -> Unit = {},
-    // Honest status (audit fix): prefs save/load failures and the
-    // remembered failed-event list, both owned by SetupScreen.
-    syncPrefsError: String? = null,
-    syncFailures: List<SyncFailureFfi> = emptyList(),
-    onClearSyncFailures: () -> Unit = {},
-    // Dismissal clears the SetupScreen-owned error so an identical
-    // failure repeating later shows the toast again.
-    onSyncPrefsErrorDismiss: () -> Unit = {},
+    onDataChanged: () -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
+    val context = LocalContext.current
+    val settingsScope = rememberCoroutineScope()
+    val transportReady = transport != null
+
+    // Vault-synced media-sync toggles (default on): loaded from the
+    // core singleton so both devices show the converged values.
+    var syncImagesPref by remember { mutableStateOf(true) }
+    var syncAudioPref by remember { mutableStateOf(true) }
+    // Opt-in iroh relay for VPN / 5G sync (default OFF, synced):
+    // flips rebind dials immediately and restart the foreground
+    // listener when one is running.
+    var allowRelayPref by remember { mutableStateOf(false) }
+    // Honest sync-settings status (audit fix): save/load failures
+    // surface instead of swallowing, plus the remembered
+    // failed-sync-event list for Settings > Sync.
+    var syncPrefsError by remember { mutableStateOf<String?>(null) }
+    var syncFailures by remember { mutableStateOf<List<SyncFailureFfi>>(emptyList()) }
+
+    // Opt-in periodic background Wi-Fi sync (default OFF): persisted
+    // locally (device choice, not synced) and re-scheduled on every
+    // Settings open so a reboot cannot silently drop the opt-in.
+    var backgroundSync by remember {
+        mutableStateOf(BackgroundSyncScheduler.isEnabled(context))
+    }
+    LaunchedEffect(Unit) {
+        if (backgroundSync) {
+            BackgroundSyncScheduler.schedule(context)
+        }
+    }
+
+    fun setSyncPrefs(syncImages: Boolean, syncAudio: Boolean, allowRelay: Boolean) {
+        val currentCore = core ?: return
+        val previousImages = syncImagesPref
+        val previousAudio = syncAudioPref
+        val previousRelay = allowRelayPref
+        syncImagesPref = syncImages
+        syncAudioPref = syncAudio
+        allowRelayPref = allowRelay
+        settingsScope.launch {
+            syncPrefsError = null
+            try {
+                withContext(Dispatchers.IO) {
+                    currentCore.setSyncPrefs(syncImages, syncAudio, allowRelay)
+                    if (allowRelay != previousRelay) {
+                        // Rebind with the new preset right away: the
+                        // foreground listener (when running) restarts
+                        // in place; the next dial reads the prefs too.
+                        // A restart failure must not lie about the
+                        // toggle: the setting DID save, so keep it on
+                        // and say the listener picks it up next start.
+                        runCatching {
+                            transport?.restartLanListenerIfRunning(
+                                File(context.filesDir, "blobs").absolutePath,
+                            )
+                        }.exceptionOrNull()?.let { restartError ->
+                            syncPrefsError = "Relay setting saved, but " +
+                                "the listener could not restart with it " +
+                                "(${restartError.message ?: "error"}). It " +
+                                "applies the next time the listener starts."
+                        }
+                    }
+                }
+                // A prefs write is a user write: the scaffold's
+                // data-changed hook schedules the silent auto-sync,
+                // and the post-batch blob phase applies the new
+                // filter in that same session.
+                onDataChanged()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                syncImagesPref = previousImages
+                syncAudioPref = previousAudio
+                allowRelayPref = previousRelay
+                syncPrefsError = "Sync settings could not be saved " +
+                    "(${e.message ?: "error"}). Showing the previous values."
+            }
+        }
+    }
+
+    fun clearSyncFailures() {
+        val currentCore = core ?: return
+        settingsScope.launch {
+            try {
+                withContext(Dispatchers.IO) { currentCore.clearSyncFailures() }
+                syncFailures = emptyList()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                syncPrefsError = "Could not clear the sync problems " +
+                    "list (${e.message ?: "error"})."
+            }
+        }
+    }
+
+    LaunchedEffect(core) {
+        if (core != null) {
+            try {
+                val prefs = withContext(Dispatchers.IO) { core.getSyncPrefs() }
+                syncImagesPref = prefs.syncImages
+                syncAudioPref = prefs.syncAudio
+                allowRelayPref = prefs.allowRelay
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                syncPrefsError = "Sync settings could not be loaded " +
+                    "(${e.message ?: "error"}) — showing defaults."
+            }
+            syncFailures = withContext(Dispatchers.IO) {
+                runCatching { core.syncFailures() }.getOrDefault(emptyList())
+            }
+        }
+    }
 
     // Floating global toast (2026-12-15): pinned until dismissed.
     // Dismissal clears the owned error so a repeated identical
     // failure re-triggers the toast.
     LaunchedEffect(syncPrefsError) {
-        syncPrefsError?.let { AppToasts.show(it, onSyncPrefsErrorDismiss) }
+        syncPrefsError?.let { AppToasts.show(it) { syncPrefsError = null } }
     }
 
     if (deviceId != null) {
@@ -112,8 +223,8 @@ internal fun SettingsSyncPage(
                 "paired devices. Turning this off keeps captures " +
                 "and lets synced pictures arrive on the next " +
                 "sync after it is back on.",
-            checked = syncImages,
-            onCheckedChange = onSyncImagesChange,
+            checked = syncImagesPref,
+            onCheckedChange = { setSyncPrefs(it, syncAudioPref, allowRelayPref) },
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
@@ -123,8 +234,8 @@ internal fun SettingsSyncPage(
             description = "Send and receive voice memo audio " +
                 "with paired devices. Turning this off keeps " +
                 "recordings local until it is back on.",
-            checked = syncAudio,
-            onCheckedChange = onSyncAudioChange,
+            checked = syncAudioPref,
+            onCheckedChange = { setSyncPrefs(syncImagesPref, it, allowRelayPref) },
         )
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -137,8 +248,8 @@ internal fun SettingsSyncPage(
                 "when you are on a VPN or mobile data, not just the " +
                 "same Wi-Fi. Off by default; sync stays encrypted " +
                 "and only paired devices can connect.",
-            checked = allowRelay,
-            onCheckedChange = onAllowRelayChange,
+            checked = allowRelayPref,
+            onCheckedChange = { setSyncPrefs(syncImagesPref, syncAudioPref, it) },
         )
     }
     if (syncFailures.isNotEmpty()) {
@@ -163,7 +274,7 @@ internal fun SettingsSyncPage(
                 label = "Clear list",
                 modifier = Modifier.fillMaxWidth(),
                 variant = EssenciaButtonVariant.Secondary,
-                onClick = onClearSyncFailures,
+                onClick = { clearSyncFailures() },
             )
         }
     }
@@ -178,7 +289,10 @@ internal fun SettingsSyncPage(
                 "stay up to date without opening the app. Off by " +
                 "default; uses a little more battery.",
             checked = backgroundSync,
-            onCheckedChange = onBackgroundSyncChange,
+            onCheckedChange = { enabled ->
+                backgroundSync = enabled
+                BackgroundSyncScheduler.setEnabled(context, enabled)
+            },
         )
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))

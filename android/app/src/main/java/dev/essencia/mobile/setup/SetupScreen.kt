@@ -3,9 +3,7 @@ package dev.essencia.mobile.setup
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -58,17 +56,13 @@ import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.essentialkey.EssentialKeyService
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
-import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import java.io.File
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.essencia_core.BackupMediaSummaryFfi
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.PairedDeviceFfi
-import uniffi.essencia_core.SyncFailureFfi
 
 /**
  * Settings tab, desktop settings anatomy: the root is two grouped menu
@@ -105,9 +99,7 @@ fun SettingsScreen(
     // owns probe/clear since the processor hosts intake there.
     onClipboardSuggestChange: (Boolean) -> Unit = {},
 ) {
-    val colors = EssenciaTheme.colors
     val context = LocalContext.current
-    val transportReady = transport != null
     var peers by remember { mutableStateOf<List<PairedDeviceFfi>>(emptyList()) }
     var storage by remember { mutableStateOf<Triple<Long, Long, Long>?>(null) }
 
@@ -179,149 +171,6 @@ fun SettingsScreen(
             }
         }
     }
-    // Workspace backup (ADR-0036): SAF tree picker on first use, then
-    // the persisted tree is reused one-tap. Mirrors the desktop flow
-    // (in-progress badge, inert button, mono result, copyable error).
-    var backupExporting by remember { mutableStateOf(false) }
-    var backupResult by remember { mutableStateOf<BackupOutcome?>(null) }
-    var backupError by remember { mutableStateOf<String?>(null) }
-    // Backup import (ADR-0075): merge a backup.json back into the
-    // workspace through the core's stamp-authority apply path.
-    var backupImporting by remember { mutableStateOf(false) }
-    var backupImportResult by remember { mutableStateOf<String?>(null) }
-    var backupImportError by remember { mutableStateOf<String?>(null) }
-    // Include-media switch (2026-12-14): persisted, default on.
-    // The summary is the size preview under the switch; refreshed
-    // on open and after each export/import (backfill/import change
-    // what exists under blobs/).
-    var backupIncludeMedia by remember {
-        mutableStateOf(WorkspaceBackup.includeMedia(context))
-    }
-    var backupMediaSummary by remember {
-        mutableStateOf<BackupMediaSummaryFfi?>(null)
-    }
-    var backupMediaTick by remember { mutableIntStateOf(0) }
-
-    var startBackupImport: (Uri) -> Unit = {}
-
-    // Folder pick (2026-12-14): a backup's media/ files are only
-    // reachable through a tree grant — a single-file pick of
-    // backup.json cannot read its sibling media folder.
-    val backupImportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree(),
-    ) { uri ->
-        if (uri != null) {
-            startBackupImport(uri)
-        }
-    }
-
-    startBackupImport = { uri ->
-        val currentCore = core
-        if (currentCore != null) {
-            backupImporting = true
-            backupImportError = null
-            backupImportResult = null
-            settingsScope.launch {
-                try {
-                    val run = withContext(Dispatchers.IO) {
-                        WorkspaceBackup.importBackup(context, currentCore, uri)
-                    }
-                    val counts = run.counts
-                    val total = counts.captures + counts.trashedCaptures +
-                        counts.tasks + counts.collections + counts.events
-                    backupImportResult = buildString {
-                        if (total == 0u) {
-                            append("Already up to date — nothing new to import")
-                        } else {
-                            append("Imported: ${counts.captures} captures")
-                            if (counts.trashedCaptures > 0u) {
-                                append(" · ${counts.trashedCaptures} trashed")
-                            }
-                            append(" · ${counts.tasks} tasks")
-                            append(" · ${counts.collections} collections")
-                            append(" · ${counts.events} events")
-                        }
-                        val media = run.media
-                        if (!media.folderFound) {
-                            append("\nNo media folder — records only.")
-                        } else {
-                            append("\nMedia: ${media.imported} files imported")
-                            if (media.alreadyPresent > 0) {
-                                append(" · ${media.alreadyPresent} already present")
-                            }
-                            if (media.failed > 0) {
-                                append(" · ${media.failed} failed verification")
-                            }
-                            if (media.skipped > 0) {
-                                append(" · ${media.skipped} skipped")
-                            }
-                        }
-                    }
-                    backupMediaTick++
-                    onDataChanged()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    backupImportError = e.message ?: "backup import failed"
-                } finally {
-                    backupImporting = false
-                }
-            }
-        }
-    }
-
-    var startBackupExport: (Uri) -> Unit = {}
-
-    val backupTreeLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocumentTree(),
-    ) { uri ->
-        if (uri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                )
-            } catch (e: Exception) {
-                // One-shot grant still covers this export.
-            }
-            WorkspaceBackup.saveTreeUri(context, uri)
-            startBackupExport(uri)
-        }
-    }
-
-    startBackupExport = { treeUri ->
-        val currentCore = core
-        if (currentCore != null) {
-            backupExporting = true
-            backupError = null
-            settingsScope.launch {
-                try {
-                    val outcome = withContext(Dispatchers.IO) {
-                        WorkspaceBackup.export(
-                            context,
-                            currentCore,
-                            treeUri,
-                            backupIncludeMedia,
-                        )
-                    }
-                    backupResult = outcome
-                    backupMediaTick++
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: SecurityException) {
-                    // Persisted grant revoked: forget the folder, re-pick.
-                    WorkspaceBackup.clearTreeUri(context)
-                    backupTreeLauncher.launch(null)
-                } catch (e: Exception) {
-                    backupError = e.message ?: "backup export failed"
-                } finally {
-                    backupExporting = false
-                }
-            }
-        }
-    }
-
     var resumeTick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -363,116 +212,10 @@ fun SettingsScreen(
             Manifest.permission.POST_NOTIFICATIONS,
         ) != PackageManager.PERMISSION_GRANTED
 
-    // Vault-synced media-sync toggles (default on): loaded from the
-    // core singleton so both devices show the converged values.
-    var syncImagesPref by remember { mutableStateOf(true) }
-    var syncAudioPref by remember { mutableStateOf(true) }
-    // Opt-in iroh relay for VPN / 5G sync (default OFF, synced):
-    // flips rebind dials immediately and restart the foreground
-    // listener when one is running.
-    var allowRelayPref by remember { mutableStateOf(false) }
-    // Honest sync-settings status (audit fix): save/load failures
-    // surface instead of swallowing, plus the remembered
-    // failed-sync-event list for Settings > Sync.
-    var syncPrefsError by remember { mutableStateOf<String?>(null) }
-    var syncFailures by remember { mutableStateOf<List<SyncFailureFfi>>(emptyList()) }
-
-    // Opt-in periodic background Wi-Fi sync (default OFF): persisted
-    // locally (device choice, not synced) and re-scheduled on every
-    // Settings open so a reboot cannot silently drop the opt-in.
-    var backgroundSync by remember {
-        mutableStateOf(
-            dev.essencia.mobile.sync.BackgroundSyncScheduler.isEnabled(context),
-        )
-    }
-    LaunchedEffect(Unit) {
-        if (backgroundSync) {
-            dev.essencia.mobile.sync.BackgroundSyncScheduler.schedule(context)
-        }
-    }
-
-    fun setSyncPrefs(syncImages: Boolean, syncAudio: Boolean, allowRelay: Boolean) {
-        val currentCore = core ?: return
-        val previousImages = syncImagesPref
-        val previousAudio = syncAudioPref
-        val previousRelay = allowRelayPref
-        syncImagesPref = syncImages
-        syncAudioPref = syncAudio
-        allowRelayPref = allowRelay
-        settingsScope.launch {
-            syncPrefsError = null
-            try {
-                withContext(Dispatchers.IO) {
-                    currentCore.setSyncPrefs(syncImages, syncAudio, allowRelay)
-                    if (allowRelay != previousRelay) {
-                        // Rebind with the new preset right away: the
-                        // foreground listener (when running) restarts
-                        // in place; the next dial reads the prefs too.
-                        // A restart failure must not lie about the
-                        // toggle: the setting DID save, so keep it on
-                        // and say the listener picks it up next start.
-                        runCatching {
-                            transport?.restartLanListenerIfRunning(
-                                File(context.filesDir, "blobs").absolutePath,
-                            )
-                        }.exceptionOrNull()?.let { restartError ->
-                            syncPrefsError = "Relay setting saved, but " +
-                                "the listener could not restart with it " +
-                                "(${restartError.message ?: "error"}). It " +
-                                "applies the next time the listener starts."
-                        }
-                    }
-                }
-                // A prefs write is a user write: the scaffold's
-                // data-changed hook schedules the silent auto-sync,
-                // and the post-batch blob phase applies the new
-                // filter in that same session.
-                onDataChanged()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                syncImagesPref = previousImages
-                syncAudioPref = previousAudio
-                allowRelayPref = previousRelay
-                syncPrefsError = "Sync settings could not be saved " +
-                    "(${e.message ?: "error"}). Showing the previous values."
-            }
-        }
-    }
-
-    fun clearSyncFailures() {
-        val currentCore = core ?: return
-        settingsScope.launch {
-            try {
-                withContext(Dispatchers.IO) { currentCore.clearSyncFailures() }
-                syncFailures = emptyList()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                syncPrefsError = "Could not clear the sync problems " +
-                    "list (${e.message ?: "error"})."
-            }
-        }
-    }
-
     LaunchedEffect(core) {
         if (core != null) {
             peers = withContext(Dispatchers.IO) {
                 runCatching { core.pairedDevices() }.getOrDefault(emptyList())
-            }
-            try {
-                val prefs = withContext(Dispatchers.IO) { core.getSyncPrefs() }
-                syncImagesPref = prefs.syncImages
-                syncAudioPref = prefs.syncAudio
-                allowRelayPref = prefs.allowRelay
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                syncPrefsError = "Sync settings could not be loaded " +
-                    "(${e.message ?: "error"}) — showing defaults."
-            }
-            syncFailures = withContext(Dispatchers.IO) {
-                runCatching { core.syncFailures() }.getOrDefault(emptyList())
             }
         }
         storage = withContext(Dispatchers.IO) {
@@ -491,17 +234,6 @@ fun SettingsScreen(
                 dirSize("audio"),
                 databaseSize,
             )
-        }
-    }
-
-    // Media size preview under the backup switch; refreshed when
-    // the core opens and after each export/import above.
-    LaunchedEffect(core, backupMediaTick) {
-        val currentCore = core ?: return@LaunchedEffect
-        backupMediaSummary = withContext(Dispatchers.IO) {
-            runCatching {
-                WorkspaceBackup.mediaSummary(context, currentCore)
-            }.getOrNull()
         }
     }
 
@@ -631,68 +363,19 @@ fun SettingsScreen(
                     )
                     SetupPage.Storage -> SettingsStoragePage(
                         storage = storage,
-                        backupExporting = backupExporting,
-                        backupImporting = backupImporting,
-                        backupResult = backupResult,
-                        backupError = backupError,
-                        backupImportResult = backupImportResult,
-                        backupImportError = backupImportError,
-                        coreAvailable = core != null,
+                        core = core,
                         trashCount = trashCount,
                         onOpenTrash = onOpenTrash,
-                        onExportBackup = { uri -> startBackupExport(uri) },
-                        onPickBackupFolder = { backupTreeLauncher.launch(null) },
-                        onImportBackup = {
-                            backupImportLauncher.launch(null)
-                        },
-                        backupIncludeMedia = backupIncludeMedia,
-                        onBackupIncludeMediaChange = { enabled ->
-                            backupIncludeMedia = enabled
-                            WorkspaceBackup.setIncludeMedia(context, enabled)
-                        },
-                        backupMediaSummaryText = backupMediaSummary?.let { summary ->
-                            if (summary.fileCount == 0u && summary.missingCount == 0u) {
-                                "No media files on this device yet."
-                            } else {
-                                buildString {
-                                    append(
-                                        "${summary.fileCount} files · " +
-                                            "${formatBytes(summary.totalBytes.toLong())}.",
-                                    )
-                                    if (summary.missingCount > 0u) {
-                                        append(
-                                            " ${summary.missingCount} referenced " +
-                                                "files are missing on this device.",
-                                        )
-                                    }
-                                }
-                            }
-                        } ?: "Measuring media…",
-                        onBackupErrorDismiss = { backupError = null },
-                        onBackupImportErrorDismiss = { backupImportError = null },
+                        onDataChanged = onDataChanged,
                     )
                     SetupPage.Sync -> SettingsSyncPage(
+                        core = core,
                         deviceId = deviceId,
+                        transport = transport,
                         peers = peers,
-                        transportReady = transportReady,
                         onSyncNow = onSyncNow,
                         onOpenPairing = onOpenPairing,
-                        syncImages = syncImagesPref,
-                        syncAudio = syncAudioPref,
-                        onSyncImagesChange = { setSyncPrefs(it, syncAudioPref, allowRelayPref) },
-                        onSyncAudioChange = { setSyncPrefs(syncImagesPref, it, allowRelayPref) },
-                        allowRelay = allowRelayPref,
-                        onAllowRelayChange = { setSyncPrefs(syncImagesPref, syncAudioPref, it) },
-                        backgroundSync = backgroundSync,
-                        onBackgroundSyncChange = { enabled ->
-                            backgroundSync = enabled
-                            dev.essencia.mobile.sync.BackgroundSyncScheduler
-                                .setEnabled(context, enabled)
-                        },
-                        syncPrefsError = syncPrefsError,
-                        syncFailures = syncFailures,
-                        onClearSyncFailures = { clearSyncFailures() },
-                        onSyncPrefsErrorDismiss = { syncPrefsError = null },
+                        onDataChanged = onDataChanged,
                     )
                     SetupPage.About -> SettingsAboutPage()
                 }

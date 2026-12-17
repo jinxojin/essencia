@@ -1,7 +1,10 @@
 package dev.essencia.mobile.setup
 
+import android.content.Intent
 import android.net.Uri
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -9,6 +12,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import dev.essencia.mobile.components.AppToasts
@@ -19,32 +28,198 @@ import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.essencia_core.BackupMediaSummaryFfi
+import uniffi.essencia_core.CoreHandle
 
 @Composable
 internal fun SettingsStoragePage(
     storage: Triple<Long, Long, Long>?,
-    backupExporting: Boolean,
-    backupImporting: Boolean,
-    backupResult: BackupOutcome?,
-    backupError: String?,
-    backupImportResult: String?,
-    backupImportError: String?,
-    coreAvailable: Boolean,
+    core: CoreHandle?,
     trashCount: Int,
     onOpenTrash: () -> Unit,
-    onExportBackup: (Uri) -> Unit,
-    onPickBackupFolder: () -> Unit,
-    onImportBackup: () -> Unit,
-    backupIncludeMedia: Boolean = true,
-    onBackupIncludeMediaChange: (Boolean) -> Unit = {},
-    backupMediaSummaryText: String? = null,
-    // Dismissal clears the SetupScreen-owned errors so an identical
-    // failure repeating later shows the toast again.
-    onBackupErrorDismiss: () -> Unit = {},
-    onBackupImportErrorDismiss: () -> Unit = {},
+    onDataChanged: () -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
-val context = LocalContext.current
+    val context = LocalContext.current
+    val settingsScope = rememberCoroutineScope()
+    val coreAvailable = core != null
+
+    // Workspace backup (ADR-0036): SAF tree picker on first use, then
+    // the persisted tree is reused one-tap. Mirrors the desktop flow
+    // (in-progress badge, inert button, mono result, copyable error).
+    var backupExporting by remember { mutableStateOf(false) }
+    var backupResult by remember { mutableStateOf<BackupOutcome?>(null) }
+    var backupError by remember { mutableStateOf<String?>(null) }
+    // Backup import (ADR-0075): merge a backup.json back into the
+    // workspace through the core's stamp-authority apply path.
+    var backupImporting by remember { mutableStateOf(false) }
+    var backupImportResult by remember { mutableStateOf<String?>(null) }
+    var backupImportError by remember { mutableStateOf<String?>(null) }
+    // Include-media switch (2026-12-14): persisted, default on.
+    // The summary is the size preview under the switch; refreshed
+    // on open and after each export/import (backfill/import change
+    // what exists under blobs/).
+    var backupIncludeMedia by remember {
+        mutableStateOf(WorkspaceBackup.includeMedia(context))
+    }
+    var backupMediaSummary by remember {
+        mutableStateOf<BackupMediaSummaryFfi?>(null)
+    }
+    var backupMediaTick by remember { mutableIntStateOf(0) }
+
+    var startBackupImport: (Uri) -> Unit = {}
+
+    // Folder pick (2026-12-14): a backup's media/ files are only
+    // reachable through a tree grant — a single-file pick of
+    // backup.json cannot read its sibling media folder.
+    val backupImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            startBackupImport(uri)
+        }
+    }
+
+    startBackupImport = { uri ->
+        val currentCore = core
+        if (currentCore != null) {
+            backupImporting = true
+            backupImportError = null
+            backupImportResult = null
+            settingsScope.launch {
+                try {
+                    val run = withContext(Dispatchers.IO) {
+                        WorkspaceBackup.importBackup(context, currentCore, uri)
+                    }
+                    val counts = run.counts
+                    val total = counts.captures + counts.trashedCaptures +
+                        counts.tasks + counts.collections + counts.events
+                    backupImportResult = buildString {
+                        if (total == 0u) {
+                            append("Already up to date — nothing new to import")
+                        } else {
+                            append("Imported: ${counts.captures} captures")
+                            if (counts.trashedCaptures > 0u) {
+                                append(" · ${counts.trashedCaptures} trashed")
+                            }
+                            append(" · ${counts.tasks} tasks")
+                            append(" · ${counts.collections} collections")
+                            append(" · ${counts.events} events")
+                        }
+                        val media = run.media
+                        if (!media.folderFound) {
+                            append("\nNo media folder — records only.")
+                        } else {
+                            append("\nMedia: ${media.imported} files imported")
+                            if (media.alreadyPresent > 0) {
+                                append(" · ${media.alreadyPresent} already present")
+                            }
+                            if (media.failed > 0) {
+                                append(" · ${media.failed} failed verification")
+                            }
+                            if (media.skipped > 0) {
+                                append(" · ${media.skipped} skipped")
+                            }
+                        }
+                    }
+                    backupMediaTick++
+                    onDataChanged()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    backupImportError = e.message ?: "backup import failed"
+                } finally {
+                    backupImporting = false
+                }
+            }
+        }
+    }
+
+    var startBackupExport: (Uri) -> Unit = {}
+
+    val backupTreeLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            } catch (e: Exception) {
+                // One-shot grant still covers this export.
+            }
+            WorkspaceBackup.saveTreeUri(context, uri)
+            startBackupExport(uri)
+        }
+    }
+
+    startBackupExport = { treeUri ->
+        val currentCore = core
+        if (currentCore != null) {
+            backupExporting = true
+            backupError = null
+            settingsScope.launch {
+                try {
+                    val outcome = withContext(Dispatchers.IO) {
+                        WorkspaceBackup.export(
+                            context,
+                            currentCore,
+                            treeUri,
+                            backupIncludeMedia,
+                        )
+                    }
+                    backupResult = outcome
+                    backupMediaTick++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: SecurityException) {
+                    // Persisted grant revoked: forget the folder, re-pick.
+                    WorkspaceBackup.clearTreeUri(context)
+                    backupTreeLauncher.launch(null)
+                } catch (e: Exception) {
+                    backupError = e.message ?: "backup export failed"
+                } finally {
+                    backupExporting = false
+                }
+            }
+        }
+    }
+
+    // Media size preview under the backup switch; refreshed when
+    // the core opens and after each export/import.
+    LaunchedEffect(core, backupMediaTick) {
+        val currentCore = core ?: return@LaunchedEffect
+        backupMediaSummary = withContext(Dispatchers.IO) {
+            runCatching {
+                WorkspaceBackup.mediaSummary(context, currentCore)
+            }.getOrNull()
+        }
+    }
+
+    val backupMediaSummaryText: String? = backupMediaSummary?.let { summary ->
+        if (summary.fileCount == 0u && summary.missingCount == 0u) {
+            "No media files on this device yet."
+        } else {
+            buildString {
+                append(
+                    "${summary.fileCount} files · " +
+                        "${formatBytes(summary.totalBytes.toLong())}.",
+                )
+                if (summary.missingCount > 0u) {
+                    append(
+                        " ${summary.missingCount} referenced " +
+                            "files are missing on this device.",
+                    )
+                }
+            }
+        }
+    }
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("On this device")
@@ -100,7 +275,10 @@ val context = LocalContext.current
                 (backupMediaSummaryText?.let { " $it" } ?: ""),
             checked = backupIncludeMedia,
             enabled = coreAvailable && !backupExporting && !backupImporting,
-            onCheckedChange = onBackupIncludeMediaChange,
+            onCheckedChange = { enabled ->
+                backupIncludeMedia = enabled
+                WorkspaceBackup.setIncludeMedia(context, enabled)
+            },
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         // Constant label (essencia-design-eng): busy state is the
@@ -114,9 +292,9 @@ val context = LocalContext.current
             onClick = {
                 val saved = WorkspaceBackup.savedTreeUri(context)
                 if (saved != null) {
-                    onExportBackup(saved)
+                    startBackupExport(saved)
                 } else {
-                    onPickBackupFolder()
+                    backupTreeLauncher.launch(null)
                 }
             },
         )
@@ -145,10 +323,10 @@ val context = LocalContext.current
         // Dismissal clears the owned error so a repeated identical
         // failure re-triggers the toast.
         LaunchedEffect(backupError) {
-            backupError?.let { AppToasts.show(it, onBackupErrorDismiss) }
+            backupError?.let { AppToasts.show(it) { backupError = null } }
         }
         LaunchedEffect(backupImportError) {
-            backupImportError?.let { AppToasts.show(it, onBackupImportErrorDismiss) }
+            backupImportError?.let { AppToasts.show(it) { backupImportError = null } }
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
@@ -160,7 +338,7 @@ val context = LocalContext.current
             enabled = coreAvailable && !backupImporting &&
                 !backupExporting,
             onClick = {
-                onImportBackup()
+                backupImportLauncher.launch(null)
             },
         )
         backupImportResult?.let { result ->

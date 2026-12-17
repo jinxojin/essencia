@@ -1,0 +1,370 @@
+package dev.essencia.mobile
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.essencia.mobile.home.CAPTURE_PAGE_SIZE
+import dev.essencia.mobile.home.CaptureProcessor
+import dev.essencia.mobile.home.TaskReminderScheduler
+import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.identity.StoredIdentity
+import dev.essencia.mobile.sync.AutoSync
+import dev.essencia.mobile.sync.SyncStateHolder
+import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
+import dev.essencia.mobile.trash.localTimestampNow
+import dev.essencia.mobile.widget.NextTaskWidgetRefresher
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.essencia_core.CaptureFfi
+import uniffi.essencia_core.CollectionFfi
+import uniffi.essencia_core.CoreHandle
+import uniffi.essencia_core.TaskFfi
+import uniffi.essencia_core.generateDeviceIdentity
+import uniffi.essencia_core.generateVaultKey
+import uniffi.essencia_mobile.TransportHandle
+import uniffi.essencia_mobile.generateEndpointSecret
+import uniffi.essencia_mobile.newTransportHandle
+
+/** Everything the first-launch open produced, kept as UI state. */
+private data class OpenWorkspace(
+    val core: CoreHandle,
+    val deviceId: String,
+    val transport: TransportHandle,
+    val secretKeyBase64: String,
+    val vaultKeyBase64: String,
+    val endpointSecretBase64: String,
+)
+
+/**
+ * One live workspace session for the scaffold: owns the core handle,
+ * first-run open, vault adoption, collections, task mutations, and the
+ * single derived-state refresh path (trash count + homescreen widget
+ * + due-task reminders). UI state lives in Compose state so screens
+ * observe the same session without re-hoisting it in the scaffold.
+ */
+internal class WorkspaceSession(
+    private val context: Context,
+    private val scope: CoroutineScope,
+) {
+    var handle by mutableStateOf<CoreHandle?>(null)
+        private set
+    var transport by mutableStateOf<TransportHandle?>(null)
+        private set
+    var deviceId by mutableStateOf<String?>(null)
+        private set
+    var secretKeyBase64 by mutableStateOf<String?>(null)
+        private set
+    var vaultKeyBase64 by mutableStateOf<String?>(null)
+        private set
+    var endpointSecretBase64 by mutableStateOf<String?>(null)
+        private set
+    var notes by mutableStateOf<List<CaptureFfi>>(emptyList())
+    var collections by mutableStateOf<List<CollectionFfi>>(emptyList())
+        private set
+    var smartCollectionMembers by mutableStateOf<Map<String, Set<String>>>(emptyMap())
+        private set
+    var tasks by mutableStateOf<List<TaskFfi>>(emptyList())
+        private set
+    var trashedCaptureIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var trashCount by mutableStateOf(0)
+        private set
+    var startupError by mutableStateOf<String?>(null)
+
+    /** First-run workspace open: identity, core, transport, initial page. */
+    suspend fun openWorkspace() {
+        try {
+            val result = withContext(Dispatchers.IO) {
+                val store = DeviceIdentityStore(context)
+                val loaded = store.load() ?: run {
+                    val generated = generateDeviceIdentity()
+                    val fresh = StoredIdentity(
+                        deviceId = generated.deviceId,
+                        secretKeyBase64 = generated.secretKeyBase64,
+                        vaultKeyBase64 = generateVaultKey(),
+                    )
+                    store.save(fresh)
+                    fresh
+                }
+                // Pre-slice-6 installs have no endpoint secret yet:
+                // mint and persist one without touching the vault.
+                val identity = if (loaded.endpointSecretBase64.isEmpty()) {
+                    loaded.copy(endpointSecretBase64 = generateEndpointSecret())
+                        .also { store.save(it) }
+                } else {
+                    loaded
+                }
+                val dbPath = java.io.File(context.filesDir, "essencia.db").absolutePath
+                val opened = CoreHandle.open(dbPath, identity.deviceId, identity.vaultKeyBase64)
+                val transportHandle = newTransportHandle(opened, identity.endpointSecretBase64)
+                SyncStateHolder.core = opened
+                SyncStateHolder.transport = transportHandle
+                // Voice backfill (idempotent): recordings saved
+                // before audio_asset hashing hash into blobs/ now,
+                // so they can sync as blobs from this session on.
+                runCatching {
+                    opened.backfillAudioBlobs(
+                        java.io.File(context.filesDir, "blobs").absolutePath,
+                    )
+                }
+                OpenWorkspace(
+                    core = opened,
+                    deviceId = identity.deviceId,
+                    transport = transportHandle,
+                    secretKeyBase64 = identity.secretKeyBase64,
+                    vaultKeyBase64 = identity.vaultKeyBase64,
+                    endpointSecretBase64 = identity.endpointSecretBase64,
+                )
+            }
+            handle = result.core
+            deviceId = result.deviceId
+            transport = result.transport
+            secretKeyBase64 = result.secretKeyBase64
+            vaultKeyBase64 = result.vaultKeyBase64
+            endpointSecretBase64 = result.endpointSecretBase64
+            notes = withContext(Dispatchers.IO) {
+                result.core.listCaptures(CAPTURE_PAGE_SIZE.toUInt())
+            }
+            // 30-day trash retention sweep at workspace open (ADR-0075),
+            // before the count is read. Best-effort: a failed sweep
+            // surfaces on the next Trash open instead of blocking launch.
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    result.core.purgeExpiredTrash(localTimestampNow())
+                }
+            }
+            refreshDerived()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            startupError = e.message ?: "core failed to open"
+        }
+    }
+
+    /** Shared vault-adoption reopen (ADR-0090). */
+    fun adoptVault(newVault: String, wipe: Boolean, processor: CaptureProcessor) {
+        val currentHandle = handle ?: return
+        scope.launch {
+            try {
+                val reopened = withContext(Dispatchers.IO) {
+                    val store = DeviceIdentityStore(context)
+                    val current = store.load()
+                        ?: error("identity missing")
+                    store.save(current.copy(vaultKeyBase64 = newVault))
+                    SyncStateHolder.transport?.shutdown()
+                    val dbPath = java.io.File(
+                        context.filesDir,
+                        "essencia.db",
+                    ).absolutePath
+                    if (wipe) {
+                        currentHandle.close()
+                        listOf(dbPath, "$dbPath-wal", "$dbPath-shm").forEach { path ->
+                            java.io.File(path).delete()
+                        }
+                    }
+                    val newCore = CoreHandle.open(
+                        dbPath,
+                        current.deviceId,
+                        newVault,
+                    )
+                    val newTransport = newTransportHandle(
+                        newCore,
+                        current.endpointSecretBase64,
+                    )
+                    SyncStateHolder.core = newCore
+                    SyncStateHolder.transport = newTransport
+                    runCatching {
+                        newCore.backfillAudioBlobs(
+                            java.io.File(context.filesDir, "blobs").absolutePath,
+                        )
+                    }
+                    if (!wipe) currentHandle.close()
+                    newCore to newTransport
+                }
+                handle = reopened.first
+                transport = reopened.second
+                vaultKeyBase64 = newVault
+                processor.refreshNotes()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                startupError = e.message ?: "vault adoption failed"
+            }
+        }
+    }
+
+    /** Persist a vault key adopted in place (same live handle). */
+    fun persistVaultKey(newVault: String) {
+        vaultKeyBase64 = newVault
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                val store = DeviceIdentityStore(context)
+                val current = store.load() ?: return@withContext
+                store.save(current.copy(vaultKeyBase64 = newVault))
+            }
+        }
+    }
+
+    suspend fun loadCollections() {
+        val current = handle ?: return
+        collections = withContext(Dispatchers.IO) {
+            current.listCollections(200u)
+        }
+        smartCollectionMembers = withContext(Dispatchers.IO) {
+            current.smartCollectionMembers()
+        }.associate { it.collectionId to it.captureIds.toSet() }
+    }
+
+    fun createCollection(name: String, processor: CaptureProcessor) {
+        val current = handle ?: return
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    current.saveCollection(
+                        CollectionFfi(
+                            id = "",
+                            sourceId = "local",
+                            name = name,
+                            kind = "manual",
+                            rule = null,
+                            hlc = "",
+                            originDevice = "",
+                            deleted = false,
+                        ),
+                    )
+                }
+                loadCollections()
+                AutoSync.schedule(context)
+                processor.notice = "Collection created."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                processor.error = e.message ?: "could not create collection"
+            }
+        }
+    }
+
+    fun renameCollection(
+        collection: CollectionFfi,
+        name: String,
+        processor: CaptureProcessor,
+    ) {
+        val current = handle ?: return
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    current.renameCollection(collection.id, name)
+                }
+                loadCollections()
+                AutoSync.schedule(context)
+                processor.notice = "Collection renamed."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                processor.error = e.message ?: "could not rename collection"
+            }
+        }
+    }
+
+    fun deleteCollection(collection: CollectionFfi, processor: CaptureProcessor) {
+        val current = handle ?: return
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    current.deleteCollection(collection.id)
+                }
+                loadCollections()
+                processor.refreshNotes()
+                AutoSync.schedule(context)
+                processor.notice = "Collection deleted."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                processor.error = e.message ?: "could not delete collection"
+            }
+        }
+    }
+
+    /** Reload For You tasks plus the trashed-capture hide set. */
+    suspend fun loadTasks() {
+        val current = handle ?: return
+        val loaded = withContext(Dispatchers.IO) {
+            val loadedTasks = current.listTasks(100u)
+            val hidden = current.listTrashedCaptures(TRASH_LIST_LIMIT).map { it.id }.toSet()
+            loadedTasks to hidden
+        }
+        tasks = loaded.first
+        trashedCaptureIds = loaded.second
+        refreshDerived()
+    }
+
+    /**
+     * Single derived-state refresh path: trash count (TRASH_LIST_LIMIT),
+     * homescreen next-task widget, and due-task reminders always move
+     * together so no call site updates one and forgets another.
+     */
+    suspend fun refreshDerived() {
+        val current = handle ?: return
+        trashCount = withContext(Dispatchers.IO) {
+            current.listTrashedCaptures(TRASH_LIST_LIMIT).size
+        }
+        NextTaskWidgetRefresher.refresh(context)
+        TaskReminderScheduler.rescheduleAsync(context)
+    }
+
+    /** Complete an open task / reopen a completed one, shared by For You
+     *  and the capture inspector. */
+    fun toggleTask(
+        task: TaskFfi,
+        processor: CaptureProcessor,
+        onUpdated: suspend (TaskFfi) -> Unit = {},
+    ) {
+        val current = handle ?: return
+        scope.launch {
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    current.setTaskStatus(
+                        task.id,
+                        if (task.status == "completed") "upcoming" else "completed",
+                    )
+                }
+                tasks = tasks.map { if (it.id == updated.id) updated else it }
+                onUpdated(updated)
+                AutoSync.schedule(context)
+                refreshDerived()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                processor.error = e.message ?: "could not update task"
+            }
+        }
+    }
+
+    fun deleteTask(
+        task: TaskFfi,
+        processor: CaptureProcessor,
+        onDeleted: suspend () -> Unit = {},
+    ) {
+        val current = handle ?: return
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    current.deleteTask(task.id)
+                }
+                tasks = tasks.filter { it.id != task.id }
+                onDeleted()
+                processor.refreshNotes()
+                AutoSync.schedule(context)
+                refreshDerived()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                processor.error = e.message ?: "could not delete task"
+            }
+        }
+    }
+}

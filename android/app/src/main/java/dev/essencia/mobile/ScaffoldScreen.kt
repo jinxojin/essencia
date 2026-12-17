@@ -52,38 +52,16 @@ import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.capture.ClipboardKind
 import dev.essencia.mobile.capture.clipboardPreviewDisplay
-import dev.essencia.mobile.identity.DeviceIdentityStore
-import dev.essencia.mobile.identity.StoredIdentity
 import dev.essencia.mobile.pairing.PairingScreen
 import dev.essencia.mobile.sync.SyncService
-import dev.essencia.mobile.sync.SyncStateHolder
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
-import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
-import uniffi.essencia_core.CollectionFfi
-import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.InspectorContextFfi
-import uniffi.essencia_core.TaskFfi
-import uniffi.essencia_core.generateDeviceIdentity
-import uniffi.essencia_core.generateVaultKey
-import uniffi.essencia_mobile.TransportHandle
-import uniffi.essencia_mobile.generateEndpointSecret
-import uniffi.essencia_mobile.newTransportHandle
-
-/** Everything the first-launch open produced, kept as UI state. */
-private data class OpenWorkspace(
-    val core: CoreHandle,
-    val deviceId: String,
-    val transport: TransportHandle,
-    val secretKeyBase64: String,
-    val vaultKeyBase64: String,
-    val endpointSecretBase64: String,
-)
 
 /**
  * First-run workspace screen: loads the Keystore-wrapped device
@@ -109,12 +87,16 @@ internal fun EssenciaScaffoldScreen(
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
-    var handle by remember { mutableStateOf<CoreHandle?>(null) }
-    var transport by remember { mutableStateOf<TransportHandle?>(null) }
-    var deviceId by remember { mutableStateOf<String?>(null) }
-    var secretKeyBase64 by remember { mutableStateOf<String?>(null) }
-    var vaultKeyBase64 by remember { mutableStateOf<String?>(null) }
-    var endpointSecretBase64 by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val session = remember(context, scope) { WorkspaceSession(context, scope) }
+    val handle = session.handle
+    val transport = session.transport
+    val deviceId = session.deviceId
+    val secretKeyBase64 = session.secretKeyBase64
+    val vaultKeyBase64 = session.vaultKeyBase64
+    val endpointSecretBase64 = session.endpointSecretBase64
+    val notes = session.notes
+    val startupError = session.startupError
     var showPairing by remember { mutableStateOf(false) }
     var destination by remember { mutableStateOf(EssenciaDestination.ForYou) }
     // Search state is scaffold-owned (ADR-0016): the query feeds both the
@@ -150,35 +132,12 @@ internal fun EssenciaScaffoldScreen(
             }
         }
     }
-    var trashCount by remember { mutableStateOf(0) }
     var showTrash by remember { mutableStateOf(false) }
     // Settings drill-down page (ADR-0035): hoisted here so the Trash /
     // Pairing full-screen swaps — which unmount SettingsScreen — return
     // to the detail page the user came from.
     var settingsPageName by remember { mutableStateOf<String?>(null) }
     var inspectorId by remember { mutableStateOf<String?>(null) }
-    var notes by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
-    // Collections (ADR-0079): loaded per workspace open and after
-    // create/delete/import; consumed by Library filters and the
-    // inspector membership pills.
-    var collections by remember { mutableStateOf<List<CollectionFfi>>(emptyList()) }
-    // Derived smart-collection memberships over the whole workspace
-    // (core `smart_collection_members`), keyed by collection id:
-    // Library's Collections sub-tab filters smart collections by
-    // these, since captures carry only manual collection_ids.
-    var smartCollectionMembers by remember {
-        mutableStateOf<Map<String, Set<String>>>(emptyMap())
-    }
-    // For You home data (ADR-0017): tasks reload whenever the
-    // capture list refreshes (startup, processing, resume), so counts
-    // and lists always derive from the workspace store, never hardcode.
-    var tasks by remember { mutableStateOf<List<TaskFfi>>(emptyList()) }
-    // Captures currently in Trash: their linked tasks are hidden
-    // from For You/counts/widgets/reminders until restored
-    // (desktop visible_tasks parity, ADR-0099-era fix 2026-12-15).
-    var trashedCaptureIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var startupError by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
 
     // Finger-tracking tab transition + dock commit animation state lives
     // in TabSwipeContainer.kt.
@@ -188,76 +147,7 @@ internal fun EssenciaScaffoldScreen(
     )
 
     LaunchedEffect(Unit) {
-        try {
-            val result = withContext(Dispatchers.IO) {
-                val store = DeviceIdentityStore(context)
-                val loaded = store.load() ?: run {
-                    val generated = generateDeviceIdentity()
-                    val fresh = StoredIdentity(
-                        deviceId = generated.deviceId,
-                        secretKeyBase64 = generated.secretKeyBase64,
-                        vaultKeyBase64 = generateVaultKey(),
-                    )
-                    store.save(fresh)
-                    fresh
-                }
-                // Pre-slice-6 installs have no endpoint secret yet:
-                // mint and persist one without touching the vault.
-                val identity = if (loaded.endpointSecretBase64.isEmpty()) {
-                    loaded.copy(endpointSecretBase64 = generateEndpointSecret())
-                        .also { store.save(it) }
-                } else {
-                    loaded
-                }
-                val dbPath = java.io.File(context.filesDir, "essencia.db").absolutePath
-                val opened = CoreHandle.open(dbPath, identity.deviceId, identity.vaultKeyBase64)
-                val transportHandle = newTransportHandle(opened, identity.endpointSecretBase64)
-                SyncStateHolder.core = opened
-                SyncStateHolder.transport = transportHandle
-                // Voice backfill (idempotent): recordings saved
-                // before audio_asset hashing hash into blobs/ now,
-                // so they can sync as blobs from this session on.
-                runCatching {
-                    opened.backfillAudioBlobs(
-                        java.io.File(context.filesDir, "blobs").absolutePath,
-                    )
-                }
-                OpenWorkspace(
-                    core = opened,
-                    deviceId = identity.deviceId,
-                    transport = transportHandle,
-                    secretKeyBase64 = identity.secretKeyBase64,
-                    vaultKeyBase64 = identity.vaultKeyBase64,
-                    endpointSecretBase64 = identity.endpointSecretBase64,
-                )
-            }
-            handle = result.core
-            deviceId = result.deviceId
-            transport = result.transport
-            secretKeyBase64 = result.secretKeyBase64
-            vaultKeyBase64 = result.vaultKeyBase64
-            endpointSecretBase64 = result.endpointSecretBase64
-            notes = withContext(Dispatchers.IO) {
-                result.core.listCaptures(
-                    dev.essencia.mobile.home.CAPTURE_PAGE_SIZE.toUInt(),
-                )
-            }
-            // 30-day trash retention sweep at workspace open (ADR-0075),
-            // before the count is read. Best-effort: a failed sweep
-            // surfaces on the next Trash open instead of blocking launch.
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    result.core.purgeExpiredTrash(
-                        dev.essencia.mobile.trash.localTimestampNow(),
-                    )
-                }
-            }
-            trashCount = withContext(Dispatchers.IO) {
-                result.core.listTrashedCaptures(TRASH_LIST_LIMIT).size
-            }
-        } catch (e: Exception) {
-            startupError = e.message ?: "core failed to open"
-        }
+        session.openWorkspace()
     }
 
     // Sync start (ADR-0006 slice 6): resolves the first paired device
@@ -279,12 +169,13 @@ internal fun EssenciaScaffoldScreen(
                     }
                     val nodeId = peer?.nodeId
                     if (nodeId == null) {
-                        startupError = "No paired device yet — QR pairing arrives in a later step."
+                        session.startupError =
+                            "No paired device yet — pair one in Settings → Sync."
                     } else {
                         startSyncForPeer(nodeId)
                     }
                 } catch (e: Exception) {
-                    startupError = e.message ?: "sync failed to start"
+                    session.startupError = e.message ?: "sync failed to start"
                 }
             }
         }
@@ -304,17 +195,10 @@ internal fun EssenciaScaffoldScreen(
     val processor = dev.essencia.mobile.home.rememberCaptureProcessor(
         handle = handle,
         transport = transport,
-        getNotes = { notes },
-        setNotes = { notes = it },
+        getNotes = { session.notes },
+        setNotes = { session.notes = it },
         onTrashed = {
-            val current = handle
-            if (current != null) {
-                scope.launch {
-                    trashCount = withContext(Dispatchers.IO) {
-                        current.listTrashedCaptures(TRASH_LIST_LIMIT).size
-                    }
-                }
-            }
+            scope.launch { session.refreshDerived() }
         },
         sharedTextState = sharedTextState,
         captureModeState = captureModeState,
@@ -329,15 +213,6 @@ internal fun EssenciaScaffoldScreen(
             }
         },
     )
-
-    suspend fun loadCollections(current: CoreHandle) {
-        collections = withContext(Dispatchers.IO) {
-            current.listCollections(200u)
-        }
-        smartCollectionMembers = withContext(Dispatchers.IO) {
-            current.smartCollectionMembers()
-        }.associate { it.collectionId to it.captureIds.toSet() }
-    }
 
     // Foreground LAN listener: the first resume can precede the
     // workspace open, so (re)start it once the handle exists while
@@ -356,7 +231,7 @@ internal fun EssenciaScaffoldScreen(
             processor.captureKindCounts = withContext(Dispatchers.IO) {
                 current.captureKindCounts()
             }.associate { it.kind to it.count.toInt() }
-            loadCollections(current)
+            session.loadCollections()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -374,7 +249,7 @@ internal fun EssenciaScaffoldScreen(
         val current = handle ?: return@LaunchedEffect
         if (destination == EssenciaDestination.Library) {
             try {
-                loadCollections(current)
+                session.loadCollections()
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -392,18 +267,12 @@ internal fun EssenciaScaffoldScreen(
     val currentHandleForSync by rememberUpdatedState(handle)
     DisposableEffect(Unit) {
         dev.essencia.mobile.sync.AutoSync.setInboundUpdateListener {
-            val current = currentHandleForSync
-                ?: return@setInboundUpdateListener
+            if (currentHandleForSync == null) return@setInboundUpdateListener
             scope.launch {
                 try {
                     processor.refreshNotes()
-                    loadCollections(current)
-                    tasks = withContext(Dispatchers.IO) {
-                        current.listTasks(100u)
-                    }
-                    trashCount = withContext(Dispatchers.IO) {
-                        current.listTrashedCaptures(TRASH_LIST_LIMIT).size
-                    }
+                    session.loadCollections()
+                    session.loadTasks()
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -419,52 +288,13 @@ internal fun EssenciaScaffoldScreen(
 
     // Reload For You tasks whenever captures refresh (startup,
     // processing — which extracts tasks — resume, share intake).
-    LaunchedEffect(notes, handle) {
-        val current = handle ?: return@LaunchedEffect
+    LaunchedEffect(session.notes, session.handle) {
         try {
-            val loaded = withContext(Dispatchers.IO) {
-                val loadedTasks = current.listTasks(100u)
-                val hidden = current.listTrashedCaptures(TRASH_LIST_LIMIT).map { it.id }.toSet()
-                loadedTasks to hidden
-            }
-            tasks = loaded.first
-            trashedCaptureIds = loaded.second
-            // Keep the homescreen next-task widget current whenever
-            // the task list reloads (ADR-0097; no-op when unplaced).
-            dev.essencia.mobile.widget.NextTaskWidgetRefresher.refresh(context)
-            // Same reload re-arms the due-task reminder chain
-            // (ADR-0099; no-op when reminders are opted out).
-            dev.essencia.mobile.home.TaskReminderScheduler.rescheduleAsync(context)
+            session.loadTasks()
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             processor.error = e.message ?: "could not load tasks"
-        }
-    }
-
-    // For You checkbox: complete an open task / reopen a completed one
-    // through the core, keeping the local list in sync.
-    val toggleTask: (TaskFfi) -> Unit = { task ->
-        val current = handle
-        if (current != null) {
-        scope.launch {
-            try {
-                val updated = withContext(Dispatchers.IO) {
-                    current.setTaskStatus(
-                        task.id,
-                        if (task.status == "completed") "upcoming" else "completed",
-                    )
-                }
-                tasks = tasks.map { if (it.id == updated.id) updated else it }
-                dev.essencia.mobile.sync.AutoSync.schedule(context)
-                dev.essencia.mobile.widget.NextTaskWidgetRefresher.refresh(context)
-                dev.essencia.mobile.home.TaskReminderScheduler.rescheduleAsync(context)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                processor.error = e.message ?: "could not update task"
-            }
-        }
         }
     }
 
@@ -488,73 +318,23 @@ internal fun EssenciaScaffoldScreen(
             // keeps the DB file (empty phone); erase closes the
             // handle first, deletes DB+WAL, then reopens fresh
             // under the peer vault.
-            val adoptVault: (String, Boolean) -> Unit = { newVault, wipe ->
-                scope.launch {
-                    try {
-                        val reopened = withContext(Dispatchers.IO) {
-                            val store = DeviceIdentityStore(context)
-                            val current = store.load()
-                                ?: error("identity missing")
-                            store.save(current.copy(vaultKeyBase64 = newVault))
-                            SyncStateHolder.transport?.shutdown()
-                            val dbPath = java.io.File(
-                                context.filesDir,
-                                "essencia.db",
-                            ).absolutePath
-                            if (wipe) {
-                                currentHandle.close()
-                                listOf(dbPath, "$dbPath-wal", "$dbPath-shm").forEach { path ->
-                                    java.io.File(path).delete()
-                                }
-                            }
-                            val newCore = CoreHandle.open(
-                                dbPath,
-                                current.deviceId,
-                                newVault,
-                            )
-                            val newTransport = newTransportHandle(
-                                newCore,
-                                current.endpointSecretBase64,
-                            )
-                            SyncStateHolder.core = newCore
-                            SyncStateHolder.transport = newTransport
-                            runCatching {
-                                newCore.backfillAudioBlobs(
-                                    java.io.File(context.filesDir, "blobs").absolutePath,
-                                )
-                            }
-                            if (!wipe) currentHandle.close()
-                            newCore to newTransport
-                        }
-                        handle = reopened.first
-                        transport = reopened.second
-                        vaultKeyBase64 = newVault
-                        processor.refreshNotes()
-                    } catch (e: Exception) {
-                        startupError = e.message ?: "vault adoption failed"
-                    }
-                }
-            }
             PairingScreen(
                 core = currentHandle,
                 deviceId = currentDeviceId,
                 secretKeyBase64 = currentSecret,
                 vaultKeyBase64 = currentVault,
                 endpointSecretBase64 = currentEndpointSecret,
-                onVaultAdopted = { newVault -> adoptVault(newVault, false) },
-                onVaultEraseAdopted = { newVault -> adoptVault(newVault, true) },
+                onVaultAdopted = { newVault ->
+                    session.adoptVault(newVault, false, processor)
+                },
+                onVaultEraseAdopted = { newVault ->
+                    session.adoptVault(newVault, true, processor)
+                },
                 onVaultMerged = { newVault ->
                     // In-place re-seal already switched the live
                     // engine (same handle); persist the vault key
                     // for next launch and refresh the QR state.
-                    vaultKeyBase64 = newVault
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            val store = DeviceIdentityStore(context)
-                            val current = store.load() ?: return@withContext
-                            store.save(current.copy(vaultKeyBase64 = newVault))
-                        }
-                    }
+                    session.persistVaultKey(newVault)
                 },
                 // Live mutual pairing: the screen sends the
                 // vault-authenticated pair request after QR confirm
@@ -580,9 +360,7 @@ internal fun EssenciaScaffoldScreen(
                     dev.essencia.mobile.sync.AutoSync.schedule(context)
                     scope.launch {
                         processor.refreshNotes()
-                        trashCount = withContext(Dispatchers.IO) {
-                            current.listTrashedCaptures(TRASH_LIST_LIMIT).size
-                        }
+                        session.refreshDerived()
                     }
                 },
             )
@@ -694,9 +472,11 @@ internal fun EssenciaScaffoldScreen(
             when (tab) {
                 EssenciaDestination.ForYou -> {
                     dev.essencia.mobile.home.ForYouScreen(
-                        tasks = tasks,
-                        trashedCaptureIds = trashedCaptureIds,
-                        onToggleTask = toggleTask,
+                        tasks = session.tasks,
+                        trashedCaptureIds = session.trashedCaptureIds,
+                        onToggleTask = { task ->
+                            session.toggleTask(task, processor)
+                        },
                         onOpenCapture = { captureId ->
                             // May name a capture beyond the loaded
                             // Library pages; the inspector resolves it
@@ -710,79 +490,16 @@ internal fun EssenciaScaffoldScreen(
                         notes = notes,
                         processor = processor,
                         onOpenNote = { inspectorId = it.id },
-                        collections = collections,
-                        smartMembers = smartCollectionMembers,
+                        collections = session.collections,
+                        smartMembers = session.smartCollectionMembers,
                         onCreateCollection = { name ->
-                            val current = handle
-                            if (current != null) {
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) {
-                                            current.saveCollection(
-                                                CollectionFfi(
-                                                    id = "",
-                                                    sourceId = "local",
-                                                    name = name,
-                                                    kind = "manual",
-                                                    rule = null,
-                                                    hlc = "",
-                                                    originDevice = "",
-                                                    deleted = false,
-                                                ),
-                                            )
-                                        }
-                                        loadCollections(current)
-                                        dev.essencia.mobile.sync.AutoSync.schedule(context)
-                                        processor.notice = "Collection created."
-                                    } catch (e: kotlinx.coroutines.CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        processor.error =
-                                            e.message ?: "could not create collection"
-                                    }
-                                }
-                            }
+                            session.createCollection(name, processor)
                         },
                         onRenameCollection = { collection, name ->
-                            val current = handle
-                            if (current != null) {
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) {
-                                            current.renameCollection(collection.id, name)
-                                        }
-                                        loadCollections(current)
-                                        dev.essencia.mobile.sync.AutoSync.schedule(context)
-                                        processor.notice = "Collection renamed."
-                                    } catch (e: kotlinx.coroutines.CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        processor.error =
-                                            e.message ?: "could not rename collection"
-                                    }
-                                }
-                            }
+                            session.renameCollection(collection, name, processor)
                         },
                         onDeleteCollection = { collection ->
-                            val current = handle
-                            if (current != null) {
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) {
-                                            current.deleteCollection(collection.id)
-                                        }
-                                        loadCollections(current)
-                                        processor.refreshNotes()
-                                        dev.essencia.mobile.sync.AutoSync.schedule(context)
-                                        processor.notice = "Collection deleted."
-                                    } catch (e: kotlinx.coroutines.CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        processor.error =
-                                            e.message ?: "could not delete collection"
-                                    }
-                                }
-                            }
+                            session.deleteCollection(collection, processor)
                         },
                     )
                 }
@@ -813,7 +530,7 @@ internal fun EssenciaScaffoldScreen(
                         core = handle,
                         deviceId = deviceId,
                         transport = transport,
-                        trashCount = trashCount,
+                        trashCount = session.trashCount,
                         onSyncNow = {
                             if (needsNotifPermission) {
                                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -825,14 +542,11 @@ internal fun EssenciaScaffoldScreen(
                         onOpenTrash = { showTrash = true },
                         onDataChanged = {
                             dev.essencia.mobile.sync.AutoSync.schedule(context)
-                            val current = handle
-                            if (current != null) {
+                            if (handle != null) {
                                 scope.launch {
                                     processor.refreshNotes()
-                                    loadCollections(current)
-                                    trashCount = withContext(Dispatchers.IO) {
-                                        current.listTrashedCaptures(TRASH_LIST_LIMIT).size
-                                    }
+                                    session.loadCollections()
+                                    session.refreshDerived()
                                 }
                             }
                         },
@@ -938,7 +652,7 @@ internal fun EssenciaScaffoldScreen(
                         }.getOrNull()
                     }
                 },
-                collections = collections,
+                collections = session.collections,
                 onToggleCollection = { collection, member ->
                     val ids = inspectorNote.collectionIds.toMutableList()
                     if (member) {
@@ -949,64 +663,28 @@ internal fun EssenciaScaffoldScreen(
                     processor.setCaptureCollections(inspectorNote, ids)
                 },
                 tasks = inspectorContext?.tasks ?: emptyList(),
-                smartCollections = collections.filter { it.kind == "smart" },
+                smartCollections = session.collections.filter { it.kind == "smart" },
                 smartCounts = inspectorContext?.smartCounts?.associate {
                     it.collectionId to it.count.toInt()
                 } ?: emptyMap(),
                 smartMembershipIds = inspectorContext?.smartCollectionIds?.toSet()
                     ?: emptySet(),
                 onToggleTask = { task ->
-                    val current = handle
-                    if (current != null) {
-                        scope.launch {
-                            try {
-                                val updated = withContext(Dispatchers.IO) {
-                                    current.setTaskStatus(
-                                        task.id,
-                                        if (task.status == "completed") {
-                                            "upcoming"
-                                        } else {
-                                            "completed"
-                                        },
-                                    )
-                                }
-                                tasks = tasks.map {
-                                    if (it.id == updated.id) updated else it
-                                }
-                                inspectorContext = withContext(Dispatchers.IO) {
-                                    current.inspectorContext(inspectorNote.id)
-                                }
-                                dev.essencia.mobile.sync.AutoSync.schedule(context)
-                                dev.essencia.mobile.widget.NextTaskWidgetRefresher.refresh(context)
-                                dev.essencia.mobile.home.TaskReminderScheduler.rescheduleAsync(context)
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                processor.error = e.message ?: "could not update task"
+                    session.toggleTask(task, processor) {
+                        val current = session.handle
+                        if (current != null) {
+                            inspectorContext = withContext(Dispatchers.IO) {
+                                current.inspectorContext(inspectorNote.id)
                             }
                         }
                     }
                 },
                 onDeleteTask = { task ->
-                    val current = handle
-                    if (current != null) {
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    current.deleteTask(task.id)
-                                }
-                                tasks = tasks.filter { it.id != task.id }
-                                inspectorContext = withContext(Dispatchers.IO) {
-                                    current.inspectorContext(inspectorNote.id)
-                                }
-                                processor.refreshNotes()
-                                dev.essencia.mobile.sync.AutoSync.schedule(context)
-                                dev.essencia.mobile.widget.NextTaskWidgetRefresher.refresh(context)
-                                dev.essencia.mobile.home.TaskReminderScheduler.rescheduleAsync(context)
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                processor.error = e.message ?: "could not delete task"
+                    session.deleteTask(task, processor) {
+                        val current = session.handle
+                        if (current != null) {
+                            inspectorContext = withContext(Dispatchers.IO) {
+                                current.inspectorContext(inspectorNote.id)
                             }
                         }
                     }

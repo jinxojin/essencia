@@ -24,6 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
@@ -53,6 +54,8 @@ import dev.essencia.mobile.home.TaskReminderScheduler
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Capture settings (ADR-0084 organisation):
@@ -581,7 +584,47 @@ internal fun SettingsCapturePage(
     // one gesture's OPEN_CUSTOM_APP action, opened on top of the
     // gesture picker. Essencia itself is excluded (plain Open).
     appPickerGesture?.let { gesture ->
-        val apps = remember {
+        InstalledAppPickerSheet(
+            searchDraft = appSearchDraft,
+            onSearchDraftChange = { appSearchDraft = it },
+            onDismiss = { appPickerGesture = null },
+            onSelected = { pkg ->
+                CaptureAccessibles.setEssentialGestureAction(
+                    context,
+                    gesture,
+                    CaptureAccessibles.ACTION_OPEN_CUSTOM_APP,
+                )
+                CaptureAccessibles.setOpenAppPackage(
+                    context,
+                    gesture,
+                    pkg,
+                )
+                onEssentialActionChange(
+                    gesture,
+                    CaptureAccessibles.ACTION_OPEN_CUSTOM_APP,
+                )
+                appPickerGesture = null
+                essentialPickerGesture = null
+                appSearchDraft = ""
+            },
+        )
+    }
+}
+
+@Composable
+private fun InstalledAppPickerSheet(
+    searchDraft: String,
+    onSearchDraftChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onSelected: (String) -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    val context = LocalContext.current
+    val apps by produceState<List<Pair<String, String>>?>(
+        initialValue = null,
+        context,
+    ) {
+        value = withContext(Dispatchers.IO) {
             val pm = context.packageManager
             val launchIntent = Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LAUNCHER)
@@ -597,65 +640,58 @@ internal fun SettingsCapturePage(
                 .distinctBy { it.second }
                 .sortedBy { it.first.lowercase() }
         }
-        val filteredApps = if (appSearchDraft.isBlank()) {
-            apps
-        } else {
-            apps.filter { (label, pkg) ->
-                label.contains(appSearchDraft, ignoreCase = true) ||
-                    pkg.contains(appSearchDraft, ignoreCase = true)
-            }
+    }
+    val installed = apps
+    val filteredApps = if (installed == null) {
+        emptyList()
+    } else if (searchDraft.isBlank()) {
+        installed
+    } else {
+        installed.filter { (label, pkg) ->
+            label.contains(searchDraft, ignoreCase = true) ||
+                pkg.contains(searchDraft, ignoreCase = true)
         }
-        EssenciaModalSheet(onDismiss = { appPickerGesture = null }) {
-            Text(
-                "Open app",
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Text(
-                "Choose the app this press opens.",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaTextField(
-                value = appSearchDraft,
-                onValueChange = { appSearchDraft = it },
-                placeholder = "Search apps",
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp),
-            ) {
+    }
+    EssenciaModalSheet(onDismiss = onDismiss) {
+        Text(
+            "Open app",
+            color = colors.textPrimary,
+            fontSize = EssenciaTypeSizes.body,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        Text(
+            "Choose the app this press opens.",
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.small,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaTextField(
+            value = searchDraft,
+            onValueChange = onSearchDraftChange,
+            placeholder = "Search apps",
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 420.dp),
+        ) {
+            if (installed == null) {
+                Text(
+                    "Loading apps…",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                )
+            } else {
                 LazyColumn {
                     items(filteredApps, key = { it.second }) { (label, pkg) ->
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    CaptureAccessibles.setEssentialGestureAction(
-                                        context,
-                                        gesture,
-                                        CaptureAccessibles.ACTION_OPEN_CUSTOM_APP,
-                                    )
-                                    CaptureAccessibles.setOpenAppPackage(
-                                        context,
-                                        gesture,
-                                        pkg,
-                                    )
-                                    onEssentialActionChange(
-                                        gesture,
-                                        CaptureAccessibles.ACTION_OPEN_CUSTOM_APP,
-                                    )
-                                    appPickerGesture = null
-                                    essentialPickerGesture = null
-                                    appSearchDraft = ""
-                                }
+                                .clickable { onSelected(pkg) }
                                 .padding(vertical = EssenciaSpacing.sm),
                         ) {
                             Text(
@@ -677,7 +713,7 @@ internal fun SettingsCapturePage(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
     }
 }
