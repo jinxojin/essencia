@@ -478,12 +478,10 @@ object AutoSync {
                 // lock either way.
                 if (!resumedCounter.isForeground) return@execute
                 // Wanted hashes are recomputed post-batch by the
-                // transport from the live workspace + SyncPrefs;
-                // the shell passes none.
+                // transport from the live workspace + SyncPrefs.
                 val outcome = transport.syncPeer(
                     checkNotNull(peer.nodeId),
                     blobDir.absolutePath,
-                    emptyList(),
                 )
                 if (syncHasInboundChanges(outcome.applied, outcome.blobsReceived)) {
                     // Refresh UI on the main thread, never on the

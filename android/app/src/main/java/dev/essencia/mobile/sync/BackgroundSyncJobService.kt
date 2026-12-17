@@ -141,7 +141,6 @@ class BackgroundSyncJobService : JobService() {
             val outcome = transport.syncPeer(
                 checkNotNull(peer.nodeId),
                 blobDir.absolutePath,
-                emptyList(),
             )
             return syncHasInboundChanges(outcome.applied, outcome.blobsReceived)
         } finally {

@@ -656,9 +656,7 @@ class CaptureProcessor(
                 runCatching {
                     currentTransport.warmProcessingEngine(
                         selection.textModelPath,
-                        selection.textThreads.toUInt(),
                         selection.speechModelPath,
-                        selection.visionProjectorPath,
                     )
                 }
             }

@@ -168,7 +168,6 @@ class SyncService : Service() {
                         val outcome = transport.syncPeer(
                             peerNodeId,
                             blobDir.absolutePath,
-                            emptyList(),
                         )
                         inboundChanges = syncHasInboundChanges(
                             outcome.applied,

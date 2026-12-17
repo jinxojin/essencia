@@ -226,7 +226,6 @@ impl TransportHandle {
         &self,
         peer_node_id: &str,
         blob_dir: &str,
-        wanted_hashes: Vec<String>,
     ) -> Result<SyncOutcomeFfi, CoreError> {
         let peer: iroh::EndpointId = peer_node_id
             .parse()
@@ -255,10 +254,7 @@ impl TransportHandle {
         // whole-file buffering) and wants (referenced hashes missing
         // locally, filtered by the synced `SyncPrefs`) after both
         // sides finish batches, so media synced in this session —
-        // and prefs flips — take effect in the same session. The
-        // legacy `wanted_hashes` argument is superseded by that
-        // recomputation and ignored.
-        let _ = &wanted_hashes;
+        // and prefs flips — take effect in the same session.
         let dir = Path::new(blob_dir);
 
         let token = Arc::new(CancelToken::new());
@@ -461,13 +457,12 @@ impl TransportHandle {
         &self,
         peer_node_id: String,
         blob_dir: String,
-        wanted_hashes: Vec<String>,
     ) -> Result<SyncOutcomeFfi, CoreError> {
         if self.running.swap(true, Ordering::SeqCst) {
             return Err(failure("sync already in progress"));
         }
         let _guard = RunningGuard(&self.running);
-        let result = self.sync_peer_inner(&peer_node_id, &blob_dir, wanted_hashes);
+        let result = self.sync_peer_inner(&peer_node_id, &blob_dir);
         self.set_phase(match &result {
             Ok(outcome) if outcome.cancelled => "cancelled",
             Ok(_) => "done",
@@ -510,12 +505,8 @@ impl TransportHandle {
     pub fn warm_processing_engine(
         &self,
         text_model_path: String,
-        text_threads: u32,
         speech_model_path: String,
-        vision_projector_path: String,
     ) -> Result<(), CoreError> {
-        let _ = text_threads;
-        let _ = vision_projector_path;
         warm_engine_paths(&text_model_path, &speech_model_path);
         Ok(())
     }
@@ -961,11 +952,10 @@ mod tests {
 
         let handle_a = new_transport_handle(core_a, secret_a).unwrap();
         let dir_a_str = dir_a.to_string_lossy().into_owned();
-        let outcome =
-            tokio::task::spawn_blocking(move || handle_a.sync_peer(node_b, dir_a_str, vec![]))
-                .await
-                .unwrap()
-                .unwrap();
+        let outcome = tokio::task::spawn_blocking(move || handle_a.sync_peer(node_b, dir_a_str))
+            .await
+            .unwrap()
+            .unwrap();
         let (serve_stats, received) =
             tokio::time::timeout(std::time::Duration::from_secs(30), serve)
                 .await
@@ -1050,11 +1040,10 @@ mod tests {
 
         let handle_a = new_transport_handle(core_a.clone(), secret_a).unwrap();
         let dir_a_str = dir_a.to_string_lossy().into_owned();
-        let outcome =
-            tokio::task::spawn_blocking(move || handle_a.sync_peer(node_b, dir_a_str, vec![]))
-                .await
-                .unwrap()
-                .unwrap();
+        let outcome = tokio::task::spawn_blocking(move || handle_a.sync_peer(node_b, dir_a_str))
+            .await
+            .unwrap()
+            .unwrap();
         assert!(!outcome.cancelled);
         assert_eq!(outcome.blobs_sent, 1);
 
@@ -1229,8 +1218,7 @@ mod tests {
         let dir = unique_dir("cancel");
         let dir_str = dir.to_string_lossy().into_owned();
         let handle2 = Arc::clone(&handle);
-        let syncing =
-            tokio::task::spawn_blocking(move || handle2.sync_peer(node_b, dir_str, vec![]));
+        let syncing = tokio::task::spawn_blocking(move || handle2.sync_peer(node_b, dir_str));
         // Wait until the session is actually in flight, then cancel.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while handle.status().unwrap().phase != "syncing" {
