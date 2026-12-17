@@ -58,11 +58,11 @@ import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.concurrent.CancellationException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -494,6 +494,9 @@ fun ModelsContent(
                 refreshTick++
                 message = "Imported ${imported.displayName}."
                 messageIsError = false
+            } catch (e: CancellationException) {
+                createdTarget?.delete()
+                throw e
             } catch (e: Exception) {
                 createdTarget?.delete()
                 message = e.message ?: "import failed"
@@ -1424,7 +1427,10 @@ fun ModelsContent(
                             pickerPresetId = null
                             pickerTask = null
                             refreshTick++
-                            if (changedText) maybeAutoBench()
+                            if (changedText) {
+                                onActiveConfigChange()
+                                maybeAutoBench()
+                            }
                         }
                         .semantics {
                             contentDescription = if (enabled) label else "$label, doesn't match"
