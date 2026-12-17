@@ -1,5 +1,7 @@
 package dev.essencia.mobile.sync
 
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -157,5 +159,99 @@ class AutoSyncTest {
         notifier.setListener(null)
         assertFalse(notifier.notifyIfInbound(1, 0))
         assertEquals(1, second)
+    }
+
+    // -- Listener generation: foreground/background bounce safety -----
+
+    /**
+     * The exact gate [AutoSync.pollInboundRevision] loops on:
+     * `generation == gen && listenerStarted && isForeground`.
+     */
+    private fun sessionAlive(
+        generation: AtomicLong,
+        gen: Long,
+        started: AtomicBoolean,
+        counter: ResumedActivityCounter,
+    ): Boolean = generation.get() == gen && started.get() && counter.isForeground
+
+    @Test
+    fun stopInvalidatesGenerationSoStaleWatchExitsInsteadOfStalling() {
+        val counter = ResumedActivityCounter()
+        val generation = AtomicLong(0L)
+        val started = AtomicBoolean(false)
+
+        // 0 -> 1: session gen starts.
+        assertTrue(counter.increment())
+        started.set(true)
+        val gen = generation.incrementAndGet()
+        assertTrue(sessionAlive(generation, gen, started, counter))
+
+        // markBackground -> stopLanListener: clear flag, bump
+        // generation (supersede), dispatch teardown.
+        assertTrue(counter.decrement())
+        started.set(false)
+        generation.incrementAndGet()
+        // The old loop gate now fails: the stale watcher exits instead
+        // of holding listenerExecutor behind it.
+        assertFalse(sessionAlive(generation, gen, started, counter))
+        // Teardown ownership moved to stop's own dispatch: the stale
+        // watcher's generation-guarded finally must NOT fire.
+        assertFalse(generation.get() == gen)
+
+        // Bounce back to foreground: a fresh generation starts cleanly
+        // (nothing is stalled behind the superseded session).
+        assertTrue(counter.increment())
+        started.set(true)
+        val gen2 = generation.incrementAndGet()
+        assertTrue(sessionAlive(generation, gen2, started, counter))
+        assertFalse(generation.get() == gen)
+    }
+
+    @Test
+    fun interruptWakesSleepingWatchSoTheStopDispatchDrains() {
+        val counter = ResumedActivityCounter()
+        val generation = AtomicLong(0L)
+        val started = AtomicBoolean(false)
+        val sleeping = AtomicBoolean(false)
+        var wokeByInterrupt = false
+
+        assertTrue(counter.increment())
+        started.set(true)
+        val gen = generation.incrementAndGet()
+
+        // Mirrors pollInboundRevision: sleep per poll, generation +
+        // started + foreground gate on every iteration.
+        val watcher = Thread {
+            while (sessionAlive(generation, gen, started, counter)) {
+                sleeping.set(true)
+                try {
+                    Thread.sleep(30_000)
+                } catch (e: InterruptedException) {
+                    wokeByInterrupt = true
+                    break
+                }
+            }
+        }.apply { isDaemon = true }
+        watcher.start()
+
+        // Wait for the poll sleep to actually be in progress: the
+        // stopLanListener interrupt only targets a live sleeping
+        // watcher (a loop that never slept would be a vacuous pass).
+        val deadline = System.currentTimeMillis() + 2_000
+        while (!sleeping.get() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+        }
+        assertTrue("watch loop never reached its poll sleep", sleeping.get())
+
+        // Bounce: stopLanListener bumps the generation and interrupts
+        // the sleeping watcher instead of queueing teardown behind it.
+        assertTrue(counter.decrement())
+        started.set(false)
+        generation.incrementAndGet()
+        watcher.interrupt()
+
+        watcher.join(2_000)
+        assertFalse("watch loop must not survive the bounce", watcher.isAlive)
+        assertTrue(wokeByInterrupt)
     }
 }

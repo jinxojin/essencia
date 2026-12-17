@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Pure resumed-activity reference count (no Android types, so the
@@ -152,6 +153,17 @@ object AutoSync {
     @Volatile
     private var listenerStarted = false
 
+    // Monotonic listener-session generation: every start and every
+    // stop bumps it, so a foreground/background bounce can never leave
+    // a stale watcher loop holding listenerExecutor (which would
+    // stall every later start/stop behind it). [watcherThread] is the
+    // sleeping poll loop, interrupted by [stopLanListener] so it
+    // wakes and exits instead of blocking the queued teardown.
+    private val listenerGeneration = AtomicLong(0L)
+
+    @Volatile
+    private var watcherThread: Thread? = null
+
     @Volatile
     private var foregroundMulticastLock: WifiManager.MulticastLock? = null
 
@@ -213,7 +225,14 @@ object AutoSync {
         val appCtx = context.applicationContext
         appContext = appCtx
         listenerStarted = true
+        val gen = listenerGeneration.incrementAndGet()
         listenerExecutor.execute {
+            if (listenerGeneration.get() != gen || !resumedCounter.isForeground) {
+                // Superseded by a stop/start cycle or backgrounded
+                // before this runnable ran: [stopLanListener] already
+                // dispatched its own teardown behind us.
+                return@execute
+            }
             val core = SyncStateHolder.core
             val transport = SyncStateHolder.transport
             if (core == null || transport == null) {
@@ -240,12 +259,36 @@ object AutoSync {
                 listenerStarted = false
                 return@execute
             }
-            if (!resumedCounter.isForeground || !listenerStarted) {
+            if (
+                listenerGeneration.get() != gen ||
+                !resumedCounter.isForeground ||
+                !listenerStarted
+            ) {
                 // Backgrounded while binding: unwind immediately.
                 stopLanListenerNow(transport)
                 return@execute
             }
-            watchInboundRevision(transport)
+            try {
+                watcherThread = Thread.currentThread()
+                watchInboundRevision(transport, gen)
+            } finally {
+                watcherThread = null
+                if (listenerGeneration.get() == gen) {
+                    // The watch owns the listener until it exits. Any
+                    // exit while this generation is still current (a
+                    // failed baseline or polling revision read, a
+                    // background flag seen before markBackground's own
+                    // stop) used to strand the listener: the
+                    // MulticastLock stayed held, the endpoint stayed
+                    // bound, and every later startLanListenerIfForeground
+                    // became a silent no-op. Clear the flag and release
+                    // lock/listener here. A superseded generation must
+                    // NOT tear down: stopLanListener's own executor
+                    // runnable owns that teardown now.
+                    listenerStarted = false
+                    stopLanListenerNow(transport)
+                }
+            }
         }
     }
 
@@ -258,6 +301,12 @@ object AutoSync {
     private fun stopLanListener() {
         if (!listenerStarted && foregroundMulticastLock == null) return
         listenerStarted = false
+        // Supersede the current watcher session so a sleeping or
+        // queued watch loop exits (its finally skips teardown: this
+        // dispatch below owns it) and wakes out of its poll sleep so
+        // the stop runnable is not stranded behind it.
+        listenerGeneration.incrementAndGet()
+        watcherThread?.interrupt()
         listenerExecutor.execute {
             val transport = SyncStateHolder.transport
             if (transport != null) {
@@ -284,35 +333,24 @@ object AutoSync {
 
     /**
      * Foreground-only revision watch: polls `inboundRevision()` while
-     * the listener runs and posts a main-thread UI refresh whenever
-     * it advances (an inbound listener session applied changes).
-     * Exits as soon as the app backgrounds, and on any exit tears
-     * the listener down in `finally` so a failed poll can never
+     * this session's generation is current and the app is foreground,
+     * posting a main-thread UI refresh whenever the revision advances
+     * (an inbound listener session applied changes). Exits as soon as
+     * the generation is superseded (a background transition or a
+     * bounce) or the app backgrounds; the caller's `finally` tears the
+     * listener down (generation-guarded) so a failed poll can never
      * wedge the lock/endpoint (see [stopLanListenerNow]).
      */
     private fun watchInboundRevision(
         transport: uniffi.essencia_mobile.TransportHandle,
+        gen: Long,
     ) {
-        try {
-            pollInboundRevision(transport)
-        } finally {
-            // The watch owns the listener until it exits. Any exit
-            // while listenerStarted is still set (a failed baseline
-            // or polling revision read, an interrupt, a background
-            // transition seen before markBackground's own stop) used
-            // to strand the listener: the MulticastLock stayed held,
-            // the endpoint stayed bound, and every later
-            // startLanListenerIfForeground became a silent no-op.
-            // Always clear the flag and release lock/listener here.
-            if (listenerStarted) {
-                listenerStarted = false
-                stopLanListenerNow(transport)
-            }
-        }
+        pollInboundRevision(transport, gen)
     }
 
     private fun pollInboundRevision(
         transport: uniffi.essencia_mobile.TransportHandle,
+        gen: Long,
     ) {
         var lastRevision = try {
             transport.inboundRevision()
@@ -327,13 +365,21 @@ object AutoSync {
         } catch (e: Exception) {
             null
         }
-        while (listenerStarted && resumedCounter.isForeground) {
+        while (
+            listenerGeneration.get() == gen &&
+            listenerStarted &&
+            resumedCounter.isForeground
+        ) {
             try {
                 Thread.sleep(REVISION_POLL_MS)
             } catch (e: InterruptedException) {
                 break
             }
-            if (!listenerStarted || !resumedCounter.isForeground) break
+            if (
+                listenerGeneration.get() != gen ||
+                !listenerStarted ||
+                !resumedCounter.isForeground
+            ) break
             val current = try {
                 transport.inboundRevision()
             } catch (e: Exception) {
