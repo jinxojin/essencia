@@ -65,13 +65,111 @@ fun wavHeader(sampleRate: Int, dataSize: Int): ByteArray {
 }
 
 /**
- * Foreground voice recorder: streams AudioRecord PCM16 into a WAV
- * file on disk (header sizes patched on stop). Runs only between an
- * explicit start and stop from the UI — no background recording.
+ * The OS seam around `AudioRecord` (ADR-0008 §7): the capture loop
+ * talks to this instead of the framework class, so the reader-thread
+ * teardown and error-exit behavior are JVM-testable with stateful
+ * fakes — no Robolectric. [read] keeps AudioRecord's contract: a
+ * sample count or a negative error code (-3 = `ERROR_DEAD_OBJECT`).
  */
-class VoiceRecorder(context: Context) {
+internal interface AudioInputSource {
 
-    private val appContext = context.applicationContext
+    /** True when the framework mic is initialized
+     *  (`AudioRecord.STATE_INITIALIZED` — checked device-side, so
+     *  JVM fakes never depend on framework constants). */
+    val isReady: Boolean
+
+    /** True while the framework reports active recording
+     *  (`AudioRecord.RECORDSTATE_RECORDING`). */
+    val isRecordingLive: Boolean
+
+    /** May throw (uninitialized framework object); callers guard. */
+    fun startRecording()
+
+    /** Samples into [buf] at [off], up to [len]: count read, or a
+     *  negative error code — never a spin on faults. */
+    fun read(buf: ShortArray, off: Int, len: Int): Int
+
+    /** May throw on a dead framework object; callers must survive. */
+    fun stop()
+
+    /** Idempotent framework release; framework never throws. */
+    fun release()
+}
+
+/** Device default wrapping [AudioRecord] at the canonical contract
+ *  with a double-sized buffer, exactly as before the seam. Throws
+ *  (permission or unusable config) when the mic cannot start, which
+ *  [VoiceRecorder.start] reports as a refused start. */
+private class AudioRecordInputSource(context: Context) : AudioInputSource {
+    private val record: AudioRecord
+
+    init {
+        // Explicit RECORD_AUDIO gate right before the framework calls
+        // below (the check start() ran inline pre-seam): a revoked
+        // permission must refuse the start, never crash it.
+        if (
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            throw SecurityException("RECORD_AUDIO permission not granted")
+        }
+        val minBuffer = AudioRecord.getMinBufferSize(
+            VOICE_SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+        )
+        require(minBuffer > 0) { "AudioRecord has no buffer for 16 kHz mono PCM16" }
+        record = AudioRecord(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            VOICE_SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            minBuffer * 2,
+        )
+    }
+
+    override val isReady: Boolean
+        get() = record.state == AudioRecord.STATE_INITIALIZED
+    override val isRecordingLive: Boolean
+        get() = record.recordingState == AudioRecord.RECORDSTATE_RECORDING
+    override fun startRecording() = record.startRecording()
+    override fun read(buf: ShortArray, off: Int, len: Int): Int = record.read(buf, off, len)
+    override fun stop() = record.stop()
+    override fun release() = record.release()
+}
+
+/**
+ * Foreground voice recorder: streams an [AudioInputSource]'s PCM16
+ * into a WAV file on disk (header sizes patched on stop). Runs only
+ * between an explicit start and stop from the UI — no background
+ * recording.
+ */
+class VoiceRecorder internal constructor(
+    /** Live mic-permission check, re-evaluated on every start so a
+     *  revocation between recordings is honoured. */
+    private val hasRecordingPermission: () -> Boolean,
+    /** Creates the input source when a start begins; throws when the
+     *  mic is unusable — start reports false. */
+    private val inputFactory: () -> AudioInputSource,
+) {
+
+    constructor(context: Context) : this(
+        // Resolved once to the application context (never an Activity)
+        // but evaluated per start(), like the pre-seam inline check.
+        hasRecordingPermission = context.applicationContext.let { app ->
+            {
+                ContextCompat.checkSelfPermission(
+                    app,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        },
+        inputFactory = context.applicationContext.let { app ->
+            { AudioRecordInputSource(app) }
+        },
+    )
 
     /** Guards [start]/[stop]/[stopInternal] together. The composer
      *  starts the recorder on a short-lived thread and stops it from
@@ -85,7 +183,7 @@ class VoiceRecorder(context: Context) {
     private val dataBytes = AtomicLong(0)
     @Volatile private var startedAtMs: Long = 0
 
-    private var audioRecord: AudioRecord? = null
+    private var input: AudioInputSource? = null
     private var thread: Thread? = null
     private var output: FileOutputStream? = null
     private var currentFile: File? = null
@@ -108,33 +206,14 @@ class VoiceRecorder(context: Context) {
      *  failed start never leaves an orphan file in filesDir/audio. */
     fun start(file: File): Boolean = synchronized(lock) {
         if (recording.get()) return false
-        if (
-            ContextCompat.checkSelfPermission(
-                appContext,
-                Manifest.permission.RECORD_AUDIO,
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return false
-        }
-        val minBuffer = AudioRecord.getMinBufferSize(
-            VOICE_SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-        )
-        if (minBuffer <= 0) return false
-        val recorder = try {
-            AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                VOICE_SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minBuffer * 2,
-            )
+        if (!hasRecordingPermission()) return false
+        val source = try {
+            inputFactory()
         } catch (e: Exception) {
             return false
         }
-        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-            recorder.release()
+        if (!source.isReady) {
+            source.release()
             return false
         }
         file.parentFile?.mkdirs()
@@ -143,20 +222,20 @@ class VoiceRecorder(context: Context) {
                 write(wavHeader(VOICE_SAMPLE_RATE, 0))
             }
         } catch (e: Exception) {
-            recorder.release()
+            source.release()
             // FileOutputStream creates the file even when the header
             // write fails — a start that never began must not leak it.
             runCatching { file.delete() }
             return false
         }
-        audioRecord = recorder
+        input = source
         output = stream
         currentFile = file
         dataBytes.set(0)
         recording.set(true)
         startedAtMs = System.currentTimeMillis()
-        recorder.startRecording()
-        if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+        source.startRecording()
+        if (!source.isRecordingLive) {
             // stopInternal releases mic + stream and deletes the
             // abandoned .wav (caller holds [lock] via this block).
             stopInternal()
@@ -167,7 +246,13 @@ class VoiceRecorder(context: Context) {
             val buffer = ShortArray(1024)
             val bytes = ByteArray(2048)
             while (recording.get()) {
-                val read = recorder.read(buffer, 0, buffer.size)
+                // A framework fault surfaces as a negative read code
+                // (-3 = dead object) OR a throw: both exit the loop
+                // ONCE. The pre-seam bare call let a dead AudioRecord
+                // throw inside the thread and spin it on the stale
+                // recording flag until stop() — never more here.
+                val read = runCatching { source.read(buffer, 0, buffer.size) }
+                    .getOrDefault(-1)
                 if (read < 0) break
                 if (read == 0) continue
                 levelInternal = frameRmsLevel(buffer, read)
@@ -198,17 +283,17 @@ class VoiceRecorder(context: Context) {
      *  teardown reads them. */
     fun stop(): Long = synchronized(lock) {
         val wasRecording = recording.getAndSet(false)
-        // Stop the AudioRecord BEFORE the join: read() returns as
-        // soon as the recorder stops, so the capture thread ends
-        // within the join and every byte it wrote is counted before
-        // the header patch. Joining first could burn the whole
-        // timeout on a blocked read and then close the stream while
-        // the thread was still writing to it.
+        // Stop the input source BEFORE the join: read() returns as
+        // soon as the mic stops, so the capture thread ends within
+        // the join and every byte it wrote is counted before the
+        // header patch. Joining first could burn the whole timeout on
+        // a blocked read and then close the stream while the thread
+        // was still writing to it.
         try {
-            audioRecord?.stop()
+            input?.stop()
         } catch (e: Exception) {
-            // Never started (or already stopped): release below is
-            // the cleanup that matters; a throw here used to crash
+            // Never started (or already stopped/dead): release below
+            // is the cleanup that matters; a throw here used to crash
             // the caller out of stop() entirely.
         }
         val recThread = thread
@@ -247,11 +332,11 @@ class VoiceRecorder(context: Context) {
             }
         }
         try {
-            audioRecord?.release()
+            input?.release()
         } catch (e: Exception) {
             // Already released.
         }
-        audioRecord = null
+        input = null
         currentFile = null
         levelInternal = 0f
         return if (wasRecording) {
@@ -268,16 +353,16 @@ class VoiceRecorder(context: Context) {
         recording.set(false)
         levelInternal = 0f
         try {
-            audioRecord?.stop()
+            input?.stop()
         } catch (e: Exception) {
             // Not started yet; releasing below is enough.
         }
         try {
-            audioRecord?.release()
+            input?.release()
         } catch (e: Exception) {
             // Already released.
         }
-        audioRecord = null
+        input = null
         try {
             output?.close()
         } catch (e: Exception) {
