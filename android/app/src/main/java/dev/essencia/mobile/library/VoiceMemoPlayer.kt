@@ -42,6 +42,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.R
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -390,9 +391,9 @@ internal fun VoiceMemoPlayer(
             Icon(
                 painter = painterResource(
                     if (playing) {
-                        dev.essencia.mobile.R.drawable.ic_pause
+                        R.drawable.ic_pause
                     } else {
-                        dev.essencia.mobile.R.drawable.ic_play
+                        R.drawable.ic_play
                     },
                 ),
                 contentDescription = null,

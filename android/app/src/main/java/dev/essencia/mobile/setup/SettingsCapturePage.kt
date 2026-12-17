@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.R
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
@@ -454,7 +455,7 @@ internal fun SettingsCapturePage(
                     "Advanced: free it from a computer (ADB, one-time)",
                     color = colors.textPrimary,
                     fontSize = EssenciaTypeSizes.body,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 Text(
@@ -568,7 +569,7 @@ internal fun SettingsCapturePage(
                     if (selected) {
                         Icon(
                             painter = painterResource(
-                                dev.essencia.mobile.R.drawable.ic_check,
+                                R.drawable.ic_check,
                             ),
                             contentDescription = null,
                             tint = colors.textPrimary,
