@@ -29,20 +29,32 @@ import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.ClipboardKind
 import dev.essencia.mobile.capture.ClipboardReader
 import dev.essencia.mobile.capture.ClipboardSuggestion
+import dev.essencia.mobile.capture.EngineAlwaysOn
 import dev.essencia.mobile.capture.VoiceRecorder
 import dev.essencia.mobile.capture.clipboardSuggestionKey
 import dev.essencia.mobile.capture.sharedTextBody
 import dev.essencia.mobile.capture.sharedTextTitle
+import dev.essencia.mobile.capture.withHandledKey
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
+import dev.essencia.mobile.models.EngineConfig
+import dev.essencia.mobile.models.EngineConfigStore
+import dev.essencia.mobile.models.ModelRegistry
+import dev.essencia.mobile.models.ModelTask
+import dev.essencia.mobile.models.NativeCpuGate
 import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
+import java.io.File
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CoreHandle
+import uniffi.essencia_mobile.EngineConfigFfi
+import uniffi.essencia_mobile.ProcessCaptureRequestFfi
 import uniffi.essencia_mobile.TransportHandle
 
 /** Recording timer label, e.g. "1:05" (minutes not wrapped). */
@@ -82,8 +94,7 @@ data class ProcessSelection(
     val speechModelPath: String,
     val visionProjectorPath: String,
     val gateBlocked: Boolean,
-    val engineConfig: dev.essencia.mobile.models.EngineConfig =
-        dev.essencia.mobile.models.EngineConfig(),
+    val engineConfig: EngineConfig = EngineConfig(),
     val reasoningAllowed: Boolean = true,
 )
 
@@ -133,7 +144,7 @@ class CaptureProcessor(
     }
 
     private fun rememberHandledClipboard(key: String) {
-        val updated = dev.essencia.mobile.capture.withHandledKey(
+        val updated = withHandledKey(
             handledClipboardKeys(),
             key,
         )
@@ -160,7 +171,7 @@ class CaptureProcessor(
     // the scaffold renders recording chrome (dot + timer + Stop).
     var recording by mutableStateOf(false)
     var recordingElapsedMs by mutableStateOf(0L)
-    private var recordingFile: java.io.File? = null
+    private var recordingFile: File? = null
     private val voiceRecorder = VoiceRecorder(context)
 
     /** Set by the composing owner to launch the mic permission request. */
@@ -243,7 +254,7 @@ class CaptureProcessor(
                         }
                         ClipboardKind.IMAGE -> {
                             val uri = Uri.parse(suggestion.imageUriString)
-                            val file = java.io.File(
+                            val file = File(
                                 context.cacheDir,
                                 "clipboard-${System.currentTimeMillis()}.img",
                             )
@@ -256,7 +267,7 @@ class CaptureProcessor(
                                 current.saveImageCapture(
                                     file.absolutePath,
                                     sharedImageTitle(context, uri),
-                                    java.io.File(context.filesDir, "blobs").absolutePath,
+                                    File(context.filesDir, "blobs").absolutePath,
                                 )
                             } finally {
                                 runCatching { file.delete() }
@@ -300,8 +311,8 @@ class CaptureProcessor(
         if (getHandle() == null) return
         scope.launch {
             try {
-                val dir = java.io.File(context.filesDir, "audio")
-                val file = java.io.File(dir, "voice-${System.currentTimeMillis()}.wav")
+                val dir = File(context.filesDir, "audio")
+                val file = File(dir, "voice-${System.currentTimeMillis()}.wav")
                 val started = withContext(Dispatchers.IO) { voiceRecorder.start(file) }
                 if (!started) {
                     error = "Microphone could not start recording."
@@ -310,6 +321,8 @@ class CaptureProcessor(
                     recordingElapsedMs = 0L
                     recording = true
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 error = e.message ?: "recording failed to start"
             }
@@ -330,7 +343,7 @@ class CaptureProcessor(
                         title = "Voice note",
                         audioPath = file.absolutePath,
                         durationMs = durationMs.toULong(),
-                        blobDir = java.io.File(
+                        blobDir = File(
                             context.filesDir,
                             "blobs",
                         ).absolutePath,
@@ -345,6 +358,8 @@ class CaptureProcessor(
                         "Tap Process to transcribe it on-device."
                 }
                 maybeAutoProcess(saved.id)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 recording = false
                 error = e.message ?: "could not save voice note"
@@ -374,7 +389,7 @@ class CaptureProcessor(
             trashedNotes = withContext(Dispatchers.IO) {
                 current.listTrashedCaptures(TRASH_LIST_LIMIT)
             }
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             trashedNotes = emptyList()
@@ -418,6 +433,8 @@ class CaptureProcessor(
                 onTrashed()
                 // Silent (requested 2026-12-13): the card leaving
                 // the list is the confirmation; no notice banner.
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 error = e.message ?: "could not trash note"
             }
@@ -434,7 +451,7 @@ class CaptureProcessor(
                 refreshTrashedNotes()
                 noteWritten()
                 onTrashed()
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 error = e.message ?: "could not restore note"
@@ -453,7 +470,7 @@ class CaptureProcessor(
                 refreshTrashedNotes()
                 noteWritten()
                 onTrashed()
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 error = e.message ?: "could not delete note forever"
@@ -481,21 +498,12 @@ class CaptureProcessor(
 
     suspend fun resolveSelection(): ProcessSelection =
         withContext(Dispatchers.IO) {
-                        val registry = dev.essencia.mobile.models
-                            .ModelRegistry(context)
-                        val resolvedText = registry.resolvedModelPath(
-                            dev.essencia.mobile.models.ModelTask.TEXT,
-                        )
-                        val resolvedSpeech = registry.resolvedModelPath(
-                            dev.essencia.mobile.models.ModelTask.SPEECH,
-                        )
-                        val resolvedVision = registry.resolvedModelPath(
-                            dev.essencia.mobile.models.ModelTask.VISION,
-                        )
-                        val engineConfig = dev.essencia.mobile.models
-                            .EngineConfigStore.load(context)
-                        val supported = dev.essencia.mobile.models
-                            .NativeCpuGate.deviceSupported()
+                        val registry = ModelRegistry(context)
+                        val resolvedText = registry.resolvedModelPath(ModelTask.TEXT)
+                        val resolvedSpeech = registry.resolvedModelPath(ModelTask.SPEECH)
+                        val resolvedVision = registry.resolvedModelPath(ModelTask.VISION)
+                        val engineConfig = EngineConfigStore.load(context)
+                        val supported = NativeCpuGate.deviceSupported()
                         val gateBlocked = !supported &&
                             (
                                 resolvedText != null ||
@@ -545,7 +553,7 @@ class CaptureProcessor(
         processingNoteId = note.id
         scope.launch {
             try {
-                val blobDir = java.io.File(
+                val blobDir = File(
                     context.filesDir,
                     "blobs",
                 ).absolutePath
@@ -560,7 +568,7 @@ class CaptureProcessor(
                     selection.engineConfig.enableReasoning && selection.reasoningAllowed
                 withContext(Dispatchers.IO) {
                     currentTransport.processAndApplyCapture(
-                        uniffi.essencia_mobile.ProcessCaptureRequestFfi(
+                        ProcessCaptureRequestFfi(
                             captureId = note.id,
                             blobDir = blobDir,
                             textModelPath = selection.textModelPath,
@@ -569,7 +577,7 @@ class CaptureProcessor(
                             visionProjectorPath =
                                 selection.visionProjectorPath,
                             engineConfig =
-                                uniffi.essencia_mobile.EngineConfigFfi(
+                                EngineConfigFfi(
                                     nCtx =
                                         selection.engineConfig.contextTokens.toUInt(),
                                     maxTokens =
@@ -596,6 +604,8 @@ class CaptureProcessor(
                     notice = "Fallback used: this device lacks the " +
                         "ARM features the engine needs."
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 error = e.message ?: "processing failed"
             } finally {
@@ -657,8 +667,16 @@ class CaptureProcessor(
 
     fun unloadEngine() {
         val currentTransport = getTransport() ?: return
-        CoroutineScope(Dispatchers.IO).launch {
+        unloadExecutor.execute {
             runCatching { currentTransport.unloadProcessingEngine() }
+        }
+    }
+
+    private companion object {
+        /** Serializes engine unloads off the main thread on a daemon
+         *  worker that cannot leak past the process. */
+        val unloadExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "essencia-engine-unload").apply { isDaemon = true }
         }
     }
 
@@ -761,7 +779,7 @@ fun rememberCaptureProcessor(
         uris.forEach { uri ->
             try {
                 val saved = withContext(Dispatchers.IO) {
-                    val file = java.io.File(
+                    val file = File(
                         context.cacheDir,
                         "shared-${System.currentTimeMillis()}.img",
                     )
@@ -774,7 +792,7 @@ fun rememberCaptureProcessor(
                         current.saveImageCapture(
                             file.absolutePath,
                             sharedImageTitle(context, uri),
-                            java.io.File(context.filesDir, "blobs").absolutePath,
+                            File(context.filesDir, "blobs").absolutePath,
                         )
                     } finally {
                         runCatching { file.delete() }
@@ -815,15 +833,15 @@ fun rememberCaptureProcessor(
     LaunchedEffect(processor.recording) {
         while (processor.recording) {
             processor.recordingElapsedMs = processor.recorderElapsedMs()
-            kotlinx.coroutines.delay(200)
+            delay(200)
         }
     }
     LaunchedEffect(processor.processingNoteId, processor.recording) {
-        kotlinx.coroutines.delay(120_000)
+        delay(120_000)
         // "Keep AI engine always on" (ADR-0034) disables the idle
         // unload entirely while the process lives.
         if (processor.processingNoteId == null && !processor.recording &&
-            !dev.essencia.mobile.capture.EngineAlwaysOn.isEnabled(context)
+            !EngineAlwaysOn.isEnabled(context)
         ) {
             processor.unloadEngine()
         }

@@ -7,6 +7,11 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,19 +37,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import dev.essencia.mobile.components.AppToasts
+import dev.essencia.mobile.components.AppToastHost
+import dev.essencia.mobile.components.EssenciaBackHeader
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.TabSwipeContainer
 import dev.essencia.mobile.components.rememberTabSwipeState
 import dev.essencia.mobile.components.EssenciaBottomBar
 import dev.essencia.mobile.components.EssenciaDestination
-import dev.essencia.mobile.components.AppToastHost
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
@@ -52,11 +61,23 @@ import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.capture.ClipboardKind
 import dev.essencia.mobile.capture.clipboardPreviewDisplay
+import dev.essencia.mobile.home.ForYouScreen
+import dev.essencia.mobile.home.formatElapsed
+import dev.essencia.mobile.home.rememberCaptureProcessor
+import dev.essencia.mobile.library.CaptureInspectorSheet
+import dev.essencia.mobile.library.LibraryScreen
+import dev.essencia.mobile.library.resolvePlayableAudio
 import dev.essencia.mobile.pairing.PairingScreen
+import dev.essencia.mobile.search.SearchScreen
+import dev.essencia.mobile.setup.SettingsScreen
+import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.sync.SyncService
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.trash.TrashScreen
+import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -122,7 +143,7 @@ internal fun EssenciaScaffoldScreen(
     // Focus lives with the scaffold (real window): when search activates,
     // the dock input composes and this requests focus after apply. The
     // dock itself never requests focus (keeps host renders input-free).
-    val searchFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+    val searchFocusRequester = remember { FocusRequester() }
     LaunchedEffect(searchActive && destination == EssenciaDestination.Search) {
         if (searchActive && destination == EssenciaDestination.Search) {
             try {
@@ -192,7 +213,7 @@ internal fun EssenciaScaffoldScreen(
         ) != PackageManager.PERMISSION_GRANTED
 
     // Scaffold-owned processing (ADR-0010/0011): survives tab switches.
-    val processor = dev.essencia.mobile.home.rememberCaptureProcessor(
+    val processor = rememberCaptureProcessor(
         handle = handle,
         transport = transport,
         getNotes = { session.notes },
@@ -219,7 +240,7 @@ internal fun EssenciaScaffoldScreen(
     // foreground. AutoSync tears it down on the 1 -> 0 transition.
     LaunchedEffect(handle) {
         if (handle != null) {
-            dev.essencia.mobile.sync.AutoSync.startLanListenerIfForeground(context)
+            AutoSync.startLanListenerIfForeground(context)
         }
     }
 
@@ -232,7 +253,7 @@ internal fun EssenciaScaffoldScreen(
                 current.captureKindCounts()
             }.associate { it.kind to it.count.toInt() }
             session.loadCollections()
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             processor.error = e.message ?: "could not load capture counts"
@@ -250,7 +271,7 @@ internal fun EssenciaScaffoldScreen(
         if (destination == EssenciaDestination.Library) {
             try {
                 session.loadCollections()
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 processor.error = e.message ?: "could not load collections"
@@ -266,14 +287,14 @@ internal fun EssenciaScaffoldScreen(
     // and is unregistered on dispose.
     val currentHandleForSync by rememberUpdatedState(handle)
     DisposableEffect(Unit) {
-        dev.essencia.mobile.sync.AutoSync.setInboundUpdateListener {
+        AutoSync.setInboundUpdateListener {
             if (currentHandleForSync == null) return@setInboundUpdateListener
             scope.launch {
                 try {
                     processor.refreshNotes()
                     session.loadCollections()
                     session.loadTasks()
-                } catch (e: kotlinx.coroutines.CancellationException) {
+                } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     processor.error =
@@ -282,7 +303,7 @@ internal fun EssenciaScaffoldScreen(
             }
         }
         onDispose {
-            dev.essencia.mobile.sync.AutoSync.setInboundUpdateListener(null)
+            AutoSync.setInboundUpdateListener(null)
         }
     }
 
@@ -291,7 +312,7 @@ internal fun EssenciaScaffoldScreen(
     LaunchedEffect(session.notes, session.handle) {
         try {
             session.loadTasks()
-        } catch (e: kotlinx.coroutines.CancellationException) {
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             processor.error = e.message ?: "could not load tasks"
@@ -353,11 +374,11 @@ internal fun EssenciaScaffoldScreen(
         BackHandler { showTrash = false }
         val current = handle
         if (current != null) {
-            dev.essencia.mobile.trash.TrashScreen(
+            TrashScreen(
                 core = current,
                 onBack = { showTrash = false },
                 onChanged = {
-                    dev.essencia.mobile.sync.AutoSync.schedule(context)
+                    AutoSync.schedule(context)
                     scope.launch {
                         processor.refreshNotes()
                         session.refreshDerived()
@@ -374,7 +395,7 @@ internal fun EssenciaScaffoldScreen(
                         top = EssenciaSpacing.md,
                     ),
             ) {
-                dev.essencia.mobile.components.EssenciaBackHeader(
+                EssenciaBackHeader(
                     groupLabel = "Storage",
                     onBack = { showTrash = false },
                 )
@@ -419,7 +440,7 @@ internal fun EssenciaScaffoldScreen(
         val scaffoldToast = processor.error ?: processor.notice
         LaunchedEffect(scaffoldToast) {
             if (scaffoldToast != null) {
-                dev.essencia.mobile.components.AppToasts.show(scaffoldToast) {
+                AppToasts.show(scaffoldToast) {
                     processor.error = null
                     processor.notice = null
                 }
@@ -440,7 +461,7 @@ internal fun EssenciaScaffoldScreen(
                         .background(colors.error),
                 )
                 Text(
-                    text = dev.essencia.mobile.home.formatElapsed(
+                    text = formatElapsed(
                         processor.recordingElapsedMs,
                     ),
                     color = colors.textPrimary,
@@ -471,7 +492,7 @@ internal fun EssenciaScaffoldScreen(
         fun tabContent(tab: EssenciaDestination) {
             when (tab) {
                 EssenciaDestination.ForYou -> {
-                    dev.essencia.mobile.home.ForYouScreen(
+                    ForYouScreen(
                         tasks = session.tasks,
                         trashedCaptureIds = session.trashedCaptureIds,
                         onToggleTask = { task ->
@@ -486,7 +507,7 @@ internal fun EssenciaScaffoldScreen(
                     )
                 }
                 EssenciaDestination.Library -> {
-                    dev.essencia.mobile.library.LibraryScreen(
+                    LibraryScreen(
                         notes = notes,
                         processor = processor,
                         onOpenNote = { inspectorId = it.id },
@@ -509,7 +530,7 @@ internal fun EssenciaScaffoldScreen(
                     // while the keyboard is up the IME consumes the first
                     // back press itself, so this catches the next one.
                     BackHandler(enabled = searchActive) { concludeSearch() }
-                    dev.essencia.mobile.search.SearchScreen(
+                    SearchScreen(
                         notes = notes,
                         onOpenNote = { inspectorId = it.id },
                         query = searchQuery,
@@ -526,7 +547,7 @@ internal fun EssenciaScaffoldScreen(
                     )
                 }
                 EssenciaDestination.Settings -> {
-                    dev.essencia.mobile.setup.SettingsScreen(
+                    SettingsScreen(
                         core = handle,
                         deviceId = deviceId,
                         transport = transport,
@@ -541,7 +562,7 @@ internal fun EssenciaScaffoldScreen(
                         onOpenPairing = { showPairing = true },
                         onOpenTrash = { showTrash = true },
                         onDataChanged = {
-                            dev.essencia.mobile.sync.AutoSync.schedule(context)
+                            AutoSync.schedule(context)
                             if (handle != null) {
                                 scope.launch {
                                     processor.refreshNotes()
@@ -609,7 +630,7 @@ internal fun EssenciaScaffoldScreen(
                 inspectorContext = withContext(Dispatchers.IO) {
                     current.inspectorContext(id)
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 inspectorContext = null
@@ -618,18 +639,18 @@ internal fun EssenciaScaffoldScreen(
         }
         val inspectorNote = fetchedInspectorNote?.takeIf { it.id == inspectorId }
         if (inspectorNote != null) {
-            dev.essencia.mobile.library.CaptureInspectorSheet(
+            CaptureInspectorSheet(
                 note = inspectorNote,
                 processing = processor.processingNoteId == inspectorNote.id,
                 processEnabled = transport != null &&
                     processor.processingNoteId == null,
                 imageFile = inspectorNote.imageAsset?.let {
-                    java.io.File(context.filesDir, "blobs/$it")
+                    File(context.filesDir, "blobs/$it")
                 },
-                audioFile = dev.essencia.mobile.library.resolvePlayableAudio(
+                audioFile = resolvePlayableAudio(
                     inspectorNote.audioPath,
                     inspectorNote.audioAsset,
-                    java.io.File(context.filesDir, "blobs"),
+                    File(context.filesDir, "blobs"),
                 ),
                 onProcess = { processor.processNote(inspectorNote) },
                 onTrash = {
@@ -704,11 +725,11 @@ internal fun EssenciaScaffoldScreen(
                                 }
                                 fetchedInspectorNote = updated
                                 processor.refreshNotes()
-                                dev.essencia.mobile.sync.AutoSync.schedule(context)
+                                AutoSync.schedule(context)
                                 inspectorContext = withContext(Dispatchers.IO) {
                                     current.inspectorContext(inspectorNote.id)
                                 }
-                            } catch (e: kotlinx.coroutines.CancellationException) {
+                            } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
                                 processor.error = e.message ?: "could not save capture"
@@ -767,12 +788,12 @@ internal fun EssenciaScaffoldScreen(
             verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
         ) {
             val suggestion = processor.clipboardSuggestion
-            androidx.compose.animation.AnimatedVisibility(
+            AnimatedVisibility(
                 visible = suggestion != null,
-                enter = androidx.compose.animation.fadeIn() +
-                    androidx.compose.animation.slideInVertically { it / 2 },
-                exit = androidx.compose.animation.fadeOut() +
-                    androidx.compose.animation.slideOutVertically { it / 2 },
+                enter = fadeIn() +
+                    slideInVertically { it / 2 },
+                exit = fadeOut() +
+                    slideOutVertically { it / 2 },
             ) {
                 suggestion?.let { suggestion ->
                     // Clipboard card (ADR-0089): no section label
@@ -780,7 +801,7 @@ internal fun EssenciaScaffoldScreen(
                     // documented unequal-pair exception — Execute
                     // yellow at 1.5 weight, Dismiss ghost smaller.
                     EssenciaCard(padding = EssenciaSpacing.md) {
-                        androidx.compose.foundation.text.selection.SelectionContainer {
+                        SelectionContainer {
                             Text(
                                 text = when (suggestion.kind) {
                                     ClipboardKind.TEXT ->

@@ -14,6 +14,7 @@ import dev.essencia.mobile.sync.SyncStateHolder
 import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import dev.essencia.mobile.trash.localTimestampNow
 import dev.essencia.mobile.widget.NextTaskWidgetRefresher
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -98,7 +99,7 @@ internal class WorkspaceSession(
                 } else {
                     loaded
                 }
-                val dbPath = java.io.File(context.filesDir, "essencia.db").absolutePath
+                val dbPath = File(context.filesDir, "essencia.db").absolutePath
                 val opened = CoreHandle.open(dbPath, identity.deviceId, identity.vaultKeyBase64)
                 val transportHandle = newTransportHandle(opened, identity.endpointSecretBase64)
                 SyncStateHolder.core = opened
@@ -108,7 +109,7 @@ internal class WorkspaceSession(
                 // so they can sync as blobs from this session on.
                 runCatching {
                     opened.backfillAudioBlobs(
-                        java.io.File(context.filesDir, "blobs").absolutePath,
+                        File(context.filesDir, "blobs").absolutePath,
                     )
                 }
                 OpenWorkspace(
@@ -156,14 +157,14 @@ internal class WorkspaceSession(
                         ?: error("identity missing")
                     store.save(current.copy(vaultKeyBase64 = newVault))
                     SyncStateHolder.transport?.shutdown()
-                    val dbPath = java.io.File(
+                    val dbPath = File(
                         context.filesDir,
                         "essencia.db",
                     ).absolutePath
                     if (wipe) {
                         currentHandle.close()
                         listOf(dbPath, "$dbPath-wal", "$dbPath-shm").forEach { path ->
-                            java.io.File(path).delete()
+                            File(path).delete()
                         }
                     }
                     val newCore = CoreHandle.open(
@@ -179,7 +180,7 @@ internal class WorkspaceSession(
                     SyncStateHolder.transport = newTransport
                     runCatching {
                         newCore.backfillAudioBlobs(
-                            java.io.File(context.filesDir, "blobs").absolutePath,
+                            File(context.filesDir, "blobs").absolutePath,
                         )
                     }
                     if (!wipe) currentHandle.close()

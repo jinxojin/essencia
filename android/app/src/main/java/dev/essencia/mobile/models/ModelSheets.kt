@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.R
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
@@ -210,7 +211,7 @@ internal fun ModelSheets(
                     if (selected) {
                         Icon(
                             painter = painterResource(
-                                dev.essencia.mobile.R.drawable.ic_check,
+                                R.drawable.ic_check,
                             ),
                             contentDescription = null,
                             tint = colors.textPrimary,

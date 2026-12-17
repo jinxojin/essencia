@@ -234,7 +234,12 @@ class VoiceRecorder internal constructor(
         dataBytes.set(0)
         recording.set(true)
         startedAtMs = System.currentTimeMillis()
-        source.startRecording()
+        try {
+            source.startRecording()
+        } catch (e: Exception) {
+            stopInternal()
+            return false
+        }
         if (!source.isRecordingLive) {
             // stopInternal releases mic + stream and deletes the
             // abandoned .wav (caller holds [lock] via this block).

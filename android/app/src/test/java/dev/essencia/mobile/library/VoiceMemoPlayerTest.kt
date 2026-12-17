@@ -21,12 +21,16 @@ private class FakePlaybackTransport(
     private val prepareThrows: Boolean = false,
     private val startThrows: Boolean = false,
     private val releaseThrows: Boolean = false,
+    private val preparedDurationMs: Int? = null,
 ) : AudioPlaybackTransport {
     override var onPrepared: ((durationMs: Int) -> Unit)? = null
     override var onCompleted: (() -> Unit)? = null
     override var onError: (() -> Unit)? = null
 
     var preparedFired = false
+        private set
+    /** True when [prepare] observed all three callbacks already wired. */
+    var callbacksWiredAtPrepare = false
         private set
     /** Counts every entry into start(), before the throw checks: the
      *  guard tests assert this stays 0 on an early press. */
@@ -45,7 +49,13 @@ private class FakePlaybackTransport(
     var position = 0
 
     override fun prepare(path: String) {
+        callbacksWiredAtPrepare =
+            onPrepared != null &&
+            onCompleted != null &&
+            onError != null
         if (prepareThrows) throw IllegalStateException("corrupt file")
+        // Like a fast MediaPlayer, onPrepared can land inside prepare.
+        preparedDurationMs?.let { firePrepared(it) }
     }
 
     fun firePrepared(durationMs: Int) {
@@ -92,7 +102,7 @@ private class FakePlaybackTransport(
 /** Player math + source resolution (desktop parity): MM:SS clock,
  *  clamped fraction/seek, audio_path-before-blob precedence — plus
  *  stateful tests over the REAL playback path (the same
- *  [AudioPlaybackController] + [prepareAudio] the composable runs):
+ *  [AudioPlaybackController] + [openPlaybackController] the composable runs):
  *  a strict fake proves the prepared gate, the error quarter, the
  *  completion rewind and the release-on-failed-setup cleanup. */
 class VoiceMemoPlayerTest {
@@ -174,25 +184,36 @@ class VoiceMemoPlayerTest {
     @Test
     fun setupThrowReleasesTransportAndNeverHandsOutAHalfBuiltOne() {
         val fake = FakePlaybackTransport(prepareThrows = true)
-        assertNull(prepareAudio(File("corrupt.wav")) { fake })
+        assertNull(openPlaybackController(File("corrupt.wav")) { fake })
         assertEquals(1, fake.releaseCalls)
         // A throwing release during cleanup must not escape either.
         val strictRelease = FakePlaybackTransport(prepareThrows = true, releaseThrows = true)
-        assertNull(prepareAudio(File("corrupt.wav")) { strictRelease })
+        assertNull(openPlaybackController(File("corrupt.wav")) { strictRelease })
         assertEquals(1, strictRelease.releaseCalls)
+    }
+
+    @Test
+    fun callbacksAreWiredBeforePrepareRuns() {
+        val fake = FakePlaybackTransport(preparedDurationMs = 1_500)
+        val controller = openPlaybackController(File("memo.wav")) { fake }
+        assertNotNull(controller)
+        assertTrue(fake.callbacksWiredAtPrepare)
+        // The prepared callback fired from inside prepare() and the
+        // controller already recorded it: wiring ran before prepare.
+        assertTrue(controller!!.prepared)
+        assertEquals(1_500, controller.durationMs)
     }
 
     @Test
     fun earlyPressBeforePreparedNeverTouchesStart() {
         val fake = FakePlaybackTransport()
-        val transport = prepareAudio(File("memo.wav")) { fake }
-        assertNotNull(transport)
-        val controller = AudioPlaybackController(transport!!)
+        val controller = openPlaybackController(File("memo.wav")) { fake }
+        assertNotNull(controller)
         // The strict fake THROWS from start() before onPrepared: the
         // controller's prepared gate must keep it out of the transport
         // entirely — an attempt reaching the fake is a guard bug even
         // though runCatching would swallow the crash.
-        assertFalse(controller.togglePlay())
+        assertFalse(controller!!.togglePlay())
         assertEquals(0, fake.startAttempts)
         assertEquals(0, fake.pauseCalls)
         assertFalse(controller.playing)
@@ -201,7 +222,7 @@ class VoiceMemoPlayerTest {
     @Test
     fun playPauseResumeRoundTripThroughTransport() {
         val fake = FakePlaybackTransport()
-        val controller = AudioPlaybackController(prepareAudio(File("memo.wav")) { fake }!!)
+        val controller = openPlaybackController(File("memo.wav")) { fake }!!
         fake.firePrepared(5_000)
         assertTrue(controller.prepared)
         assertEquals(5_000, controller.durationMs)
@@ -225,7 +246,7 @@ class VoiceMemoPlayerTest {
     @Test
     fun completionParksCursorAndReplayRewindsToZero() {
         val fake = FakePlaybackTransport()
-        val controller = AudioPlaybackController(prepareAudio(File("memo.wav")) { fake }!!)
+        val controller = openPlaybackController(File("memo.wav")) { fake }!!
         fake.firePrepared(4_000)
         assertTrue(controller.togglePlay())
         fake.position = 4_000
@@ -247,7 +268,7 @@ class VoiceMemoPlayerTest {
     @Test
     fun errorCallbackQuartersTransportAndReset() {
         val fake = FakePlaybackTransport()
-        val controller = AudioPlaybackController(prepareAudio(File("memo.wav")) { fake }!!)
+        val controller = openPlaybackController(File("memo.wav")) { fake }!!
         fake.firePrepared(1_000)
         fake.fireError()
         assertTrue(controller.errored)
@@ -264,7 +285,7 @@ class VoiceMemoPlayerTest {
     @Test
     fun startFailureKeepsPlayingFalse() {
         val fake = FakePlaybackTransport(startThrows = true)
-        val controller = AudioPlaybackController(prepareAudio(File("memo.wav")) { fake }!!)
+        val controller = openPlaybackController(File("memo.wav")) { fake }!!
         fake.firePrepared(1_000)
         assertFalse(controller.togglePlay())
         assertFalse(controller.playing)
@@ -275,7 +296,7 @@ class VoiceMemoPlayerTest {
     @Test
     fun positionPollingClampsNegativeReadouts() {
         val fake = FakePlaybackTransport()
-        val controller = AudioPlaybackController(prepareAudio(File("memo.wav")) { fake }!!)
+        val controller = openPlaybackController(File("memo.wav")) { fake }!!
         fake.firePrepared(1_000)
         fake.position = -5
         controller.refreshPosition()
@@ -288,12 +309,23 @@ class VoiceMemoPlayerTest {
     @Test
     fun seekBeforeDurationIsIgnored() {
         val fake = FakePlaybackTransport()
-        val controller = AudioPlaybackController(prepareAudio(File("memo.wav")) { fake }!!)
+        val controller = openPlaybackController(File("memo.wav")) { fake }!!
         controller.seekTo(500)
         assertEquals(0, fake.seekCalls.size)
         fake.firePrepared(1_000)
         controller.seekTo(400)
         assertEquals(listOf(400), fake.seekCalls)
         assertEquals(400, controller.positionMs)
+    }
+
+    @Test
+    fun seekAfterErrorIsLockedOut() {
+        val fake = FakePlaybackTransport()
+        val controller = openPlaybackController(File("memo.wav")) { fake }!!
+        fake.firePrepared(1_000)
+        fake.fireError()
+        controller.seekTo(300)
+        assertEquals(0, fake.seekCalls.size)
+        assertEquals(0, controller.positionMs)
     }
 }

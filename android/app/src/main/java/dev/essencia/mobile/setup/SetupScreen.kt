@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.view.accessibility.AccessibilityManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 
@@ -42,11 +43,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
+import dev.essencia.mobile.BuildConfig
 import dev.essencia.mobile.components.EssenciaBackHeader
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
+import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.CaptureNotification
 import dev.essencia.mobile.capture.EngineAlwaysOn
+import dev.essencia.mobile.capture.GesturePrewarm
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.NativeCpuGate
@@ -63,6 +67,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.PairedDeviceFfi
+import uniffi.essencia_mobile.TransportHandle
 
 /**
  * Settings tab, desktop settings anatomy: the root is two grouped menu
@@ -78,7 +83,7 @@ import uniffi.essencia_core.PairedDeviceFfi
 fun SettingsScreen(
     core: CoreHandle?,
     deviceId: String?,
-    transport: uniffi.essencia_mobile.TransportHandle?,
+    transport: TransportHandle?,
     trashCount: Int,
     onSyncNow: () -> Unit,
     onOpenPairing: () -> Unit,
@@ -137,10 +142,10 @@ fun SettingsScreen(
         mutableStateOf(CaptureAccessibles.clipboardSuggestEnabled(context))
     }
     var autoProcess by remember {
-        mutableStateOf(dev.essencia.mobile.capture.AutoProcessQueue.isEnabled(context))
+        mutableStateOf(AutoProcessQueue.isEnabled(context))
     }
     var gesturePrewarm by remember {
-        mutableStateOf(dev.essencia.mobile.capture.GesturePrewarm.isEnabled(context))
+        mutableStateOf(GesturePrewarm.isEnabled(context))
     }
     var engineAlwaysOn by remember {
         mutableStateOf(EngineAlwaysOn.isEnabled(context))
@@ -240,7 +245,7 @@ fun SettingsScreen(
     val page = pageName?.let { name ->
         SetupPage.entries.firstOrNull { it.name == name }
     }
-    androidx.activity.compose.BackHandler(enabled = page != null) { onPageChange(null) }
+    BackHandler(enabled = page != null) { onPageChange(null) }
 
     // Desktop settings anatomy: root = grouped menu rows in one panel;
     // detail = back header + the selected group's card. key(page) resets
@@ -273,7 +278,7 @@ fun SettingsScreen(
                         1 -> "1 paired"
                         else -> "${peers.size} paired"
                     },
-                    SetupPage.About to dev.essencia.mobile.BuildConfig.VERSION_NAME,
+                    SetupPage.About to BuildConfig.VERSION_NAME,
                 )
                 val groups = listOf(
                     "PREFERENCES" to listOf(

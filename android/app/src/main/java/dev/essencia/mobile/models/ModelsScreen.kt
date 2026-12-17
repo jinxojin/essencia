@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.R
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
@@ -50,6 +51,7 @@ import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import uniffi.essencia_mobile.TransportHandle
 
 /**
  * Model packs + custom imports (ADR-0008 slices 2–3), embedded in
@@ -69,7 +71,7 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
  */
 @Composable
 fun ModelsContent(
-    transport: uniffi.essencia_mobile.TransportHandle? = null,
+    transport: TransportHandle? = null,
     onActiveConfigChange: () -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
@@ -280,7 +282,7 @@ fun ModelsContent(
                 ) {
                     Icon(
                         painter = painterResource(
-                            dev.essencia.mobile.R.drawable.ic_chevron_down,
+                            R.drawable.ic_chevron_down,
                         ),
                         contentDescription = null,
                         tint = colors.textMuted,

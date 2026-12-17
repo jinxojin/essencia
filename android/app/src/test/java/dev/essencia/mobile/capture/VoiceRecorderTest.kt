@@ -90,6 +90,18 @@ private class DeadObjectFakeMic : BaseFakeMic() {
     }
 }
 
+/** Framework `startRecording()` throws (uninitialized/dead object):
+ *  proves start() refuses the recording and cleans up the partial
+ *  .wav instead of propagating or leaking it. */
+private class ThrowingStartFakeMic : BaseFakeMic() {
+    override fun startRecording() {
+        startCalls++
+        throw IllegalStateException("startRecording failed")
+    }
+
+    override fun read(buf: ShortArray, off: Int, len: Int): Int = 0
+}
+
 /** Plays scripted PCM chunks, then parks like a silent mic until
  *  `stop()` — exercises the real writer loop end to end (little-endian
  *  bytes, byte count, header patch, duration). */
@@ -277,6 +289,18 @@ class VoiceRecorderTest {
         assertEquals(1, mic.releaseCalls)
         assertFalse(recorder.isRecording)
         assertEquals(0L, durationMs)
+    }
+
+    @Test
+    fun startRecordingThrowReturnsFalseAndDeletesPartialWav() {
+        val file = File.createTempFile("voice-throw-", ".wav").apply { delete() }
+        val mic = ThrowingStartFakeMic()
+        val recorder = VoiceRecorder({ true }) { mic }
+        assertFalse(recorder.start(file))
+        assertFalse(recorder.isRecording)
+        assertEquals(1, mic.startCalls)
+        assertEquals(1, mic.releaseCalls)
+        assertFalse(file.exists())
     }
 
     @Test

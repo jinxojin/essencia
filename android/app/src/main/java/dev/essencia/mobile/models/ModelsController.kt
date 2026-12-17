@@ -1,5 +1,6 @@
 package dev.essencia.mobile.models
 
+import android.content.ContentUris
 import android.content.Context
 import android.content.IntentSender
 import android.net.Uri
@@ -19,6 +20,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import uniffi.essencia_mobile.TransportHandle
 
 /** One task slot as rendered in a preset card or its configure sheet. */
 data class ModelSlotRow(
@@ -191,7 +193,7 @@ data class ModelsUiState(
 class ModelsController(
     context: Context,
     private val scope: CoroutineScope,
-    private val transport: uniffi.essencia_mobile.TransportHandle?,
+    private val transport: TransportHandle?,
     private val onActiveConfigChange: () -> Unit,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
@@ -883,7 +885,7 @@ private fun findDownloadCopy(
             null,
         )?.use { cursor ->
             if (cursor.moveToFirst()) {
-                return android.content.ContentUris.withAppendedId(
+                return ContentUris.withAppendedId(
                     MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                     cursor.getLong(0),
                 )

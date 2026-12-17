@@ -172,19 +172,23 @@ private class MediaPlayerAudioTransport : AudioPlaybackTransport {
     override fun release() = player.release()
 }
 
-/** Build + prepare the transport for [file]. A throwing setup (a
- *  corrupt .wav) releases the half-built transport and yields null,
- *  exactly as the pre-seam inline `remember` block did. */
-internal fun prepareAudio(
+/** Build a transport for [file], wire the controller callbacks
+ *  (`onPrepared`, `onCompleted`, `onError`), then prepare. Callbacks
+ *  are attached before `prepare()` because `prepareAsync` can land a
+ *  callback before the call returns; a throwing setup (corrupt .wav)
+ *  releases the transport and yields null. */
+internal fun openPlaybackController(
     file: File,
+    onStateChanged: () -> Unit = {},
     factory: () -> AudioPlaybackTransport,
-): AudioPlaybackTransport? {
+): AudioPlaybackController? {
     val transport = runCatching(factory).getOrNull() ?: return null
+    val controller = AudioPlaybackController(transport, onStateChanged)
     if (runCatching { transport.prepare(file.absolutePath) }.isFailure) {
-        runCatching { transport.release() }
+        controller.release()
         return null
     }
-    return transport
+    return controller
 }
 
 /**
@@ -260,10 +264,10 @@ internal class AudioPlaybackController(
         return playing
     }
 
-    /** Seek [ms] into a known duration; before prepare there is no
-     *  rail to seek and no lie to commit. */
+    /** Seek [ms] into a known duration; before prepare or after an
+     *  error there is no live transport to seek and no lie to commit. */
     fun seekTo(ms: Int) {
-        if (durationMs <= 0) return
+        if (!prepared || errored || durationMs <= 0) return
         runCatching { transport.seekTo(ms) }
         positionMs = ms
         onStateChanged()
@@ -294,7 +298,7 @@ internal class AudioPlaybackController(
  * vertical dash, so the rail is drawn directly; tap or drag seeks.
  * EOF auto-pauses with the cursor held at the end, like desktop.
  * A corrupt/undecodable file must not crash: setup is
- * [prepareAudio]-wrapped, `onError` keeps the transport out of the
+ * [openPlaybackController]-wrapped, `onError` keeps the transport out of the
  * play state, and the fallback duration label stays the honest cue.
  * The transport is an [AudioPlaybackTransport] seam
  * ([AudioPlaybackController] owns the state machine) so its gate is
@@ -315,9 +319,7 @@ internal fun VoiceMemoPlayer(
     // (state lying about playing), and both reset on the next [file]
     // key.
     val controller = remember(file) {
-        prepareAudio(file, transportFactory)?.let {
-            AudioPlaybackController(it) { uiTick++ }
-        }
+        openPlaybackController(file, onStateChanged = { uiTick++ }, factory = transportFactory)
     }
     DisposableEffect(file) {
         onDispose {
@@ -334,6 +336,7 @@ internal fun VoiceMemoPlayer(
     // the framework thread recompose this row through it.
     uiTick
     val playing = controller?.playing ?: false
+    val errored = controller?.errored ?: false
     val positionMs = controller?.positionMs ?: 0
     val durationMs = controller?.durationMs ?: 0
 
@@ -419,7 +422,7 @@ internal fun VoiceMemoPlayer(
             fraction = sliderValue,
             positionLabel = formatAudioClock(positionMs.toLong()),
             totalLabel = totalLabel,
-            enabled = durationMs > 0,
+            enabled = durationMs > 0 && !errored,
             onScrub = { scrubFraction = it },
             onCommit = { commitScrub(it) },
             modifier = Modifier

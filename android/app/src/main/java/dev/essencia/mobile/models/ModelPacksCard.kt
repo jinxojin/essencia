@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.R
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
@@ -78,7 +79,7 @@ internal fun ModelPacksCard(
             ) {
                 Icon(
                     painter = painterResource(
-                        dev.essencia.mobile.R.drawable.ic_chevron_down,
+                        R.drawable.ic_chevron_down,
                     ),
                     contentDescription = null,
                     tint = colors.textMuted,
