@@ -86,8 +86,12 @@ impl InferenceBackend for NativeBackend {
                     "no text model selected".to_owned(),
                 ));
             };
-            let prompt =
-                crate::prompt::build_chat_prompt(&request.system_prompt, &request.user_text, true);
+            let prompt = crate::prompt::build_chat_prompt_with_reasoning(
+                &request.system_prompt,
+                &request.user_text,
+                true,
+                request.enable_reasoning,
+            );
             let config = crate::native_llama::LlamaConfig {
                 n_ctx: self.n_ctx,
                 threads: self.threads,
@@ -116,8 +120,12 @@ impl InferenceBackend for NativeBackend {
                     "no text model selected".to_owned(),
                 ));
             };
-            let prompt =
-                crate::prompt::build_chat_prompt(&request.system_prompt, &request.user_text, false);
+            let prompt = crate::prompt::build_chat_prompt_with_reasoning(
+                &request.system_prompt,
+                &request.user_text,
+                false,
+                request.enable_reasoning,
+            );
             let config = crate::native_llama::LlamaConfig {
                 n_ctx: self.n_ctx,
                 threads: self.threads,
@@ -177,6 +185,7 @@ mod tests {
             image_path: image.then(|| "/tmp/shot.png".to_owned()),
             extended: true,
             temperature: 0.1,
+            enable_reasoning: false,
         }
     }
 

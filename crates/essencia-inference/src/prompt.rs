@@ -133,6 +133,7 @@ pub struct ExtractionRequest {
     pub image_path: Option<String>,
     pub extended: bool,
     pub temperature: f32,
+    pub enable_reasoning: bool,
 }
 
 #[cfg(test)]
@@ -241,6 +242,15 @@ mod tests {
         );
         let vision = build_chat_prompt("SYS", "look", true);
         assert!(vision.contains("<|im_start|>user\n<__media__>look"));
+    }
+
+    #[test]
+    fn chat_prompt_can_leave_reasoning_open() {
+        let off = build_chat_prompt_with_reasoning("SYS", "hello", false, false);
+        assert!(off.ends_with("<|im_start|>assistant\n<think>\n\n</think>\n\n"));
+        let on = build_chat_prompt_with_reasoning("SYS", "hello", false, true);
+        assert!(on.ends_with("<|im_start|>assistant\n"));
+        assert!(!on.contains("</think>"));
     }
 
     #[test]

@@ -89,6 +89,22 @@ class ModelRegistry(context: Context) {
         get() = prefs.getString(KEY_ACTIVE_CONFIG, null)
             ?: "pack:${prefs.getString(KEY_PACK, ModelCatalog.PACKS.first().id) ?: "lite"}"
 
+    /**
+     * Builtin pack currently governing the active text model, or null
+     * when a preset/custom selection has no catalog pack. Presets
+     * resolve through their text ref so the Lite-only reasoning gate
+     * still applies when a preset uses the Lite model.
+     */
+    val activePackId: String?
+        get() {
+            val config = activeConfigKey
+            if (config.startsWith("pack:")) {
+                return (ModelCatalog.packById(config.removePrefix("pack:"))
+                    ?: ModelCatalog.PACKS.first()).id
+            }
+            return catalogPackIdForRef(slotRef(ModelTask.TEXT))
+        }
+
     fun activatePack(packId: String) {
         // selectedPackId's setter keeps the active pointer in sync.
         selectedPackId = packId

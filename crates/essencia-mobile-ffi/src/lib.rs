@@ -147,6 +147,7 @@ pub struct EngineConfigFfi {
     pub max_tokens: u32,
     pub temperature: f32,
     pub extra_instructions: String,
+    pub enable_reasoning: bool,
 }
 
 /// All inputs for one `process_and_apply_capture` call (ADR-0084:
@@ -932,6 +933,7 @@ impl TransportHandle {
             audio_path,
             extra_instructions: engine_config.extra_instructions.clone(),
             temperature: engine_config.temperature,
+            enable_reasoning: engine_config.enable_reasoning,
         };
         let mut backend: Box<dyn InferenceBackend> = make_backend(
             &text_model_path,

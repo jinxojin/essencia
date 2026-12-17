@@ -83,6 +83,7 @@ data class ProcessSelection(
     val gateBlocked: Boolean,
     val engineConfig: dev.essencia.mobile.models.EngineConfig =
         dev.essencia.mobile.models.EngineConfig(),
+    val activePackId: String? = null,
 )
 
 /**
@@ -245,16 +246,20 @@ class CaptureProcessor(
                                 context.cacheDir,
                                 "clipboard-${System.currentTimeMillis()}.img",
                             )
-                            val input = context.contentResolver.openInputStream(uri)
-                                ?: throw IllegalStateException("could not read clipboard image")
-                            input.use { stream ->
-                                file.outputStream().use { stream.copyTo(it) }
+                            try {
+                                val input = context.contentResolver.openInputStream(uri)
+                                    ?: throw IllegalStateException("could not read clipboard image")
+                                input.use { stream ->
+                                    file.outputStream().use { stream.copyTo(it) }
+                                }
+                                current.saveImageCapture(
+                                    file.absolutePath,
+                                    sharedImageTitle(context, uri),
+                                    java.io.File(context.filesDir, "blobs").absolutePath,
+                                )
+                            } finally {
+                                runCatching { file.delete() }
                             }
-                            current.saveImageCapture(
-                                file.absolutePath,
-                                sharedImageTitle(context, uri),
-                                java.io.File(context.filesDir, "blobs").absolutePath,
-                            )
                         }
                     }
                 }
@@ -527,6 +532,7 @@ class CaptureProcessor(
                             },
                             gateBlocked = gateBlocked,
                             engineConfig = engineConfig,
+                            activePackId = registry.activePackId,
                         )
         }
 
@@ -549,6 +555,11 @@ class CaptureProcessor(
                 // gate; otherwise empty paths ->
                 // honest deterministic fallback.
                 val selection = resolveSelection()
+                val effectiveReasoning =
+                    dev.essencia.mobile.models.EngineConfig.effectiveReasoning(
+                        selection.activePackId,
+                        selection.engineConfig.enableReasoning,
+                    )
                 withContext(Dispatchers.IO) {
                     currentTransport.processAndApplyCapture(
                         uniffi.essencia_mobile.ProcessCaptureRequestFfi(
@@ -569,6 +580,7 @@ class CaptureProcessor(
                                         selection.engineConfig.temperature,
                                     extraInstructions =
                                         selection.engineConfig.extraInstructions,
+                                    enableReasoning = effectiveReasoning,
                                 ),
                         ),
                     )
@@ -746,8 +758,8 @@ fun rememberCaptureProcessor(
     LaunchedEffect(pendingImageUrisState.value, handle) {
         val uris = pendingImageUrisState.value
         if (uris.isEmpty()) return@LaunchedEffect
-        pendingImageUrisState.value = emptyList()
         val current = handle ?: return@LaunchedEffect
+        pendingImageUrisState.value = emptyList()
         uris.forEach { uri ->
             try {
                 val saved = withContext(Dispatchers.IO) {
@@ -755,16 +767,20 @@ fun rememberCaptureProcessor(
                         context.cacheDir,
                         "shared-${System.currentTimeMillis()}.img",
                     )
-                    val input = context.contentResolver.openInputStream(uri)
-                        ?: throw IllegalStateException("could not read shared image")
-                    input.use { stream ->
-                        file.outputStream().use { stream.copyTo(it) }
+                    try {
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: throw IllegalStateException("could not read shared image")
+                        input.use { stream ->
+                            file.outputStream().use { stream.copyTo(it) }
+                        }
+                        current.saveImageCapture(
+                            file.absolutePath,
+                            sharedImageTitle(context, uri),
+                            java.io.File(context.filesDir, "blobs").absolutePath,
+                        )
+                    } finally {
+                        runCatching { file.delete() }
                     }
-                    current.saveImageCapture(
-                        file.absolutePath,
-                        sharedImageTitle(context, uri),
-                        java.io.File(context.filesDir, "blobs").absolutePath,
-                    )
                 }
                 processor.refreshNotes()
                 AutoSync.schedule(context)

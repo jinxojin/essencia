@@ -102,6 +102,9 @@ pub struct CapturePipelineInput {
     /// back to [`EXTRACTION_TEMPERATURE`] and finite values are
     /// clamped to `0.0..=1.0` in `process_capture`.
     pub temperature: f32,
+    /// Whether the native prompt leaves the thinking block open
+    /// (ADR-0098 reasoning toggle; always false for Lite).
+    pub enable_reasoning: bool,
 }
 
 /// A task extracted by the pipeline, due resolved against the clock.
@@ -233,6 +236,7 @@ pub fn process_capture(
                 },
                 extended: attempt.extended,
                 temperature,
+                enable_reasoning: input.enable_reasoning,
             };
             match backend.extract(&request) {
                 Ok(raw) => match parse_llm_json(&raw) {
@@ -856,6 +860,7 @@ mod tests {
             audio_path: None,
             extra_instructions: String::new(),
             temperature: EXTRACTION_TEMPERATURE,
+            enable_reasoning: false,
         }
     }
 
@@ -977,6 +982,27 @@ mod tests {
         assert!(!out.ai_discarded_image);
         assert_eq!(out.extracted_tasks[0].due_label, "Tomorrow 14:00");
         assert_eq!(backend.attempts, [(true, true)]);
+    }
+
+    #[test]
+    fn reasoning_flag_reaches_backend() {
+        struct ReasoningProbe(bool);
+        impl InferenceBackend for ReasoningProbe {
+            fn extract(&mut self, request: &ExtractionRequest) -> Result<String, InferenceError> {
+                self.0 = request.enable_reasoning;
+                Err(InferenceError::Unavailable("probe".into()))
+            }
+
+            fn transcribe(&mut self, _wav_path: &str) -> Result<String, InferenceError> {
+                Err(InferenceError::Unavailable("no speech".into()))
+            }
+        }
+        let mut backend = ReasoningProbe(false);
+        let mut inp = input("note: reasoning flag");
+        inp.enable_reasoning = true;
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+        assert!(backend.0);
     }
 
     #[test]

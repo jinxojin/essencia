@@ -33,6 +33,14 @@ class EngineConfigTest {
     }
 
     @Test
+    fun reasoningIsOffForLiteAndRespectsToggleOtherwise() {
+        assertEquals(false, EngineConfig.effectiveReasoning("lite", true))
+        assertEquals(true, EngineConfig.effectiveReasoning("standard", true))
+        assertEquals(false, EngineConfig.effectiveReasoning("standard", false))
+        assertEquals(true, EngineConfig.effectiveReasoning(null, true))
+    }
+
+    @Test
     fun extraInstructionsSanitizedAndCapped() {
         assertEquals(
             "Keep titles short.\nSecond line",
