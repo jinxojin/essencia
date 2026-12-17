@@ -137,8 +137,9 @@ internal fun VoiceMemoPlayer(
     var errored by remember(file) { mutableStateOf(false) }
 
     val player = remember(file) {
+        val mp = MediaPlayer()
         runCatching {
-            MediaPlayer().apply {
+            mp.apply {
                 setDataSource(file.absolutePath)
                 setOnPreparedListener {
                     prepared = true
@@ -148,16 +149,18 @@ internal fun VoiceMemoPlayer(
                     playing = false
                     positionMs = durationMs
                 }
-                setOnErrorListener { mp, what, extra ->
+                setOnErrorListener { mediaPlayer, what, extra ->
                     // Undecodable stream: leave the transport idle and
                     // honest — the fallback label keeps the duration cue.
                     errored = true
                     playing = false
-                    runCatching { mp.reset() }
+                    runCatching { mediaPlayer.reset() }
                     true
                 }
                 prepareAsync()
             }
+        }.onFailure {
+            runCatching { mp.release() }
         }.getOrNull()
     }
     DisposableEffect(file) {
@@ -179,19 +182,16 @@ internal fun VoiceMemoPlayer(
             runCatching { positionMs = transport.currentPosition.coerceAtLeast(0) }
             playing = false
         } else {
+            // An early tap (before prepareAsync landed) or a press on
+            // an errored transport must not touch seek/start and must
+            // not claim Play.
+            if (!prepared || errored) return
             if (durationMs > 0 && positionMs >= durationMs) {
                 runCatching { transport.seekTo(0) }
                 positionMs = 0
             }
-            // An early tap (before prepareAsync landed) or a press on
-            // an errored transport must not claim Play: playing flips
-            // only when the transport is prepared AND start()
-            // genuinely succeeded.
-            playing = playerPlaybackOutcome(
-                playing = playing,
-                prepared = prepared && !errored,
-                startSucceeded = runCatching { transport.start() }.isSuccess,
-            ) == "play"
+            val started = runCatching { transport.start() }.isSuccess
+            if (started) playing = true
         }
     }
 
