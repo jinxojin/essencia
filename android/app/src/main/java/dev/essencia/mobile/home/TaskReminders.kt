@@ -324,8 +324,21 @@ class TaskReminderReceiver : BroadcastReceiver() {
                 }
             }, "essencia-task-reminder-fire").apply { isDaemon = true }.start()
         } else {
-            // BOOT_COMPLETED / TIME_SET / TIMEZONE_CHANGED.
-            TaskReminderScheduler.rescheduleAsync(appContext)
+            // BOOT_COMPLETED / TIME_SET / TIMEZONE_CHANGED. The
+            // reschedule opens the vault (blocking), so it runs under
+            // goAsync on a thread too — the broadcast receiver must
+            // not be killed mid-recompute, and the main thread must
+            // not block on the vault open.
+            val pending = goAsync()
+            Thread({
+                try {
+                    TaskReminderScheduler.computeAndSchedule(appContext)
+                } catch (e: Exception) {
+                    // A reminder reschedule must never crash the broadcast.
+                } finally {
+                    pending.finish()
+                }
+            }, "essencia-task-reminder-reschedule").apply { isDaemon = true }.start()
         }
     }
 }
