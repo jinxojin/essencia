@@ -187,11 +187,15 @@ fun SettingsScreen(
             if (!NativeCpuGate.deviceSupported()) return@launch
             val textPath = registry.resolvedModelPath(ModelTask.TEXT) ?: ""
             val speechPath = registry.resolvedModelPath(ModelTask.SPEECH) ?: ""
+            val visionPath = registry.resolvedModelPath(ModelTask.VISION) ?: ""
             if (textPath.isEmpty() && speechPath.isEmpty()) return@launch
             withContext(Dispatchers.IO) {
                 runCatching {
                     currentTransport.warmProcessingEngine(
-                        textPath, 0u, speechPath, "",
+                        textPath,
+                        registry.benchThreads.toUInt(),
+                        speechPath,
+                        visionPath,
                     )
                 }
             }

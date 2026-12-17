@@ -440,6 +440,7 @@ fun ModelsContent(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
+            var createdTarget: File? = null
             try {
                 val imported = withContext(Dispatchers.IO) {
                     val displayName = queryDisplayName(context, uri) ?: "model"
@@ -451,6 +452,7 @@ fun ModelsContent(
                         target = File(customDir, fileName)
                         counter++
                     }
+                    createdTarget = target
                     val input = context.contentResolver.openInputStream(uri)
                         ?: throw ModelDownloadException("could not open selected file")
                     input.use { stream -> target.outputStream().use { stream.copyTo(it) } }
@@ -465,7 +467,7 @@ fun ModelsContent(
                             if (read < 0) break
                             offset += read
                         }
-                        bytes
+                        bytes.copyOf(offset)
                     }
                     val kind = ModelImport.detectKind(header)?.let { detected ->
                         if (detected == CustomModelKind.GGUF) {
@@ -493,6 +495,7 @@ fun ModelsContent(
                 message = "Imported ${imported.displayName}."
                 messageIsError = false
             } catch (e: Exception) {
+                createdTarget?.delete()
                 message = e.message ?: "import failed"
                 messageIsError = true
             }
