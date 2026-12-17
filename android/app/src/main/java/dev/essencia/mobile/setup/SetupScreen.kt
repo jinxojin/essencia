@@ -13,20 +13,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -34,7 +28,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,33 +36,23 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaBackHeader
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
-import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.capture.CaptureNotification
 import dev.essencia.mobile.capture.EngineAlwaysOn
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.NativeCpuGate
 import dev.essencia.mobile.components.EssenciaSectionLabel
-import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.essentialkey.EssentialKeyService
@@ -151,11 +134,6 @@ fun SettingsScreen(
             },
         )
     }
-    var essentialPickerGesture by remember { mutableStateOf<String?>(null) }
-    // Open-app picker (2026-12-14): choosing OPEN_CUSTOM_APP in the
-    // gesture picker opens this installed-apps sheet on top.
-    var appPickerGesture by remember { mutableStateOf<String?>(null) }
-    var appSearchDraft by remember { mutableStateOf("") }
 
     var captureNotif by remember {
         mutableStateOf(CaptureAccessibles.notificationEnabled(context))
@@ -645,7 +623,9 @@ fun SettingsScreen(
                             )
                         },
                         essentialActions = essentialActions,
-                        onEssentialPickerGesture = { essentialPickerGesture = it },
+                        onEssentialActionChange = { gesture, action ->
+                            essentialActions = essentialActions + (gesture to action)
+                        },
                         assistAction = assistAction,
                         onAssistActionChange = { assistAction = it },
                     )
@@ -726,197 +706,4 @@ fun SettingsScreen(
             )
         }
     }
-
-    // Essential Key action picker (ADR-0037): one sheet per gesture,
-    // check mark on the current action. Single press additionally
-    // offers "Follow assistant action" (the pre-configuration default).
-    essentialPickerGesture?.let { gesture ->
-        val options = if (gesture == CaptureAccessibles.GESTURE_SINGLE) {
-            listOf(
-                CaptureAccessibles.ACTION_ASSISTANT,
-                CaptureAccessibles.ACTION_SCREENSHOT_TEXT,
-                CaptureAccessibles.ACTION_SCREENSHOT_VOICE,
-                CaptureAccessibles.ACTION_OPEN_APP,
-                CaptureAccessibles.ACTION_CAMERA,
-                CaptureAccessibles.ACTION_FLASHLIGHT,
-                CaptureAccessibles.ACTION_SOUND_MODE,
-                CaptureAccessibles.ACTION_DND,
-                CaptureAccessibles.ACTION_OPEN_CUSTOM_APP,
-                CaptureAccessibles.ACTION_NONE,
-            )
-        } else {
-            listOf(
-                CaptureAccessibles.ACTION_SCREENSHOT_TEXT,
-                CaptureAccessibles.ACTION_SCREENSHOT_VOICE,
-                CaptureAccessibles.ACTION_OPEN_APP,
-                CaptureAccessibles.ACTION_CAMERA,
-                CaptureAccessibles.ACTION_FLASHLIGHT,
-                CaptureAccessibles.ACTION_SOUND_MODE,
-                CaptureAccessibles.ACTION_DND,
-                CaptureAccessibles.ACTION_OPEN_CUSTOM_APP,
-                CaptureAccessibles.ACTION_NONE,
-            )
-        }
-        EssenciaModalSheet(onDismiss = { essentialPickerGesture = null }) {
-            Text(
-                essentialGestureLabel(gesture),
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            options.forEach { action ->
-                val selected = essentialActions[gesture] == action
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .clickable {
-                            if (action == CaptureAccessibles.ACTION_OPEN_CUSTOM_APP) {
-                                appPickerGesture = gesture
-                            } else {
-                                CaptureAccessibles.setEssentialGestureAction(
-                                    context,
-                                    gesture,
-                                    action,
-                                )
-                                essentialActions = essentialActions + (gesture to action)
-                                essentialPickerGesture = null
-                            }
-                        }
-                        .semantics {
-                            contentDescription = essentialActionLabel(action)
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        essentialActionLabel(action),
-                        color = colors.textPrimary,
-                        fontSize = EssenciaTypeSizes.body,
-                        fontWeight = if (selected) {
-                            FontWeight.SemiBold
-                        } else {
-                            FontWeight.Normal
-                        },
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (selected) {
-                        Icon(
-                            painter = painterResource(
-                                dev.essencia.mobile.R.drawable.ic_check,
-                            ),
-                            contentDescription = null,
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    // Open-app picker (2026-12-14): installed launchable apps for
-    // one gesture's OPEN_CUSTOM_APP action, opened on top of the
-    // gesture picker. Essencia itself is excluded (plain Open).
-    appPickerGesture?.let { gesture ->
-        val apps = remember {
-            val pm = context.packageManager
-            val launchIntent = Intent(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_LAUNCHER)
-            pm.queryIntentActivities(launchIntent, 0)
-                .mapNotNull { resolve ->
-                    val pkg = resolve.activityInfo.packageName
-                    if (pkg == context.packageName) {
-                        null
-                    } else {
-                        resolve.loadLabel(pm).toString() to pkg
-                    }
-                }
-                .distinctBy { it.second }
-                .sortedBy { it.first.lowercase() }
-        }
-        val filteredApps = if (appSearchDraft.isBlank()) {
-            apps
-        } else {
-            apps.filter { (label, pkg) ->
-                label.contains(appSearchDraft, ignoreCase = true) ||
-                    pkg.contains(appSearchDraft, ignoreCase = true)
-            }
-        }
-        EssenciaModalSheet(onDismiss = { appPickerGesture = null }) {
-            Text(
-                "Open app",
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Text(
-                "Choose the app this press opens.",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaTextField(
-                value = appSearchDraft,
-                onValueChange = { appSearchDraft = it },
-                placeholder = "Search apps",
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp),
-            ) {
-                LazyColumn {
-                    items(filteredApps, key = { it.second }) { (label, pkg) ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    CaptureAccessibles.setEssentialGestureAction(
-                                        context,
-                                        gesture,
-                                        CaptureAccessibles.ACTION_OPEN_CUSTOM_APP,
-                                    )
-                                    CaptureAccessibles.setOpenAppPackage(
-                                        context,
-                                        gesture,
-                                        pkg,
-                                    )
-                                    essentialActions = essentialActions + (
-                                        gesture to CaptureAccessibles.ACTION_OPEN_CUSTOM_APP
-                                        )
-                                    appPickerGesture = null
-                                    essentialPickerGesture = null
-                                    appSearchDraft = ""
-                                }
-                                .padding(vertical = EssenciaSpacing.sm),
-                        ) {
-                            Text(
-                                label,
-                                color = colors.textPrimary,
-                                fontSize = EssenciaTypeSizes.body,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                pkg,
-                                color = colors.textSecondary,
-                                fontSize = EssenciaTypeSizes.caption,
-                                fontFamily = FontFamily.Monospace,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        }
-    }
-
 }
