@@ -55,6 +55,11 @@ internal fun SettingsLocalAiPage(
     transport: uniffi.essencia_mobile.TransportHandle?,
 ) {
     val context = LocalContext.current
+    // Bumped by ModelsContent whenever the active model config
+    // (builtin pack or preset) changes, so the Engine configuration
+    // card's pack-dependent rows (the Lite pack's Reasoning rule)
+    // refresh immediately instead of holding a stale snapshot.
+    var activeConfigTick by remember { mutableStateOf(0) }
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsSwitchSection(
@@ -98,12 +103,15 @@ internal fun SettingsLocalAiPage(
         )
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-    EngineConfigurationCard()
+    EngineConfigurationCard(activeConfigTick = activeConfigTick)
     // Model packs, engine check, and custom imports live
     // inline here (ADR-0029) — the former standalone
     // Models screen's content, cleaned into cards.
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-    dev.essencia.mobile.models.ModelsContent(transport = transport)
+    dev.essencia.mobile.models.ModelsContent(
+        transport = transport,
+        onActiveConfigChange = { activeConfigTick += 1 },
+    )
 }
 
 /**
@@ -115,7 +123,7 @@ internal fun SettingsLocalAiPage(
  * Performance (threads / backend) stays with Engine check below.
  */
 @Composable
-private fun EngineConfigurationCard() {
+private fun EngineConfigurationCard(activeConfigTick: Int) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
     var config by remember { mutableStateOf(EngineConfigStore.load(context)) }
@@ -249,8 +257,12 @@ private fun EngineConfigurationCard() {
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        val isLitePack =
+        // Re-read whenever the active model config changed below
+        // (activeConfigTick): switching Lite <-> Standard/Quality
+        // must flip this row in the same frame, not next page open.
+        val isLitePack = remember(activeConfigTick) {
             dev.essencia.mobile.models.ModelRegistry(context).isPackActive("lite")
+        }
         if (isLitePack) {
             SettingsCardTitle("Reasoning")
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))

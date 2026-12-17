@@ -77,9 +77,16 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * Hosts own scrolling/padding — this content is a plain column of
  * section cards so it can live inside the Settings detail scroll.
+ * [onActiveConfigChange] fires whenever the active model config
+ * (builtin pack or preset) switches, so hosts above can refresh
+ * config-dependent UI (e.g. the Engine configuration card's
+ * pack-dependent Reasoning row) immediately.
  */
 @Composable
-fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
+fun ModelsContent(
+    transport: uniffi.essencia_mobile.TransportHandle? = null,
+    onActiveConfigChange: () -> Unit = {},
+) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -343,6 +350,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
         registry.selectedPackId = pack.id
         selectedPackId = pack.id
         activeConfigKey = registry.activeConfigKey
+        onActiveConfigChange()
         val missing = pack.models.filter { !isInstalled(it) }
         if (missing.isNotEmpty()) {
             packsExpanded = true
@@ -688,6 +696,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                         onClick = {
                             registry.activatePreset(preset.id)
                             activeConfigKey = registry.activeConfigKey
+                            onActiveConfigChange()
                             refreshTick++
                             maybeAutoBench()
                         },
@@ -1487,6 +1496,7 @@ fun ModelsContent(transport: uniffi.essencia_mobile.TransportHandle? = null) {
                         registry.removePreset(preset.id)
                         presets = registry.presets()
                         activeConfigKey = registry.activeConfigKey
+                        onActiveConfigChange()
                         pendingDeletePreset = null
                         refreshTick++
                     },
