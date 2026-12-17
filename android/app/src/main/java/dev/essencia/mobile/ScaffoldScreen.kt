@@ -7,10 +7,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,8 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,19 +33,15 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.unit.IntOffset
-import kotlin.math.roundToInt
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.components.EssenciaBanner
+import dev.essencia.mobile.components.TabSwipeContainer
+import dev.essencia.mobile.components.rememberTabSwipeState
 import dev.essencia.mobile.components.EssenciaBottomBar
 import dev.essencia.mobile.components.EssenciaDestination
 import dev.essencia.mobile.components.AppToastHost
@@ -190,119 +180,12 @@ internal fun EssenciaScaffoldScreen(
     var startupError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    // Finger-tracking tab transition (2026-12-14 rework): during a
-    // content swipe the outgoing tab follows the finger 1:1 and
-    // the incoming tab slides in tied to the same offset, so the
-    // user sees the switch happening instead of a post-release
-    // surprise. On release past 30% of the width the transition
-    // settles to completion; short of that it snaps back. Dock
-    // selects commit instantly with a single-layer slide-in (see
-    // commitDockSelect below). One offset variable drives both
-    // finger-track layers: outgoing at x, incoming at x + dir*width.
-    var dragTarget by remember { mutableStateOf<EssenciaDestination?>(null) }
-    var dragPx by remember { mutableFloatStateOf(0f) }
-    var settling by remember { mutableStateOf(false) }
-    var transitionWidthPx by remember { mutableFloatStateOf(0f) }
-    // Gutter between tabs mid-transition (see rendering below).
-    val tabGapPx = with(LocalDensity.current) { 12.dp.toPx() }
-    val settleAnim = remember { androidx.compose.animation.core.Animatable(0f) }
-    // Rapid-switch handling (2026-12-14 perf pass, reworked same
-    // day per maintainer feedback — the first cut debounced
-    // selects by 110ms, which read as clunky lag):
-    // - Dock selects commit IMMEDIATELY (the pill follows the
-    //   finger with zero added delay) and mount ONE screen; the
-    //   slide-in is a single-layer offset animation, so no second
-    //   heavy tab is composed during dock switches.
-    // - Selects coalesce per frame (withFrameMillis): bursts
-    //   within one frame mount only the latest tab (<=16ms,
-    //   imperceptible — no timed delay anywhere).
-    // - Selects arriving during a finger-track settle collapse
-    //   to the latest pending tab, chained via the dock commit.
-    var pendingTab by remember { mutableStateOf<EssenciaDestination?>(null) }
-    var dockPendingTab by remember { mutableStateOf<EssenciaDestination?>(null) }
-    var dockCommitScheduled by remember { mutableStateOf(false) }
-    var dockSlideActive by remember { mutableStateOf(false) }
-    val dockSlideAnim = remember { androidx.compose.animation.core.Animatable(0f) }
-    val commitDockSelect: (EssenciaDestination) -> Unit = { tab ->
-        if (tab != destination) {
-            val dir = if (tab.ordinal > destination.ordinal) 1f else -1f
-            selectDestination(tab)
-            dockSlideActive = true
-            scope.launch {
-                dockSlideAnim.snapTo(dir * (transitionWidthPx + tabGapPx))
-                dockSlideAnim.animateTo(
-                    0f,
-                    tween(170, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)),
-                )
-                dockSlideActive = false
-            }
-        }
-    }
-    var settleTransition: (Boolean) -> Unit = {}
-    settleTransition = { complete ->
-        val target = dragTarget
-        settling = true
-        scope.launch {
-            val dir =
-                if (target != null && target.ordinal > destination.ordinal) {
-                    1f
-                } else {
-                    -1f
-                }
-            settleAnim.snapTo(dragPx)
-            val destX =
-                if (complete && target != null && transitionWidthPx > 0f) {
-                    // Land the incoming tab exactly at 0 despite
-                    // the gutter, so the commit frame does not jump.
-                    -dir * (transitionWidthPx + tabGapPx)
-                } else {
-                    0f
-                }
-            settleAnim.animateTo(
-                destX,
-                tween(170, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)),
-            )
-            if (complete && target != null) selectDestination(target)
-            dragTarget = null
-            dragPx = 0f
-            settling = false
-            settleAnim.snapTo(0f)
-            // Chain the latest coalesced request, if any, via the
-            // instant dock commit.
-            val next = pendingTab
-            if (complete && next != null && next != destination) {
-                pendingTab = null
-                commitDockSelect(next)
-            }
-        }
-    }
-    // Dock tap/scrub entry: instant commit (frame-coalesced only),
-    // never a timed delay.
-    val selectDestinationAnimated: (EssenciaDestination) -> Unit = { tab ->
-        when {
-            settling || dragTarget != null -> pendingTab = tab
-            tab == destination && dockPendingTab == null -> Unit
-            else -> {
-                dockPendingTab = tab
-                if (!dockCommitScheduled) {
-                    dockCommitScheduled = true
-                    scope.launch {
-                        withFrameMillis { }
-                        dockCommitScheduled = false
-                        val target = dockPendingTab
-                        dockPendingTab = null
-                        if (target != null && target != destination) {
-                            if (dragTarget == null && !settling) {
-                                commitDockSelect(target)
-                            } else {
-                                pendingTab = target
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    // Finger-tracking tab transition + dock commit animation state lives
+    // in TabSwipeContainer.kt.
+    val tabSwipe = rememberTabSwipeState(
+        destination = destination,
+        selectDestination = selectDestination,
+    )
 
     LaunchedEffect(Unit) {
         try {
@@ -802,88 +685,6 @@ internal fun EssenciaScaffoldScreen(
         // (like the recording chrome), so it offers capture on
         // whichever tab the user lands on; Capture/Dismiss own
         // the handled-state dedup in the processor.
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                // Swipe left/right on the content switches tabs in
-                // that direction, tracking the finger (2026-12-14):
-                // the dock's own drag-scrub is untouched (this wraps
-                // the content slot only), horizontal child scrollers
-                // (pill rows) keep priority in the main pass, and
-                // the gesture is disabled while a sheet/full-screen
-                // swap or a settle owns the surface.
-                .pointerInput(
-                    destination,
-                    inspectorId,
-                    showPairing,
-                    showTrash,
-                    settling,
-                ) {
-                    if (inspectorId != null || showPairing || showTrash ||
-                        settling
-                    ) {
-                        return@pointerInput
-                    }
-                    var accumulated = 0f
-                    // Incoming tab mounts at 27dp of drag (was 40dp;
-                    // sensitivity +50% per maintainer 2026-12-15 —
-                    // the 40dp deadzone read as effortful. Earlier
-                    // mounts paid a second full screen composition
-                    // for drags that snap back; accepted.)
-                    val deadzonePx = 27.dp.toPx()
-                    detectHorizontalDragGestures(
-                        onHorizontalDrag = { _, dragAmount ->
-                            accumulated += dragAmount
-                            val tabs = EssenciaDestination.entries
-                            val index = tabs.indexOf(destination)
-                            val towardNext =
-                                accumulated < 0f && index < tabs.lastIndex
-                            val towardPrev =
-                                accumulated > 0f && index > 0
-                            val candidate =
-                                when {
-                                    accumulated < -deadzonePx && towardNext ->
-                                        tabs[index + 1]
-                                    accumulated > deadzonePx && towardPrev ->
-                                        tabs[index - 1]
-                                    else -> dragTarget
-                                }
-                            dragTarget = candidate
-                            // Full follow whenever a tab exists in
-                            // the drag direction (no jump when the
-                            // candidate mounts at the deadzone);
-                            // resisted only at the ends, so the
-                            // snap-back reads as elasticity.
-                            dragPx =
-                                if (towardNext || towardPrev ||
-                                    candidate != null
-                                ) {
-                                    accumulated
-                                } else {
-                                    accumulated * 0.35f
-                                }
-                        },
-                        onDragEnd = {
-                            val width = transitionWidthPx
-                            // Commit at 20% of width (was 30%):
-                            // sensitivity +50% (maintainer
-                            // 2026-12-15) — shorter drags complete
-                            // instead of snapping back.
-                            val complete =
-                                dragTarget != null && width > 0f &&
-                                    kotlin.math.abs(dragPx) > width * 0.20f
-                            if (dragTarget != null || dragPx != 0f) {
-                                settleTransition(complete)
-                            }
-                            accumulated = 0f
-                        },
-                        onDragCancel = {
-                            settleTransition(false)
-                            accumulated = 0f
-                        },
-                    )
-                },
-        ) {
         // One tab's content (extracted so the finger-tracking
         // transition below can mount the outgoing and incoming
         // tabs side by side). The inspector sheet below stays
@@ -1053,54 +854,13 @@ internal fun EssenciaScaffoldScreen(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .onSizeChanged { size ->
-                    transitionWidthPx = size.width.toFloat()
-                },
+        TabSwipeContainer(
+            state = tabSwipe,
+            destination = destination,
+            swipeEnabled = inspectorId == null && !showPairing && !showTrash,
+            modifier = Modifier.weight(1f),
+            tabContent = { tab -> tabContent(tab) },
         ) {
-            val incomingTab = dragTarget
-            if (incomingTab != null) {
-                val dir =
-                    if (incomingTab.ordinal > destination.ordinal) 1f else -1f
-                // Small gutter between the two tabs mid-transition
-                // (maintainer feedback, 2026-12-14): edge-to-edge
-                // reads as one glued strip; tabGapPx of canvas
-                // shows between the outgoing and incoming edges.
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .offset {
-                            val x =
-                                if (settling) settleAnim.value else dragPx
-                            IntOffset(
-                                (x + dir * (transitionWidthPx + tabGapPx))
-                                    .roundToInt(),
-                                0,
-                            )
-                        },
-                ) {
-                    tabContent(incomingTab)
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .offset {
-                        val x = when {
-                            settling -> settleAnim.value
-                            dragTarget != null -> dragPx
-                            dockSlideActive -> dockSlideAnim.value
-                            else -> dragPx
-                        }
-                        IntOffset(x.roundToInt(), 0)
-                    },
-            ) {
-                tabContent(destination)
-            }
-        }
-
         // Inspector resolution (ADR-0076): loaded pages first, then
         // a by-id fetch — For You task sources and FTS search
         // results can name captures beyond the loaded pages.
@@ -1290,10 +1050,10 @@ internal fun EssenciaScaffoldScreen(
         }
         EssenciaBottomBar(
             destination = destination,
-            onSelect = selectDestinationAnimated,
+            onSelect = { tabSwipe.selectDestinationAnimated(it) },
             // Highlight anticipates the swipe target (2026-12-15):
             // moves at the deadzone, settles when the gesture ends.
-            highlightDestination = dragTarget ?: destination,
+            highlightDestination = tabSwipe.highlightDestination,
             // Search-input mode only (ADR-0016): the dock carries
             // imePadding and rises with the keyboard; in tab mode the
             // modifier has no IME padding at all — pinned at the bottom
