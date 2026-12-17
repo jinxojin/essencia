@@ -195,6 +195,8 @@ internal fun EssenciaScaffoldScreen(
                     } else {
                         startSyncForPeer(nodeId)
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     session.startupError = e.message ?: "sync failed to start"
                 }
@@ -437,10 +439,11 @@ internal fun EssenciaScaffoldScreen(
         // (2026-12-15, ADR-0068 semantics preserved): pinned until
         // dismissed, Dismiss clears the underlying state. Error
         // keeps precedence over notice, as the inline banner did.
-        val scaffoldToast = processor.error ?: processor.notice
+        val scaffoldToast = session.startupError ?: processor.error ?: processor.notice
         LaunchedEffect(scaffoldToast) {
             if (scaffoldToast != null) {
                 AppToasts.show(scaffoldToast) {
+                    session.startupError = null
                     processor.error = null
                     processor.notice = null
                 }
