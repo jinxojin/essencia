@@ -117,6 +117,9 @@ class ModelRegistry(context: Context) {
 
     fun isPackActive(packId: String): Boolean = activeConfigKey == "pack:$packId"
 
+    /** Reasoning is always disabled for the Lite (0.8B) pack. */
+    fun isReasoningAllowed(): Boolean = activePackId != "lite"
+
     fun isPresetActive(presetId: String): Boolean =
         activeConfigKey == "preset:$presetId"
 

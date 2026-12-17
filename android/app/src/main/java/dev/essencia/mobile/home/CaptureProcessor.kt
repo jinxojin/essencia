@@ -35,6 +35,7 @@ import dev.essencia.mobile.capture.sharedTextBody
 import dev.essencia.mobile.capture.sharedTextTitle
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.sync.AutoSync
+import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -83,7 +84,7 @@ data class ProcessSelection(
     val gateBlocked: Boolean,
     val engineConfig: dev.essencia.mobile.models.EngineConfig =
         dev.essencia.mobile.models.EngineConfig(),
-    val activePackId: String? = null,
+    val reasoningAllowed: Boolean = true,
 )
 
 /**
@@ -371,7 +372,7 @@ class CaptureProcessor(
         val current = getHandle() ?: return
         try {
             trashedNotes = withContext(Dispatchers.IO) {
-                current.listTrashedCaptures(500u)
+                current.listTrashedCaptures(TRASH_LIST_LIMIT)
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -532,7 +533,7 @@ class CaptureProcessor(
                             },
                             gateBlocked = gateBlocked,
                             engineConfig = engineConfig,
-                            activePackId = registry.activePackId,
+                            reasoningAllowed = registry.isReasoningAllowed(),
                         )
         }
 
@@ -556,10 +557,7 @@ class CaptureProcessor(
                 // honest deterministic fallback.
                 val selection = resolveSelection()
                 val effectiveReasoning =
-                    dev.essencia.mobile.models.EngineConfig.effectiveReasoning(
-                        selection.activePackId,
-                        selection.engineConfig.enableReasoning,
-                    )
+                    selection.engineConfig.enableReasoning && selection.reasoningAllowed
                 withContext(Dispatchers.IO) {
                     currentTransport.processAndApplyCapture(
                         uniffi.essencia_mobile.ProcessCaptureRequestFfi(

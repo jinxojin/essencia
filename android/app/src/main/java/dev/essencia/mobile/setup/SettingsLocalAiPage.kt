@@ -260,10 +260,10 @@ private fun EngineConfigurationCard(activeConfigTick: Int) {
         // Re-read whenever the active model config changed below
         // (activeConfigTick): switching Lite <-> Standard/Quality
         // must flip this row in the same frame, not next page open.
-        val isLitePack = remember(activeConfigTick) {
-            dev.essencia.mobile.models.ModelRegistry(context).isPackActive("lite")
+        val reasoningAllowed = remember(activeConfigTick) {
+            dev.essencia.mobile.models.ModelRegistry(context).isReasoningAllowed()
         }
-        if (isLitePack) {
+        if (!reasoningAllowed) {
             SettingsCardTitle("Reasoning")
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
