@@ -240,6 +240,23 @@ internal fun parseReleaseObject(json: String): ReleaseInfo? {
     return ReleaseInfo(tag, publishedMs, assets)
 }
 
+/**
+ * Cache filename for the update APK, scoped to the verified release
+ * SHA-256. Two consecutive cuts (or a re-offered release after a
+ * failed install) land on different names, so a stale download of a
+ * superseded version can never shadow or corrupt the current one.
+ */
+internal fun updateApkFileName(sha: String): String =
+    "essencia-update-${sha.take(12)}.apk"
+
+/**
+ * True when a file in the update cache belongs to a superseded
+ * download: anything other than the current scoped APK or its own
+ * `.part` resume sibling is stale and safe to delete.
+ */
+internal fun isStaleUpdateCacheFile(name: String, fileName: String): Boolean =
+    name != fileName && name != "$fileName.part"
+
 // ---------------------------------------------------------------------------
 // Android-facing fetch / download / install (ADR-0092).
 // ---------------------------------------------------------------------------
@@ -314,7 +331,17 @@ object AppUpdater {
             sha = resolveSha256(asset, text)
                 ?: throw UpdateException("checksum for ${asset.name} is malformed")
         }
-        val dest = File(File(context.cacheDir, "update"), "essencia-update.apk")
+        val updateDir = File(context.cacheDir, "update").apply { mkdirs() }
+        val fileName = updateApkFileName(sha)
+        // Clear superseded downloads from earlier releases. The
+        // current download's own .part survives so a Range resume
+        // continues where the last attempt stopped.
+        updateDir.listFiles()?.forEach { existing ->
+            if (isStaleUpdateCacheFile(existing.name, fileName)) {
+                runCatching { existing.delete() }
+            }
+        }
+        val dest = File(updateDir, fileName)
         return try {
             ModelDownloader.download(asset.url, dest, sha, asset.sizeBytes, onProgress = onProgress)
         } catch (e: ModelDownloadException) {

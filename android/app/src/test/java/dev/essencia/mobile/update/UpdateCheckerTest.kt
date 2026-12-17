@@ -233,4 +233,30 @@ class UpdateCheckerTest {
         InstallConfirmationStore.failureMessage = null
     }
 
+    // -- SHA-scoped update cache filenames ----------------------------
+
+    @Test
+    fun updateApkFileNameScopesByShaPrefix() {
+        val sha = "a".repeat(64)
+        assertEquals("essencia-update-" + "a".repeat(12) + ".apk", updateApkFileName(sha))
+        // A superseded release (different digest) gets a different
+        // name, so a stale download can never shadow the current one.
+        assertFalse(updateApkFileName(sha) == updateApkFileName("b".repeat(64)))
+    }
+
+    @Test
+    fun staleCacheKeepsCurrentApkAndItsPartResumeSibling() {
+        val fileName = updateApkFileName("a".repeat(64))
+        // The current download and its own .part survive (Range
+        // resume continues where the last attempt stopped).
+        assertFalse(isStaleUpdateCacheFile(fileName, fileName))
+        assertFalse(isStaleUpdateCacheFile("$fileName.part", fileName))
+        // Legacy unsuffixed files and other versions' APK/.part are
+        // stale and safe to delete.
+        assertTrue(isStaleUpdateCacheFile("essencia-update.apk", fileName))
+        assertTrue(isStaleUpdateCacheFile("essencia-update.apk.part", fileName))
+        assertTrue(isStaleUpdateCacheFile("essencia-update-bbbbbbbbbb12.apk", fileName))
+        assertTrue(isStaleUpdateCacheFile("essencia-update-bbbbbbbbbb12.apk.part", fileName))
+    }
+
 }
