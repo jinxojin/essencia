@@ -94,7 +94,13 @@ internal fun SettingsAboutPage() {
 
     var busy by remember { mutableStateOf(false) }
     var available by remember { mutableStateOf<ReleaseInfo?>(null) }
-    var status by remember { mutableStateOf("Not checked yet.") }
+    var status by remember {
+        mutableStateOf(
+            InstallConfirmationStore.failureMessage?.let {
+                "Install failed: $it"
+            } ?: "Not checked yet.",
+        )
+    }
     var canInstall by remember { mutableStateOf(AppUpdater.canRequestInstalls(context)) }
     // Set when the PackageInstaller callback stores its confirmation
     // intent. The (turned-yellow) Install button launches it on tap —
@@ -140,18 +146,21 @@ internal fun SettingsAboutPage() {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && installing) {
-                // Resume alone proves nothing: confirming in the
-                // system dialog resumes us too, seconds before the
-                // STATUS_SUCCESS broadcast. Only declare cancellation
-                // after a grace window with no success signal
-                // (field-reported: successful updates showed
-                // "Install cancelled.").
-                scope.launch {
-                    kotlinx.coroutines.delay(8_000)
-                    if (installing && !InstallConfirmationStore.installSucceeded) {
-                        installing = false
-                        status = "Install cancelled."
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canInstall = AppUpdater.canRequestInstalls(context)
+                if (installing) {
+                    // Resume alone proves nothing: confirming in the
+                    // system dialog resumes us too, seconds before the
+                    // STATUS_SUCCESS broadcast. Only declare cancellation
+                    // after a grace window with no success signal
+                    // (field-reported: successful updates showed
+                    // "Install cancelled.").
+                    scope.launch {
+                        kotlinx.coroutines.delay(8_000)
+                        if (installing && !InstallConfirmationStore.installSucceeded) {
+                            installing = false
+                            status = "Install cancelled."
+                        }
                     }
                 }
             }
