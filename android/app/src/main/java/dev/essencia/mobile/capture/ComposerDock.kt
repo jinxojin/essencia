@@ -152,6 +152,7 @@ internal fun VoiceComposer(
     var denied by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
+    var saveSucceeded by remember { mutableStateOf(false) }
     var recordingFile by remember { mutableStateOf<File?>(null) }
     // Set when this composer leaves composition. A background
     // start() that lands after dispose raced the dispose-stop (the
@@ -180,6 +181,7 @@ internal fun VoiceComposer(
                 withContext(Dispatchers.IO) { recorder.stop() }
             onSave(file, durationMs) { ok ->
                 if (ok) {
+                    saveSucceeded = true
                     onFinish()
                 } else {
                     saving = false
@@ -279,10 +281,10 @@ internal fun VoiceComposer(
         onDispose {
             disposed.set(true)
             val discardFile = recordingFile
-            val wasSubmitted = submitted
+            val wasSaved = saveSucceeded
             Thread {
                 runCatching { recorder.stop() }
-                deleteUnsubmittedRecording(discardFile, wasSubmitted)
+                deleteUnsubmittedRecording(discardFile, wasSaved)
             }.start()
         }
     }

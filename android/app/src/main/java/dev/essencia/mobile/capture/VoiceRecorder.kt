@@ -168,7 +168,8 @@ class VoiceRecorder(context: Context) {
             val bytes = ByteArray(2048)
             while (recording.get()) {
                 val read = recorder.read(buffer, 0, buffer.size)
-                if (read <= 0) continue
+                if (read < 0) break
+                if (read == 0) continue
                 levelInternal = frameRmsLevel(buffer, read)
                 for (i in 0 until read) {
                     val sample = buffer[i].toInt()
