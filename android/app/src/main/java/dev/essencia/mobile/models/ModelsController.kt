@@ -185,6 +185,29 @@ data class ModelsUiState(
 )
 
 /**
+ * Applies a configuration switch and re-reads the per-config bench
+ * summary from the registry. Pure snapshot transition so the reset
+ * rules stay unit-testable.
+ */
+internal fun ModelsUiState.withConfigRefresh(
+    activeConfigKey: String,
+    benchSummary: String?,
+    selectedPackId: String = this.selectedPackId,
+    customs: List<CustomModel> = this.customs,
+    presets: List<ModelPreset> = this.presets,
+): ModelsUiState = copy(
+    selectedPackId = selectedPackId,
+    activeConfigKey = activeConfigKey,
+    benchSummary = benchSummary,
+    customs = customs,
+    presets = presets,
+)
+
+/** Guard shared by the UI state and [ModelsController.maybeAutoBench]. */
+internal fun ModelsUiState.canAutoBench(hasTransport: Boolean): Boolean =
+    !benchRunning && benchSummary == null && hasTransport
+
+/**
  * State holder for the Models screen (embedded Settings > Local AI).
  * Owns download queues, engine checks, custom import/MediaStore deletion,
  * preset CRUD, and all disk existence probes. Disk checks always run on
@@ -200,7 +223,7 @@ class ModelsController(
     private val appContext = context.applicationContext
     private val registry = ModelRegistry(appContext)
     private val modelsDir = File(appContext.filesDir, "models")
-    private val customDir = File(modelsDir, "custom").apply { mkdirs() }
+    private val customDir = File(modelsDir, "custom")
     private val cancelFlag = AtomicBoolean(false)
 
     private val _state = MutableStateFlow(
@@ -483,7 +506,12 @@ class ModelsController(
 
     fun activatePreset(presetId: String) {
         registry.activatePreset(presetId)
-        _state.update { it.copy(activeConfigKey = registry.activeConfigKey) }
+        _state.update {
+            it.withConfigRefresh(
+                activeConfigKey = registry.activeConfigKey,
+                benchSummary = registry.benchSummary,
+            )
+        }
         onActiveConfigChange()
         refreshInstalledModels()
         maybeAutoBench()
@@ -523,11 +551,11 @@ class ModelsController(
     fun confirmDeletePreset(preset: ModelPreset) {
         registry.removePreset(preset.id)
         _state.update {
-            it.copy(
-                presets = registry.presets(),
+            it.withConfigRefresh(
                 activeConfigKey = registry.activeConfigKey,
-                pendingDeletePreset = null,
-            )
+                benchSummary = registry.benchSummary,
+                presets = registry.presets(),
+            ).copy(pendingDeletePreset = null)
         }
         onActiveConfigChange()
         refreshInstalledModels()
@@ -538,9 +566,10 @@ class ModelsController(
     fun usePack(pack: ModelPack) {
         registry.selectedPackId = pack.id
         _state.update {
-            it.copy(
-                selectedPackId = pack.id,
+            it.withConfigRefresh(
                 activeConfigKey = registry.activeConfigKey,
+                benchSummary = registry.benchSummary,
+                selectedPackId = pack.id,
             )
         }
         onActiveConfigChange()
@@ -653,6 +682,7 @@ class ModelsController(
             var createdTarget: File? = null
             try {
                 val imported = withContext(ioDispatcher) {
+                    customDir.mkdirs()
                     val displayName = queryDisplayName(appContext, uri) ?: "model"
                     var fileName = ModelImport.safeFileName(displayName)
                     var target = File(customDir, fileName)
@@ -735,16 +765,19 @@ class ModelsController(
             }
             registry.removeCustom(custom.fileName)
             _state.update {
-                it.copy(
+                it.withConfigRefresh(
+                    activeConfigKey = registry.activeConfigKey,
+                    benchSummary = registry.benchSummary,
                     customs = registry.customs(),
                     presets = registry.presets(),
-                    activeConfigKey = registry.activeConfigKey,
+                ).copy(
                     pendingDeleteCustom = null,
                     pendingConsentCustom = null,
                     message = doneMessage,
                     messageIsError = false,
                 )
             }
+            onActiveConfigChange()
             refreshInstalledModels()
         }
     }
@@ -831,6 +864,9 @@ class ModelsController(
                 registry.benchThreads = outcome.threads.toInt()
                 outcome.summary +
                     outcome.candidates.takeIf { it.isNotEmpty() }?.let { "\n$it" }.orEmpty()
+            } catch (e: CancellationException) {
+                _state.update { it.copy(benchRunning = false) }
+                throw e
             } catch (e: Exception) {
                 e.message ?: "engine check failed"
             }
@@ -852,9 +888,7 @@ class ModelsController(
      * engine. No-op without transport or an installed text model.
      */
     private fun maybeAutoBench() {
-        if (_state.value.benchRunning) return
-        if (_state.value.benchSummary != null) return
-        if (transport == null) return
+        if (!_state.value.canAutoBench(hasTransport = transport != null)) return
         scope.launch {
             val ready = withContext(ioDispatcher) {
                 registry.resolvedModelPath(ModelTask.TEXT) != null

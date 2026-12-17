@@ -163,8 +163,11 @@ fun ModelsContent(
         // (import results, errors) reports above the dock, pinned
         // until dismissed; dismissing clears the message state.
         LaunchedEffect(state.message) {
-            state.message?.let { msg ->
+            val msg = state.message
+            if (msg != null) {
                 AppToasts.show(msg) { controller.clearMessage() }
+            } else {
+                AppToasts.hide("Running engine check…")
             }
         }
 

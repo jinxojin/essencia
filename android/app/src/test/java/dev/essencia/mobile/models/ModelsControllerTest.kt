@@ -137,6 +137,54 @@ class ModelsControllerTest {
     }
 
     @Test
+    fun switchingFromBenchedPackToUnbenchedConfigRefreshesBenchAndAllowsAutoBench() {
+        val lite = ModelCatalog.PACKS.first { it.id == "lite" }
+        val standard = ModelCatalog.PACKS.first { it.id == "standard" }
+        val liteText = lite.models.first { it.task == ModelTask.TEXT }
+        val liteState = ModelsUiState(
+            selectedPackId = lite.id,
+            activeConfigKey = "pack:${lite.id}",
+            benchSummary = "4 threads · cpu",
+        )
+        assertFalse(
+            "a benched configuration must not auto-bench again",
+            liteState.canAutoBench(hasTransport = true),
+        )
+
+        // Switching from benched pack:lite to unbenched pack:standard
+        // refreshes benchSummary from registry.benchSummary (null).
+        val standardState = liteState.withConfigRefresh(
+            activeConfigKey = "pack:${standard.id}",
+            benchSummary = null,
+            selectedPackId = standard.id,
+        )
+        assertEquals("pack:${standard.id}", standardState.activeConfigKey)
+        assertNull(standardState.benchSummary)
+        assertTrue(
+            "an unbenched pack must be eligible for maybeAutoBench()",
+            standardState.canAutoBench(hasTransport = true),
+        )
+
+        // Switching to an unbenched preset likewise resets benchSummary.
+        val preset = ModelPreset(
+            id = "p1",
+            name = "Standard",
+            textRef = liteText.id,
+            speechRef = null,
+            visionRef = null,
+        )
+        val presetState = standardState.withConfigRefresh(
+            activeConfigKey = "preset:${preset.id}",
+            benchSummary = null,
+            presets = listOf(preset),
+        )
+        assertEquals("preset:p1", presetState.activeConfigKey)
+        assertNull(presetState.benchSummary)
+        assertTrue(presetState.canAutoBench(hasTransport = true))
+        assertFalse(presetState.canAutoBench(hasTransport = false))
+    }
+
+    @Test
     fun uiState_isImmutableSnapshot() {
         val initial = ModelsUiState()
         val next = initial.copy(
