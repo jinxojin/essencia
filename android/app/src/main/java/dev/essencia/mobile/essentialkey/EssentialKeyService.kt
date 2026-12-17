@@ -170,8 +170,14 @@ class EssentialKeyService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         try {
-            (getSystemService(CAMERA_SERVICE) as? CameraManager)
-                ?.registerTorchCallback(torchCallback, handler)
+            val manager = getSystemService(CAMERA_SERVICE) as? CameraManager
+            if (manager != null) {
+                torchCameraId = manager.cameraIdList.firstOrNull { id ->
+                    manager.getCameraCharacteristics(id)
+                        .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                }
+                manager.registerTorchCallback(torchCallback, handler)
+            }
         } catch (e: Exception) {
             // No camera HAL (emulator): flashlight gestures no-op.
         }
