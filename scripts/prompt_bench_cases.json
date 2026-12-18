@@ -359,6 +359,11 @@
       "tasks_empty": true,
       "summary_contains": [
         "pharmacy"
+      ],
+      "summary_not_contains": [
+        "5:00",
+        "5pm",
+        "closes at"
       ]
     }
   },
