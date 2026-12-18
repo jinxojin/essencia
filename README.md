@@ -64,9 +64,21 @@ android/                       Kotlin + Jetpack Compose shell
 docs/                          Principles, architecture, sync protocol, ADR index
 ```
 
-## Development & Side-by-Side Device Testing
+## Quickstart (Build from Source)
 
-Debug builds install side-by-side as **`dev.essencia.mobile.debug` (Essencia Dev)** alongside the signed release app (`dev.essencia.mobile`), so you can test local builds over ADB without uninstalling or wiping your daily data. See [`android/README.md`](android/README.md) for toolchain setup and ADB commands.
+Prerequisites: **JDK 21**, **Android SDK** (`platforms;android-36`, `build-tools;36.0.0`, `ndk;28.2.13676358`, `cmake;3.22.1`), **Rust** (`rust-toolchain.toml` installs `stable` + Android targets), and `cargo-ndk`:
+
+```sh
+cargo install cargo-ndk --locked
+export JAVA_HOME="$HOME/opt/jdk-21"           # or your system JDK 21
+export ANDROID_HOME="$HOME/Android/Sdk"
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+
+cd android
+./gradlew :app:assembleDebug -PessenciaAbis=arm64-v8a
+```
+
+Debug builds install side-by-side as **`dev.essencia.mobile.debug` (Essencia Dev)** alongside the signed release app (`dev.essencia.mobile`), so you can test local builds over ADB without uninstalling or wiping your daily data. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full contributor guide and [`android/README.md`](android/README.md) for toolchain details and ADB commands.
 
 ## Verify
 
@@ -95,4 +107,4 @@ cargo run -p essencia-mobile-ffi --bin uniffi-bindgen -- generate \
   --language kotlin --out-dir /tmp/essencia-bindings
 ```
 
-See `TASKS.md` for milestone history, `docs/decisions/README.md` for ADRs, and `AGENTS.md` for repository conventions.
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) (compiling, PR checks, releases & signing), [`CHANGELOG.md`](CHANGELOG.md), [`SECURITY.md`](SECURITY.md), `TASKS.md` for milestone history, `docs/decisions/README.md` for ADRs, and `AGENTS.md` for repository conventions.

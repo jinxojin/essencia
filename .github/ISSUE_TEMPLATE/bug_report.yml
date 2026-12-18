@@ -1,0 +1,55 @@
+name: Bug report
+description: Report a crash, regression, or unexpected behavior on Essencia Mobile
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue. Please redact personal notes, pairing codes, and keys before pasting logs.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Settings -> Local AI...
+        2. Trigger a quick capture...
+        3. Observe...
+    validations:
+      required: true
+  - type: input
+    id: app_version
+    attributes:
+      label: App version & build
+      placeholder: e.g. v0.3.1 (dev.essencia.mobile) or 0.1.0-debug (Essencia Dev)
+    validations:
+      required: true
+  - type: input
+    id: device_os
+    attributes:
+      label: Device model & Android version
+      placeholder: e.g. Nothing Phone (3a) / Android 16
+    validations:
+      required: true
+  - type: dropdown
+    id: model_pack
+    attributes:
+      label: Active model pack (if AI-related)
+      options:
+        - Not applicable
+        - None installed (fallback)
+        - Lite (Qwen 3.5 0.8B Q6_K)
+        - Standard (Qwen 3.5 2B Q4_K_M)
+        - Custom GGUF
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error banner / logcat (optional)
+      description: Paste any copied error text or relevant logcat lines.
+      render: text

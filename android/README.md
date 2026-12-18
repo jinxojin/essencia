@@ -24,10 +24,11 @@ composer activity directly, ADR-0039).
 **Real-device verification:** performed repeatedly on the
 maintainer's Nothing phone since 2026-12-11 (launch/persistence,
 capture accessibles, composer motion, on-device processing, pairing
-UI). Rows that physically cannot be automated are tracked in
-`docs/DEVICE_VERIFICATION.md`; there is no KVM on this machine, so no
-emulator verification, and a real phone↔desktop sync session is
-still gated on desktop peer-sync maturity (M3/M4 in `TASKS.md`).
+UI, and LAN phone↔desktop sync since 2026-12-13). Rows that physically
+cannot be automated are tracked in `docs/DEVICE_VERIFICATION.md`;
+there is no KVM on this machine, so no emulator verification. For
+release signing secrets and tag-driven builds, see
+[`../CONTRIBUTING.md`](../CONTRIBUTING.md).
 
 ## Verified toolchain (this machine, 2026-12-10)
 

@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest a feature, UX improvement, or desktop/mobile parity update
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or goal
+      description: What workflow or pain point does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe how this should work (note whether it also applies to Essencia Desktop).
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Capture / Gestures / Composer
+        - Local AI / Model Packs
+        - Library / For You / Search
+        - Peer Sync / Backup
+        - Settings / UI / Accessibility
+        - Shared core (essencia-core / transport)
+        - Other
