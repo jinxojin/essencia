@@ -205,7 +205,7 @@ fun CaptureInspectorSheet(
             // with attached audio — gating on kind=="voice" hid their
             // player entirely.
             if (audioFile != null) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 VoiceMemoPlayer(
                     file = audioFile,
                     fallbackDurationLabel = note.audioDuration,
@@ -232,7 +232,11 @@ fun CaptureInspectorSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else if (bodyText.isNotBlank()) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Spacer(
+                    modifier = Modifier.height(
+                        if (audioFile != null) EssenciaSpacing.xs else EssenciaSpacing.sm,
+                    ),
+                )
                 Text(
                     text = bodyText,
                     color = colors.textSecondary,
