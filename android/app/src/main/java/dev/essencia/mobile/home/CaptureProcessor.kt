@@ -45,10 +45,13 @@ import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -549,16 +552,26 @@ class CaptureProcessor(
                         )
         }
 
+    private var activeJob: Job? = null
+    private val cancelRequested = AtomicBoolean(false)
+
+    /** Requests cancellation of the currently running capture processing job. */
+    fun cancelProcessing() {
+        cancelRequested.set(true)
+        activeJob?.cancel()
+    }
+
     // Shared manual/automatic processing (ADR-0010): loads the
     // engine, runs the pipeline, unloads — one capture at a time.
     fun processNote(note: CaptureFfi, onDone: () -> Unit = {}) {
         val currentTransport = getTransport() ?: return
         val currentHandle = getHandle() ?: return
         processingNoteId = note.id
+        cancelRequested.set(false)
         // Dequeue before entering native inference so a native abort/OOM
         // never leaves the offending capture stuck at the queue head.
         AutoProcessQueue.remove(context, note.id)
-        scope.launch {
+        activeJob = scope.launch {
             try {
                 val blobDir = File(
                     context.filesDir,
@@ -574,6 +587,9 @@ class CaptureProcessor(
                 val effectiveReasoning =
                     selection.engineConfig.enableReasoning && selection.reasoningAllowed
                 withContext(Dispatchers.IO) {
+                    if (cancelRequested.get()) {
+                        throw CancellationException("capture processing cancelled")
+                    }
                     currentTransport.processAndApplyCapture(
                         ProcessCaptureRequestFfi(
                             captureId = note.id,
@@ -598,8 +614,24 @@ class CaptureProcessor(
                         ),
                     )
                 }
-                refreshNotes()
-                noteWritten()
+                // Rust has already committed to SQLite by the time the
+                // synchronous JNI call above returns, so refresh even when
+                // cancelProcessing() landed mid-flight — skipping it would
+                // leave the UI stale against the store. The cancellation
+                // guard stays only BEFORE entering processAndApplyCapture()
+                // (see above). A mid-flight cancel also cancels this job,
+                // and a suspending call from a cancelled job throws before
+                // doing anything, so run the refresh on the scaffold scope
+                // when this job is no longer active.
+                if (isActive) {
+                    refreshNotes()
+                    noteWritten()
+                } else {
+                    scope.launch {
+                        refreshNotes()
+                        noteWritten()
+                    }
+                }
                 // Silent on success (ADR-0067): the orbiting border
                 // stops, the AI title/summary land on the card, and
                 // the pending count moves — the old "Processed
@@ -616,8 +648,14 @@ class CaptureProcessor(
             } catch (e: Exception) {
                 error = e.message ?: "processing failed"
             } finally {
-                if (processingNoteId == note.id) {
+                val cleared = finishActiveProcessing(
+                    currentProcessingId = processingNoteId,
+                    finishedId = note.id,
+                    cancelFlag = cancelRequested,
+                )
+                if (cleared) {
                     processingNoteId = null
+                    activeJob = null
                 }
                 onDone()
             }
@@ -912,6 +950,16 @@ fun rememberCaptureProcessor(
  * (an authoritative store lookup) resolves such stale misses, and only its own
  * miss means the capture is genuinely missing/deleted and is skipped.
  */
+internal fun finishActiveProcessing(
+    currentProcessingId: String?,
+    finishedId: String,
+    cancelFlag: AtomicBoolean,
+): Boolean {
+    if (currentProcessingId != finishedId) return false
+    cancelFlag.set(false)
+    return true
+}
+
 internal fun drainQueueNext(
     storage: AutoProcessQueue.QueueStorage,
     canDrain: () -> Boolean,

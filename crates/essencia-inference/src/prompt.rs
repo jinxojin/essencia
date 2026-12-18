@@ -182,6 +182,12 @@ pub struct ExtractionRequest {
     pub extended: bool,
     pub temperature: f32,
     pub enable_reasoning: bool,
+    /// When `true`, attach the JSON schema grammar sampler (used only on
+    /// self-correction retry so happy-path CPU decode avoids scanning the
+    /// full 248k-token vocabulary on every token).
+    pub enforce_grammar: bool,
+    /// Optional per-stage generation cap applied as `min(max_tokens, cap)`.
+    pub max_tokens_cap: Option<u32>,
 }
 
 #[cfg(test)]

@@ -26,6 +26,9 @@ pub enum InferenceError {
     /// Local file I/O while reading capture media.
     #[error("inference I/O failure: {0}")]
     Io(String),
+    /// Per-call wall-clock decode budget exceeded.
+    #[error("inference timed out: {0}")]
+    Timeout(String),
 }
 
 /// Built-in title/summary for a bracket-only non-speech capture

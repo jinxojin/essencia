@@ -44,6 +44,23 @@ const NO_DUE_LABEL: &str = "No due date";
 pub const VOICE_NO_SPEECH_LABEL: &str = "Voice memo (no speech detected)";
 /// Longest natural due phrase, in words (`"next friday 9 am"`).
 const MAX_DUE_WORDS: usize = 4;
+/// Stage 1 Vision Gate only emits four short fields; cap decode tightly so
+/// a looping 0.8B model cannot burn the full user token budget.
+pub const VISION_GATE_MAX_TOKENS: u32 = 256;
+/// Stage 2 extraction cap when reasoning is off; reasoning mode keeps the
+/// user's configured `max_tokens`.
+pub const EXTRACTION_MAX_TOKENS: u32 = 512;
+
+/// Per-stage generation cap applied as `min(config.max_tokens, cap)`.
+pub fn stage_max_tokens_cap(is_vision_gate: bool, enable_reasoning: bool) -> Option<u32> {
+    if is_vision_gate {
+        Some(VISION_GATE_MAX_TOKENS)
+    } else if !enable_reasoning {
+        Some(EXTRACTION_MAX_TOKENS)
+    } else {
+        None
+    }
+}
 
 /// Which inputs a capture carries (desktop quick-capture combos).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -315,6 +332,9 @@ fn run_vision_gate(
                 extended: attempt.extended,
                 temperature,
                 enable_reasoning: false,
+                // Fast path skips the 248k-vocab grammar scan; retry turns it on.
+                enforce_grammar: corrected,
+                max_tokens_cap: stage_max_tokens_cap(true, false),
             };
             match backend.extract(&request) {
                 Ok(raw) => match parse_vision_gate_json(&raw) {
@@ -356,6 +376,9 @@ fn run_text_extraction(
                 extended: attempt.extended,
                 temperature,
                 enable_reasoning,
+                // Fast path skips the 248k-vocab grammar scan; retry turns it on.
+                enforce_grammar: corrected,
+                max_tokens_cap: stage_max_tokens_cap(false, enable_reasoning),
             };
             match backend.extract(&request) {
                 Ok(raw) => match parse_llm_json(&raw) {
@@ -1381,6 +1404,8 @@ mod tests {
         system_prompts: Vec<String>,
         temperatures: Vec<f32>,
         reasoning_flags: Vec<bool>,
+        grammar_flags: Vec<bool>,
+        max_token_caps: Vec<Option<u32>>,
     }
 
     impl FakeBackend {
@@ -1393,6 +1418,8 @@ mod tests {
                 system_prompts: Vec::new(),
                 temperatures: Vec::new(),
                 reasoning_flags: Vec::new(),
+                grammar_flags: Vec::new(),
+                max_token_caps: Vec::new(),
             }
         }
     }
@@ -1405,6 +1432,8 @@ mod tests {
             self.system_prompts.push(request.system_prompt.clone());
             self.temperatures.push(request.temperature);
             self.reasoning_flags.push(request.enable_reasoning);
+            self.grammar_flags.push(request.enforce_grammar);
+            self.max_token_caps.push(request.max_tokens_cap);
             if self.replies.is_empty() {
                 return Err(InferenceError::Unavailable("script exhausted".into()));
             }
@@ -1972,5 +2001,34 @@ mod tests {
         assert_eq!(out.image_path.as_deref(), Some("/tmp/shot.png"));
         assert!(!out.ai_discarded_image);
         assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    }
+
+    #[test]
+    fn fast_path_skips_grammar_and_enables_it_on_retry_with_stage_caps() {
+        // Stage 1: bad JSON on first attempt -> retry enables grammar; both capped at 256.
+        // Stage 2 (reasoning OFF): bad JSON on first attempt -> retry enables grammar; both capped at 512.
+        let mut backend = FakeBackend::new(vec![
+            Ok("not json".to_owned()),
+            Ok(USEFUL_GATE.to_owned()),
+            Ok("still not json".to_owned()),
+            Ok(GOOD_JSON.to_owned()),
+        ]);
+        let mut inp = input("email the studio");
+        inp.image_path = Some("/tmp/shot.png".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+        assert_eq!(backend.grammar_flags, vec![false, true, false, true]);
+        assert_eq!(
+            backend.max_token_caps,
+            vec![Some(256), Some(256), Some(512), Some(512)]
+        );
+
+        // Reasoning ON leaves Stage 2 uncapped so user's max_tokens is honored.
+        let mut reasoning_backend = FakeBackend::new(vec![Ok(GOOD_JSON.to_owned())]);
+        let mut reasoning_inp = input("plan the trip");
+        reasoning_inp.enable_reasoning = true;
+        let _ = process_capture(&reasoning_inp, &mut reasoning_backend, fixed_now());
+        assert_eq!(reasoning_backend.grammar_flags, vec![false]);
+        assert_eq!(reasoning_backend.max_token_caps, vec![None]);
     }
 }

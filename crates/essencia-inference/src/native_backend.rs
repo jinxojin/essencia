@@ -70,15 +70,23 @@ impl NativeBackend {
     }
 }
 
-/// Attach the JSON grammar only to the strict extended, thinking-off
-/// attempt. A raw grammar at token 0 blocks the open thinking block, and
-/// degraded (`extended: false`) retries stay schema-free so they can
-/// recover when grammar-constrained decoding fails.
+/// Attach the JSON grammar only on explicit retry (`enforce_grammar`) for
+/// strict extended, thinking-off attempts. Avoiding the 248k-vocab grammar
+/// scan on the initial happy-path attempt keeps mobile CPU decode fast,
+/// while malformed JSON is still deterministically repaired on retry.
 pub fn schema_for_request(request: &ExtractionRequest) -> Option<&'static str> {
-    if request.extended && !request.enable_reasoning {
+    if request.enforce_grammar && request.extended && !request.enable_reasoning {
         crate::prompt::json_schema_for_system_prompt(&request.system_prompt)
     } else {
         None
+    }
+}
+
+/// Apply an optional per-stage token cap to the backend's configured budget.
+pub fn effective_max_tokens(configured: u32, stage_cap: Option<u32>) -> u32 {
+    match stage_cap {
+        Some(cap) => configured.min(cap),
+        None => configured,
     }
 }
 
@@ -108,17 +116,24 @@ impl InferenceBackend for NativeBackend {
                 n_ctx: self.n_ctx,
                 threads: self.threads,
                 gpu_layers: self.gpu_layers,
-                max_tokens: self.max_tokens,
+                max_tokens: effective_max_tokens(self.max_tokens, request.max_tokens_cap),
             };
             let schema = schema_for_request(request);
-            return crate::native_llama::generate_with_image_with_schema(
+            let options = crate::native_llama::DecodeOptions {
+                schema,
+                stop_on_json_close: !request.enable_reasoning,
+                deadline: Some(
+                    std::time::Instant::now() + crate::native_llama::DEFAULT_CPU_DECODE_TIMEOUT,
+                ),
+            };
+            return crate::native_llama::generate_with_image_with_options(
                 model,
                 projector,
                 image_path,
                 &prompt,
                 &config,
                 request.temperature,
-                schema,
+                options,
             );
         }
         #[cfg(not(feature = "native-llama"))]
@@ -144,15 +159,22 @@ impl InferenceBackend for NativeBackend {
                 n_ctx: self.n_ctx,
                 threads: self.threads,
                 gpu_layers: self.gpu_layers,
-                max_tokens: self.max_tokens,
+                max_tokens: effective_max_tokens(self.max_tokens, request.max_tokens_cap),
             };
             let schema = schema_for_request(request);
-            crate::native_llama::generate_text_with_schema(
+            let options = crate::native_llama::DecodeOptions {
+                schema,
+                stop_on_json_close: !request.enable_reasoning,
+                deadline: Some(
+                    std::time::Instant::now() + crate::native_llama::DEFAULT_CPU_DECODE_TIMEOUT,
+                ),
+            };
+            crate::native_llama::generate_text_with_options(
                 model,
                 &prompt,
                 &config,
                 request.temperature,
-                schema,
+                options,
             )
         }
         #[cfg(not(feature = "native-llama"))]
@@ -207,6 +229,8 @@ mod tests {
             extended: true,
             temperature: 0.1,
             enable_reasoning: false,
+            enforce_grammar: false,
+            max_tokens_cap: None,
         }
     }
 
@@ -233,11 +257,17 @@ mod tests {
     }
 
     #[test]
-    fn schema_grammar_attaches_for_extended_non_reasoning_requests() {
+    fn schema_grammar_attaches_only_on_retry_for_extended_non_reasoning_requests() {
         let mut req = request(false);
         req.system_prompt = crate::prompt::SYSTEM_PROMPT.to_owned();
         req.extended = true;
         req.enable_reasoning = false;
+        // Initial fast path leaves grammar off.
+        req.enforce_grammar = false;
+        assert_eq!(schema_for_request(&req), None);
+
+        // Retry turns grammar on to deterministically repair malformed JSON.
+        req.enforce_grammar = true;
         assert_eq!(
             schema_for_request(&req),
             Some(crate::prompt::EXTRACTION_JSON_SCHEMA)
@@ -247,6 +277,9 @@ mod tests {
         gate_req.system_prompt = crate::prompt::VISION_GATE_PROMPT.to_owned();
         gate_req.extended = true;
         gate_req.enable_reasoning = false;
+        gate_req.enforce_grammar = false;
+        assert_eq!(schema_for_request(&gate_req), None);
+        gate_req.enforce_grammar = true;
         assert_eq!(
             schema_for_request(&gate_req),
             Some(crate::prompt::VISION_GATE_JSON_SCHEMA)
@@ -257,6 +290,7 @@ mod tests {
     fn schema_grammar_is_none_for_reasoning_degraded_and_custom_requests() {
         let mut req = request(false);
         req.system_prompt = crate::prompt::SYSTEM_PROMPT.to_owned();
+        req.enforce_grammar = true;
 
         req.extended = true;
         req.enable_reasoning = true;
@@ -274,6 +308,15 @@ mod tests {
         req.enable_reasoning = false;
         req.system_prompt = "custom".to_owned();
         assert_eq!(schema_for_request(&req), None);
+    }
+
+    #[test]
+    fn effective_max_tokens_respects_stage_cap() {
+        assert_eq!(effective_max_tokens(1024, Some(256)), 256);
+        assert_eq!(effective_max_tokens(512, Some(256)), 256);
+        assert_eq!(effective_max_tokens(128, Some(256)), 128);
+        assert_eq!(effective_max_tokens(1024, Some(512)), 512);
+        assert_eq!(effective_max_tokens(2048, None), 2048);
     }
 
     #[test]

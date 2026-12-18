@@ -2,8 +2,10 @@ package dev.essencia.mobile.home
 
 import dev.essencia.mobile.capture.AutoProcessQueue
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -224,6 +226,44 @@ class CaptureProcessorTest {
         // "gone-cap" and the drain moves on — no re-claim loop.
         assertEquals(2, fallbackCalls)
         assertEquals(listOf("valid-cap"), processed)
+        assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
+    }
+
+    @Test
+    fun cancelOrTimeoutClearsProcessingStateAndLetsQueueAdvance() {
+        val storage = MemoryStorage()
+        AutoProcessQueue.enqueueVia(storage, "slow-cap")
+        AutoProcessQueue.enqueueVia(storage, "next-cap")
+
+        var processingId: String? = null
+        val cancelFlag = AtomicBoolean(false)
+        val attempted = mutableListOf<String>()
+        val completed = mutableListOf<String>()
+
+        drainQueueNext(
+            storage = storage,
+            canDrain = { processingId == null },
+            findNote = { fakeCapture(it) },
+            startProcess = { note, onDone ->
+                processingId = note.id
+                attempted += note.id
+                if (note.id == "slow-cap") {
+                    // Simulate user cancel / wall-clock timeout mid-run.
+                    cancelFlag.set(true)
+                } else {
+                    completed += note.id
+                }
+                if (finishActiveProcessing(processingId, note.id, cancelFlag)) {
+                    processingId = null
+                }
+                onDone()
+            },
+        )
+
+        assertEquals(listOf("slow-cap", "next-cap"), attempted)
+        assertEquals(listOf("next-cap"), completed)
+        assertEquals(null, processingId)
+        assertFalse(cancelFlag.get())
         assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
     }
 

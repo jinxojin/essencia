@@ -13,7 +13,7 @@
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use llama_cpp_2::context::params::LlamaContextParams;
 use llama_cpp_2::llama_backend::LlamaBackend;
@@ -113,19 +113,118 @@ fn unavailable(message: String) -> InferenceError {
     InferenceError::Unavailable(message)
 }
 
-/// Single-entry resident-model cache (ADR-0011): one GGUF stays loaded
-/// between generations so capture-engagement warm-up makes the next
-/// process start at prefill, not at load. Keyed by path + GPU layers;
-/// contexts are still created per generation.
+/// Per-call wall-clock budget for CPU token decode (Slice 4).
+pub const DEFAULT_CPU_DECODE_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Internal decode controls passed from [`crate::native_backend`] so existing
+/// `*_with_schema` helpers stay backwards-compatible for tests and spikes.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DecodeOptions<'a> {
+    pub schema: Option<&'a str>,
+    pub stop_on_json_close: bool,
+    pub deadline: Option<Instant>,
+}
+
+/// Checks whether the per-call wall-clock decode deadline has elapsed.
+fn check_decode_deadline(deadline: Option<Instant>) -> Result<(), InferenceError> {
+    if let Some(deadline) = deadline
+        && Instant::now() >= deadline
+    {
+        return Err(InferenceError::Timeout(
+            "CPU decode exceeded wall-clock deadline".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Tracks the root JSON object's brace depth over streamed token bytes so
+/// non-reasoning decodes stop immediately when the closing `}` is emitted
+/// instead of continuing to `max_tokens`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct JsonObjectTracker {
+    started: bool,
+    in_string: bool,
+    escaped: bool,
+    depth: usize,
+    closed: bool,
+}
+
+impl JsonObjectTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Feeds raw UTF-8 bytes from a decoded token piece. Returns `true` once
+    /// the root `{...}` object has closed.
+    pub fn push_bytes(&mut self, bytes: &[u8]) -> bool {
+        if self.closed {
+            return true;
+        }
+        for &b in bytes {
+            if self.in_string {
+                if self.escaped {
+                    self.escaped = false;
+                } else if b == b'\\' {
+                    self.escaped = true;
+                } else if b == b'"' {
+                    self.in_string = false;
+                }
+                continue;
+            }
+            match b {
+                b'"' if self.started => self.in_string = true,
+                b'{' => {
+                    self.started = true;
+                    self.depth = self.depth.saturating_add(1);
+                }
+                b'}' if self.started => {
+                    self.depth = self.depth.saturating_sub(1);
+                    if self.depth == 0 {
+                        self.closed = true;
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Convenience wrapper over UTF-8 strings (used by unit tests).
+    pub fn push_str(&mut self, piece: &str) -> bool {
+        self.push_bytes(piece.as_bytes())
+    }
+}
+
+/// Single-entry resident-model + vision-projector cache (ADR-0011): keeping
+/// both inside one mutex enforces drop order (`mtmd` always drops before
+/// `model`) and makes [`unload_text_engine`] atomic.
 struct CachedTextModel {
     key: String,
     model: Arc<llama_cpp_2::model::LlamaModel>,
 }
 
-static TEXT_MODEL_CACHE: Mutex<Option<CachedTextModel>> = Mutex::new(None);
+struct CachedMtmdContext {
+    key: String,
+    ctx: MtmdContext,
+}
+
+struct EngineCache {
+    text: Option<CachedTextModel>,
+    mtmd: Option<CachedMtmdContext>,
+}
+
+static ENGINE_CACHE: Mutex<EngineCache> = Mutex::new(EngineCache {
+    text: None,
+    mtmd: None,
+});
 
 fn model_cache_key(model_path: &str, gpu_layers: i32) -> String {
     format!("{model_path}|gpu={gpu_layers}")
+}
+
+fn mtmd_cache_key(model_key: &str, mmproj_path: &str, threads: i32) -> String {
+    format!("{model_key}|mmproj={mmproj_path}|t={threads}")
 }
 
 fn cached_model(
@@ -135,10 +234,11 @@ fn cached_model(
     gpu_layers: i32,
 ) -> Result<Arc<llama_cpp_2::model::LlamaModel>, InferenceError> {
     let key = model_cache_key(model_path, gpu_layers);
-    let mut guard = TEXT_MODEL_CACHE
+    let mut guard = ENGINE_CACHE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let hit = guard
+        .text
         .as_ref()
         .filter(|cached| cached.key == key)
         .map(|cached| cached.model.clone());
@@ -146,11 +246,55 @@ fn cached_model(
         return Ok(model);
     }
     let model = Arc::new(load_model(backend, model_path, params)?);
-    *guard = Some(CachedTextModel {
+    // Drop any cached vision projector before replacing its backing model.
+    guard.mtmd = None;
+    guard.text = Some(CachedTextModel {
         key,
         model: model.clone(),
     });
     Ok(model)
+}
+
+fn take_or_load_mtmd(
+    model_key: &str,
+    model: &llama_cpp_2::model::LlamaModel,
+    mmproj_path: &str,
+    gpu_layers: i32,
+    threads: i32,
+) -> Result<(String, MtmdContext), InferenceError> {
+    let key = mtmd_cache_key(model_key, mmproj_path, threads);
+    {
+        let mut guard = ENGINE_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(cached) = guard.mtmd.take() {
+            if cached.key == key {
+                return Ok((key, cached.ctx));
+            }
+            drop(cached);
+        }
+    }
+    let mtmd_params = MtmdContextParams {
+        use_gpu: gpu_layers > 0,
+        n_threads: threads,
+        ..Default::default()
+    };
+    let mtmd_ctx = MtmdContext::init_from_file(mmproj_path, model, &mtmd_params)
+        .map_err(|err| rejected(format!("vision projector failed to load: {err}")))?;
+    Ok((key, mtmd_ctx))
+}
+
+fn restore_mtmd(model_key: &str, key: String, ctx: MtmdContext) {
+    let mut guard = ENGINE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard
+        .text
+        .as_ref()
+        .is_some_and(|cached| cached.key == model_key)
+    {
+        guard.mtmd = Some(CachedMtmdContext { key, ctx });
+    }
 }
 
 /// Pre-warms the resident text model (ADR-0011) so the next generation
@@ -171,12 +315,14 @@ pub fn warm_text_engine(model_path: &str, gpu_layers: i32) -> Result<(), Inferen
     Ok(())
 }
 
-/// Drops the resident text model, freeing its memory (ADR-0011 unload).
+/// Drops the resident text model and cached vision projector, freeing RAM
+/// (ADR-0011 unload). Always drops `mtmd` before `text`.
 pub fn unload_text_engine() {
-    let mut guard = TEXT_MODEL_CACHE
+    let mut guard = ENGINE_CACHE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    *guard = None;
+    guard.mtmd = None;
+    guard.text = None;
 }
 
 /// Generates completion text for a fully rendered `prompt`.
@@ -201,7 +347,20 @@ pub fn generate_text_with_schema(
     Ok(generate_measured_with_schema(model_path, prompt, config, temperature, schema)?.text)
 }
 
-/// Build a sampler chain enforcing an optional JSON schema grammar.
+/// Generates completion text using full [`DecodeOptions`] (retry grammar,
+/// root JSON early-stop, and wall-clock deadline).
+pub fn generate_text_with_options(
+    model_path: &str,
+    prompt: &str,
+    config: &LlamaConfig,
+    temperature: f32,
+    options: DecodeOptions<'_>,
+) -> Result<String, InferenceError> {
+    Ok(generate_measured_with_options(model_path, prompt, config, temperature, options)?.text)
+}
+
+/// Build a sampler chain with optional JSON schema grammar and a light
+/// repetition penalty so small models break out of token loops.
 fn build_sampler(
     model: &llama_cpp_2::model::LlamaModel,
     temperature: f32,
@@ -215,6 +374,7 @@ fn build_sampler(
             .map_err(|err| rejected(format!("grammar sampler init failed: {err}")))?;
         samplers.push(grammar_sampler);
     }
+    samplers.push(LlamaSampler::penalties(model.n_vocab(), 64, 1.10, 0.0, 0.0));
     if temperature <= 0.01 {
         samplers.push(LlamaSampler::greedy());
     } else {
@@ -269,6 +429,26 @@ fn generate_measured_with_schema(
     config: &LlamaConfig,
     temperature: f32,
     schema: Option<&str>,
+) -> Result<GenerationStats, InferenceError> {
+    generate_measured_with_options(
+        model_path,
+        prompt,
+        config,
+        temperature,
+        DecodeOptions {
+            schema,
+            stop_on_json_close: false,
+            deadline: None,
+        },
+    )
+}
+
+fn generate_measured_with_options(
+    model_path: &str,
+    prompt: &str,
+    config: &LlamaConfig,
+    temperature: f32,
+    options: DecodeOptions<'_>,
 ) -> Result<GenerationStats, InferenceError> {
     if !Path::new(model_path).is_file() {
         return Err(unavailable(format!(
@@ -337,12 +517,15 @@ fn generate_measured_with_schema(
     }
     let prefill_ms = prefill_started.elapsed().as_millis() as u64;
 
-    let mut sampler = build_sampler(&model, temperature, schema)?;
+    let mut sampler = build_sampler(&model, temperature, options.schema)?;
+    let mut json_tracker = options.stop_on_json_close.then(JsonObjectTracker::new);
+    let mut piece_buf = Vec::with_capacity(16);
 
     let decode_started = Instant::now();
     let mut output: Vec<llama_cpp_2::token::LlamaToken> = Vec::new();
     let mut first_token_ms = prefill_ms;
     for _ in 0..max_new {
+        check_decode_deadline(options.deadline)?;
         // `LlamaSampler::sample` calls `llama_sampler_accept` internally; calling
         // `sampler.accept(token)` again double-feeds grammar samplers and aborts
         // with `GGML_ASSERT(!stacks.empty())`.
@@ -354,6 +537,13 @@ fn generate_measured_with_schema(
             first_token_ms = prefill_ms + decode_started.elapsed().as_millis() as u64;
         }
         output.push(token);
+        if let Some(tracker) = json_tracker.as_mut() {
+            piece_buf.clear();
+            vocab.token_to_piece_into(token, &mut piece_buf, false, None);
+            if tracker.push_bytes(&piece_buf) {
+                break;
+            }
+        }
         // Generation-step tokens continue at position prompt_len + i
         // (`add_sequence` always starts at 0, which llama.cpp rejects
         // once the KV cache is non-empty — spike finding).
@@ -379,12 +569,11 @@ fn generate_measured_with_schema(
     })
 }
 
-/// Image token budget guard (reference policy, ADR-0008 slice 5):
-/// cap the long side at 1280 px and total pixels at 1280² before the
-/// image reaches the vision tower. Returns borrowed data unchanged
-/// when within budget.
-pub const MAX_IMAGE_SIDE: u32 = 1280;
-pub const MAX_IMAGE_PIXELS: u64 = 1280 * 1280;
+/// Image token budget guard (mobile CPU ViT tuning): cap the long side at
+/// 896 px and total pixels at 896² to cut CPU patch count by ~2× while
+/// keeping receipts, event cards, and phone screenshots legible.
+pub const MAX_IMAGE_SIDE: u32 = 896;
+pub const MAX_IMAGE_PIXELS: u64 = 896 * 896;
 
 /// Nearest-neighbor downscale of packed RGB24 pixels to fit the
 /// vision budget. Pure; unit-tested.
@@ -460,6 +649,32 @@ pub fn generate_with_image_with_schema(
     temperature: f32,
     schema: Option<&str>,
 ) -> Result<String, InferenceError> {
+    generate_with_image_with_options(
+        model_path,
+        mmproj_path,
+        image_path,
+        prompt,
+        config,
+        temperature,
+        DecodeOptions {
+            schema,
+            stop_on_json_close: false,
+            deadline: None,
+        },
+    )
+}
+
+/// Vision generation with full [`DecodeOptions`] (cached `MtmdContext`,
+/// retry grammar, root JSON early-stop, and wall-clock deadline).
+pub fn generate_with_image_with_options(
+    model_path: &str,
+    mmproj_path: &str,
+    image_path: &str,
+    prompt: &str,
+    config: &LlamaConfig,
+    temperature: f32,
+    options: DecodeOptions<'_>,
+) -> Result<String, InferenceError> {
     if !Path::new(model_path).is_file() {
         return Err(unavailable(format!(
             "text model file not found: {model_path}"
@@ -480,6 +695,7 @@ pub fn generate_with_image_with_schema(
         model_params =
             model_params.with_n_gpu_layers(u32::try_from(config.gpu_layers).unwrap_or(u32::MAX));
     }
+    let model_key = model_cache_key(model_path, config.gpu_layers);
     let model = cached_model(backend, model_path, &model_params, config.gpu_layers)?;
     let vocab = model.vocab();
 
@@ -492,85 +708,99 @@ pub fn generate_with_image_with_schema(
         .new_context(backend, ctx_params)
         .map_err(|err| unavailable(format!("llama.cpp context failed: {err}")))?;
 
-    let mtmd_params = MtmdContextParams {
-        use_gpu: config.gpu_layers > 0,
-        n_threads: threads,
-        ..Default::default()
-    };
-    let mut mtmd_ctx = MtmdContext::init_from_file(mmproj_path, &model, &mtmd_params)
-        .map_err(|err| rejected(format!("vision projector failed to load: {err}")))?;
+    let (mtmd_key, mut mtmd_ctx) =
+        take_or_load_mtmd(&model_key, &model, mmproj_path, config.gpu_layers, threads)?;
     if !mtmd_ctx.support_vision() {
         return Err(rejected(
             "this projector/model does not support vision input".to_owned(),
         ));
     }
 
-    let bitmap = MtmdBitmap::from_file(&mtmd_ctx, image_path, false)
-        .map_err(|err| rejected(format!("image could not be decoded: {err}")))?;
-    // Apply the pixel budget before encoding (see downscale docs).
-    let bitmap_owned;
-    let bitmap = if bitmap.nx().max(bitmap.ny()) > MAX_IMAGE_SIDE
-        || u64::from(bitmap.nx()) * u64::from(bitmap.ny()) > MAX_IMAGE_PIXELS
-    {
-        let (nx, ny, rgb) = downscale_rgb_limit(
-            bitmap.nx(),
-            bitmap.ny(),
-            bitmap.data(),
-            MAX_IMAGE_SIDE,
-            MAX_IMAGE_PIXELS,
-        );
-        bitmap_owned = MtmdBitmap::from_image_data(nx, ny, &rgb)
-            .map_err(|err| rejected(format!("image resize failed: {err}")))?;
-        &bitmap_owned
-    } else {
-        &bitmap
-    };
+    let result = (|| -> Result<String, InferenceError> {
+        let bitmap = MtmdBitmap::from_file(&mtmd_ctx, image_path, false)
+            .map_err(|err| rejected(format!("image could not be decoded: {err}")))?;
+        // Apply the pixel budget before encoding (see downscale docs).
+        let bitmap_owned;
+        let bitmap = if bitmap.nx().max(bitmap.ny()) > MAX_IMAGE_SIDE
+            || u64::from(bitmap.nx()) * u64::from(bitmap.ny()) > MAX_IMAGE_PIXELS
+        {
+            let (nx, ny, rgb) = downscale_rgb_limit(
+                bitmap.nx(),
+                bitmap.ny(),
+                bitmap.data(),
+                MAX_IMAGE_SIDE,
+                MAX_IMAGE_PIXELS,
+            );
+            bitmap_owned = MtmdBitmap::from_image_data(nx, ny, &rgb)
+                .map_err(|err| rejected(format!("image resize failed: {err}")))?;
+            &bitmap_owned
+        } else {
+            &bitmap
+        };
 
-    let chunks = mtmd_ctx
-        .tokenize(
-            MtmdInputText {
-                text: prompt.to_owned(),
-                add_special: false,
-                parse_special: true,
-            },
-            &[bitmap],
-        )
-        .map_err(|err| rejected(format!("vision tokenize failed: {err}")))?;
-    let prompt_tokens = chunks.total_tokens();
-    let budget = (config.n_ctx as usize).saturating_sub(prompt_tokens);
-    if budget == 0 {
-        return Err(rejected(format!(
-            "prompt + image ({prompt_tokens} tokens) does not fit the {}-token context",
-            config.n_ctx
-        )));
-    }
-    let max_new = (config.max_tokens as usize).min(budget);
-
-    let n_batch = i32::try_from(ctx.n_batch()).unwrap_or(512);
-    let n_past = chunks
-        .eval_chunks(&mut mtmd_ctx, &mut ctx, 0, 0, n_batch, true)
-        .map_err(|err| rejected(format!("vision encode/prefill failed: {err}")))?;
-
-    let mut sampler = build_sampler(&model, temperature, schema)?;
-    let mut output: Vec<llama_cpp_2::token::LlamaToken> = Vec::new();
-    for _ in 0..max_new {
-        // `LlamaSampler::sample` calls `llama_sampler_accept` internally; calling
-        // `sampler.accept(token)` again double-feeds grammar samplers and aborts
-        // with `GGML_ASSERT(!stacks.empty())`.
-        let token = sampler.sample(&ctx, -1);
-        if vocab.is_eog(token) {
-            break;
+        let chunks = mtmd_ctx
+            .tokenize(
+                MtmdInputText {
+                    text: prompt.to_owned(),
+                    add_special: false,
+                    parse_special: true,
+                },
+                &[bitmap],
+            )
+            .map_err(|err| rejected(format!("vision tokenize failed: {err}")))?;
+        let prompt_tokens = chunks.total_tokens();
+        let budget = (config.n_ctx as usize).saturating_sub(prompt_tokens);
+        if budget == 0 {
+            return Err(rejected(format!(
+                "prompt + image ({prompt_tokens} tokens) does not fit the {}-token context",
+                config.n_ctx
+            )));
         }
-        output.push(token);
-        let pos = n_past + i32::try_from(output.len() - 1).unwrap_or(i32::MAX);
-        let mut next = LlamaBatch::new(1, 1);
-        next.add(token, pos, &[0], true)
-            .map_err(|err| rejected(format!("llama.cpp batch failed: {err}")))?;
-        ctx.decode(&mut next)
-            .map_err(|err| rejected(format!("llama.cpp decode failed: {err}")))?;
+        let max_new = (config.max_tokens as usize).min(budget);
+
+        let n_batch = i32::try_from(ctx.n_batch()).unwrap_or(512);
+        let n_past = chunks
+            .eval_chunks(&mut mtmd_ctx, &mut ctx, 0, 0, n_batch, true)
+            .map_err(|err| rejected(format!("vision encode/prefill failed: {err}")))?;
+
+        let mut sampler = build_sampler(&model, temperature, options.schema)?;
+        let mut json_tracker = options.stop_on_json_close.then(JsonObjectTracker::new);
+        let mut piece_buf = Vec::with_capacity(16);
+        let mut output: Vec<llama_cpp_2::token::LlamaToken> = Vec::new();
+        for _ in 0..max_new {
+            check_decode_deadline(options.deadline)?;
+            // `LlamaSampler::sample` calls `llama_sampler_accept` internally; calling
+            // `sampler.accept(token)` again double-feeds grammar samplers and aborts
+            // with `GGML_ASSERT(!stacks.empty())`.
+            let token = sampler.sample(&ctx, -1);
+            if vocab.is_eog(token) {
+                break;
+            }
+            output.push(token);
+            if let Some(tracker) = json_tracker.as_mut() {
+                piece_buf.clear();
+                vocab.token_to_piece_into(token, &mut piece_buf, false, None);
+                if tracker.push_bytes(&piece_buf) {
+                    break;
+                }
+            }
+            let pos = n_past + i32::try_from(output.len() - 1).unwrap_or(i32::MAX);
+            let mut next = LlamaBatch::new(1, 1);
+            next.add(token, pos, &[0], true)
+                .map_err(|err| rejected(format!("llama.cpp batch failed: {err}")))?;
+            ctx.decode(&mut next)
+                .map_err(|err| rejected(format!("llama.cpp decode failed: {err}")))?;
+        }
+        let bytes = vocab.detokenize(&output, true, false);
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    })();
+
+    // Reuse the loaded projector across captures; drop on fatal decode error so
+    // a poisoned state never carries over.
+    if result.is_ok() {
+        restore_mtmd(&model_key, mtmd_key, mtmd_ctx);
     }
-    let bytes = vocab.detokenize(&output, true, false);
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    result
 }
 
 fn load_model(
@@ -958,8 +1188,69 @@ mod tests {
             prefill_stats.prompt_tokens
         );
 
+        // 3. Elapsed wall-clock deadline returns Timeout cleanly before sampling.
+        let expired = Instant::now() - Duration::from_secs(1);
+        let timeout_err = generate_measured_with_options(
+            path_str,
+            "Call dentist tomorrow",
+            &prefill_config,
+            0.0,
+            DecodeOptions {
+                schema: None,
+                stop_on_json_close: true,
+                deadline: Some(expired),
+            },
+        )
+        .expect_err("expired deadline must return Timeout");
+        assert!(
+            matches!(timeout_err, InferenceError::Timeout(_)),
+            "expected Timeout, got {timeout_err:?}"
+        );
+
         unload_text_engine();
+        {
+            let guard = ENGINE_CACHE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            assert!(guard.text.is_none());
+            assert!(guard.mtmd.is_none());
+        }
         let _ = std::fs::remove_file(&model_path);
+    }
+
+    #[test]
+    fn json_object_tracker_handles_whitespace_nesting_strings_and_escapes() {
+        let mut t = JsonObjectTracker::new();
+        assert!(!t.push_str("  \n\t"));
+        assert!(!t.push_str("{\"title\":\"text with } brace\""));
+        assert!(!t.push_str(",\"escaped\":\"\\\"}\""));
+        assert!(!t.push_str(",\"extracted_tasks\":[{\"title\":\"Pay bill\"}]"));
+        assert!(!t.push_str(",\"slash\":\"\\\\\""));
+        assert!(t.push_str("}"));
+        // Once closed, subsequent chunks stay closed.
+        assert!(t.push_str(" trailing junk"));
+    }
+
+    #[test]
+    fn image_budget_clamps_to_896_long_side() {
+        assert_eq!(MAX_IMAGE_SIDE, 896);
+        assert_eq!(MAX_IMAGE_PIXELS, 896 * 896);
+        let (nx, ny) = (1920, 1080);
+        let data = vec![0u8; (nx * ny * 3) as usize];
+        let (out_x, out_y, _) =
+            downscale_rgb_limit(nx, ny, &data, MAX_IMAGE_SIDE, MAX_IMAGE_PIXELS);
+        assert_eq!(out_x, 896);
+        assert_eq!(out_y, 504);
+    }
+
+    #[test]
+    fn check_decode_deadline_rejects_elapsed_and_accepts_future() {
+        assert!(check_decode_deadline(None).is_ok());
+        assert!(check_decode_deadline(Some(Instant::now() + Duration::from_secs(60))).is_ok());
+        assert!(matches!(
+            check_decode_deadline(Some(Instant::now() - Duration::from_millis(1))),
+            Err(InferenceError::Timeout(_))
+        ));
     }
 }
 
