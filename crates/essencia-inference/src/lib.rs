@@ -26,12 +26,20 @@ pub mod wav;
 
 pub use bench::{BackendBench, BackendKind, BenchConfig, choose_config};
 
-pub use extraction::{ExtractedTaskCandidate, InferenceError, LlmExtraction, parse_llm_json};
+pub use extraction::{
+    ExtractedTaskCandidate, InferenceError, LlmExtraction, NO_SPEECH_SUMMARY, NO_SPEECH_TITLE,
+    ScreenType, VisionGate, parse_llm_json, parse_vision_gate_json,
+};
 #[cfg(any(feature = "native-llama", feature = "native-whisper"))]
 pub use native_backend::{NativeBackend, clamp_max_tokens, clamp_n_ctx};
 pub use pipeline::{
     AI_STATUS_COMPLETED, AI_STATUS_FALLBACK, AI_STATUS_IDLE, AI_STATUS_PROCESSING, CaptureMode,
     CapturePipelineInput, CapturePipelineOutput, ExtractedTaskSpec, InferenceBackend,
-    UnavailableBackend, VOICE_NO_SPEECH_LABEL, fallback_process, process_capture,
+    UnavailableBackend, VOICE_NO_SPEECH_LABEL, ensure_trailing_period, fallback_process,
+    normalize_extraction_tags, pre_llm_non_speech_gate, process_capture,
 };
-pub use prompt::{ExtractionAttempt, ExtractionRequest, SYSTEM_PROMPT, attempt_ladder};
+pub use prompt::{
+    EXTRACTION_JSON_SCHEMA, ExtractionAttempt, ExtractionRequest, SYSTEM_PROMPT,
+    VISION_GATE_JSON_SCHEMA, VISION_GATE_PROMPT, VISION_GATE_USER_PROMPT, attempt_ladder,
+    json_schema_for_system_prompt,
+};

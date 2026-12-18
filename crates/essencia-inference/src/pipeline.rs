@@ -16,14 +16,17 @@
 //! captures get the honest label; verb-only and split list tasks are
 //! post-processed deterministically.
 
-use chrono::NaiveDateTime;
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime};
 use essencia_core::domain::{TaskStatus, normalize_tags};
 
 use crate::datetime::{format_local_iso, format_relative_label, is_overdue, parse_due_input};
-use crate::extraction::{ExtractedTaskCandidate, InferenceError, LlmExtraction, parse_llm_json};
+use crate::extraction::{
+    ExtractedTaskCandidate, InferenceError, LlmExtraction, NO_SPEECH_TITLE, VisionGate,
+    parse_llm_json, parse_vision_gate_json,
+};
 use crate::prompt::{
-    EXTRACTION_TEMPERATURE, ExtractionRequest, attempt_ladder,
-    system_prompt_with_extra_instructions,
+    EXTRACTION_TEMPERATURE, ExtractionRequest, VISION_GATE_PROMPT, VISION_GATE_USER_PROMPT,
+    attempt_ladder, system_prompt_with_extra_instructions,
 };
 
 /// AI status label set while a capture is being processed.
@@ -178,7 +181,8 @@ impl InferenceBackend for UnavailableBackend {
     }
 }
 
-/// Process one capture end-to-end (transcribe → extract ladder →
+/// Process one capture end-to-end (transcribe → pre-LLM non-speech gate →
+/// Stage 1 Vision Gate for images → Stage 2 Prompt v8b text pass →
 /// deterministic post-processing), mirroring desktop `LocalAiProcessor`.
 pub fn process_capture(
     input: &CapturePipelineInput,
@@ -197,74 +201,182 @@ pub fn process_capture(
         .map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty());
     let utterance = utterance_text(&input.text, transcript.as_deref());
-    // Bracket-only transcripts ("[Music]", "[BLANK_AUDIO]") carry no
-    // spoken words: skip the model entirely (it narrates/hallucinates
-    // intent for them — field-scanned 2026-12-15) and let the honest
-    // no-speech fallback label the capture. The transcript itself is
-    // preserved on the output as evidence.
-    let bracket_only_audio = input.audio_path.is_some()
-        && input.text.trim().is_empty()
-        && transcript.as_deref().is_some_and(is_non_speech_transcript);
     let had_image = input.image_path.is_some();
 
-    // Degraded ladder (desktop): extended → plain → text-only, retrying
-    // only on Rejected. Unparseable replies get ONE corrected re-ask on
-    // the same attempt shape (X0D4N reference pattern), then fallback.
+    // Pre-LLM bracket-only non-speech gate: "[Music]" / "[BLANK_AUDIO]" /
+    // "[silence]" with no image carry no spoken words, so skip the model
+    // entirely (it narrates/hallucinates intent for them) and return the
+    // deterministic no-speech result. Any code or word outside brackets
+    // ("e6d4-0638", "[Music] call mom") is a normal capture.
+    if let Some(extraction) = pre_llm_non_speech_gate(&utterance, had_image) {
+        return from_extraction(input, extraction, transcript, &utterance, now, mode);
+    }
+
     let temperature = if input.temperature.is_finite() {
         input.temperature.clamp(0.0, 1.0)
     } else {
         EXTRACTION_TEMPERATURE
     };
     let system_prompt = system_prompt_with_extra_instructions(&input.extra_instructions);
-    let mut corrected = false;
-    let mut extraction_result: Option<LlmExtraction> = None;
-    let attempts = if bracket_only_audio {
-        Vec::new()
+
+    // Stage 1: vision perception (thinking OFF). A rejected/unparseable
+    // gate degrades honestly to the text-only Stage 2 pass with the image
+    // kept (a text-only success cannot judge image relevance).
+    let vision_gate = if had_image {
+        input
+            .image_path
+            .as_deref()
+            .and_then(|image_path| run_vision_gate(backend, image_path, temperature))
     } else {
-        attempt_ladder(had_image)
+        None
     };
-    'ladder: for attempt in attempts {
-        let mut user_text = utterance.clone();
+    // A discarded image-only capture has no user text to extract: Stage 1
+    // already gave the scene and discard reason, so short-circuit Stage 2
+    // (never spend a second LLM call on a lockscreen).
+    if utterance.trim().is_empty()
+        && let Some(gate) = vision_gate.as_ref()
+        && !gate.keep_image()
+    {
+        let discard_reason = gate.normalized_discard_reason();
+        let title = discard_reason
+            .clone()
+            .unwrap_or_else(|| "Discarded screenshot".to_owned());
+        let extraction = LlmExtraction {
+            keep_image: false,
+            discard_reason,
+            title,
+            summary: ensure_trailing_period(&gate.scene),
+            tags: Vec::new(),
+            extracted_tasks: Vec::new(),
+        };
+        return from_extraction(input, extraction, transcript, &utterance, now, mode);
+    }
+    let stage2_utterance = match &vision_gate {
+        Some(gate) => gate.stage2_text(&utterance),
+        None => utterance.clone(),
+    };
+
+    // Stage 2: Prompt v8b text extraction pass (never attaches the image;
+    // Stage 1 gate context is folded into the text when useful).
+    let extraction_result = run_text_extraction(
+        backend,
+        &system_prompt,
+        &stage2_utterance,
+        temperature,
+        input.enable_reasoning,
+    );
+
+    match extraction_result {
+        Some(mut extraction) => {
+            if had_image {
+                let (keep_image, discard_reason) = match &vision_gate {
+                    Some(gate) => (gate.keep_image(), gate.normalized_discard_reason()),
+                    None => (true, None),
+                };
+                extraction.keep_image = keep_image;
+                extraction.discard_reason = discard_reason;
+            }
+            from_extraction(input, extraction, transcript, &utterance, now, mode)
+        }
+        None => {
+            let mut out = fallback_output(input, &utterance, transcript, now, mode);
+            if had_image && vision_gate.as_ref().is_some_and(|gate| !gate.keep_image()) {
+                out.image_path = None;
+                out.ai_discarded_image = true;
+            }
+            out
+        }
+    }
+}
+
+/// Deterministic pre-LLM non-speech gate: only bracket tokens and
+/// whitespace in the text, with no image attached. Returns the complete
+/// no-speech extraction (keep_image false, discard_reason None).
+pub fn pre_llm_non_speech_gate(text: &str, has_image: bool) -> Option<LlmExtraction> {
+    if has_image || !is_non_speech_transcript(text) {
+        return None;
+    }
+    Some(LlmExtraction::no_speech())
+}
+
+fn run_vision_gate(
+    backend: &mut dyn InferenceBackend,
+    image_path: &str,
+    temperature: f32,
+) -> Option<VisionGate> {
+    let mut corrected = false;
+    for attempt in attempt_ladder(false) {
+        let mut user_text = VISION_GATE_USER_PROMPT.to_owned();
         loop {
             let request = ExtractionRequest {
-                system_prompt: system_prompt.clone(),
+                system_prompt: VISION_GATE_PROMPT.to_owned(),
                 user_text: user_text.clone(),
-                image_path: if attempt.vision {
-                    input.image_path.clone()
-                } else {
-                    None
-                },
+                image_path: Some(image_path.to_owned()),
                 extended: attempt.extended,
                 temperature,
-                enable_reasoning: input.enable_reasoning,
+                enable_reasoning: false,
+            };
+            match backend.extract(&request) {
+                Ok(raw) => match parse_vision_gate_json(&raw) {
+                    Ok(gate) => return Some(gate),
+                    Err(_) => {
+                        if corrected {
+                            return None;
+                        }
+                        corrected = true;
+                        user_text = format!(
+                            "{VISION_GATE_USER_PROMPT}\nYour previous reply was not valid JSON. \
+                             Reply with only the JSON object, nothing else."
+                        );
+                    }
+                },
+                Err(InferenceError::Rejected(_)) => break,
+                Err(_) => return None,
+            }
+        }
+    }
+    None
+}
+
+fn run_text_extraction(
+    backend: &mut dyn InferenceBackend,
+    system_prompt: &str,
+    utterance: &str,
+    temperature: f32,
+    enable_reasoning: bool,
+) -> Option<LlmExtraction> {
+    let mut corrected = false;
+    for attempt in attempt_ladder(false) {
+        let mut user_text = utterance.to_owned();
+        loop {
+            let request = ExtractionRequest {
+                system_prompt: system_prompt.to_owned(),
+                user_text: user_text.clone(),
+                image_path: None,
+                extended: attempt.extended,
+                temperature,
+                enable_reasoning,
             };
             match backend.extract(&request) {
                 Ok(raw) => match parse_llm_json(&raw) {
-                    Ok(extraction) => {
-                        extraction_result = Some(extraction);
-                        break 'ladder;
-                    }
+                    Ok(extraction) => return Some(extraction),
                     Err(_) => {
                         if corrected {
-                            break 'ladder;
+                            return None;
                         }
                         corrected = true;
                         user_text = format!(
                             "{utterance}\nYour previous reply was not valid JSON. \
                              Reply with only the JSON object, nothing else."
                         );
-                        continue;
                     }
                 },
                 Err(InferenceError::Rejected(_)) => break,
-                Err(_) => break 'ladder,
+                Err(_) => return None,
             }
         }
     }
-    match extraction_result {
-        Some(extraction) => from_extraction(input, extraction, transcript, &utterance, now, mode),
-        None => fallback_output(input, &utterance, transcript, now, mode),
-    }
+    None
 }
 
 /// Deterministic chrono-based extraction used when no local model is
@@ -349,7 +461,8 @@ pub fn tasks_from_candidates(
                 .due_text
                 .as_deref()
                 .map(str::trim)
-                .filter(|text| !text.is_empty());
+                .filter(|text| !text.is_empty())
+                .and_then(|text| sanitize_due_text(text, now));
             let Some(hint) = hint else {
                 return Some(ExtractedTaskSpec {
                     title: title.to_owned(),
@@ -358,7 +471,7 @@ pub fn tasks_from_candidates(
                     status: TaskStatus::Upcoming,
                 });
             };
-            match parse_due_input(hint, now) {
+            match parse_due_input(&hint, now) {
                 Some(due) => {
                     let due_at = format_local_iso(due);
                     Some(ExtractedTaskSpec {
@@ -391,13 +504,11 @@ fn from_extraction(
     now: NaiveDateTime,
     mode: CaptureMode,
 ) -> CapturePipelineOutput {
-    // An intentional image-only capture must never discard its own
-    // image even if a small VLM over-triggers `keep_image: false`.
-    let keep_image = if utterance.trim().is_empty() {
-        true
-    } else {
-        extraction.keep_image
-    };
+    // Stage 1 Vision Gate owns the decision (and the pre-LLM no-speech
+    // gate sets keep_image=false). There is deliberately no blanket
+    // "empty utterance keeps the image" override: an image-only lockscreen
+    // must still be discarded when screen_type != useful_content.
+    let keep_image = extraction.keep_image;
     let had_image = input.image_path.is_some();
     let image_path = if keep_image {
         input.image_path.clone()
@@ -406,7 +517,8 @@ fn from_extraction(
     };
     let voice_no_speech = input.audio_path.is_some()
         && input.text.trim().is_empty()
-        && transcript.as_deref().is_none_or(is_non_speech_transcript);
+        && transcript.as_deref().is_none_or(is_non_speech_transcript)
+        && extraction.title.trim() != NO_SPEECH_TITLE;
     let (title, summary) = if voice_no_speech {
         (
             VOICE_NO_SPEECH_LABEL.to_owned(),
@@ -423,7 +535,7 @@ fn from_extraction(
         } else {
             strip_narrator_prefix(extraction.summary.trim())
         };
-        (title, summary)
+        (title, ensure_trailing_period(&summary))
     };
     let mut extracted_tasks = tasks_from_candidates(&extraction.extracted_tasks, now);
     for task in &mut extracted_tasks {
@@ -440,33 +552,418 @@ fn from_extraction(
         image_path,
         ai_status: AI_STATUS_COMPLETED.to_owned(),
         ai_discarded_image: had_image && !keep_image,
-        // Desktop lowercases tags in its normalizer; core's keeps
-        // first-seen spelling, so lowercase here for parity.
-        tags: normalize_tags(extraction.tags.iter().map(|t| t.to_lowercase())),
+        tags: normalize_extraction_tags(&extraction.tags),
         extracted_tasks,
         mode,
     }
 }
 
-/// True when a transcript carries no spoken words: empty, or only
-/// Whisper non-speech markers such as "[Music]" / "[BLANK_AUDIO]"
-/// (bracketed spans are stripped; any remaining alphanumeric
-/// character counts as speech).
+/// True when a transcript carries no spoken words: at least one bracketed
+/// non-speech marker such as "[Music]" / "[BLANK_AUDIO]" / "[silence]",
+/// with only whitespace outside brackets. Any word, code, or identifier
+/// outside brackets (including "e6d4-0638" or "[Music] call mom") is a
+/// normal capture.
 fn is_non_speech_transcript(text: &str) -> bool {
     let mut rest = String::new();
+    let mut saw_bracket = false;
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
         if c == '[' {
+            saw_bracket = true;
+            let mut closed = false;
             for inner in chars.by_ref() {
                 if inner == ']' {
+                    closed = true;
                     break;
                 }
+            }
+            if !closed {
+                return false;
             }
         } else {
             rest.push(c);
         }
     }
-    !rest.chars().any(|c| c.is_alphanumeric())
+    saw_bracket && rest.chars().all(char::is_whitespace)
+}
+
+/// Deterministic summary punctuation: keep `!`/`?`/ellipsis, otherwise
+/// append a trailing period.
+pub fn ensure_trailing_period(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.ends_with('.')
+        || trimmed.ends_with('!')
+        || trimmed.ends_with('?')
+        || trimmed.ends_with('…')
+    {
+        trimmed.to_owned()
+    } else {
+        format!("{trimmed}.")
+    }
+}
+
+const FILLER_DUE_TEXTS: &[&str] = &[
+    "now",
+    "immediately",
+    "later",
+    "someday",
+    "soon",
+    "asap",
+    "right now",
+    "right away",
+    "as soon as possible",
+    "eventually",
+    "whenever",
+    "none",
+    "null",
+    "n/a",
+    "unspecified",
+];
+
+/// Drop filler or invalid-date due hints to `None`; keep valid parsed hints
+/// and unresolved-but-plausible natural phrases (e.g. "Dec 20 at 5pm").
+fn sanitize_due_text(raw: &str, now: NaiveDateTime) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_lowercase();
+    let key = lower
+        .trim_matches(|c: char| c.is_whitespace() || matches!(c, '.' | ',' | ';' | '!' | '?'))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if FILLER_DUE_TEXTS.contains(&key.as_str()) {
+        return None;
+    }
+    if parse_due_input(trimmed, now).is_some() {
+        return Some(trimmed.to_owned());
+    }
+    if is_invalid_date_text(trimmed, now) {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+fn month_number(token: &str) -> Option<u32> {
+    match token {
+        "january" | "jan" => Some(1),
+        "february" | "feb" => Some(2),
+        "march" | "mar" => Some(3),
+        "april" | "apr" => Some(4),
+        "may" => Some(5),
+        "june" | "jun" => Some(6),
+        "july" | "jul" => Some(7),
+        "august" | "aug" => Some(8),
+        "september" | "sep" | "sept" => Some(9),
+        "october" | "oct" => Some(10),
+        "november" | "nov" => Some(11),
+        "december" | "dec" => Some(12),
+        _ => None,
+    }
+}
+
+fn looks_like_clock_token(token: &str) -> bool {
+    let cleaned = token.trim_matches(|c: char| matches!(c, '.' | ',' | ';'));
+    cleaned.chars().any(|c| c.is_ascii_digit())
+        && (cleaned.contains(':')
+            || cleaned.ends_with("am")
+            || cleaned.ends_with("pm")
+            || cleaned.ends_with("a.m.")
+            || cleaned.ends_with("p.m."))
+}
+
+fn is_valid_clock_token(raw: &str) -> bool {
+    let token = raw
+        .trim_matches(|c: char| matches!(c, '.' | ',' | ';'))
+        .to_lowercase();
+    if token.is_empty() {
+        return false;
+    }
+    if NaiveTime::parse_from_str(&token, "%H:%M:%S").is_ok()
+        || NaiveTime::parse_from_str(&token, "%H:%M").is_ok()
+    {
+        return true;
+    }
+    let normalized = token.replace("a.m.", "am").replace("p.m.", "pm");
+    let (digits, pm) = if let Some(rest) = normalized.strip_suffix("pm") {
+        (rest, true)
+    } else if let Some(rest) = normalized.strip_suffix("am") {
+        (rest, false)
+    } else {
+        return false;
+    };
+    let digits = digits.trim();
+    let (hour, minute) = match digits.split_once(':') {
+        Some((h, m)) => (h.parse::<u32>().ok(), m.parse::<u32>().ok()),
+        None => (digits.parse::<u32>().ok(), Some(0)),
+    };
+    let (Some(hour), Some(minute)) = (hour, minute) else {
+        return false;
+    };
+    if minute > 59 {
+        return false;
+    }
+    let hour_24h = pm && (13..=23).contains(&hour);
+    (1..=12).contains(&hour) || hour_24h
+}
+
+fn is_valid_numeric_date_token(token: &str, now: NaiveDateTime) -> bool {
+    let (date_part, time_part) = match token.split_once('t') {
+        Some((date, time)) => (date, Some(time)),
+        None => (token, None),
+    };
+    if let Some(time) = time_part
+        && !is_valid_clock_token(time)
+    {
+        return false;
+    }
+    if date_part.contains('/') {
+        let parts: Vec<&str> = date_part.split('/').filter(|p| !p.is_empty()).collect();
+        return match parts.as_slice() {
+            [y, m, d] if y.len() == 4 => {
+                let (Ok(y), Ok(m), Ok(d)) = (y.parse::<i32>(), m.parse::<u32>(), d.parse::<u32>())
+                else {
+                    return false;
+                };
+                NaiveDate::from_ymd_opt(y, m, d).is_some()
+            }
+            [a, b, c] => {
+                let (Some(a), Some(b), Some(c)) = (
+                    a.parse::<u32>().ok(),
+                    b.parse::<u32>().ok(),
+                    c.parse::<u32>().ok(),
+                ) else {
+                    return false;
+                };
+                NaiveDate::from_ymd_opt(c as i32, a, b).is_some()
+                    || NaiveDate::from_ymd_opt(c as i32, b, a).is_some()
+            }
+            [a, b] => {
+                let (Ok(a), Ok(b)) = (a.parse::<u32>(), b.parse::<u32>()) else {
+                    return false;
+                };
+                let year = now.year();
+                NaiveDate::from_ymd_opt(year, a, b).is_some()
+                    || NaiveDate::from_ymd_opt(year, b, a).is_some()
+            }
+            _ => false,
+        };
+    }
+    let parts: Vec<&str> = date_part.split('-').filter(|p| !p.is_empty()).collect();
+    match parts.as_slice() {
+        [y, m, d] if y.len() == 4 => y
+            .parse::<i32>()
+            .ok()
+            .zip(m.parse::<u32>().ok())
+            .zip(d.parse::<u32>().ok())
+            .and_then(|((y, m), d)| NaiveDate::from_ymd_opt(y, m, d))
+            .is_some(),
+        [a, b] => {
+            let (Ok(a), Ok(b)) = (a.parse::<u32>(), b.parse::<u32>()) else {
+                return false;
+            };
+            let year = now.year();
+            NaiveDate::from_ymd_opt(year, a, b).is_some()
+                || NaiveDate::from_ymd_opt(year, b, a).is_some()
+        }
+        _ => false,
+    }
+}
+
+fn is_invalid_date_text(raw: &str, now: NaiveDateTime) -> bool {
+    let tokens: Vec<String> = raw
+        .split_whitespace()
+        .map(|token| {
+            token
+                .trim_matches(|c: char| matches!(c, ',' | ';' | '(' | ')' | '"' | '\''))
+                .to_lowercase()
+        })
+        .filter(|token| !token.is_empty())
+        .collect();
+
+    let mut month: Option<u32> = None;
+    let mut day_numbers: Vec<u32> = Vec::new();
+    for token in &tokens {
+        if looks_like_clock_token(token) {
+            if !is_valid_clock_token(token) {
+                return true;
+            }
+            continue;
+        }
+        if (token.contains('-') || token.contains('/'))
+            && token.chars().any(|c| c.is_ascii_digit())
+            && token
+                .chars()
+                .all(|c| c.is_ascii_digit() || matches!(c, '-' | '/' | '.' | 't' | ':'))
+        {
+            if !is_valid_numeric_date_token(token, now) {
+                return true;
+            }
+            continue;
+        }
+        let alphabetic: String = token.chars().filter(|c| c.is_ascii_alphabetic()).collect();
+        if month.is_none()
+            && let Some(number) = month_number(&alphabetic)
+        {
+            month = Some(number);
+            continue;
+        }
+        let core = token.trim_matches(|c: char| !c.is_ascii_digit());
+        if !core.is_empty()
+            && core.chars().all(|c| c.is_ascii_digit())
+            && let Ok(number) = core.parse::<u32>()
+        {
+            day_numbers.push(number);
+        }
+    }
+
+    if let Some(month) = month {
+        let year = day_numbers
+            .iter()
+            .copied()
+            .find(|&number| number >= 1000)
+            .unwrap_or(now.year() as u32);
+        let day = day_numbers
+            .iter()
+            .copied()
+            .find(|&number| number <= 31)
+            .or_else(|| day_numbers.iter().copied().find(|&number| number < 1000));
+        if let Some(day) = day
+            && NaiveDate::from_ymd_opt(year as i32, month, day).is_none()
+        {
+            return true;
+        }
+        if day_numbers
+            .iter()
+            .any(|&number| number < 1000 && number != day.unwrap_or(number) && number > 31)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+const GENERIC_TAGS: &[&str] = &[
+    "app",
+    "essencia",
+    "screenshot",
+    "screenshots",
+    "note",
+    "notes",
+    "text",
+    "time",
+    "extraction",
+    "capture",
+    "captures",
+    "content",
+];
+
+const TIME_DATE_TAGS: &[&str] = &[
+    "today",
+    "tomorrow",
+    "tonight",
+    "yesterday",
+    "morning",
+    "afternoon",
+    "evening",
+    "night",
+    "noon",
+    "midnight",
+    "week",
+    "weekend",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "mon",
+    "tue",
+    "tues",
+    "wed",
+    "thu",
+    "thur",
+    "fri",
+    "sat",
+    "sun",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+    "jan",
+    "feb",
+    "mar",
+    "apr",
+    "jun",
+    "jul",
+    "aug",
+    "sep",
+    "sept",
+    "oct",
+    "nov",
+    "dec",
+];
+
+fn is_time_or_date_tag(tag: &str) -> bool {
+    if TIME_DATE_TAGS.contains(&tag) {
+        return true;
+    }
+    if !tag.chars().any(|c| c.is_ascii_digit()) {
+        return false;
+    }
+    // Clock/date-like tokens such as 14:30, 5pm, 2026-12-18, 12/25.
+    if tag
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, ':' | '-' | '/' | '.' | 'a' | 'm' | 'p'))
+    {
+        return true;
+    }
+    let parts: Vec<&str> = tag
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|part| !part.is_empty())
+        .collect();
+    parts
+        .iter()
+        .any(|part| month_number(part).is_some() || TIME_DATE_TAGS.contains(part))
+}
+
+/// Deterministic tag post-processing: lowercase, trim `#`, hyphenate
+/// internal whitespace, drop empty/time/date/generic tags, dedupe
+/// case-insensitively, and cap at 4.
+pub fn normalize_extraction_tags(tags: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in tags {
+        let lowered = raw.trim().trim_start_matches('#').trim().to_lowercase();
+        if lowered.is_empty() {
+            continue;
+        }
+        let hyphenated = lowered.split_whitespace().collect::<Vec<_>>().join("-");
+        let tag = hyphenated.trim_matches('-');
+        if tag.is_empty() || is_time_or_date_tag(tag) || GENERIC_TAGS.contains(&tag) {
+            continue;
+        }
+        if out.iter().any(|existing| existing == tag) {
+            continue;
+        }
+        out.push(tag.to_owned());
+        if out.len() == 4 {
+            break;
+        }
+    }
+    normalize_tags(out)
 }
 
 /// Deterministic narrator-voice strip for model-written fields
@@ -842,6 +1339,8 @@ fn clean_task_phrase(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extraction::{NO_SPEECH_SUMMARY, NO_SPEECH_TITLE};
+    use crate::prompt::SYSTEM_PROMPT;
     use chrono::{NaiveDate, NaiveTime};
 
     fn fixed_now() -> NaiveDateTime {
@@ -873,6 +1372,21 @@ mod tests {
         user_texts: Vec<String>,
         system_prompts: Vec<String>,
         temperatures: Vec<f32>,
+        reasoning_flags: Vec<bool>,
+    }
+
+    impl FakeBackend {
+        fn new(replies: Vec<Result<String, InferenceError>>) -> Self {
+            Self {
+                replies,
+                transcript: None,
+                attempts: Vec::new(),
+                user_texts: Vec::new(),
+                system_prompts: Vec::new(),
+                temperatures: Vec::new(),
+                reasoning_flags: Vec::new(),
+            }
+        }
     }
 
     impl InferenceBackend for FakeBackend {
@@ -882,6 +1396,7 @@ mod tests {
             self.user_texts.push(request.user_text.clone());
             self.system_prompts.push(request.system_prompt.clone());
             self.temperatures.push(request.temperature);
+            self.reasoning_flags.push(request.enable_reasoning);
             if self.replies.is_empty() {
                 return Err(InferenceError::Unavailable("script exhausted".into()));
             }
@@ -895,7 +1410,9 @@ mod tests {
         }
     }
 
-    const GOOD_JSON: &str = r#"{"keep_image": true, "discard_reason": null, "title": "Email the studio", "summary": "Email the studio tomorrow.", "tags": ["Work", "studio"], "extracted_tasks": [{"title": "Email the studio", "due_text": "tomorrow 14:00"}]}"#;
+    const GOOD_JSON: &str = r#"{"title": "Email the studio", "summary": "Email the studio tomorrow", "tags": ["Work", "studio"], "extracted_tasks": [{"title": "Email the studio", "due_text": "tomorrow 14:00"}]}"#;
+    const USEFUL_GATE: &str = r#"{"screen_type":"useful_content","discard_reason":null,"ocr_text":"Tent\nSunscreen","scene":"A packing checklist on a table."}"#;
+    const LOCKSCREEN_GATE: &str = r#"{"screen_type":"lockscreen","discard_reason":"Phone lockscreen","ocr_text":"12:30","scene":"A phone lock screen with the time."}"#;
 
     #[test]
     fn modes_cover_every_input_combination() {
@@ -962,26 +1479,94 @@ mod tests {
     }
 
     #[test]
-    fn successful_extraction_applies_gate_and_tasks() {
-        let mut backend = FakeBackend {
-            replies: vec![Ok(GOOD_JSON.to_owned())],
-            transcript: None,
-            attempts: Vec::new(),
-            user_texts: Vec::new(),
-            system_prompts: Vec::new(),
-            temperatures: Vec::new(),
-        };
-        let mut inp = input("emial the studio tomorrow");
-        inp.image_path = Some("/tmp/shot.png".into());
-        let out = process_capture(&inp, &mut backend, fixed_now());
+    fn successful_extraction_applies_post_processing_and_tasks() {
+        let mut backend = FakeBackend::new(vec![Ok(GOOD_JSON.to_owned())]);
+        let out = process_capture(
+            &input("emial the studio tomorrow"),
+            &mut backend,
+            fixed_now(),
+        );
         assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
-        assert_eq!(out.mode, CaptureMode::TextImage);
+        assert_eq!(out.mode, CaptureMode::TextOnly);
         assert_eq!(out.title, "Email the studio");
-        assert_eq!(out.tags, ["work", "studio"]); // core normalize: lowercase+dedup
-        assert!(out.image_path.is_some());
+        // Trailing period added deterministically.
+        assert_eq!(out.summary, "Email the studio tomorrow.");
+        assert_eq!(out.tags, ["work", "studio"]); // lowercase+dedup
+        assert!(out.image_path.is_none());
         assert!(!out.ai_discarded_image);
         assert_eq!(out.extracted_tasks[0].due_label, "Tomorrow 14:00");
-        assert_eq!(backend.attempts, [(true, true)]);
+        assert_eq!(backend.attempts, [(true, false)]);
+    }
+
+    #[test]
+    fn post_processing_normalizes_tags_period_and_due_fillers() {
+        // Tags: spaces -> hyphen, drop time/date/generic, dedupe, cap 4.
+        let tags = vec![
+            "Plant Care".to_owned(),
+            "plant-care".to_owned(),
+            "Today".to_owned(),
+            "app".to_owned(),
+            "14:30".to_owned(),
+            "Work".to_owned(),
+            "work".to_owned(),
+            "design".to_owned(),
+            "extra".to_owned(),
+            "overflow".to_owned(),
+        ];
+        assert_eq!(
+            normalize_extraction_tags(&tags),
+            ["plant-care", "work", "design", "extra"]
+        );
+        assert_eq!(ensure_trailing_period("Buy milk"), "Buy milk.");
+        assert_eq!(ensure_trailing_period("Already done."), "Already done.");
+        assert_eq!(ensure_trailing_period("Really?"), "Really?");
+
+        let now = fixed_now();
+        for filler in [
+            "now",
+            "immediately",
+            "later",
+            "someday",
+            "soon",
+            "asap",
+            "ASAP!",
+            "none",
+            "null",
+            "n/a",
+            "N/A",
+            "unspecified",
+        ] {
+            assert_eq!(sanitize_due_text(filler, now), None, "{filler}");
+        }
+        for invalid in ["2026-02-30", "Feb 30", "2026-13-40", "tomorrow 25:00"] {
+            assert_eq!(sanitize_due_text(invalid, now), None, "{invalid}");
+        }
+        assert_eq!(
+            sanitize_due_text("tomorrow 14:00", now).as_deref(),
+            Some("tomorrow 14:00")
+        );
+        assert_eq!(
+            sanitize_due_text("Dec 20 at 5pm", now).as_deref(),
+            Some("Dec 20 at 5pm")
+        );
+        assert_eq!(
+            sanitize_due_text("next friday morning", now).as_deref(),
+            Some("next friday morning")
+        );
+
+        let raw = r#"{"title":"Plan","summary":"Buy milk later","tags":["Plant Care","Today","app","work","work","extra1","extra2"],"extracted_tasks":[{"title":"Buy milk","due_text":"later"},{"title":"Submit form","due_text":"2026-02-30"},{"title":"Call bank","due_text":"tomorrow"}]}"#;
+        let mut backend = FakeBackend::new(vec![Ok(raw.to_owned())]);
+        let out = process_capture(&input("buy milk later"), &mut backend, now);
+        assert_eq!(out.summary, "Buy milk later.");
+        assert_eq!(out.tags, ["plant-care", "work", "extra1", "extra2"]);
+        assert_eq!(out.extracted_tasks.len(), 3);
+        assert_eq!(out.extracted_tasks[0].due_label, NO_DUE_LABEL);
+        assert_eq!(out.extracted_tasks[0].due_at, None);
+        assert_eq!(out.extracted_tasks[1].due_label, NO_DUE_LABEL);
+        assert_eq!(
+            out.extracted_tasks[2].due_at.as_deref(),
+            Some("2026-12-08T09:00:00")
+        );
     }
 
     #[test]
@@ -1007,14 +1592,7 @@ mod tests {
 
     #[test]
     fn extra_instructions_and_temperature_reach_backend() {
-        let mut backend = FakeBackend {
-            replies: vec![Ok(GOOD_JSON.to_owned())],
-            transcript: None,
-            attempts: Vec::new(),
-            user_texts: Vec::new(),
-            system_prompts: Vec::new(),
-            temperatures: Vec::new(),
-        };
+        let mut backend = FakeBackend::new(vec![Ok(GOOD_JSON.to_owned())]);
         let mut inp = input("email the studio tomorrow");
         inp.extra_instructions = "Prefer short titles.".to_owned();
         inp.temperature = 0.6;
@@ -1026,17 +1604,10 @@ mod tests {
 
     #[test]
     fn unparseable_reply_gets_one_corrected_retry() {
-        let mut backend = FakeBackend {
-            replies: vec![
-                Ok("here is your answer {{{".to_owned()),
-                Ok(GOOD_JSON.to_owned()),
-            ],
-            transcript: None,
-            attempts: Vec::new(),
-            user_texts: Vec::new(),
-            system_prompts: Vec::new(),
-            temperatures: Vec::new(),
-        };
+        let mut backend = FakeBackend::new(vec![
+            Ok("here is your answer {{{".to_owned()),
+            Ok(GOOD_JSON.to_owned()),
+        ]);
         let out = process_capture(&input("email the studio"), &mut backend, fixed_now());
         assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
         assert_eq!(backend.attempts, [(true, false), (true, false)]);
@@ -1046,40 +1617,166 @@ mod tests {
 
     #[test]
     fn twice_unparseable_falls_back() {
-        let mut backend = FakeBackend {
-            replies: vec![Ok("nope".to_owned()), Ok("still nope".to_owned())],
-            transcript: None,
-            attempts: Vec::new(),
-            user_texts: Vec::new(),
-            system_prompts: Vec::new(),
-            temperatures: Vec::new(),
-        };
+        let mut backend =
+            FakeBackend::new(vec![Ok("nope".to_owned()), Ok("still nope".to_owned())]);
         let out = process_capture(&input("email the studio"), &mut backend, fixed_now());
         assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
         assert_eq!(backend.attempts.len(), 2);
     }
 
     #[test]
+    fn pre_llm_nonspeech_gate_matches_bracket_only_inputs() {
+        for text in [
+            "[Music]",
+            "[BLANK_AUDIO]",
+            "[silence]",
+            " [Music] [silence] ",
+        ] {
+            let extraction = pre_llm_non_speech_gate(text, false).expect("gate match");
+            assert_eq!(extraction.title, NO_SPEECH_TITLE);
+            assert_eq!(extraction.summary, NO_SPEECH_SUMMARY);
+            assert!(extraction.tags.is_empty());
+            assert!(extraction.extracted_tasks.is_empty());
+            assert!(!extraction.keep_image);
+            assert_eq!(extraction.discard_reason, None);
+            // With an image attached the text is not a bracket-only audio gate.
+            assert!(pre_llm_non_speech_gate(text, true).is_none());
+        }
+        for text in ["e6d4-0638", "[Music] call mom", "call the dentist", ""] {
+            assert!(
+                pre_llm_non_speech_gate(text, false).is_none(),
+                "should not gate: {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nonspeech_gate_short_circuits_before_backend() {
+        let mut backend = FakeBackend::new(vec![Ok(GOOD_JSON.to_owned())]);
+        let out = process_capture(&input("[Music]"), &mut backend, fixed_now());
+        assert!(backend.attempts.is_empty(), "gate must not call the LLM");
+        assert_eq!(out.title, NO_SPEECH_TITLE);
+        assert_eq!(out.summary, NO_SPEECH_SUMMARY);
+        assert!(out.tags.is_empty());
+        assert!(out.extracted_tasks.is_empty());
+        assert!(!out.ai_discarded_image);
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+
+        // A code or words outside brackets are normal notes and call the model.
+        let code_json = r#"{"title":"Reference code","summary":"Reference code e6d4-0638.","tags":["code","reference"],"extracted_tasks":[]}"#;
+        let mut backend = FakeBackend::new(vec![Ok(code_json.to_owned())]);
+        let out = process_capture(&input("e6d4-0638"), &mut backend, fixed_now());
+        assert_eq!(backend.attempts.len(), 1);
+        assert_eq!(out.title, "Reference code");
+
+        let mut backend = FakeBackend::new(vec![Ok(GOOD_JSON.to_owned())]);
+        let out = process_capture(&input("[Music] call mom"), &mut backend, fixed_now());
+        assert_eq!(backend.attempts.len(), 1);
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    }
+
+    #[test]
+    fn sanitize_due_text_preserves_space_separated_am_pm() {
+        assert_eq!(
+            sanitize_due_text("tomorrow 7:30 AM", fixed_now()).as_deref(),
+            Some("tomorrow 7:30 AM")
+        );
+        assert_eq!(
+            sanitize_due_text("tomorrow 9 p.m.", fixed_now()).as_deref(),
+            Some("tomorrow 9 p.m.")
+        );
+        assert_eq!(sanitize_due_text("tomorrow 25:00", fixed_now()), None);
+    }
+
+    #[test]
+    fn vision_two_stage_useful_content_keeps_image_and_passes_context() {
+        let packing_json = r#"{"title":"Packing list","summary":"Pack the tent and sunscreen.","tags":["packing","travel"],"extracted_tasks":[]}"#;
+        let mut backend = FakeBackend::new(vec![
+            Ok(USEFUL_GATE.to_owned()),
+            Ok(packing_json.to_owned()),
+        ]);
+        let mut inp = input("");
+        inp.image_path = Some("/tmp/shot.png".into());
+        inp.enable_reasoning = true;
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.mode, CaptureMode::ImageOnly);
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+        assert!(out.image_path.is_some());
+        assert!(!out.ai_discarded_image);
+        assert_eq!(out.title, "Packing list");
+        assert_eq!(out.summary, "Pack the tent and sunscreen.");
+        // Stage 1 vision gate: image attached, thinking OFF, exact gate prompt.
+        assert_eq!(backend.attempts, [(true, true), (true, false)]);
+        assert_eq!(backend.system_prompts[0], VISION_GATE_PROMPT);
+        assert_eq!(backend.user_texts[0], VISION_GATE_USER_PROMPT);
+        assert!(!backend.reasoning_flags[0]);
+        // Stage 2 Prompt v8b text pass: no image attached, context folded in,
+        // caller reasoning preference preserved.
+        assert_eq!(backend.system_prompts[1], SYSTEM_PROMPT);
+        assert_eq!(backend.user_texts[1].matches("Tent").count(), 1);
+        assert!(backend.user_texts[1].contains("A packing checklist on a table."));
+        assert!(backend.user_texts[1].contains("Tent\nSunscreen"));
+        assert!(backend.reasoning_flags[1]);
+        assert!(
+            backend
+                .temperatures
+                .iter()
+                .all(|&t| t == EXTRACTION_TEMPERATURE)
+        );
+    }
+
+    #[test]
+    fn image_only_lockscreen_short_circuits_stage_two() {
+        let mut backend = FakeBackend::new(vec![Ok(LOCKSCREEN_GATE.to_owned())]);
+        let mut inp = input("");
+        inp.image_path = Some("/tmp/shot.png".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.mode, CaptureMode::ImageOnly);
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+        assert!(
+            out.image_path.is_none(),
+            "lockscreen image must be discarded"
+        );
+        assert!(out.ai_discarded_image);
+        assert_eq!(backend.attempts, [(true, true)]);
+        assert_eq!(backend.attempts.len(), 1, "Stage 2 must be skipped");
+        assert_eq!(backend.system_prompts.len(), 1);
+        assert_eq!(backend.system_prompts[0], VISION_GATE_PROMPT);
+        assert_eq!(backend.user_texts[0], VISION_GATE_USER_PROMPT);
+        assert_eq!(out.title, "Phone lockscreen");
+        assert_eq!(out.summary, "A phone lock screen with the time.");
+        assert!(out.tags.is_empty());
+        assert!(out.extracted_tasks.is_empty());
+    }
+
+    #[test]
+    fn irrelevant_screen_discards_when_note_present() {
+        let coffee = r#"{"title":"Coffee run","summary":"Buy coffee beans.","tags":[],"extracted_tasks":[]}"#;
+        let mut backend =
+            FakeBackend::new(vec![Ok(LOCKSCREEN_GATE.to_owned()), Ok(coffee.to_owned())]);
+        let mut inp = input("buy coffee beans");
+        inp.image_path = Some("/tmp/shot.png".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert!(out.ai_discarded_image);
+        assert!(out.image_path.is_none());
+        assert_eq!(backend.user_texts[1], "buy coffee beans");
+        assert!(!backend.user_texts[1].contains("12:30"));
+    }
+
+    #[test]
     fn vision_rejection_degrades_to_text_only() {
-        let mut backend = FakeBackend {
-            replies: vec![
-                Err(InferenceError::Rejected("no mmproj".into())),
-                Err(InferenceError::Rejected("still no".into())),
-                Ok(GOOD_JSON.to_owned()),
-            ],
-            transcript: None,
-            attempts: Vec::new(),
-            user_texts: Vec::new(),
-            system_prompts: Vec::new(),
-            temperatures: Vec::new(),
-        };
+        let mut backend = FakeBackend::new(vec![
+            Err(InferenceError::Rejected("no mmproj".into())),
+            Err(InferenceError::Rejected("still no".into())),
+            Ok(GOOD_JSON.to_owned()),
+        ]);
         let mut inp = input("email the studio");
         inp.image_path = Some("/tmp/shot.png".into());
         let out = process_capture(&inp, &mut backend, fixed_now());
         assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
         assert_eq!(
             backend.attempts,
-            [(true, true), (false, true), (false, false)]
+            [(true, true), (false, true), (true, false)]
         );
         // Text-only success cannot judge the image: kept, not discarded.
         assert!(out.image_path.is_some());
@@ -1087,56 +1784,27 @@ mod tests {
     }
 
     #[test]
-    fn image_only_capture_never_discards_its_image() {
-        let mut backend = FakeBackend {
-            replies: vec![Ok(
-                r#"{"keep_image": false, "discard_reason": "lockscreen", "title": "Lock screen", "summary": "A lock screen.", "tags": [], "extracted_tasks": []}"#
-                    .to_owned(),
-            )],
-            transcript: None,
-            attempts: Vec::new(),
-            user_texts: Vec::new(),
-            system_prompts: Vec::new(),
-            temperatures: Vec::new(),
-        };
-        let mut inp = input("");
+    fn vision_gate_failure_still_discards_deterministically() {
+        // Gate parsed as lockscreen, Stage 2 fails on a note-bearing capture
+        // -> fallback must still honor the deterministic discard (never
+        // resurrect the blob).
+        let mut backend = FakeBackend::new(vec![
+            Ok(LOCKSCREEN_GATE.to_owned()),
+            Err(InferenceError::Unavailable("no model".into())),
+        ]);
+        let mut inp = input("call mom");
         inp.image_path = Some("/tmp/shot.png".into());
         let out = process_capture(&inp, &mut backend, fixed_now());
-        assert_eq!(out.mode, CaptureMode::ImageOnly);
-        assert!(out.image_path.is_some());
-        assert!(!out.ai_discarded_image);
-    }
-
-    #[test]
-    fn irrelevant_screen_discards_when_note_present() {
-        let mut backend = FakeBackend {
-            replies: vec![Ok(
-                r#"{"keep_image": false, "discard_reason": "lockscreen", "title": "Coffee run", "summary": "Buy coffee beans.", "tags": [], "extracted_tasks": []}"#
-                    .to_owned(),
-            )],
-            transcript: None,
-            attempts: Vec::new(),
-            user_texts: Vec::new(),
-            system_prompts: Vec::new(),
-            temperatures: Vec::new(),
-        };
-        let mut inp = input("buy coffee beans");
-        inp.image_path = Some("/tmp/shot.png".into());
-        let out = process_capture(&inp, &mut backend, fixed_now());
-        assert!(out.ai_discarded_image);
+        assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+        assert_eq!(backend.attempts.len(), 2);
         assert!(out.image_path.is_none());
+        assert!(out.ai_discarded_image);
     }
 
     #[test]
     fn voice_transcript_becomes_utterance_and_body() {
-        let mut backend = FakeBackend {
-            replies: vec![Ok(GOOD_JSON.to_owned())],
-            transcript: Some("email the studio tomorrow".into()),
-            attempts: Vec::new(),
-            user_texts: Vec::new(),
-            system_prompts: Vec::new(),
-            temperatures: Vec::new(),
-        };
+        let mut backend = FakeBackend::new(vec![Ok(GOOD_JSON.to_owned())]);
+        backend.transcript = Some("email the studio tomorrow".into());
         let mut inp = input("");
         inp.audio_path = Some("/tmp/voice.wav".into());
         let out = process_capture(&inp, &mut backend, fixed_now());
@@ -1158,27 +1826,23 @@ mod tests {
     }
 
     #[test]
-    fn bracket_only_transcript_skips_extraction_for_honest_label() {
+    fn bracket_only_transcript_short_circuits_for_honest_label() {
         assert!(is_non_speech_transcript("[BLANK_AUDIO]"));
         assert!(is_non_speech_transcript("[Music] [silence]"));
         assert!(!is_non_speech_transcript("[Music] play something"));
         assert!(!is_non_speech_transcript("call the dentist"));
-        let mut backend = FakeBackend {
-            replies: vec![Ok(GOOD_JSON.to_owned())],
-            transcript: Some("[Music]".into()),
-            attempts: Vec::new(),
-            user_texts: Vec::new(),
-            system_prompts: Vec::new(),
-            temperatures: Vec::new(),
-        };
+        assert!(!is_non_speech_transcript("e6d4-0638"));
+        assert!(!is_non_speech_transcript(""));
+        let mut backend = FakeBackend::new(vec![Ok(GOOD_JSON.to_owned())]);
+        backend.transcript = Some("[Music]".into());
         let mut inp = input("");
         inp.audio_path = Some("/tmp/voice.wav".into());
         let out = process_capture(&inp, &mut backend, fixed_now());
         assert!(backend.attempts.is_empty());
-        assert_eq!(out.title, VOICE_NO_SPEECH_LABEL);
-        assert_eq!(out.summary, VOICE_NO_SPEECH_LABEL);
+        assert_eq!(out.title, NO_SPEECH_TITLE);
+        assert_eq!(out.summary, NO_SPEECH_SUMMARY);
         assert_eq!(out.transcript.as_deref(), Some("[Music]"));
-        assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
     }
 
     #[test]

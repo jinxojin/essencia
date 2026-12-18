@@ -70,6 +70,18 @@ impl NativeBackend {
     }
 }
 
+/// Attach the JSON grammar only to the strict extended, thinking-off
+/// attempt. A raw grammar at token 0 blocks the open thinking block, and
+/// degraded (`extended: false`) retries stay schema-free so they can
+/// recover when grammar-constrained decoding fails.
+pub fn schema_for_request(request: &ExtractionRequest) -> Option<&'static str> {
+    if request.extended && !request.enable_reasoning {
+        crate::prompt::json_schema_for_system_prompt(&request.system_prompt)
+    } else {
+        None
+    }
+}
+
 impl InferenceBackend for NativeBackend {
     fn extract(&mut self, request: &ExtractionRequest) -> Result<String, InferenceError> {
         #[cfg(feature = "native-llama")]
@@ -98,13 +110,15 @@ impl InferenceBackend for NativeBackend {
                 gpu_layers: self.gpu_layers,
                 max_tokens: self.max_tokens,
             };
-            return crate::native_llama::generate_with_image(
+            let schema = schema_for_request(request);
+            return crate::native_llama::generate_with_image_with_schema(
                 model,
                 projector,
                 image_path,
                 &prompt,
                 &config,
                 request.temperature,
+                schema,
             );
         }
         #[cfg(not(feature = "native-llama"))]
@@ -132,7 +146,14 @@ impl InferenceBackend for NativeBackend {
                 gpu_layers: self.gpu_layers,
                 max_tokens: self.max_tokens,
             };
-            crate::native_llama::generate_text(model, &prompt, &config, request.temperature)
+            let schema = schema_for_request(request);
+            crate::native_llama::generate_text_with_schema(
+                model,
+                &prompt,
+                &config,
+                request.temperature,
+                schema,
+            )
         }
         #[cfg(not(feature = "native-llama"))]
         {
@@ -196,6 +217,63 @@ mod tests {
             backend.extract(&request(true)),
             Err(InferenceError::Rejected(_))
         ));
+    }
+
+    #[test]
+    fn vision_gate_request_degrades_without_projector_and_thinking_off() {
+        let mut backend = NativeBackend::default();
+        let mut gate_request = request(true);
+        gate_request.system_prompt = crate::prompt::VISION_GATE_PROMPT.to_owned();
+        gate_request.user_text = crate::prompt::VISION_GATE_USER_PROMPT.to_owned();
+        gate_request.enable_reasoning = false;
+        assert!(matches!(
+            backend.extract(&gate_request),
+            Err(InferenceError::Rejected(_))
+        ));
+    }
+
+    #[test]
+    fn schema_grammar_attaches_for_extended_non_reasoning_requests() {
+        let mut req = request(false);
+        req.system_prompt = crate::prompt::SYSTEM_PROMPT.to_owned();
+        req.extended = true;
+        req.enable_reasoning = false;
+        assert_eq!(
+            schema_for_request(&req),
+            Some(crate::prompt::EXTRACTION_JSON_SCHEMA)
+        );
+
+        let mut gate_req = request(true);
+        gate_req.system_prompt = crate::prompt::VISION_GATE_PROMPT.to_owned();
+        gate_req.extended = true;
+        gate_req.enable_reasoning = false;
+        assert_eq!(
+            schema_for_request(&gate_req),
+            Some(crate::prompt::VISION_GATE_JSON_SCHEMA)
+        );
+    }
+
+    #[test]
+    fn schema_grammar_is_none_for_reasoning_degraded_and_custom_requests() {
+        let mut req = request(false);
+        req.system_prompt = crate::prompt::SYSTEM_PROMPT.to_owned();
+
+        req.extended = true;
+        req.enable_reasoning = true;
+        assert_eq!(schema_for_request(&req), None);
+
+        req.extended = false;
+        req.enable_reasoning = false;
+        assert_eq!(schema_for_request(&req), None);
+
+        req.extended = false;
+        req.enable_reasoning = true;
+        assert_eq!(schema_for_request(&req), None);
+
+        req.extended = true;
+        req.enable_reasoning = false;
+        req.system_prompt = "custom".to_owned();
+        assert_eq!(schema_for_request(&req), None);
     }
 
     #[test]

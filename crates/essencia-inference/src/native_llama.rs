@@ -189,6 +189,45 @@ pub fn generate_text(
     Ok(generate_measured(model_path, prompt, config, temperature)?.text)
 }
 
+/// Generates completion text with optional JSON-schema grammar enforcement
+/// (Prompt v8 / Vision Gate strict structured output).
+pub fn generate_text_with_schema(
+    model_path: &str,
+    prompt: &str,
+    config: &LlamaConfig,
+    temperature: f32,
+    schema: Option<&str>,
+) -> Result<String, InferenceError> {
+    Ok(generate_measured_with_schema(model_path, prompt, config, temperature, schema)?.text)
+}
+
+/// Build a sampler chain enforcing an optional JSON schema grammar.
+fn build_sampler(
+    model: &llama_cpp_2::model::LlamaModel,
+    temperature: f32,
+    schema: Option<&str>,
+) -> Result<LlamaSampler, InferenceError> {
+    let mut samplers = Vec::new();
+    if let Some(schema) = schema {
+        let grammar = llama_cpp_2::json_schema_to_grammar(schema)
+            .map_err(|err| rejected(format!("json schema to grammar failed: {err}")))?;
+        let grammar_sampler = LlamaSampler::grammar(model, &grammar, "root")
+            .map_err(|err| rejected(format!("grammar sampler init failed: {err}")))?;
+        samplers.push(grammar_sampler);
+    }
+    if temperature <= 0.01 {
+        samplers.push(LlamaSampler::greedy());
+    } else {
+        samplers.push(LlamaSampler::temp(temperature));
+        samplers.push(LlamaSampler::dist(42));
+    }
+    if samplers.len() == 1 {
+        Ok(samplers.remove(0))
+    } else {
+        Ok(LlamaSampler::chain(samplers, false))
+    }
+}
+
 /// Like [`generate_text`] but also returns load/prefill/decode timings
 /// for the calibration bench.
 pub fn generate_measured(
@@ -196,6 +235,16 @@ pub fn generate_measured(
     prompt: &str,
     config: &LlamaConfig,
     temperature: f32,
+) -> Result<GenerationStats, InferenceError> {
+    generate_measured_with_schema(model_path, prompt, config, temperature, None)
+}
+
+fn generate_measured_with_schema(
+    model_path: &str,
+    prompt: &str,
+    config: &LlamaConfig,
+    temperature: f32,
+    schema: Option<&str>,
 ) -> Result<GenerationStats, InferenceError> {
     if !Path::new(model_path).is_file() {
         return Err(unavailable(format!(
@@ -250,14 +299,7 @@ pub fn generate_measured(
         .map_err(|err| unavailable(format!("llama.cpp prefill failed: {err}")))?;
     let prefill_ms = prefill_started.elapsed().as_millis() as u64;
 
-    let mut sampler = if temperature <= 0.01 {
-        LlamaSampler::greedy()
-    } else {
-        LlamaSampler::chain(
-            [LlamaSampler::temp(temperature), LlamaSampler::dist(42)],
-            false,
-        )
-    };
+    let mut sampler = build_sampler(&model, temperature, schema)?;
 
     let decode_started = Instant::now();
     let mut output: Vec<llama_cpp_2::token::LlamaToken> = Vec::new();
@@ -356,6 +398,28 @@ pub fn generate_with_image(
     config: &LlamaConfig,
     temperature: f32,
 ) -> Result<String, InferenceError> {
+    generate_with_image_with_schema(
+        model_path,
+        mmproj_path,
+        image_path,
+        prompt,
+        config,
+        temperature,
+        None,
+    )
+}
+
+/// Vision generation with optional JSON-schema grammar enforcement
+/// (Stage 1 Vision Gate strict structured output).
+pub fn generate_with_image_with_schema(
+    model_path: &str,
+    mmproj_path: &str,
+    image_path: &str,
+    prompt: &str,
+    config: &LlamaConfig,
+    temperature: f32,
+    schema: Option<&str>,
+) -> Result<String, InferenceError> {
     if !Path::new(model_path).is_file() {
         return Err(unavailable(format!(
             "text model file not found: {model_path}"
@@ -447,14 +511,7 @@ pub fn generate_with_image(
         .eval_chunks(&mut mtmd_ctx, &mut ctx, 0, 0, n_batch, true)
         .map_err(|err| rejected(format!("vision encode/prefill failed: {err}")))?;
 
-    let mut sampler = if temperature <= 0.01 {
-        LlamaSampler::greedy()
-    } else {
-        LlamaSampler::chain(
-            [LlamaSampler::temp(temperature), LlamaSampler::dist(42)],
-            false,
-        )
-    };
+    let mut sampler = build_sampler(&model, temperature, schema)?;
     let mut output: Vec<llama_cpp_2::token::LlamaToken> = Vec::new();
     for _ in 0..max_new {
         let token = sampler.sample(&ctx, -1);
@@ -612,6 +669,18 @@ mod tests {
         let (nx, ny, out) = downscale_rgb_limit(2, 1, &data, 1, u64::MAX);
         assert_eq!((nx, ny), (1, 1));
         assert_eq!(out, vec![255, 0, 0]);
+    }
+
+    #[test]
+    fn prompt_v8_and_vision_gate_schemas_convert_to_grammar() {
+        for schema in [
+            crate::prompt::EXTRACTION_JSON_SCHEMA,
+            crate::prompt::VISION_GATE_JSON_SCHEMA,
+        ] {
+            let grammar = llama_cpp_2::json_schema_to_grammar(schema)
+                .expect("schema must convert to llama.cpp grammar");
+            assert!(grammar.contains("root"));
+        }
     }
 }
 

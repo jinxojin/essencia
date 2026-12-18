@@ -1,32 +1,80 @@
-//! The extraction system prompt and request shaping.
+//! The extraction system prompts, JSON schemas, and request shaping.
 //!
 //! Ported from Essencia Desktop `src/integrations/ai/llm.rs`
-//! (same project, GPL-3.0) with one adaptation: the model-name clause
-//! names the mobile packs (Qwen 3.5 0.8B / 2B) instead of desktop's
-//! Gemma 4 E2B. DIVERGENCE (ADR-0098): the mobile prompt adds a
-//! writing-style block (no narrator voice, sentence-case titles,
-//! complete-sentence summaries, topical-only tags) and a non-speech
-//! rule. v4 (ADR-0098): worked examples REMOVED — bench showed they
-//! hijack high-fidelity quants (verbatim example regurgitation);
-//! rules-only scored best for Q4_K_M and Q6_K alike. v5 adds an
-//! abstract positive-voice rule (imperative/first-person summaries,
-//! never start with "User") after narrator summaries persisted
-//! under v4 on Q6 (4/8 subset cases → 1/8; a concrete voice example
-//! reintroduced entity hijack, so the rule stays abstract).
-//! v6 (2026-12-16, desktop↔mobile parity restored): surgical bench-driven
-//! refinement removing leaking concrete clock-time examples (`"today 14:35"` /
-//! `"tomorrow 07:00"`), explicitly omitting `due_text` on untimed notes,
-//! adding a positive `keep_image: true` branch when the note refers to or
-//! depends on the image, and preserving verbatim codes/numbers/addresses/URLs
-//! plus the note's language (Qwen3.5-0.8B-Q6_K: 24→25/35 orig, 18→21/38
-//! strict, 13→19/38 clean-style, 5→0 clock-time leaks).
-//! Every hard rule (schema keys, relevance gate, typo fixing, due
-//! preservation, verb+object task titles, multi-item list grouping)
-//! is identical to desktop `src/integrations/ai/llm.rs`.
+//! (same project, GPL-3.0). Prompt v8b (2026-12-18, desktop↔mobile parity):
+//! concise rule-based extraction prompt with four worked examples and no
+//! model persona / image-gate / non-speech prose (those moved out of the
+//! text prompt: screen classification is a separate Stage 1 Vision Gate
+//! prompt, and bracket-only audio is a deterministic pre-LLM gate).
+//! Every hard rule and schema key is identical to desktop.
 
-/// System prompt: exactly one JSON object, strict relevance gate (Prompt v7b,
-/// 2026-12-16, desktop↔mobile parity).
-pub const SYSTEM_PROMPT: &str = "You are the local capture assistant inside Essencia, running as a local model (Qwen 3.5). Respond with ONLY one JSON object — never prose, never markdown fences, never backticks. The object must contain exactly these keys: \"keep_image\" (boolean), \"discard_reason\" (string or null), \"title\" (string), \"summary\" (string), \"tags\" (array of short strings), and \"extracted_tasks\" (array of objects with \"title\" and optional \"due_text\"). WRITING STYLE for title, summary, and tags: write only about the content of the note or image. Match the language of the note (never translate to another language) and preserve exact codes, IDs, numbers, addresses, and URLs verbatim in \"summary\". NEVER refer to \"the user\" or \"User\", and never mention screenshots, extraction, keeping or discarding images, or whether a task was extracted — never narrate the process, only the content. Write summaries as plain imperatives or first-person statements in the user's own voice; never start a title or summary with \"User \" or \"The user \". Title: a short phrase in sentence case (capitalize only the first word and proper nouns), at most about 8 words, with no ending period; never begin with \"Screenshot of\". Summary: one complete sentence (two at most) ending with a period, written as a plain note stating the content, request, or facts; it must add information beyond the title, must not copy the user's words verbatim (except itemized lists and verbatim codes/URLs), and must not simply repeat the title with a period added. For voice notes, clean spoken disfluencies, filler words, and false starts into clean written sentences, and fix obvious grammar slips from transcription. Tags: 2 to 4 short lowercase topic words (hyphenate multiword topics, e.g. \"plant-care\"); never use time or date words (today, tomorrow, weekday names, clock times) and never generic or process words (app, essencia, screenshot, note, text, time). IMAGE GATE: whenever an image is attached and shows useful content (a list, receipt, event, card, document, or screen relevant to the note), set \"keep_image\": true and \"discard_reason\": null. Only set \"keep_image\": false (with a short \"discard_reason\") when no image is attached, or when the attached image is any lockscreen (even with clock, date, or weather), homescreen, the Essencia window itself, or an app unrelated to the user's note. When the user's text is empty or only whitespace, this is an intentional image-only capture: describe the gist of the screenshot and any salient text in the style above — name the main subject, do not inventory every icon, clock, or widget — into \"title\" and \"summary\", and only add tasks if the image explicitly lists a to-do. CRITICAL: whenever \"keep_image\" is false, completely ignore the screenshot — write \"title\", \"summary\", and \"tags\" ONLY about the user's note, never about the Essencia window or desktop. If the note consists solely of bracketed non-speech markers like \"[Music]\" or \"[silence]\" (square brackets and no other text), set \"title\": \"No speech detected\", \"summary\": \"No speech was detected in the audio.\", \"tags\": [], and \"extracted_tasks\": []. A note containing any other words, codes, or identifiers is a normal note: process its content, never as no-speech. Fix obvious spelling typos from the user's note in \"title\", \"summary\", and \"extracted_tasks\" (e.g. \"attent\" -> \"attend\"). Never invent actions, people, or times that are not stated in the note or image; if a word is unclear, keep it as written rather than guessing a different action (for example, do not turn a reminder into a phone call). Extract concrete to-dos into \"extracted_tasks\" preserving the exact day and time stated (never change \"today\" to \"tomorrow\"). \"due_text\" is ONLY for a real date, day, or clock time (never words like \"later\", \"immediately\", \"someday\", passwords, or item lists); if no day or time is stated, omit \"due_text\". A reminder, request, or errand in the note MUST also appear as an entry in \"extracted_tasks\" with its stated due time — never leave a concrete to-do only in the title and summary. Pure reference info (a Wi-Fi password, factual question, or stored code with no personal action) is not a to-do. Every \"extracted_tasks\" title must be a concrete verb + object phrase naming the real to-do, derived from the user's note (e.g. \"Attend annual meeting\", \"Call the plumber\") — NEVER a bare one-word verb like \"attend\" or \"call\" on its own; the capture \"title\" must likewise never be a single bare verb. MULTI-ITEM LISTS: whenever the user's note lists several items for one errand (a shopping list, a packing list, a checklist, a list of errands), emit exactly ONE entry in \"extracted_tasks\" that combines the items into a single task with the same leading verb and every item named (e.g. \"Get milk, eggs, bread, coffee\") — never one task per item — and keep the full itemized list with every item named in \"summary\". Follow this style: concrete sentence-case title, complete-sentence summary, topical tags only.";
+/// Extraction system prompt: Prompt v8b, exact desktop↔mobile parity.
+pub const SYSTEM_PROMPT: &str = r#"Extract structured JSON from a personal note. Output ONLY one JSON object with keys: "title", "summary", "tags", "extracted_tasks" (array of {"title", "due_text"}).
+
+RULES:
+- Language: Write all fields in the SAME language as the input. Never translate.
+- Voice: Write directly as a short personal note or imperative. Never write in third person, never add assistant framing ("Here is..."), and never mention extraction or notes.
+- Accuracy: Keep key nouns, codes, IDs, numbers, addresses, and URLs verbatim in "summary". Fix obvious spelling/ASR typos (including misspelled leading verbs) and drop spoken filler words ("um", "uh"). Never invent facts, times, or actions. Keep questions as questions ending with "?" without answering them.
+- Title: Short sentence-case phrase (2-6 words, no dates/times, no ending period). For actions or reminders, start with the action verb.
+- Summary: 1-2 complete sentences ending with punctuation, containing all important details (full lists, codes, times, and URLs).
+- Tags: 2-4 lowercase topical words (hyphenate multiword topics). No dates, weekdays, clock times, or generic words.
+- Tasks: Extract EVERY concrete personal action, imperative, reminder, scheduled meeting/appointment, or request (including from emails/messages) into "extracted_tasks" as a verb + object phrase, even if undated or already stated in "title"/"summary".
+  - Emit separate entries for distinct actions (e.g. an errand followed by a call or email).
+  - For ONE multi-item list (shopping/packing list), combine ALL named items into ONE task naming each item (never replace items with a category word like "groceries" or "supplies").
+  - Leave "extracted_tasks": [] ONLY for pure reference info (passwords, standalone codes, URLs with no action), vague ideas ("someday"), or factual questions.
+  - "due_text": include ONLY an explicit date, day, or clock time stated in the input (keep exact day/time); omit if none is stated.
+
+EXAMPLES:
+Input: pick up tape, nails, and glue, then emial Sam about the draft thursday 10:00
+Output: {"title":"Pick up tape, nails, and glue","summary":"Pick up tape, nails, and glue, then email Sam about the draft on Thursday at 10:00.","tags":["hardware","draft"],"extracted_tasks":[{"title":"Pick up tape, nails, and glue"},{"title":"Email Sam about the draft","due_text":"Thursday 10:00"}]}
+
+Input: what hours is the library open, ref code ab91-4402
+Output: {"title":"Library hours and ref code","summary":"What hours is the library open? Ref code is ab91-4402.","tags":["library","reference"],"extracted_tasks":[]}
+
+Input: From: Maya — confirming our workshop Monday 15:00 in Hall C, please bring the laptop
+Output: {"title":"Attend workshop and bring laptop","summary":"Maya confirmed the workshop on Monday at 15:00 in Hall C; bring the laptop.","tags":["workshop","schedule"],"extracted_tasks":[{"title":"Attend workshop and bring laptop","due_text":"Monday 15:00"}]}
+
+Input: rappelle-moi d'envoyer le contrat mardi à 10h
+Output: {"title":"Envoyer le contrat","summary":"Envoyer le contrat mardi à 10h.","tags":["contrat","travail"],"extracted_tasks":[{"title":"Envoyer le contrat","due_text":"mardi à 10h"}]}"#;
+
+/// Stage 1 Vision Gate system prompt (thinking OFF), exact desktop↔mobile
+/// parity. Produces a strict screen classification plus OCR/scene context;
+/// the deterministic Rust gate turns it into the pipeline keep/discard
+/// decision before Stage 2 extracts the note with [`SYSTEM_PROMPT`].
+pub const VISION_GATE_PROMPT: &str = r#"Inspect the image and output ONLY one JSON object with keys: "screen_type", "discard_reason", "ocr_text", "scene".
+
+RULES:
+- "screen_type" must be one of: "lockscreen", "homescreen", "essencia_ui", "useful_content".
+  - "lockscreen": phone/watch lock screen showing clock, date, weather widget, or lock icons.
+  - "homescreen": app launcher grid, empty desktop, or wallpaper.
+  - "essencia_ui": the Essencia app window itself.
+  - "useful_content": receipt, event card, checklist, note, document, sign, photo, or app screen with real information.
+- "discard_reason": null if "screen_type" is "useful_content"; otherwise a short phrase (e.g. "Phone lockscreen").
+- "ocr_text": transcribe all salient visible text verbatim (including every item in a list, dates, times, names, and codes). Empty string if none.
+- "scene": one short plain sentence describing the main subject. Never start with "Screenshot of"."#;
+
+/// User message sent alongside the Stage 1 Vision Gate image.
+pub const VISION_GATE_USER_PROMPT: &str = "Inspect the image.";
+
+/// JSON Schema for Prompt v8b extraction (enforced by llama.cpp grammar where
+/// available and sent as `response_format` by the bench harness).
+pub const EXTRACTION_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["title","summary","tags","extracted_tasks"],"properties":{"title":{"type":"string"},"summary":{"type":"string"},"tags":{"type":"array","items":{"type":"string"},"maxItems":4},"extracted_tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string"},"due_text":{"type":["string","null"]}}}}}}"#;
+
+/// JSON Schema for the Stage 1 Vision Gate output.
+pub const VISION_GATE_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["screen_type","discard_reason","ocr_text","scene"],"properties":{"screen_type":{"type":"string","enum":["lockscreen","homescreen","essencia_ui","useful_content"]},"discard_reason":{"type":["string","null"]},"ocr_text":{"type":"string"},"scene":{"type":"string"}}}"#;
+
+/// Select the JSON schema matching a known system prompt (used by the native
+/// backend for llama.cpp grammar sampling). Custom prompts get no grammar.
+pub fn json_schema_for_system_prompt(system_prompt: &str) -> Option<&'static str> {
+    let trimmed = system_prompt.trim_start();
+    if trimmed.starts_with(VISION_GATE_PROMPT) {
+        Some(VISION_GATE_JSON_SCHEMA)
+    } else if trimmed.starts_with(SYSTEM_PROMPT) {
+        Some(EXTRACTION_JSON_SCHEMA)
+    } else {
+        None
+    }
+}
 
 /// Sampling temperature for extraction (desktop parity: 0.1).
 pub const EXTRACTION_TEMPERATURE: f32 = 0.1;
@@ -141,77 +189,141 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prompt_names_every_schema_key_and_the_gate() {
-        for key in [
-            "keep_image",
-            "discard_reason",
-            "title",
-            "summary",
-            "tags",
-            "extracted_tasks",
-        ] {
+    fn prompt_v8b_has_exact_schema_keys_and_rules() {
+        for key in ["title", "summary", "tags", "extracted_tasks", "due_text"] {
             assert!(SYSTEM_PROMPT.contains(key), "prompt missing key {key}");
         }
+        for removed in ["keep_image", "discard_reason", "IMAGE GATE"] {
+            assert!(
+                !SYSTEM_PROMPT.contains(removed),
+                "v8b prompt must not contain {removed}"
+            );
+        }
         for needle in [
-            "lockscreen",
-            "homescreen",
-            "unrelated",
-            "Essencia window itself",
-            "whenever an image is attached and shows useful content",
-            "spelling typos",
-            "image-only capture",
-            "verb + object",
-            "MULTI-ITEM LISTS",
-            "shopping list",
-            "never one task per item",
-            "Get milk, eggs, bread, coffee",
-            // ADR-0098 style block + example + non-speech rule.
-            "NEVER refer to \"the user\"",
-            "never narrate the process",
-            "first-person statements",
-            "never start a title or summary",
-            "sentence case",
-            "never begin with \"Screenshot of\"",
-            "do not inventory every icon",
-            "No speech detected",
-            "hyphenate multiword topics",
-            // v4: no worked examples (they hijack high-fidelity
-            // quants — bench-proven; absence asserted below).
-            "must not simply repeat the title",
-            "solely of bracketed non-speech markers",
-            "never leave a concrete to-do only in the title and summary",
-            "do not turn a reminder into a phone call",
+            "Extract structured JSON from a personal note.",
+            "Output ONLY one JSON object with keys:",
+            "Language: Write all fields in the SAME language as the input. Never translate.",
+            "Never write in third person",
+            "Keep key nouns, codes, IDs, numbers, addresses, and URLs verbatim",
+            "Fix obvious spelling/ASR typos (including misspelled leading verbs)",
+            "Keep questions as questions ending with \"?\" without answering them.",
+            "Title: Short sentence-case phrase (2-6 words, no dates/times, no ending period). For actions or reminders, start with the action verb.",
+            "Summary: 1-2 complete sentences ending with punctuation, containing all important details (full lists, codes, times, and URLs).",
+            "Tags: 2-4 lowercase topical words (hyphenate multiword topics).",
+            "No dates, weekdays, clock times, or generic words.",
+            "Extract EVERY concrete personal action, imperative, reminder, scheduled meeting/appointment, or request",
+            "Emit separate entries for distinct actions (e.g. an errand followed by a call or email).",
+            "never replace items with a category word like \"groceries\" or \"supplies\"",
+            "Leave \"extracted_tasks\": [] ONLY for pure reference info",
+            "keep exact day/time",
+            "EXAMPLES:",
+            "pick up tape, nails, and glue, then emial Sam about the draft thursday 10:00",
+            "what hours is the library open, ref code ab91-4402",
+            "From: Maya — confirming our workshop Monday 15:00 in Hall C, please bring the laptop",
+            "rappelle-moi d'envoyer le contrat mardi à 10h",
         ] {
             assert!(SYSTEM_PROMPT.contains(needle), "prompt missing: {needle}");
         }
+        for removed in [
+            "Short sentence-case topic phrase",
+            "buy tape, nails, and glue tomorrow, gate pin is 73-19",
+            "ONLY for real personal actions, reminders, or errands",
+        ] {
+            assert!(
+                !SYSTEM_PROMPT.contains(removed),
+                "old v8 prompt text still present: {removed}"
+            );
+        }
     }
 
     #[test]
-    fn prompt_has_no_worked_examples() {
-        // v4 (ADR-0098): examples hijack high-fidelity quants.
-        assert!(!SYSTEM_PROMPT.contains("EXAMPLE of correct output"));
-        assert!(!SYSTEM_PROMPT.contains("EXAMPLE for the note"));
-    }
-
-    #[test]
-    fn prompt_v7b_avoids_leaking_examples_and_tightens_image_and_due_gates() {
-        // v7b (2026-12-16): no concrete clock times or named languages that
-        // hijack outputs, symmetrical IMAGE GATE, strict date-only due_text,
-        // and pure reference info contrast.
+    fn prompt_v8b_has_no_persona_or_legacy_v7_text() {
+        assert!(!SYSTEM_PROMPT.contains("You are"));
+        assert!(!SYSTEM_PROMPT.contains("local capture assistant"));
+        assert!(!SYSTEM_PROMPT.contains("user"));
+        assert!(!SYSTEM_PROMPT.contains("User"));
+        assert!(!SYSTEM_PROMPT.contains("IMAGE GATE"));
+        assert!(!SYSTEM_PROMPT.contains("[Music]"));
+        assert!(!SYSTEM_PROMPT.contains("[silence]"));
         assert!(!SYSTEM_PROMPT.contains("14:35"));
         assert!(!SYSTEM_PROMPT.contains("07:00"));
         assert!(!SYSTEM_PROMPT.contains("Spanish"));
-        assert!(SYSTEM_PROMPT.contains("if no day or time is stated, omit \"due_text\""));
+    }
+
+    #[test]
+    fn vision_gate_prompt_is_exact_and_strict() {
+        for needle in [
+            "Inspect the image and output ONLY one JSON object with keys: \"screen_type\", \"discard_reason\", \"ocr_text\", \"scene\".",
+            "\"screen_type\" must be one of: \"lockscreen\", \"homescreen\", \"essencia_ui\", \"useful_content\".",
+            "\"discard_reason\": null if \"screen_type\" is \"useful_content\"; otherwise a short phrase (e.g. \"Phone lockscreen\").",
+            "\"ocr_text\": transcribe all salient visible text verbatim",
+            "\"scene\": one short plain sentence describing the main subject. Never start with \"Screenshot of\".",
+        ] {
+            assert!(
+                VISION_GATE_PROMPT.contains(needle),
+                "vision gate prompt missing: {needle}"
+            );
+        }
+        assert!(!VISION_GATE_PROMPT.contains("[Music]"));
+    }
+
+    #[test]
+    fn json_schemas_are_valid_and_select_by_prompt() {
+        let extraction: serde_json::Value =
+            serde_json::from_str(EXTRACTION_JSON_SCHEMA).expect("extraction schema JSON");
+        assert_eq!(extraction["type"], "object");
+        for key in ["title", "summary", "tags", "extracted_tasks"] {
+            assert!(
+                extraction["required"]
+                    .as_array()
+                    .expect("required")
+                    .iter()
+                    .any(|v| v == key),
+                "schema missing required {key}"
+            );
+        }
+        assert_eq!(extraction["additionalProperties"], false);
+        assert_eq!(extraction["properties"]["tags"]["maxItems"], 4);
         assert!(
-            SYSTEM_PROMPT
-                .contains("preserve exact codes, IDs, numbers, addresses, and URLs verbatim")
+            extraction["properties"]["tags"].get("minItems").is_none(),
+            "tags must allow fewer than two items"
         );
-        assert!(
-            SYSTEM_PROMPT
-                .contains("Match the language of the note (never translate to another language)")
+        let task_schema = &extraction["properties"]["extracted_tasks"]["items"];
+        assert_eq!(task_schema["additionalProperties"], false);
+        assert_eq!(
+            task_schema["properties"]["due_text"]["type"],
+            serde_json::json!(["string", "null"])
         );
-        assert!(SYSTEM_PROMPT.contains("IMAGE GATE:"));
-        assert!(SYSTEM_PROMPT.contains("Pure reference info"));
+
+        let vision: serde_json::Value =
+            serde_json::from_str(VISION_GATE_JSON_SCHEMA).expect("vision schema JSON");
+        let enums = vision["properties"]["screen_type"]["enum"]
+            .as_array()
+            .expect("enum");
+        assert_eq!(
+            enums,
+            &vec![
+                serde_json::json!("lockscreen"),
+                serde_json::json!("homescreen"),
+                serde_json::json!("essencia_ui"),
+                serde_json::json!("useful_content"),
+            ]
+        );
+
+        assert_eq!(
+            json_schema_for_system_prompt(SYSTEM_PROMPT),
+            Some(EXTRACTION_JSON_SCHEMA)
+        );
+        let with_extra = system_prompt_with_extra_instructions("Prefer short titles.");
+        assert_eq!(
+            json_schema_for_system_prompt(&with_extra),
+            Some(EXTRACTION_JSON_SCHEMA)
+        );
+        assert_eq!(
+            json_schema_for_system_prompt(VISION_GATE_PROMPT),
+            Some(VISION_GATE_JSON_SCHEMA)
+        );
+        assert_eq!(json_schema_for_system_prompt("custom"), None);
     }
 
     #[test]
