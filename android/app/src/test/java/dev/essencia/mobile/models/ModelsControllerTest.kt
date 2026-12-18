@@ -270,6 +270,22 @@ class ModelsControllerTest {
             filesDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun availableStorageBytesResolvesPositiveSpaceForUncreatedDirectory() {
+        val tempRoot = kotlin.io.path.createTempDirectory("models-storage-test").toFile()
+        try {
+            val uncreatedModelsDir = File(tempRoot, "nested/models")
+            assertFalse(uncreatedModelsDir.exists())
+            // Raw File.usableSpace returns 0L when a directory does not exist
+            // yet; ModelsDiskProbe.availableStorageBytes must create/walk up
+            // so fresh installs do not falsely claim zero free space.
+            val bytes = ModelsDiskProbe.availableStorageBytes(uncreatedModelsDir)
+            assertTrue("expected positive usableSpace, got $bytes", bytes > 0L)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }
 
 /**

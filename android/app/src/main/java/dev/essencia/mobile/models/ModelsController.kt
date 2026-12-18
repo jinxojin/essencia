@@ -146,6 +146,16 @@ internal object ModelsDiskProbe {
     ): Set<String> = refs.filterTo(mutableSetOf()) { ref ->
         !isRefInstalled(ref, modelsDir, customDir)
     }
+
+    /** Ensure [dir] (or an existing ancestor) exists before querying
+     *  `usableSpace`: Android returns `0L` for uncreated directories,
+     *  which falsely blocked downloads on fresh installs. */
+    fun availableStorageBytes(dir: File): Long {
+        dir.mkdirs()
+        val existing = generateSequence(dir) { it.parentFile }
+            .firstOrNull { it.exists() } ?: dir
+        return existing.usableSpace
+    }
 }
 
 /**
@@ -609,10 +619,14 @@ class ModelsController(
                         break
                     }
                     val needed = withContext(ioDispatcher) {
-                        model.sizeBytes -
-                            File(modelsDir, model.fileName + ".part").length()
+                        (
+                            model.sizeBytes -
+                                File(modelsDir, model.fileName + ".part").length()
+                            ).coerceAtLeast(0L)
                     }
-                    val usableSpace = withContext(ioDispatcher) { modelsDir.usableSpace }
+                    val usableSpace = withContext(ioDispatcher) {
+                        ModelsDiskProbe.availableStorageBytes(modelsDir)
+                    }
                     if (usableSpace < needed + 50_000_000L) {
                         setMessage(
                             "Not enough free space on this phone " +
