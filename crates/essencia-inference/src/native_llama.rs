@@ -239,6 +239,30 @@ pub fn generate_measured(
     generate_measured_with_schema(model_path, prompt, config, temperature, None)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PrefillToken {
+    pos: usize,
+    is_last_token: bool,
+}
+
+fn prefill_batches(prompt_len: usize, n_batch: usize) -> Vec<Vec<PrefillToken>> {
+    let n_batch = n_batch.max(1);
+    let mut batches = Vec::new();
+    let mut pos = 0usize;
+    while pos < prompt_len {
+        let end = pos.saturating_add(n_batch).min(prompt_len);
+        let batch = (pos..end)
+            .map(|token_pos| PrefillToken {
+                pos: token_pos,
+                is_last_token: token_pos + 1 == prompt_len,
+            })
+            .collect();
+        batches.push(batch);
+        pos = end;
+    }
+    batches
+}
+
 fn generate_measured_with_schema(
     model_path: &str,
     prompt: &str,
@@ -291,12 +315,26 @@ fn generate_measured_with_schema(
     let max_new = (config.max_tokens as usize).min(budget);
 
     let prefill_started = Instant::now();
-    let mut batch = LlamaBatch::new(prompt_tokens.len(), 1);
-    batch
-        .add_sequence(&prompt_tokens, 0, false)
-        .map_err(|err| unavailable(format!("llama.cpp batch failed: {err}")))?;
-    ctx.decode(&mut batch)
-        .map_err(|err| unavailable(format!("llama.cpp prefill failed: {err}")))?;
+    let n_batch = usize::try_from(ctx.n_batch()).unwrap_or(1).max(1);
+    let batches = prefill_batches(prompt_tokens.len(), n_batch);
+    let batch_capacity = batches.iter().map(Vec::len).max().unwrap_or(1);
+    let mut batch = LlamaBatch::new(batch_capacity, 1);
+    for planned in &batches {
+        batch.clear();
+        for entry in planned {
+            let token_pos = i32::try_from(entry.pos).unwrap_or(i32::MAX);
+            batch
+                .add(
+                    prompt_tokens[entry.pos],
+                    token_pos,
+                    &[0],
+                    entry.is_last_token,
+                )
+                .map_err(|err| unavailable(format!("llama.cpp batch failed: {err}")))?;
+        }
+        ctx.decode(&mut batch)
+            .map_err(|err| unavailable(format!("llama.cpp prefill failed: {err}")))?;
+    }
     let prefill_ms = prefill_started.elapsed().as_millis() as u64;
 
     let mut sampler = build_sampler(&model, temperature, schema)?;
@@ -681,6 +719,38 @@ mod tests {
                 .expect("schema must convert to llama.cpp grammar");
             assert!(grammar.contains("root"));
         }
+    }
+
+    #[test]
+    fn prefill_chunks_by_n_batch_and_marks_only_final_token_logits() {
+        let batches = prefill_batches(5000, 2048);
+        assert_eq!(batches.len(), 3);
+        let ranges: Vec<(usize, usize)> = batches
+            .iter()
+            .map(|batch| (batch[0].pos, batch[batch.len() - 1].pos + 1))
+            .collect();
+        assert_eq!(ranges, vec![(0, 2048), (2048, 4096), (4096, 5000)]);
+        assert_eq!(
+            batches.iter().map(Vec::len).collect::<Vec<_>>(),
+            vec![2048, 2048, 904]
+        );
+        let mut expected_pos = 0usize;
+        for batch in &batches {
+            for entry in batch {
+                assert_eq!(entry.pos, expected_pos);
+                assert_eq!(entry.is_last_token, expected_pos == 4999);
+                expected_pos += 1;
+            }
+        }
+        assert_eq!(expected_pos, 5000);
+
+        // n_batch = 0 is clamped to 1 so each chunk still advances.
+        let tiny = prefill_batches(3, 0);
+        assert_eq!(tiny.len(), 3);
+        assert_eq!(tiny.iter().map(Vec::len).collect::<Vec<_>>(), vec![1, 1, 1]);
+        assert!(!tiny[0][0].is_last_token);
+        assert!(!tiny[1][0].is_last_token);
+        assert!(tiny[2][0].is_last_token);
     }
 }
 
