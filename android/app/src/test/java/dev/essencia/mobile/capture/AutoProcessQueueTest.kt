@@ -116,4 +116,17 @@ class AutoProcessQueueTest {
         assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
         assertNull(AutoProcessQueue.peekVia(storage))
     }
+
+    @Test
+    fun claimNextPopsHeadAtomicallyBeforeExecution() {
+        val storage = MemoryStorage()
+        AutoProcessQueue.enqueueVia(storage, "first")
+        AutoProcessQueue.enqueueVia(storage, "second")
+
+        assertEquals("first", AutoProcessQueue.claimNextVia(storage))
+        assertEquals(listOf("second"), AutoProcessQueue.pendingVia(storage))
+        assertEquals("second", AutoProcessQueue.claimNextVia(storage))
+        assertNull(AutoProcessQueue.claimNextVia(storage))
+        assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
+    }
 }

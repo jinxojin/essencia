@@ -551,6 +551,9 @@ class CaptureProcessor(
         val currentTransport = getTransport() ?: return
         val currentHandle = getHandle() ?: return
         processingNoteId = note.id
+        // Dequeue before entering native inference so a native abort/OOM
+        // never leaves the offending capture stuck at the queue head.
+        AutoProcessQueue.remove(context, note.id)
         scope.launch {
             try {
                 val blobDir = File(
@@ -612,7 +615,6 @@ class CaptureProcessor(
                 if (processingNoteId == note.id) {
                     processingNoteId = null
                 }
-                AutoProcessQueue.remove(context, note.id)
                 onDone()
             }
         }
@@ -620,17 +622,18 @@ class CaptureProcessor(
 
     /** Drain the persistent auto-process queue while foreground. */
     fun drainQueue() {
-        if (processingNoteId != null) return
-        if (getHandle() == null || !notesLoaded) return
-        if (!AutoProcessQueue.isEnabled(context)) return
-        val nextId = AutoProcessQueue.peek(context) ?: return
-        val note = getNotes().firstOrNull { it.id == nextId }
-        if (note == null) {
-            AutoProcessQueue.remove(context, nextId)
-            drainQueue()
-            return
-        }
-        processNote(note) { drainQueue() }
+        drainQueueNext(
+            storage = AutoProcessQueue.storageFor(context),
+            canDrain = {
+                processingNoteId == null &&
+                    getHandle() != null &&
+                    getTransport() != null &&
+                    notesLoaded &&
+                    AutoProcessQueue.isEnabled(context)
+            },
+            findNote = { id -> getNotes().firstOrNull { it.id == id } },
+            startProcess = { note, onDone -> processNote(note, onDone) },
+        )
     }
 
     fun maybeAutoProcess(captureId: String) {
@@ -879,4 +882,23 @@ fun rememberCaptureProcessor(
         onDispose { processor.unloadEngine() }
     }
     return processor
+}
+
+/**
+ * Pure drain coordinator shared between [CaptureProcessor.drainQueue] and JVM
+ * unit tests: verifies readiness before atomically claiming the queue head so
+ * a native abort/OOM mid-inference never leaves the capture stuck at head.
+ */
+internal fun drainQueueNext(
+    storage: AutoProcessQueue.QueueStorage,
+    canDrain: () -> Boolean,
+    findNote: (String) -> CaptureFfi?,
+    startProcess: (CaptureFfi, () -> Unit) -> Unit,
+) {
+    while (canDrain()) {
+        val nextId = AutoProcessQueue.claimNextVia(storage) ?: return
+        val note = findNote(nextId) ?: continue
+        startProcess(note) { drainQueueNext(storage, canDrain, findNote, startProcess) }
+        return
+    }
 }

@@ -70,6 +70,18 @@ object AutoProcessQueue {
     internal fun peekVia(storage: QueueStorage): String? =
         decode(storage.read()).firstOrNull()
 
+    /** Atomically pop the head capture id before native inference starts
+     *  so a native crash or OOM mid-run cannot re-trigger a boot loop. */
+    fun claimNext(context: Context): String? = claimNextVia(storageFor(context))
+
+    @Synchronized
+    internal fun claimNextVia(storage: QueueStorage): String? {
+        val queue = decode(storage.read()).toMutableList()
+        val head = queue.removeFirstOrNull() ?: return null
+        storage.write(encode(queue))
+        return head
+    }
+
     fun remove(context: Context, captureId: String) =
         removeVia(storageFor(context), captureId)
 
@@ -85,7 +97,7 @@ object AutoProcessQueue {
     @Synchronized
     internal fun pendingVia(storage: QueueStorage): List<String> = decode(storage.read())
 
-    private fun storageFor(context: Context): QueueStorage {
+    internal fun storageFor(context: Context): QueueStorage {
         val store = prefs(context)
         return object : QueueStorage {
             override fun read(): String? = store.getString(KEY_QUEUE, null)

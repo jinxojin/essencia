@@ -1,0 +1,162 @@
+package dev.essencia.mobile.home
+
+import dev.essencia.mobile.capture.AutoProcessQueue
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import uniffi.essencia_core.CaptureFfi
+
+/** JVM tests for [drainQueueNext] crash-loop and queue-draining semantics. */
+class CaptureProcessorTest {
+
+    private class MemoryStorage : AutoProcessQueue.QueueStorage {
+        private val raw = AtomicReference<String?>(null)
+
+        override fun read(): String? = raw.get()
+
+        override fun write(raw: String) {
+            this.raw.set(raw)
+        }
+    }
+
+    private fun fakeCapture(id: String): CaptureFfi =
+        CaptureFfi(
+            id = id,
+            sourceId = "local",
+            kind = "note",
+            title = "Capture $id",
+            summary = "",
+            body = "Body $id",
+            createdAt = null,
+            audioPath = null,
+            audioAsset = null,
+            audioDuration = null,
+            transcript = null,
+            imageCaption = null,
+            imageAsset = null,
+            aiStatus = "pending",
+            aiDiscardedImage = false,
+            tags = emptyList(),
+            aiHlc = "",
+            aiOriginDevice = "",
+            links = emptyList(),
+            collectionIds = emptyList(),
+            trashedAt = null,
+            hlc = "",
+            originDevice = "",
+            deleted = false,
+        )
+
+    @Test
+    fun drainDoesNotReprocessCaptureAfterMidFlightCrash() {
+        val storage = MemoryStorage()
+        AutoProcessQueue.enqueueVia(storage, "poison-cap")
+        AutoProcessQueue.enqueueVia(storage, "healthy-cap")
+        val notes = mapOf(
+            "poison-cap" to fakeCapture("poison-cap"),
+            "healthy-cap" to fakeCapture("healthy-cap"),
+        )
+
+        val attempted = mutableListOf<String>()
+        var crashed = false
+        try {
+            drainQueueNext(
+                storage = storage,
+                canDrain = { true },
+                findNote = { notes[it] },
+                startProcess = { note, _ ->
+                    attempted += note.id
+                    // Simulate native SIGABRT / process death before onDone/finally runs.
+                    throw AssertionError("simulated native crash")
+                },
+            )
+        } catch (_: AssertionError) {
+            crashed = true
+        }
+
+        assertTrue(crashed)
+        assertEquals(listOf("poison-cap"), attempted)
+        // Crucial: poison-cap was already popped before native execution,
+        // so reopening the app will process healthy-cap instead of looping.
+        assertEquals(listOf("healthy-cap"), AutoProcessQueue.pendingVia(storage))
+
+        val reopenedAttempted = mutableListOf<String>()
+        drainQueueNext(
+            storage = storage,
+            canDrain = { true },
+            findNote = { notes[it] },
+            startProcess = { note, onDone ->
+                reopenedAttempted += note.id
+                onDone()
+            },
+        )
+        assertEquals(listOf("healthy-cap"), reopenedAttempted)
+        assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
+    }
+
+    @Test
+    fun drainSkipsClaimWhenNotReadyOrDisabled() {
+        val storage = MemoryStorage()
+        AutoProcessQueue.enqueueVia(storage, "cap-1")
+        val called = mutableListOf<String>()
+
+        drainQueueNext(
+            storage = storage,
+            canDrain = { false },
+            findNote = { fakeCapture(it) },
+            startProcess = { note, _ -> called += note.id },
+        )
+
+        assertTrue(called.isEmpty())
+        assertEquals(listOf("cap-1"), AutoProcessQueue.pendingVia(storage))
+    }
+
+    @Test
+    fun drainSkipsMissingNotesAndProcessesNextValidNote() {
+        val storage = MemoryStorage()
+        AutoProcessQueue.enqueueVia(storage, "missing-1")
+        AutoProcessQueue.enqueueVia(storage, "missing-2")
+        AutoProcessQueue.enqueueVia(storage, "valid-3")
+        val notes = mapOf("valid-3" to fakeCapture("valid-3"))
+
+        val processed = mutableListOf<String>()
+        drainQueueNext(
+            storage = storage,
+            canDrain = { true },
+            findNote = { notes[it] },
+            startProcess = { note, onDone ->
+                processed += note.id
+                onDone()
+            },
+        )
+
+        assertEquals(listOf("valid-3"), processed)
+        assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
+    }
+
+    @Test
+    fun drainProcessesMultipleCapturesInFifoOrder() {
+        val storage = MemoryStorage()
+        AutoProcessQueue.enqueueVia(storage, "cap-1")
+        AutoProcessQueue.enqueueVia(storage, "cap-2")
+        val notes = mapOf(
+            "cap-1" to fakeCapture("cap-1"),
+            "cap-2" to fakeCapture("cap-2"),
+        )
+
+        val processed = mutableListOf<String>()
+        drainQueueNext(
+            storage = storage,
+            canDrain = { true },
+            findNote = { notes[it] },
+            startProcess = { note, onDone ->
+                processed += note.id
+                onDone()
+            },
+        )
+
+        assertEquals(listOf("cap-1", "cap-2"), processed)
+        assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
+    }
+}
