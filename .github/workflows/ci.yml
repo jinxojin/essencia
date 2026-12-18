@@ -38,6 +38,8 @@ jobs:
         run: cargo clippy --all-targets --all-features -- -D warnings
       - name: Test (default features)
         run: cargo test
+      - name: Test (native-llama feature — grammar & prefill)
+        run: cargo test -p essencia-inference --features native-llama
       - name: Test (iroh feature)
         run: cargo test -p essencia-transport --features iroh
       - name: Test (LAN discovery feature)

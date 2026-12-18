@@ -343,8 +343,10 @@ fn generate_measured_with_schema(
     let mut output: Vec<llama_cpp_2::token::LlamaToken> = Vec::new();
     let mut first_token_ms = prefill_ms;
     for _ in 0..max_new {
+        // `LlamaSampler::sample` calls `llama_sampler_accept` internally; calling
+        // `sampler.accept(token)` again double-feeds grammar samplers and aborts
+        // with `GGML_ASSERT(!stacks.empty())`.
         let token = sampler.sample(&ctx, -1);
-        sampler.accept(token);
         if vocab.is_eog(token) {
             break;
         }
@@ -552,8 +554,10 @@ pub fn generate_with_image_with_schema(
     let mut sampler = build_sampler(&model, temperature, schema)?;
     let mut output: Vec<llama_cpp_2::token::LlamaToken> = Vec::new();
     for _ in 0..max_new {
+        // `LlamaSampler::sample` calls `llama_sampler_accept` internally; calling
+        // `sampler.accept(token)` again double-feeds grammar samplers and aborts
+        // with `GGML_ASSERT(!stacks.empty())`.
         let token = sampler.sample(&ctx, -1);
-        sampler.accept(token);
         if vocab.is_eog(token) {
             break;
         }
@@ -752,6 +756,211 @@ mod tests {
         assert!(!tiny[1][0].is_last_token);
         assert!(tiny[2][0].is_last_token);
     }
+
+    fn write_test_gguf_string(buf: &mut Vec<u8>, s: &str) {
+        buf.extend_from_slice(&(s.len() as u64).to_le_bytes());
+        buf.extend_from_slice(s.as_bytes());
+    }
+
+    fn align_up(buf: &mut Vec<u8>, alignment: usize) {
+        let rem = buf.len() % alignment;
+        if rem != 0 {
+            buf.resize(buf.len() + (alignment - rem), 0);
+        }
+    }
+
+    /// Build a minimal valid 1-layer F32 GGUF v3 file in temp storage so
+    /// CI (`--features native-llama`) exercises real `llama.cpp` model
+    /// loading, chunked prefill, and `LlamaSampler::grammar` decode
+    /// without external model weights.
+    fn write_synthetic_llama_gguf(path: &Path) {
+        const ALIGNMENT: usize = 32;
+        const N_EMBD: usize = 16;
+        const N_FF: usize = 32;
+
+        // SPM requires `<unk>`, `<s>`, `</s>`, BYTE fallback `<0x00>..<0xFF>`
+        // (type 6) so `byte_to_token` never throws, plus normal ASCII tokens
+        // (type 1) so `llama_grammar` matches JSON delimiters cleanly.
+        let mut tokens: Vec<(String, i32)> = vec![
+            ("<unk>".into(), 3),
+            ("<s>".into(), 3),
+            ("</s>".into(), 3),
+            ("\n".into(), 1),
+            ("\u{2581}".into(), 1),
+        ];
+        for b in 0u8..=255u8 {
+            tokens.push((format!("<0x{b:02X}>"), 6));
+        }
+        for b in 32u8..=126u8 {
+            tokens.push(((b as char).to_string(), 1));
+        }
+        let n_vocab = tokens.len();
+
+        let kv_count: u64 = 16;
+        let tensor_specs: [(&str, &[usize]); 11] = [
+            ("token_embd.weight", &[N_EMBD, n_vocab]),
+            ("output_norm.weight", &[N_EMBD]),
+            ("blk.0.attn_norm.weight", &[N_EMBD]),
+            ("blk.0.attn_q.weight", &[N_EMBD, N_EMBD]),
+            ("blk.0.attn_k.weight", &[N_EMBD, N_EMBD]),
+            ("blk.0.attn_v.weight", &[N_EMBD, N_EMBD]),
+            ("blk.0.attn_output.weight", &[N_EMBD, N_EMBD]),
+            ("blk.0.ffn_norm.weight", &[N_EMBD]),
+            ("blk.0.ffn_gate.weight", &[N_EMBD, N_FF]),
+            ("blk.0.ffn_down.weight", &[N_FF, N_EMBD]),
+            ("blk.0.ffn_up.weight", &[N_EMBD, N_FF]),
+        ];
+
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"GGUF");
+        buf.extend_from_slice(&3u32.to_le_bytes());
+        buf.extend_from_slice(&(tensor_specs.len() as u64).to_le_bytes());
+        buf.extend_from_slice(&kv_count.to_le_bytes());
+
+        let write_u32 = |b: &mut Vec<u8>, k: &str, v: u32| {
+            write_test_gguf_string(b, k);
+            b.extend_from_slice(&4u32.to_le_bytes());
+            b.extend_from_slice(&v.to_le_bytes());
+        };
+        let write_bool = |b: &mut Vec<u8>, k: &str, v: bool| {
+            write_test_gguf_string(b, k);
+            b.extend_from_slice(&7u32.to_le_bytes());
+            b.push(u8::from(v));
+        };
+        let write_f32 = |b: &mut Vec<u8>, k: &str, v: f32| {
+            write_test_gguf_string(b, k);
+            b.extend_from_slice(&6u32.to_le_bytes());
+            b.extend_from_slice(&v.to_le_bytes());
+        };
+        let write_str = |b: &mut Vec<u8>, k: &str, v: &str| {
+            write_test_gguf_string(b, k);
+            b.extend_from_slice(&8u32.to_le_bytes());
+            write_test_gguf_string(b, v);
+        };
+
+        write_str(&mut buf, "general.architecture", "llama");
+        write_u32(&mut buf, "llama.context_length", 4096);
+        write_u32(&mut buf, "llama.embedding_length", N_EMBD as u32);
+        write_u32(&mut buf, "llama.block_count", 1);
+        write_u32(&mut buf, "llama.feed_forward_length", N_FF as u32);
+        write_u32(&mut buf, "llama.attention.head_count", 1);
+        write_u32(&mut buf, "llama.attention.head_count_kv", 1);
+        write_f32(&mut buf, "llama.attention.layer_norm_rms_epsilon", 1e-5);
+        write_str(&mut buf, "tokenizer.ggml.model", "llama");
+
+        write_test_gguf_string(&mut buf, "tokenizer.ggml.tokens");
+        buf.extend_from_slice(&9u32.to_le_bytes());
+        buf.extend_from_slice(&8u32.to_le_bytes());
+        buf.extend_from_slice(&(n_vocab as u64).to_le_bytes());
+        for (tok, _) in &tokens {
+            write_test_gguf_string(&mut buf, tok);
+        }
+
+        write_test_gguf_string(&mut buf, "tokenizer.ggml.scores");
+        buf.extend_from_slice(&9u32.to_le_bytes());
+        buf.extend_from_slice(&6u32.to_le_bytes());
+        buf.extend_from_slice(&(n_vocab as u64).to_le_bytes());
+        for _ in 0..n_vocab {
+            buf.extend_from_slice(&0.0f32.to_le_bytes());
+        }
+
+        write_test_gguf_string(&mut buf, "tokenizer.ggml.token_type");
+        buf.extend_from_slice(&9u32.to_le_bytes());
+        buf.extend_from_slice(&5u32.to_le_bytes());
+        buf.extend_from_slice(&(n_vocab as u64).to_le_bytes());
+        for &(_, kind) in &tokens {
+            buf.extend_from_slice(&kind.to_le_bytes());
+        }
+
+        write_u32(&mut buf, "tokenizer.ggml.bos_token_id", 1);
+        write_u32(&mut buf, "tokenizer.ggml.eos_token_id", 2);
+        write_u32(&mut buf, "tokenizer.ggml.unknown_token_id", 0);
+        write_bool(&mut buf, "tokenizer.ggml.add_space_prefix", false);
+
+        let mut data_offset: u64 = 0;
+        let mut tensor_bytes = Vec::new();
+        for (name, dims) in tensor_specs {
+            write_test_gguf_string(&mut buf, name);
+            buf.extend_from_slice(&(dims.len() as u32).to_le_bytes());
+            for &d in dims {
+                buf.extend_from_slice(&(d as u64).to_le_bytes());
+            }
+            buf.extend_from_slice(&0u32.to_le_bytes());
+            buf.extend_from_slice(&data_offset.to_le_bytes());
+
+            let elems: usize = dims.iter().product();
+            let byte_len = elems * 4;
+            let val: f32 = if name.ends_with("norm.weight") {
+                1.0
+            } else {
+                0.0
+            };
+            for _ in 0..elems {
+                tensor_bytes.extend_from_slice(&val.to_le_bytes());
+            }
+            let padded = byte_len.next_multiple_of(ALIGNMENT);
+            tensor_bytes.resize(tensor_bytes.len() + (padded - byte_len), 0);
+            data_offset += padded as u64;
+        }
+        align_up(&mut buf, ALIGNMENT);
+        buf.extend_from_slice(&tensor_bytes);
+        std::fs::write(path, &buf).expect("write synthetic GGUF");
+    }
+
+    #[test]
+    fn grammar_and_chunked_prefill_work_on_synthetic_gguf() {
+        let model_path = std::env::temp_dir().join("essencia_synthetic_native_llama_test.gguf");
+        write_synthetic_llama_gguf(&model_path);
+        let path_str = model_path.to_str().expect("utf8 path");
+
+        // 1. Real LlamaSampler::grammar decode across both prompt schemas:
+        // would abort with `GGML_ASSERT(!stacks.empty())` on token 1 if
+        // `sample()` + `accept()` double-fed the grammar state.
+        for schema in [
+            crate::prompt::EXTRACTION_JSON_SCHEMA,
+            crate::prompt::VISION_GATE_JSON_SCHEMA,
+        ] {
+            let config = LlamaConfig {
+                n_ctx: 4096,
+                threads: 2,
+                gpu_layers: 0,
+                max_tokens: 16,
+            };
+            let stats = generate_measured_with_schema(
+                path_str,
+                "Call dentist tomorrow",
+                &config,
+                0.1,
+                Some(schema),
+            )
+            .expect("grammar-constrained decode must not fail or double-accept abort");
+            assert!(
+                stats.text.starts_with('{'),
+                "expected grammar-constrained output to start with '{{', got {:?}",
+                stats.text
+            );
+        }
+
+        // 2. Real multi-batch chunked prefill (> default n_batch=2048).
+        let long_prompt = "ab ".repeat(800);
+        let prefill_config = LlamaConfig {
+            n_ctx: 4096,
+            threads: 2,
+            gpu_layers: 0,
+            max_tokens: 4,
+        };
+        let prefill_stats =
+            generate_measured_with_schema(path_str, &long_prompt, &prefill_config, 0.0, None)
+                .expect("multi-batch prefill must decode cleanly");
+        assert!(
+            prefill_stats.prompt_tokens > 2048,
+            "expected > 2048 tokens to exercise chunked prefill, got {}",
+            prefill_stats.prompt_tokens
+        );
+
+        unload_text_engine();
+        let _ = std::fs::remove_file(&model_path);
+    }
 }
 
 #[cfg(test)]
@@ -809,6 +1018,39 @@ mod spike_tests {
             "post-unload generation produced text"
         );
         unload_text_engine();
+    }
+
+    /// Regression proof for the v0.3.0 double-accept grammar abort:
+    /// runs `generate_text_with_schema` with `EXTRACTION_JSON_SCHEMA`
+    /// end-to-end against a real Qwen3.5 GGUF (`LlamaSampler::sample`
+    /// already accepts tokens internally; calling `accept` again
+    /// emptied `grammar.stacks` and aborted on token 1).
+    #[test]
+    #[ignore = "requires an instruction GGUF via ESSENCIA_SPIKE_GGUF"]
+    fn spike_extraction_schema_completes_without_double_accept() {
+        let model = std::env::var("ESSENCIA_SPIKE_GGUF")
+            .expect("set ESSENCIA_SPIKE_GGUF to a Qwen3.5 GGUF path");
+        let prompt = crate::prompt::build_chat_prompt(
+            crate::prompt::SYSTEM_PROMPT,
+            "Call dentist tomorrow",
+            false,
+        );
+        let config = LlamaConfig {
+            max_tokens: 256,
+            ..LlamaConfig::default()
+        };
+        let raw = generate_text_with_schema(
+            &model,
+            &prompt,
+            &config,
+            0.1,
+            Some(crate::prompt::EXTRACTION_JSON_SCHEMA),
+        )
+        .expect("grammar-constrained generation must not abort");
+        assert!(
+            crate::extraction::parse_llm_json(&raw).is_ok(),
+            "expected valid extraction JSON, got: {raw:?}"
+        );
     }
 
     /// Slice-5 host proof: loads a multimodal GGUF + projector and
