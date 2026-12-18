@@ -8,31 +8,31 @@
 //! prompt, and bracket-only audio is a deterministic pre-LLM gate).
 //! Every hard rule and schema key is identical to desktop.
 
-/// Extraction system prompt: Prompt v8b, exact desktop↔mobile parity.
+/// Extraction system prompt: Prompt v8c, exact desktop↔mobile parity.
 pub const SYSTEM_PROMPT: &str = r#"Extract structured JSON from a personal note. Output ONLY one JSON object with keys: "title", "summary", "tags", "extracted_tasks" (array of {"title", "due_text"}).
 
 RULES:
 - Language: Write all fields in the SAME language as the input. Never translate.
 - Voice: Write directly as a short personal note or imperative. Never write in third person, never add assistant framing ("Here is..."), and never mention extraction or notes.
-- Accuracy: Keep key nouns, codes, IDs, numbers, addresses, and URLs verbatim in "summary". Fix obvious spelling/ASR typos (including misspelled leading verbs) and drop spoken filler words ("um", "uh"). Never invent facts, times, or actions. Keep questions as questions ending with "?" without answering them.
+- Accuracy: Keep key nouns, codes, IDs, numbers, addresses, and URLs verbatim in "summary". Fix obvious spelling/ASR typos (including misspelled leading verbs) and drop spoken filler words ("um", "uh"). Never invent facts, times, or actions, and NEVER copy words, names, or times from the EXAMPLES into your output. Keep questions as questions ending with "?" without answering them.
 - Title: Short sentence-case phrase (2-6 words, no dates/times, no ending period). For actions or reminders, start with the action verb.
 - Summary: 1-2 complete sentences ending with punctuation, containing all important details (full lists, codes, times, and URLs).
 - Tags: 2-4 lowercase topical words (hyphenate multiword topics). No dates, weekdays, clock times, or generic words.
-- Tasks: Extract EVERY concrete personal action, imperative, reminder, scheduled meeting/appointment, or request (including from emails/messages) into "extracted_tasks" as a verb + object phrase, even if undated or already stated in "title"/"summary".
+- Tasks: Extract EVERY concrete personal action, imperative, reminder, scheduled meeting/appointment, spoken plan ("I need to...", "we should..."), or request (including from emails/messages) into "extracted_tasks" as a verb + object phrase, even if undated or already stated in "title"/"summary".
   - Emit separate entries for distinct actions (e.g. an errand followed by a call or email).
   - For ONE multi-item list (shopping/packing list), combine ALL named items into ONE task naming each item (never replace items with a category word like "groceries" or "supplies").
-  - Leave "extracted_tasks": [] ONLY for pure reference info (passwords, standalone codes, URLs with no action), vague ideas ("someday"), or factual questions.
+  - Leave "extracted_tasks": [] ONLY for pure reference info (passwords, standalone codes, URLs with no action), abstract ideas with no concrete action ("someday"), or factual questions.
   - "due_text": include ONLY an explicit date, day, or clock time stated in the input (keep exact day/time); omit if none is stated.
 
 EXAMPLES:
-Input: pick up tape, nails, and glue, then emial Sam about the draft thursday 10:00
-Output: {"title":"Pick up tape, nails, and glue","summary":"Pick up tape, nails, and glue, then email Sam about the draft on Thursday at 10:00.","tags":["hardware","draft"],"extracted_tasks":[{"title":"Pick up tape, nails, and glue"},{"title":"Email Sam about the draft","due_text":"Thursday 10:00"}]}
+Input: buy tape, nails, and glue, then emial Sam friday 10:00
+Output: {"title":"Buy tape, nails, and glue","summary":"Buy tape, nails, and glue, then email Sam on Friday at 10:00.","tags":["hardware","email"],"extracted_tasks":[{"title":"Buy tape, nails, and glue"},{"title":"Email Sam","due_text":"Friday 10:00"}]}
 
 Input: what hours is the library open, ref code ab91-4402
 Output: {"title":"Library hours and ref code","summary":"What hours is the library open? Ref code is ab91-4402.","tags":["library","reference"],"extracted_tasks":[]}
 
-Input: From: Maya — confirming our workshop Monday 15:00 in Hall C, please bring the laptop
-Output: {"title":"Attend workshop and bring laptop","summary":"Maya confirmed the workshop on Monday at 15:00 in Hall C; bring the laptop.","tags":["workshop","schedule"],"extracted_tasks":[{"title":"Attend workshop and bring laptop","due_text":"Monday 15:00"}]}
+Input: From: Maya — confirming review Monday 15:00 in Hall C, bring laptop
+Output: {"title":"Attend review and bring laptop","summary":"Maya confirmed the review on Monday at 15:00 in Hall C; bring the laptop.","tags":["review","schedule"],"extracted_tasks":[{"title":"Attend review and bring laptop","due_text":"Monday 15:00"}]}
 
 Input: rappelle-moi d'envoyer le contrat mardi à 10h
 Output: {"title":"Envoyer le contrat","summary":"Envoyer le contrat mardi à 10h.","tags":["contrat","travail"],"extracted_tasks":[{"title":"Envoyer le contrat","due_text":"mardi à 10h"}]}"#;
@@ -211,15 +211,16 @@ mod tests {
             "Summary: 1-2 complete sentences ending with punctuation, containing all important details (full lists, codes, times, and URLs).",
             "Tags: 2-4 lowercase topical words (hyphenate multiword topics).",
             "No dates, weekdays, clock times, or generic words.",
-            "Extract EVERY concrete personal action, imperative, reminder, scheduled meeting/appointment, or request",
+            "Never invent facts, times, or actions, and NEVER copy words, names, or times from the EXAMPLES into your output.",
+            "spoken plan (\"I need to...\", \"we should...\")",
             "Emit separate entries for distinct actions (e.g. an errand followed by a call or email).",
             "never replace items with a category word like \"groceries\" or \"supplies\"",
             "Leave \"extracted_tasks\": [] ONLY for pure reference info",
             "keep exact day/time",
             "EXAMPLES:",
-            "pick up tape, nails, and glue, then emial Sam about the draft thursday 10:00",
+            "buy tape, nails, and glue, then emial Sam friday 10:00",
             "what hours is the library open, ref code ab91-4402",
-            "From: Maya — confirming our workshop Monday 15:00 in Hall C, please bring the laptop",
+            "From: Maya — confirming review Monday 15:00 in Hall C, bring laptop",
             "rappelle-moi d'envoyer le contrat mardi à 10h",
         ] {
             assert!(SYSTEM_PROMPT.contains(needle), "prompt missing: {needle}");

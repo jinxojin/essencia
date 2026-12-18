@@ -518,7 +518,8 @@ fn from_extraction(
     let voice_no_speech = input.audio_path.is_some()
         && input.text.trim().is_empty()
         && transcript.as_deref().is_none_or(is_non_speech_transcript)
-        && extraction.title.trim() != NO_SPEECH_TITLE;
+        && extraction.title.trim() != NO_SPEECH_TITLE
+        && (!keep_image || !had_image);
     let (title, summary) = if voice_no_speech {
         (
             VOICE_NO_SPEECH_LABEL.to_owned(),
@@ -537,12 +538,19 @@ fn from_extraction(
         };
         (title, ensure_trailing_period(&summary))
     };
-    let mut extracted_tasks = tasks_from_candidates(&extraction.extracted_tasks, now);
-    for task in &mut extracted_tasks {
-        task.title = strip_narrator_prefix(&task.title);
-        task.title = enrich_verb_only_task_title(&task.title, &title, utterance);
-    }
-    let extracted_tasks = collapse_repeated_list_tasks(&extracted_tasks);
+    let (tags, extracted_tasks) = if voice_no_speech {
+        (Vec::new(), Vec::new())
+    } else {
+        let mut extracted_tasks = tasks_from_candidates(&extraction.extracted_tasks, now);
+        for task in &mut extracted_tasks {
+            task.title = strip_narrator_prefix(&task.title);
+            task.title = enrich_verb_only_task_title(&task.title, &title, utterance);
+        }
+        (
+            normalize_extraction_tags(&extraction.tags),
+            collapse_repeated_list_tasks(&extracted_tasks),
+        )
+    };
     CapturePipelineOutput {
         capture_id: input.capture_id.clone(),
         title,
@@ -552,7 +560,7 @@ fn from_extraction(
         image_path,
         ai_status: AI_STATUS_COMPLETED.to_owned(),
         ai_discarded_image: had_image && !keep_image,
-        tags: normalize_extraction_tags(&extraction.tags),
+        tags,
         extracted_tasks,
         mode,
     }
@@ -1895,5 +1903,74 @@ mod tests {
             "Call the dentist tomorrow."
         );
         assert_eq!(strip_narrator_prefix("User"), "User");
+    }
+
+    #[test]
+    fn compound_hyphenated_and_topical_tags_are_preserved() {
+        let raw: Vec<String> = [
+            "day-trip",
+            "night-shift",
+            "task",
+            "reminder",
+            "today",
+            "app",
+            "extraction",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        assert_eq!(
+            normalize_extraction_tags(&raw),
+            vec!["day-trip", "night-shift", "task", "reminder"]
+        );
+    }
+
+    #[test]
+    fn voice_music_without_image_clears_tags_and_tasks_for_voice_no_speech_label() {
+        let extraction = LlmExtraction {
+            keep_image: true,
+            discard_reason: None,
+            title: "Music playing".to_owned(),
+            summary: "A song is playing.".to_owned(),
+            tags: vec!["music".to_owned()],
+            extracted_tasks: vec![ExtractedTaskCandidate {
+                title: "Play music".to_owned(),
+                due_text: None,
+            }],
+        };
+        let mut inp = input("");
+        inp.audio_path = Some("/tmp/voice.wav".into());
+        let out = from_extraction(
+            &inp,
+            extraction,
+            Some("[Music]".to_owned()),
+            "[Music]",
+            fixed_now(),
+            CaptureMode::VoiceOnly,
+        );
+        assert_eq!(out.title, VOICE_NO_SPEECH_LABEL);
+        assert_eq!(out.summary, VOICE_NO_SPEECH_LABEL);
+        assert!(out.tags.is_empty());
+        assert!(out.extracted_tasks.is_empty());
+    }
+
+    #[test]
+    fn voice_plus_image_with_music_transcript_preserves_useful_image_fields() {
+        let gate = r#"{"screen_type":"useful_content","discard_reason":null,"ocr_text":"Tent","scene":"A packing list."}"#;
+        let stage2 = r#"{"title":"Packing list","summary":"Tent on the list.","tags":["packing"],"extracted_tasks":[{"title":"Pack the tent"}]}"#;
+        let mut backend = FakeBackend::new(vec![Ok(gate.to_owned()), Ok(stage2.to_owned())]);
+        backend.transcript = Some("[Music]".to_owned());
+        let mut inp = input("");
+        inp.audio_path = Some("/tmp/voice.wav".into());
+        inp.image_path = Some("/tmp/shot.png".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.title, "Packing list");
+        assert_eq!(out.summary, "Tent on the list.");
+        assert_eq!(out.tags, ["packing"]);
+        assert_eq!(out.extracted_tasks.len(), 1);
+        assert_eq!(out.extracted_tasks[0].title, "Pack the tent");
+        assert_eq!(out.image_path.as_deref(), Some("/tmp/shot.png"));
+        assert!(!out.ai_discarded_image);
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
     }
 }

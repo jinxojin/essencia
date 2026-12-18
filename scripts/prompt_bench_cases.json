@@ -363,7 +363,8 @@
       "summary_not_contains": [
         "5:00",
         "5pm",
-        "closes at"
+        "specified time",
+        "specific time"
       ]
     }
   },
