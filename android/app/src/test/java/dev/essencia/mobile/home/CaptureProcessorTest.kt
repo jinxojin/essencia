@@ -162,6 +162,71 @@ class CaptureProcessorTest {
         assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
     }
 
+    // -- Stale-snapshot guard: in-memory list lags the claim ---------
+
+    @Test
+    fun drainResolvesStaleMissViaFallbackStoreLookup() {
+        val storage = MemoryStorage()
+        AutoProcessQueue.enqueueVia(storage, "stale-cap")
+        // In-memory snapshot is empty (refreshNotes() has not landed yet),
+        // but the authoritative store already knows the capture.
+        val staleSnapshot = emptyMap<String, CaptureFfi>()
+        val store = mapOf("stale-cap" to fakeCapture("stale-cap"))
+
+        val processed = mutableListOf<String>()
+        val fallbackLookedUp = mutableListOf<String>()
+        drainQueueNext(
+            storage = storage,
+            canDrain = { true },
+            findNote = { staleSnapshot[it] },
+            fallbackFind = { id ->
+                fallbackLookedUp += id
+                store[id]
+            },
+            startProcess = { note, onDone ->
+                processed += note.id
+                onDone()
+            },
+        )
+
+        // The regression: a stale miss used to drop the claimed capture
+        // from the auto-process queue permanently.
+        assertEquals(listOf("stale-cap"), fallbackLookedUp)
+        assertEquals(listOf("stale-cap"), processed)
+        assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
+    }
+
+    @Test
+    fun drainSkipsGenuinelyMissingCaptureAfterFallbackMissWithoutLooping() {
+        val storage = MemoryStorage()
+        AutoProcessQueue.enqueueVia(storage, "gone-cap")
+        AutoProcessQueue.enqueueVia(storage, "valid-cap")
+        val staleSnapshot = emptyMap<String, CaptureFfi>()
+        val store = mapOf("valid-cap" to fakeCapture("valid-cap"))
+
+        val processed = mutableListOf<String>()
+        var fallbackCalls = 0
+        drainQueueNext(
+            storage = storage,
+            canDrain = { true },
+            findNote = { staleSnapshot[it] },
+            fallbackFind = { id ->
+                fallbackCalls += 1
+                store[id]
+            },
+            startProcess = { note, onDone ->
+                processed += note.id
+                onDone()
+            },
+        )
+
+        // Both ids were claimed exactly once: the fallback miss skips
+        // "gone-cap" and the drain moves on — no re-claim loop.
+        assertEquals(2, fallbackCalls)
+        assertEquals(listOf("valid-cap"), processed)
+        assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
+    }
+
     // -- Trash sequence: the Library Trash pill regression -----------
 
     @Test

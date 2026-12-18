@@ -50,6 +50,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CoreHandle
@@ -635,6 +636,21 @@ class CaptureProcessor(
                     AutoProcessQueue.isEnabled(context)
             },
             findNote = { id -> getNotes().firstOrNull { it.id == id } },
+            // Stale-snapshot fallback (back-to-back capture race): a capture
+            // claimed while an earlier inference was mid-flight can be absent
+            // from the in-memory list until the next refreshNotes() lands.
+            // One authoritative by-id fetch on Dispatchers.IO decides
+            // missing-vs-stale before the capture is dropped from the queue;
+            // runBlocking bridges the synchronous coordinator, errors degrade
+            // to a skip exactly like a genuine miss.
+            fallbackFind = { id ->
+                val current = getHandle() ?: return@drainQueueNext null
+                runCatching {
+                    runBlocking {
+                        withContext(Dispatchers.IO) { current.getCapture(id) }
+                    }
+                }.getOrNull()
+            },
             startProcess = { note, onDone -> processNote(note, onDone) },
         )
     }
@@ -891,17 +907,22 @@ fun rememberCaptureProcessor(
  * Pure drain coordinator shared between [CaptureProcessor.drainQueue] and JVM
  * unit tests: verifies readiness before atomically claiming the queue head so
  * a native abort/OOM mid-inference never leaves the capture stuck at head.
+ * [findNote] only sees the in-memory list, which can lag a claim when a
+ * capture is enqueued while an earlier inference is still running; [fallbackFind]
+ * (an authoritative store lookup) resolves such stale misses, and only its own
+ * miss means the capture is genuinely missing/deleted and is skipped.
  */
 internal fun drainQueueNext(
     storage: AutoProcessQueue.QueueStorage,
     canDrain: () -> Boolean,
     findNote: (String) -> CaptureFfi?,
+    fallbackFind: ((String) -> CaptureFfi?)? = null,
     startProcess: (CaptureFfi, () -> Unit) -> Unit,
 ) {
     while (canDrain()) {
         val nextId = AutoProcessQueue.claimNextVia(storage) ?: return
-        val note = findNote(nextId) ?: continue
-        startProcess(note) { drainQueueNext(storage, canDrain, findNote, startProcess) }
+        val note = findNote(nextId) ?: fallbackFind?.invoke(nextId) ?: continue
+        startProcess(note) { drainQueueNext(storage, canDrain, findNote, fallbackFind, startProcess) }
         return
     }
 }
