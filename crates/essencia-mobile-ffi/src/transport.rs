@@ -571,7 +571,13 @@ impl TransportHandle {
             .audio_path
             .as_ref()
             .filter(|path| Path::new(path).is_file())
-            .cloned();
+            .cloned()
+            .or_else(|| {
+                capture.audio_asset.as_ref().and_then(|hash| {
+                    let path = dir.join(hash);
+                    path.is_file().then(|| path.to_string_lossy().into_owned())
+                })
+            });
 
         let input = essencia_inference::CapturePipelineInput {
             capture_id: entity.to_string(),
@@ -643,8 +649,20 @@ impl TransportHandle {
             })
             .map_err(|e| failure(&e.to_string()))??;
 
+        let mut seen_titles: std::collections::HashSet<String> = self
+            .workspace
+            .with(|db, _engine| db.tasks_for_capture(&entity.to_string()))
+            .map_err(|e| failure(&e.to_string()))?
+            .map_err(|e| failure(&e.to_string()))?
+            .into_iter()
+            .map(|task| task.title.trim().to_lowercase())
+            .collect();
         let mut tasks_created: i64 = 0;
         for spec in &out.extracted_tasks {
+            let key = spec.title.trim().to_lowercase();
+            if !seen_titles.insert(key) {
+                continue;
+            }
             self.workspace
                 .with(|db, engine| -> Result<(), CoreError> {
                     let mut task = Task {
@@ -1129,6 +1147,83 @@ mod tests {
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "Buy coffee");
         assert!(tasks[0].due_label.starts_with("Tomorrow"));
+    }
+
+    #[test]
+    fn process_resolves_synced_audio_asset_from_blob_dir() {
+        let (core_a, _core_b, secret_a, _secret_b, _device_b) = pair_handles();
+        let local_dir = unique_dir("voice-local");
+        let blob_dir = unique_dir("voice-blobs");
+        let audio_path = local_dir.join("voice.wav");
+        std::fs::write(&audio_path, b"RIFF-fake-wav-bytes").unwrap();
+        let saved = core_a
+            .save_voice_note(
+                "Voice memo".into(),
+                audio_path.to_string_lossy().into_owned(),
+                1200,
+                blob_dir.to_string_lossy().into_owned(),
+            )
+            .unwrap();
+        assert!(saved.audio_asset.is_some());
+        // The synced blob is present, while the local recording path is gone.
+        std::fs::remove_file(&audio_path).unwrap();
+
+        let handle = new_transport_handle(core_a.clone(), secret_a).unwrap();
+        let outcome = handle
+            .process_and_apply_capture(ProcessCaptureRequestFfi {
+                capture_id: saved.id.clone(),
+                blob_dir: blob_dir.to_string_lossy().into_owned(),
+                text_model_path: String::new(),
+                text_threads: 0,
+                speech_model_path: String::new(),
+                vision_projector_path: String::new(),
+                engine_config: EngineConfigFfi::default(),
+            })
+            .unwrap();
+        assert_eq!(outcome.mode, "voice");
+        assert_eq!(outcome.title, "Voice memo (no speech detected)");
+    }
+
+    #[test]
+    fn process_and_apply_capture_dedupes_existing_tasks_on_reprocess() {
+        let (core_a, _core_b, secret_a, _secret_b, _device_b) = pair_handles();
+        let saved = core_a
+            .save_note(
+                "Remind me to buy coffee tomorrow 14:00".into(),
+                "Remind me to buy coffee tomorrow 14:00".into(),
+                None,
+            )
+            .unwrap();
+        let handle = new_transport_handle(core_a.clone(), secret_a).unwrap();
+        let dir = unique_dir("process-dedupe");
+        let request = || ProcessCaptureRequestFfi {
+            capture_id: saved.id.clone(),
+            blob_dir: dir.to_string_lossy().into_owned(),
+            text_model_path: String::new(),
+            text_threads: 0,
+            speech_model_path: String::new(),
+            vision_projector_path: String::new(),
+            engine_config: EngineConfigFfi::default(),
+        };
+
+        let first = handle.process_and_apply_capture(request()).unwrap();
+        assert_eq!(first.tasks_created, 1);
+        let existing = core_a.list_tasks(10).unwrap();
+        assert_eq!(existing.len(), 1);
+        assert_eq!(existing[0].title, "Buy coffee");
+
+        // Simulate a user edit + completion; re-processing must preserve it.
+        let mut edited = existing[0].clone();
+        edited.title = "  BUY COFFEE  ".into();
+        edited.status = "completed".into();
+        core_a.save_task(edited).unwrap();
+
+        let second = handle.process_and_apply_capture(request()).unwrap();
+        assert_eq!(second.tasks_created, 0);
+        let tasks = core_a.list_tasks(10).unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].title, "  BUY COFFEE  ");
+        assert_eq!(tasks[0].status, "completed");
     }
 
     #[test]
