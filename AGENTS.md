@@ -49,6 +49,11 @@ capabilities — record unknowns as unknown and stop.
    states, or UI review work, also load
    `.agents/skills/essencia-mobile-ui/SKILL.md` (Nothing-style mobile UX laws
    and screen patterns; the compose-design skill still owns tokens).
+6. **Release tags carry a changelog.** Always create release tags as annotated
+   tags (`git tag -a vX.Y.Z`) whose message contains a concise changelog since
+   the prior `v*` tag (grouped by Features, Fixes, Refactors, and CI/Docs)
+   rather than a bare `"Release vX.Y.Z"` line. `.github/workflows/release.yml`
+   surfaces this tag changelog in the published GitHub Release notes.
 
 ## Rules inherited from Essencia Desktop (adapted, not weakened)
 

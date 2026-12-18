@@ -29,6 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # Runner disks are small; dual-ABI Rust + SDK/NDK overflow them
       # (same reclaim as android.yml), then build arm64-v8a only.
@@ -174,11 +176,26 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           if [ "$SIGNED" = "true" ]; then SIGNING="signed release build"; else SIGNING="unsigned release build (no signing secrets configured)"; fi
+          TAG_CHANGELOG="$(git for-each-ref --format='%(contents)' "refs/tags/$TAG" | sed '/^-----BEGIN PGP SIGNATURE-----$/,$d' | sed '/./,$!d')"
+          # Fall back to commit subjects since the previous v*.*.* tag if the tag
+          # message only holds a bare "Release vX.Y.Z" header or is lightweight.
+          NON_HEADER_LINES="$(printf '%s\n' "$TAG_CHANGELOG" | grep -v '^$' | grep -vxF "$TAG" | grep -vxF "Release $TAG" || true)"
+          if [ -z "$NON_HEADER_LINES" ]; then
+            PREV_TAG="$(git tag --list 'v*.*.*' --sort=-v:refname | grep -vFx "$TAG" | head -n 1 || true)"
+            if [ -n "$PREV_TAG" ]; then
+              TAG_CHANGELOG="$(git log --no-merges --pretty=format:'- %s (%h)' "${PREV_TAG}..${TAG}")"
+            else
+              TAG_CHANGELOG="$(git log --no-merges -n 20 --pretty=format:'- %s (%h)' "$TAG")"
+            fi
+          fi
           NOTES="Essencia Android $VERSION ($TAG), arm64-v8a, $SIGNING.
           SHA-256: $(cut -d' ' -f1 dist/$NAME.sha256)
           Built by the tag-driven release workflow (ADR-0077) from $(git rev-parse --short HEAD).
           Source code (GPL-3.0-or-later): https://github.com/jinxojin/essencia/tree/$TAG
           Third-party notices (incl. MPL-2.0 terms for UniFFI and how to obtain its source): see the THIRD_PARTY_NOTICES.md asset (ADR-0100)."
+          if [ -n "$TAG_CHANGELOG" ]; then
+            NOTES="$(printf '%s\n\n### Changelog\n%s' "$NOTES" "$TAG_CHANGELOG")"
+          fi
           # Stable tags publish as FULL releases (clean release
           # page); suffixed tags (v1.0.0-rc.1) stay prereleases.
           # The single-line updater
@@ -191,7 +208,7 @@ jobs:
           fi
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "dist/$NAME" "dist/$NAME.sha256" "dist/THIRD_PARTY_NOTICES.md" --clobber
-            gh release edit "$TAG" --prerelease="$IS_PRE"
+            gh release edit "$TAG" --prerelease="$IS_PRE" --notes "$NOTES"
           else
             gh release create "$TAG" "dist/$NAME" "dist/$NAME.sha256" "dist/THIRD_PARTY_NOTICES.md" \
               $PRE_FLAG --title "Essencia Android $VERSION (arm64)" --notes "$NOTES"
