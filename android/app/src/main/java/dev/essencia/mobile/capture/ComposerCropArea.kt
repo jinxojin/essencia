@@ -1,9 +1,10 @@
 package dev.essencia.mobile.capture
 
-import android.graphics.Bitmap
-import android.view.SurfaceView
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -27,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,11 +37,16 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -72,7 +79,9 @@ internal fun CropImageArea(
     reverseShrink: Boolean = false,
     onShrinkReversed: () -> Unit = {},
     onShrinkMidway: () -> Unit = {},
+    onEntryReady: () -> Unit = {},
     onReverseAlpha: (Float) -> Unit = {},
+    outlineOrigin: OutlineOrigin = OutlineOrigin.DEFAULT,
 ) {
     val colors = EssenciaTheme.colors
     val density = LocalDensity.current
@@ -91,17 +100,17 @@ internal fun CropImageArea(
         "full",
     )
     val bitmap = initialBitmap ?: asyncBitmap
-    // Generous black margin around the shrunk image
-    // (ADR-0061): xl sides / lg top+bottom — the image sits
-    // smaller with breathing room instead of crowding the
-    // screen edges and dock. padStartPx/padTopPx below must
-    // match these tokens for the alignment math.
+    // Generous black margin around the shrunk image (ADR-0061) with extra
+    // top clearance (xxl = 48dp) so the top edge clears the camera notch.
+    // Alignment math below reuses the exact same token values.
+    val cropPadStart = EssenciaSpacing.xl
+    val cropPadTop = EssenciaSpacing.xxl
     Box(
         modifier = modifier
             .padding(
-                start = EssenciaSpacing.xl,
-                top = EssenciaSpacing.lg,
-                end = EssenciaSpacing.xl,
+                start = cropPadStart,
+                top = cropPadTop,
+                end = cropPadStart,
                 bottom = EssenciaSpacing.lg,
             )
             .onSizeChanged { containerSize = it },
@@ -120,7 +129,28 @@ internal fun CropImageArea(
                 // animateFloatAsState version raced the async
                 // bitmap load and never visibly ran).
                 val shrinkAnim = remember { Animatable(1f) }
+                val outlineAnim = remember { Animatable(0f) }
+                val handlesAlpha = remember { Animatable(0f) }
                 var shrinkPrimed by remember { mutableStateOf(false) }
+                var entrySettled by remember { mutableStateOf(false) }
+                val handlesVisible = resolveCropHandlesVisible(entrySettled, reverseShrink)
+                LaunchedEffect(handlesVisible) {
+                    if (handlesVisible) {
+                        handlesAlpha.animateTo(
+                            1f,
+                            tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                        )
+                    } else {
+                        handlesAlpha.snapTo(0f)
+                    }
+                }
+                // Reusable Path/PathMeasure buffers for the Essential Key wrap
+                // animation so 120Hz frames allocate nothing.
+                val upperWrapPath = remember { Path() }
+                val lowerWrapPath = remember { Path() }
+                val wrapSegment = remember { Path() }
+                val upperMeasure = remember { PathMeasure() }
+                val lowerMeasure = remember { PathMeasure() }
                 val startScale = maxOf(
                     with(density) {
                         configuration.screenWidthDp.dp.toPx()
@@ -141,9 +171,22 @@ internal fun CropImageArea(
                         shrinkAnim.animateTo(startScale, ENTRY_SPRING)
                         onShrinkReversed()
                     } else if (!shrinkPrimed) {
-                        shrinkPrimed = true
                         shrinkAnim.snapTo(startScale)
+                        outlineAnim.snapTo(0f)
+                        shrinkPrimed = true
+                        withFrameNanos { }
+                        onEntryReady()
+                        withFrameNanos { }
+                        withFrameNanos { }
+                        // Pre-start beat: sweep two symmetric yellow arms out
+                        // from the pressed hardware button around the screen
+                        // perimeter, then shrink screenshot + outline together.
+                        outlineAnim.animateTo(
+                            1f,
+                            tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                        )
                         shrinkAnim.animateTo(1f, ENTRY_SPRING)
+                        entrySettled = true
                     } else if (shrinkAnim.value != 1f) {
                         // Fit changed mid-entry (the status-bar
                         // inset animating to zero when the bar
@@ -153,6 +196,7 @@ internal fun CropImageArea(
                         // the image expanded. Resume toward the
                         // settled fit from the current value.
                         shrinkAnim.animateTo(1f, ENTRY_SPRING)
+                        entrySettled = true
                     }
                 }
                 // Dock sequencing (ADR-0057): report once the
@@ -209,10 +253,10 @@ internal fun CropImageArea(
                     configuration.screenHeightDp.dp.toPx()
                 }
                 val padStartPx = with(density) {
-                    EssenciaSpacing.xl.toPx()
+                    cropPadStart.toPx()
                 }
                 val padTopPx = with(density) {
-                    EssenciaSpacing.lg.toPx()
+                    cropPadTop.toPx()
                 }
                 val alignDx = screenWPxLocal / 2f -
                     (padStartPx + fit.left + fit.width / 2f)
@@ -250,8 +294,11 @@ internal fun CropImageArea(
                 // it becomes a compositor surface transform —
                 // the bitmap is drawn once and scaled by
                 // SurfaceFlinger, no app redraw per frame.
+                val currentScale: () -> Float = {
+                    if (shrinkPrimed) shrinkAnim.value else startScale
+                }
                 val layerBlock: GraphicsLayerScope.() -> Unit = {
-                    val s = shrinkAnim.value
+                    val s = currentScale()
                     scaleX = s
                     scaleY = s
                     val alignFraction =
@@ -287,64 +334,26 @@ internal fun CropImageArea(
                         }
 
                 ) {
-                    // Bitmap surface (ADR-0060): drawn once into
-                    // a SurfaceView; the shared layerBlock
-                    // transform scales the surface in the
-                    // compositor. Keyed on the bitmap so the
-                    // async-fallback path redraws on arrival.
-                    key(bitmap) {
-                        BitmapSurfaceView(
-                            bitmap = bitmap.asAndroidBitmap(),
-                            cornerRadiusPx = with(density) {
-                                // Display corner radius (100px
-                                // @420dpi ≈ 38dp): the a11y
-                                // screenshot fills its corner
-                                // triangles (outside the display
-                                // curve) with SysUI grey — only a
-                                // clip at the display radius
-                                // hides it fully (ADR-0060).
-                                38.dp.toPx()
-                            },
-                            // Translation via layout offset, NOT
-                            // graphicsLayer (ADR-0060 follow-up):
-                            // SurfaceView surface placement does
-                            // not honor graphicsLayer translation
-                            // reliably (exit landing slid), but
-                            // follows layout position exactly.
-                            // Scale stays in the layer (that part
-                            // the surface honors). The offset
-                            // lambda reads the animatable in the
-                            // layout phase — no recomposition.
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .offset {
-                                    val s = shrinkAnim.value
-                                    val f = if (startScale > 1f) {
-                                        ((s - 1f) / (startScale - 1f))
-                                            .coerceIn(0f, 1f)
-                                    } else {
-                                        0f
-                                    }
-                                    IntOffset(
-                                        (f * alignDx).roundToInt(),
-                                        (f * alignDy).roundToInt(),
-                                    )
-                                }
-                                .graphicsLayer {
-                                    val s = shrinkAnim.value
-                                    scaleX = s
-                                    scaleY = s
-                                },
-                        )
-                    }
-                    // Crop overlay (dims/frame/handles below),
-                    // transformed identically to the surface.
+                    // Single GPU-composited screenshot + crop overlay layer:
+                    // avoids SurfaceView's CPU lockCanvas/clipPath draw,
+                    // punch-hole flicker, and per-frame layout offset() passes.
+                    // Display corner radius (100px @420dpi ≈ 38dp) hides the
+                    // SysUI grey corner triangles in a11y screenshots (ADR-0060).
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(38.dp))
-                            .graphicsLayer(layerBlock),
+                            .graphicsLayer {
+                                layerBlock()
+                                clip = true
+                                shape = RoundedCornerShape(38.dp)
+                            },
                     ) {
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     if (!crop.isFull()) {
                         // Four dim regions partitioning the area
                         // outside the crop (ADR-0050): top/bottom
@@ -407,16 +416,21 @@ internal fun CropImageArea(
                                 height = cropBottomDp - cropTopDp,
                             )
                             .drawBehind {
-                                val s = shrinkAnim.value
+                                val s = currentScale()
                                 val f = if (startScale > 1f) {
                                     ((s - 1f) / (startScale - 1f))
                                         .coerceIn(0f, 1f)
                                 } else {
                                     0f
                                 }
-                                val w = (1.dp.toPx() * (1f - f) / s)
-                                    .coerceAtLeast(0f)
-                                if (w > 0f) {
+                                val outlineProgress = outlineAnim.value
+                                val strokeDp = resolveOutlineStrokeDp(
+                                    reverseShrink = reverseShrink,
+                                    outlineProgress = outlineProgress,
+                                    shrinkFraction = f,
+                                )
+                                val w = (strokeDp.dp.toPx() / s).coerceAtLeast(0f)
+                                if (w > 0f && (reverseShrink || outlineProgress > 0f)) {
                                     // Rounded frame corners
                                     // (ADR-0061): display radius
                                     // at full-frame, gentler
@@ -425,15 +439,72 @@ internal fun CropImageArea(
                                         .coerceAtMost(
                                             minOf(size.width, size.height) / 2f,
                                         )
-                                    drawRoundRect(
-                                        color = colors.essentialYellow,
-                                        topLeft = Offset.Zero,
-                                        size = size,
-                                        cornerRadius = CornerRadius(
-                                            radiusPx, radiusPx,
-                                        ),
-                                        style = Stroke(width = w),
-                                    )
+                                    val inset = w / 2f
+                                    if (!reverseShrink && outlineProgress < 1f) {
+                                        val cornerR = (radiusPx - inset).coerceAtLeast(0f)
+                                        buildOutlineWrapPaths(
+                                            width = size.width,
+                                            height = size.height,
+                                            inset = inset,
+                                            cornerRadius = cornerR,
+                                            origin = outlineOrigin,
+                                            upperOut = upperWrapPath,
+                                            lowerOut = lowerWrapPath,
+                                        )
+                                        upperMeasure.setPath(upperWrapPath, false)
+                                        lowerMeasure.setPath(lowerWrapPath, false)
+                                        val haloColor = colors.essentialYellow.copy(alpha = 0.35f)
+                                        val haloStroke = Stroke(width = w * 2.4f, cap = StrokeCap.Round)
+                                        val coreStroke = Stroke(width = w, cap = StrokeCap.Round)
+                                        wrapSegment.reset()
+                                        upperMeasure.getSegment(
+                                            0f,
+                                            upperMeasure.length * outlineProgress,
+                                            wrapSegment,
+                                            true,
+                                        )
+                                        drawPath(
+                                            path = wrapSegment,
+                                            color = haloColor,
+                                            style = haloStroke,
+                                        )
+                                        drawPath(
+                                            path = wrapSegment,
+                                            color = colors.essentialYellow,
+                                            style = coreStroke,
+                                        )
+                                        wrapSegment.reset()
+                                        lowerMeasure.getSegment(
+                                            0f,
+                                            lowerMeasure.length * outlineProgress,
+                                            wrapSegment,
+                                            true,
+                                        )
+                                        drawPath(
+                                            path = wrapSegment,
+                                            color = haloColor,
+                                            style = haloStroke,
+                                        )
+                                        drawPath(
+                                            path = wrapSegment,
+                                            color = colors.essentialYellow,
+                                            style = coreStroke,
+                                        )
+                                    } else {
+                                        drawRoundRect(
+                                            color = colors.essentialYellow,
+                                            topLeft = Offset(inset, inset),
+                                            size = Size(
+                                                (size.width - w).coerceAtLeast(0f),
+                                                (size.height - w).coerceAtLeast(0f),
+                                            ),
+                                            cornerRadius = CornerRadius(
+                                                (radiusPx - inset).coerceAtLeast(0f),
+                                                (radiusPx - inset).coerceAtLeast(0f),
+                                            ),
+                                            style = Stroke(width = w),
+                                        )
+                                    }
                                 }
                             },
                     )
@@ -579,6 +650,7 @@ internal fun CropImageArea(
                         Box(
                             Modifier
                                 .offset(x = hx - half, y = hy - half)
+                                .graphicsLayer { alpha = handlesAlpha.value }
                                 .size(EssenciaSpacing.smd)
                                 .clip(CircleShape)
                                 .background(colors.essentialYellow)
@@ -593,5 +665,193 @@ internal fun CropImageArea(
                 }
             }
         }
+    }
+}
+
+internal fun resolveCropHandlesVisible(
+    entrySettled: Boolean,
+    reverseShrink: Boolean,
+): Boolean = entrySettled && !reverseShrink
+
+internal fun resolveOutlineStrokeDp(
+    reverseShrink: Boolean,
+    outlineProgress: Float,
+    shrinkFraction: Float,
+): Float {
+    val f = shrinkFraction.coerceIn(0f, 1f)
+    return when {
+        // Cancel dissolves the border cleanly into the live screen edge (ADR-0057).
+        reverseShrink -> 1f * (1f - f)
+        // Pre-start beat: bold 5dp yellow wrap core.
+        outlineProgress < 1f -> 5f
+        // Shrink beat: outline shrinks with the image, settling from 5dp to 1dp.
+        else -> 1f + 4f * f
+    }
+}
+
+internal data class OutlineWrapGeometry(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val radius: Float,
+    val startX: Float,
+    val meetX: Float,
+    val anchorY: Float,
+    val meetY: Float,
+    val upperLength: Float,
+    val lowerLength: Float,
+)
+
+internal fun computeOutlineWrapGeometry(
+    width: Float,
+    height: Float,
+    inset: Float,
+    cornerRadius: Float,
+    origin: OutlineOrigin,
+): OutlineWrapGeometry {
+    val left = inset
+    val top = inset
+    val right = (width - inset).coerceAtLeast(left)
+    val bottom = (height - inset).coerceAtLeast(top)
+    val r = cornerRadius.coerceIn(0f, minOf(right - left, bottom - top) / 2f)
+    val anchorY = (height * origin.yFraction).coerceIn(top + r, bottom - r)
+    val meetY = top + bottom - anchorY
+    val startX = if (origin.edge == OutlineOriginEdge.RIGHT) right else left
+    val meetX = if (origin.edge == OutlineOriginEdge.RIGHT) left else right
+    val arcSpan = (Math.PI * r).toFloat()
+    val horizontalSpan = ((right - left) - 2f * r).coerceAtLeast(0f)
+    val upperLen = (anchorY - top - r).coerceAtLeast(0f) +
+        horizontalSpan +
+        (meetY - top - r).coerceAtLeast(0f) +
+        arcSpan
+    val lowerLen = (bottom - anchorY - r).coerceAtLeast(0f) +
+        horizontalSpan +
+        (bottom - meetY - r).coerceAtLeast(0f) +
+        arcSpan
+    return OutlineWrapGeometry(
+        left = left,
+        top = top,
+        right = right,
+        bottom = bottom,
+        radius = r,
+        startX = startX,
+        meetX = meetX,
+        anchorY = anchorY,
+        meetY = meetY,
+        upperLength = upperLen,
+        lowerLength = lowerLen,
+    )
+}
+
+/**
+ * Builds two equal-length perimeter arms starting from [origin] on either the
+ * right or left screen edge and meeting symmetrically on the opposite edge, so
+ * both yellow strokes wrap all four rounded corners in lockstep.
+ */
+private fun buildOutlineWrapPaths(
+    width: Float,
+    height: Float,
+    inset: Float,
+    cornerRadius: Float,
+    origin: OutlineOrigin,
+    upperOut: Path,
+    lowerOut: Path,
+) {
+    upperOut.reset()
+    lowerOut.reset()
+    val g = computeOutlineWrapGeometry(width, height, inset, cornerRadius, origin)
+    val left = g.left
+    val top = g.top
+    val right = g.right
+    val bottom = g.bottom
+    val r = g.radius
+    val anchorY = g.anchorY
+    val meetY = g.meetY
+
+    if (origin.edge == OutlineOriginEdge.RIGHT) {
+        upperOut.moveTo(right, anchorY)
+        upperOut.lineTo(right, top + r)
+        if (r > 0f) {
+            upperOut.arcTo(
+                rect = Rect(right - 2f * r, top, right, top + 2f * r),
+                startAngleDegrees = 0f,
+                sweepAngleDegrees = -90f,
+                forceMoveTo = false,
+            )
+        }
+        upperOut.lineTo(left + r, top)
+        if (r > 0f) {
+            upperOut.arcTo(
+                rect = Rect(left, top, left + 2f * r, top + 2f * r),
+                startAngleDegrees = -90f,
+                sweepAngleDegrees = -90f,
+                forceMoveTo = false,
+            )
+        }
+        upperOut.lineTo(left, meetY)
+
+        lowerOut.moveTo(right, anchorY)
+        lowerOut.lineTo(right, bottom - r)
+        if (r > 0f) {
+            lowerOut.arcTo(
+                rect = Rect(right - 2f * r, bottom - 2f * r, right, bottom),
+                startAngleDegrees = 0f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+        }
+        lowerOut.lineTo(left + r, bottom)
+        if (r > 0f) {
+            lowerOut.arcTo(
+                rect = Rect(left, bottom - 2f * r, left + 2f * r, bottom),
+                startAngleDegrees = 90f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+        }
+        lowerOut.lineTo(left, meetY)
+    } else {
+        upperOut.moveTo(left, anchorY)
+        upperOut.lineTo(left, top + r)
+        if (r > 0f) {
+            upperOut.arcTo(
+                rect = Rect(left, top, left + 2f * r, top + 2f * r),
+                startAngleDegrees = 180f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+        }
+        upperOut.lineTo(right - r, top)
+        if (r > 0f) {
+            upperOut.arcTo(
+                rect = Rect(right - 2f * r, top, right, top + 2f * r),
+                startAngleDegrees = -90f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+        }
+        upperOut.lineTo(right, meetY)
+
+        lowerOut.moveTo(left, anchorY)
+        lowerOut.lineTo(left, bottom - r)
+        if (r > 0f) {
+            lowerOut.arcTo(
+                rect = Rect(left, bottom - 2f * r, left + 2f * r, bottom),
+                startAngleDegrees = 180f,
+                sweepAngleDegrees = -90f,
+                forceMoveTo = false,
+            )
+        }
+        lowerOut.lineTo(right - r, bottom)
+        if (r > 0f) {
+            lowerOut.arcTo(
+                rect = Rect(right - 2f * r, bottom - 2f * r, right, bottom),
+                startAngleDegrees = 90f,
+                sweepAngleDegrees = -90f,
+                forceMoveTo = false,
+            )
+        }
+        lowerOut.lineTo(right, meetY)
     }
 }

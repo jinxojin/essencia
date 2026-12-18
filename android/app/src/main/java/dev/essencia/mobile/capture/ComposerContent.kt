@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -40,10 +42,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.R
 import dev.essencia.mobile.components.EssenciaButton
@@ -150,6 +156,63 @@ internal fun enqueueAutoProcessIfEnabled(
 }
 
 
+/**
+ * Materialises the image file to hand to `core.saveImageCapture(...)` on Send:
+ * - For the in-memory overlay path ([inMemoryBitmap] != null), compresses the
+ *   (optionally cropped) bitmap to a temp JPEG in `cacheDir` **only on Send**,
+ *   so Cancel/Back writes zero bytes to disk.
+ * - For the Activity fallback path ([imageFile] != null), crops to a temp JPEG
+ *   only when [crop] is smaller than the full frame.
+ */
+internal suspend fun resolveSendImageFile(
+    context: Context,
+    imageFile: File?,
+    inMemoryBitmap: Bitmap?,
+    crop: NormRect,
+): Pair<File, Boolean>? = withContext(Dispatchers.IO) {
+    if (inMemoryBitmap != null && !inMemoryBitmap.isRecycled) {
+        return@withContext runCatching {
+            val target = if (crop.isFull()) {
+                inMemoryBitmap
+            } else {
+                val px = cropToPixels(crop, inMemoryBitmap.width, inMemoryBitmap.height)
+                Bitmap.createBitmap(
+                    inMemoryBitmap,
+                    px.left,
+                    px.top,
+                    px.width,
+                    px.height,
+                )
+            }
+            val out = File(
+                context.cacheDir,
+                "overlay-send-${System.currentTimeMillis()}.jpg",
+            )
+            try {
+                FileOutputStream(out).use { stream ->
+                    target.compress(Bitmap.CompressFormat.JPEG, 90, stream)
+                }
+            } finally {
+                if (target !== inMemoryBitmap) target.recycle()
+            }
+            out to true
+        }.getOrNull()
+    }
+    if (imageFile == null) return@withContext null
+    val cropped = cropScreenshotFile(context, imageFile, crop)
+    if (cropped != null) cropped to true else imageFile to false
+}
+
+/**
+ * Pure helper distinguishing text/voice-only composer entries from screenshot
+ * entries across both file-path ([CaptureComposerActivity]) and in-memory
+ * ([OverlayComposeHost] / `VoiceInteractionSession`) hosts.
+ */
+internal fun hasComposerImage(
+    imagePath: String,
+    hasInMemoryBitmap: Boolean,
+): Boolean = imagePath.isNotBlank() || hasInMemoryBitmap
+
 @Composable
 internal fun ComposerContent(
     initialMode: String,
@@ -157,6 +220,9 @@ internal fun ComposerContent(
     sourceTitle: String,
     pushToTalkSessionId: Long = 0L,
     initialBitmap: ImageBitmap?,
+    inMemoryBitmap: Bitmap? = null,
+    showCloseButton: Boolean = false,
+    outlineOrigin: OutlineOrigin = OutlineOrigin.DEFAULT,
     onRecorderReady: (VoiceRecorder) -> Unit,
     onFinish: () -> Unit,
     onRegisterCancel: ((() -> Unit)?) -> Unit,
@@ -182,21 +248,33 @@ internal fun ComposerContent(
     // floats over whatever is behind the translucent window —
     // no black surround, no crop area (field-reported: the
     // black void read as a broken capture).
-    val noImageEntry = imagePath.isBlank()
+    val hasImage = hasComposerImage(imagePath, inMemoryBitmap != null)
+    val noImageEntry = !hasImage
+    val displayBitmap = remember(initialBitmap, inMemoryBitmap) {
+        initialBitmap ?: inMemoryBitmap?.takeUnless { it.isRecycled }?.asImageBitmap()
+    }
 
-    // The temp screenshot rides in the intent (ADR-0052): no
-    // capture exists until send, so presenting it needs no
-    // core open at all.
-    LaunchedEffect(imagePath) {
-        val f = File(imagePath)
-        if (imagePath.isBlank()) {
+    // The temp screenshot rides in the intent (ADR-0052) or directly in
+    // memory for overlay hosts: no capture exists until send, so presenting
+    // it needs no core open at all.
+    LaunchedEffect(imagePath, inMemoryBitmap) {
+        if (inMemoryBitmap != null) {
+            imageFile = null
+            loadError = null
+        } else if (imagePath.isBlank()) {
             // No-screenshot entry (homescreen widget shortcuts,
             // ADR-0097): text/voice capture with no image attached.
             // imageFile stays null; saves branch on it below.
-        } else if (!f.isFile) {
-            loadError = "Screenshot not found."
+            imageFile = null
+            loadError = null
         } else {
-            imageFile = f
+            val f = File(imagePath)
+            if (!f.isFile) {
+                loadError = "Screenshot not found."
+            } else {
+                imageFile = f
+                loadError = null
+            }
         }
     }
 
@@ -230,7 +308,7 @@ internal fun ComposerContent(
     LaunchedEffect(Unit) {
         // No-screenshot entries have no shrink to sequence after:
         // show the dock immediately (screenshot path unchanged).
-        delay(if (imagePath.isBlank()) 0L else 900L)
+        delay(if (noImageEntry) 0L else 900L)
         dockEntryReady = true
     }
     var exiting by remember { mutableStateOf(false) }
@@ -260,24 +338,43 @@ internal fun ComposerContent(
     var dockReversed by remember { mutableStateOf(false) }
     var imageReversed by remember { mutableStateOf(false) }
     var cancelFinished by remember { mutableStateOf(false) }
+    var entryRevealed by remember { mutableStateOf(false) }
+    fun revealEntryOnce() {
+        if (!entryRevealed && !cancelling && !exiting) {
+            entryRevealed = true
+            onWindowAlpha(1f)
+        }
+    }
+    LaunchedEffect(noImageEntry, loadError) {
+        if (noImageEntry || loadError != null) {
+            revealEntryOnce()
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (!noImageEntry) {
+            delay(200L)
+            revealEntryOnce()
+        }
+    }
     fun finishCancelOnce() {
         if (!cancelFinished) {
             cancelFinished = true
             onFinish()
         }
     }
-    SideEffect {
-        onRegisterCancel {
-            if (!busy && !exiting && !cancelling) {
-                cancelling = true
-                // A cancel wins over a pending key-lift submit
-                // (ADR-0065): disarm so the release that lands
-                // during the reverse-entry exit cannot save.
-                if (pushToTalkSessionId != 0L) {
-                    PushToTalk.disarm(pushToTalkSessionId)
-                }
+    fun triggerCancel() {
+        if (!busy && !exiting && !cancelling) {
+            cancelling = true
+            // A cancel wins over a pending key-lift submit
+            // (ADR-0065): disarm so the release that lands
+            // during the reverse-entry exit cannot save.
+            if (pushToTalkSessionId != 0L) {
+                PushToTalk.disarm(pushToTalkSessionId)
             }
         }
+    }
+    SideEffect {
+        onRegisterCancel { triggerCancel() }
     }
     DisposableEffect(Unit) {
         onDispose { onRegisterCancel(null) }
@@ -289,7 +386,8 @@ internal fun ComposerContent(
     }
     LaunchedEffect(cancelling) {
         if (cancelling) {
-            dockAnim.animateTo(0f, ENTRY_SPRING)
+            // Clear the dock faster than the screenshot expands back to full screen.
+            dockAnim.animateTo(0f, tween(150, easing = FastOutSlowInEasing))
             dockReversed = true
         }
     }
@@ -346,18 +444,48 @@ internal fun ComposerContent(
         if (!noImageEntry) {
         CropImageArea(
             imageFile = imageFile,
-            initialBitmap = initialBitmap,
+            initialBitmap = displayBitmap,
             crop = crop,
             onCropChange = { crop = it },
             reverseShrink = cancelling,
             onShrinkReversed = { imageReversed = true },
             onShrinkMidway = { dockEntryReady = true },
+            onEntryReady = { revealEntryOnce() },
             onReverseAlpha = onWindowAlpha,
+            outlineOrigin = outlineOrigin,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
                 .height(cropHeightDp),
         )
+        }
+        if (showCloseButton) {
+            // Lock-screen escape hatch: Keyguard blocks Home swipe-up and may
+            // suppress Back gesture delivery to overlay windows, so show a
+            // subtle dismiss control whenever the screen is locked.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = EssenciaSpacing.xxl, end = EssenciaSpacing.md)
+                    .graphicsLayer { alpha = dockAnim.value }
+                    .size(EssenciaSpacing.xxl)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .semantics { contentDescription = "Close" }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        enabled = !busy && !exiting && !cancelling,
+                    ) { triggerCancel() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_close),
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(EssenciaSpacing.lg),
+                )
+            }
         }
         Column(
             modifier = Modifier
@@ -453,13 +581,13 @@ internal fun ComposerContent(
                     onSave = { file, durationMs, done ->
                         scope.launch {
                             busy = true
-                            val cropped = cropScreenshotFile(
-                                context, imageFile, crop,
+                            val resolvedImage = resolveSendImageFile(
+                                context, imageFile, inMemoryBitmap, crop,
                             )
                             var newCaptureId: String? = null
                             val ok = runCatching {
                                 withCore(context) { core ->
-                                    if (imageFile == null) {
+                                    if (!hasImage) {
                                         // No-screenshot voice entry
                                         // (widget, ADR-0097): the
                                         // voice note IS the capture.
@@ -479,7 +607,7 @@ internal fun ComposerContent(
                                         // capture is created now, from
                                         // the (possibly cropped) temp.
                                         val saved = core.saveImageCapture(
-                                            (cropped ?: imageFile)?.absolutePath
+                                            resolvedImage?.first?.absolutePath
                                                 ?: error(
                                                     "screenshot voice entry without an image file",
                                                 ),
@@ -502,7 +630,9 @@ internal fun ComposerContent(
                                     }
                                 }
                             }.getOrDefault(false)
-                            cropped?.delete()
+                            if (resolvedImage?.second == true) {
+                                resolvedImage.first.delete()
+                            }
                             val doneId = newCaptureId
                             if (ok && doneId != null) {
                                 enqueueAutoProcessIfEnabled(
@@ -575,7 +705,7 @@ internal fun ComposerContent(
                         onClick = {
                             busy = true
                             scope.launch {
-                                if (imageFile == null && text.isBlank()) {
+                                if (!hasImage && text.isBlank()) {
                                     // No-screenshot entry with nothing
                                     // typed (widget, ADR-0097): there
                                     // is no screenshot to save either,
@@ -583,13 +713,13 @@ internal fun ComposerContent(
                                     exiting = true
                                     return@launch
                                 }
-                                val cropped = cropScreenshotFile(
-                                    context, imageFile, crop,
+                                val resolvedImage = resolveSendImageFile(
+                                    context, imageFile, inMemoryBitmap, crop,
                                 )
                                 var newCaptureId: String? = null
                                 val ok = runCatching {
                                     withCore(context) { core ->
-                                        if (imageFile == null) {
+                                        if (!hasImage) {
                                             // No-screenshot text entry
                                             // (widget, ADR-0097): the
                                             // typed text IS the capture.
@@ -601,7 +731,7 @@ internal fun ComposerContent(
                                             newCaptureId = saved.id
                                         } else {
                                             val saved = core.saveImageCapture(
-                                                (cropped ?: imageFile)?.absolutePath
+                                                resolvedImage?.first?.absolutePath
                                                     ?: error(
                                                         "screenshot text entry without an image file",
                                                     ),
@@ -622,7 +752,9 @@ internal fun ComposerContent(
                                         }
                                     }
                                 }.getOrDefault(false)
-                                cropped?.delete()
+                                if (resolvedImage?.second == true) {
+                                    resolvedImage.first.delete()
+                                }
                                 val doneId = newCaptureId
                                 if (ok && doneId != null) {
                                     enqueueAutoProcessIfEnabled(

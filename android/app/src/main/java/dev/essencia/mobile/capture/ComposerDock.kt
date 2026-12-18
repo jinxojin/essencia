@@ -3,6 +3,7 @@ package dev.essencia.mobile.capture
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -238,8 +239,9 @@ internal fun VoiceComposer(
         }
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
+    val hasRegistryOwner = LocalActivityResultRegistryOwner.current != null
+    val requestMicPermission = rememberMicPermissionRequester(
+        hasRegistryOwner = hasRegistryOwner,
     ) { granted ->
         if (granted) {
             startRecording(context, recorder, ::handleStarted)
@@ -253,10 +255,13 @@ internal fun VoiceComposer(
             context,
             Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            startRecording(context, recorder, ::handleStarted)
-        } else {
-            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        when (resolveMicPermissionAction(granted, requestMicPermission != null)) {
+            MicPermissionAction.START_RECORDING ->
+                startRecording(context, recorder, ::handleStarted)
+            MicPermissionAction.REQUEST_IN_PLACE ->
+                requestMicPermission?.invoke()
+            MicPermissionAction.DENY_WITHOUT_LAUNCHER ->
+                denied = true
         }
     }
 
@@ -362,6 +367,40 @@ internal fun VoiceComposer(
             )
         }
     }
+}
+
+internal enum class MicPermissionAction {
+    START_RECORDING,
+    REQUEST_IN_PLACE,
+    DENY_WITHOUT_LAUNCHER,
+}
+
+internal fun resolveMicPermissionAction(
+    hasPermission: Boolean,
+    canRequestInPlace: Boolean,
+): MicPermissionAction = when {
+    hasPermission -> MicPermissionAction.START_RECORDING
+    canRequestInPlace -> MicPermissionAction.REQUEST_IN_PLACE
+    else -> MicPermissionAction.DENY_WITHOUT_LAUNCHER
+}
+
+/**
+ * Only attaches an ActivityResult permission launcher when hosted inside an
+ * owner that provides [LocalActivityResultRegistryOwner]. Overlay and
+ * VoiceInteractionSession composer hosts lack that owner, so calling
+ * [rememberLauncherForActivityResult] unconditionally crashed on Text -> Voice.
+ */
+@Composable
+private fun rememberMicPermissionRequester(
+    hasRegistryOwner: Boolean,
+    onResult: (Boolean) -> Unit,
+): (() -> Unit)? {
+    if (!hasRegistryOwner) return null
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+        onResult = onResult,
+    )
+    return { launcher.launch(Manifest.permission.RECORD_AUDIO) }
 }
 
 internal fun startRecording(

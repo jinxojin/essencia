@@ -15,7 +15,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import dev.essencia.mobile.library.decodeSampled
-import dev.essencia.mobile.theme.EssenciaPalette
 import dev.essencia.mobile.theme.EssenciaTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -50,6 +49,10 @@ class CaptureComposerActivity : ComponentActivity() {
         /** Hold-to-talk session id (ADR-0065); 0 = not armed. */
         const val EXTRA_PUSH_TO_TALK_SESSION =
             "dev.essencia.mobile.extra.COMPOSER_PUSH_TO_TALK_SESSION"
+
+        /** Hardware button source for the pre-start yellow outline wrap. */
+        const val EXTRA_OUTLINE_SOURCE =
+            "dev.essencia.mobile.extra.COMPOSER_OUTLINE_SOURCE"
         const val MODE_TEXT = "text"
         const val MODE_VOICE = "voice"
 
@@ -59,6 +62,7 @@ class CaptureComposerActivity : ComponentActivity() {
             imagePath: String,
             title: String,
             pushToTalkSessionId: Long = 0L,
+            outlineSource: PushToTalkSource = PushToTalkSource.ESSENTIAL_KEY,
         ): Intent =
             Intent(context, CaptureComposerActivity::class.java).apply {
                 addFlags(
@@ -73,6 +77,7 @@ class CaptureComposerActivity : ComponentActivity() {
                 putExtra(EXTRA_IMAGE_PATH, imagePath)
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_PUSH_TO_TALK_SESSION, pushToTalkSessionId)
+                putExtra(EXTRA_OUTLINE_SOURCE, outlineSource.name)
             }
     }
 
@@ -157,26 +162,16 @@ class CaptureComposerActivity : ComponentActivity() {
                     WindowInsetsCompat.Type.navigationBars(),
             )
         }
-        val themePrefs = getSharedPreferences("essencia_theme", MODE_PRIVATE)
-        val themeMode = themePrefs.getString("theme_mode", "system") ?: "system"
-        val extraDark = themePrefs.getBoolean("extra_dark", false)
-        val systemDark = (resources.configuration.uiMode and
-            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-            android.content.res.Configuration.UI_MODE_NIGHT_YES
-        val palette = when (themeMode) {
-            "light" -> EssenciaPalette.Light
-            "dark" -> if (extraDark) EssenciaPalette.ExtraDark else EssenciaPalette.Dark
-            else -> if (systemDark) {
-                if (extraDark) EssenciaPalette.ExtraDark else EssenciaPalette.Dark
-            } else {
-                EssenciaPalette.Light
-            }
-        }
+        val palette = resolveComposerPalette(this)
         val mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_TEXT
         val imagePath = intent.getStringExtra(EXTRA_IMAGE_PATH).orEmpty()
         val sourceTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         val pushToTalkSessionId =
             intent.getLongExtra(EXTRA_PUSH_TO_TALK_SESSION, 0L)
+        val outlineSource = intent.getStringExtra(EXTRA_OUTLINE_SOURCE)
+            ?.let { raw -> runCatching { PushToTalkSource.valueOf(raw) }.getOrNull() }
+            ?: PushToTalkSource.ESSENTIAL_KEY
+        val outlineOrigin = resolveOutlineOrigin(outlineSource)
         tempImagePath = imagePath.takeIf { it.isNotBlank() }
         // Pre-decode at full resolution BEFORE the first frame
         // (ADR-0060): the async produceState decode landed
@@ -201,6 +196,7 @@ class CaptureComposerActivity : ComponentActivity() {
                     sourceTitle = sourceTitle,
                     pushToTalkSessionId = pushToTalkSessionId,
                     initialBitmap = preloadBitmap,
+                    outlineOrigin = outlineOrigin,
                     onRecorderReady = { recorder = it },
                     onFinish = { finishNoAnimation() },
                     onRegisterCancel = { cancelRequest = it },

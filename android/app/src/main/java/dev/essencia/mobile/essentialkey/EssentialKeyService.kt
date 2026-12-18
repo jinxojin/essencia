@@ -1,7 +1,9 @@
 package dev.essencia.mobile.essentialkey
 
 import android.accessibilityservice.AccessibilityService
+import android.app.KeyguardManager
 import android.app.NotificationManager
+import android.content.Intent
 import android.graphics.Bitmap
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -19,15 +21,21 @@ import android.view.accessibility.AccessibilityEvent
 import dev.essencia.mobile.MainActivity
 import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.CaptureComposerActivity
+import dev.essencia.mobile.capture.ComposerContent
 import dev.essencia.mobile.capture.GesturePrewarm
+import dev.essencia.mobile.capture.OverlayComposeHost
 import dev.essencia.mobile.capture.PushToTalk
 import dev.essencia.mobile.capture.PushToTalkSource
+import dev.essencia.mobile.capture.VoiceRecorder
+import dev.essencia.mobile.capture.copyToSoftwareBitmap
+import dev.essencia.mobile.capture.resolveOutlineOrigin
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.NativeCpuGate
 import dev.essencia.mobile.sync.SyncStateHolder
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.Executors
 
 /**
  * Essential Key / volume hotkey listener (ADR-0012). Filtered hardware
@@ -57,6 +65,7 @@ class EssentialKeyService : AccessibilityService() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private val screenshotExecutor = Executors.newSingleThreadExecutor()
     private val essentialClassifier = KeyGestureClassifier(
         KeySource.ESSENTIAL,
         singleActionProvider = {
@@ -166,6 +175,8 @@ class EssentialKeyService : AccessibilityService() {
         volumeClassifier.onDecisionTimeout()?.let { perform(it) }
     }
 
+    private val overlayHost by lazy { OverlayComposeHost(this) }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -183,7 +194,13 @@ class EssentialKeyService : AccessibilityService() {
         }
     }
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        overlayHost.dismiss()
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        overlayHost.dismiss()
         try {
             (getSystemService(CAMERA_SERVICE) as? CameraManager)
                 ?.unregisterTorchCallback(torchCallback)
@@ -191,6 +208,7 @@ class EssentialKeyService : AccessibilityService() {
             // Best effort cleanup.
         }
         handler.removeCallbacksAndMessages(null)
+        screenshotExecutor.shutdownNow()
         if (instance === this) {
             instance = null
         }
@@ -286,6 +304,7 @@ class EssentialKeyService : AccessibilityService() {
                 // Let transient UI (volume panel, key overlay) fade first.
                 KeyGestureClassifier.DOUBLE_PRESS_MS / 2,
                 CaptureComposerActivity.MODE_TEXT,
+                pushToTalkSource = pushToTalkSource,
             )
             GestureAction.SCREENSHOT_VOICE -> captureScreen(
                 KeyGestureClassifier.DOUBLE_PRESS_MS / 2,
@@ -490,42 +509,64 @@ class EssentialKeyService : AccessibilityService() {
             0L
         }
         handler.postDelayed(
-            { takeScreenshotNow(composerMode, pushToTalkSessionId) },
+            { takeScreenshotNow(composerMode, pushToTalkSessionId, pushToTalkSource) },
             delayMs,
         )
     }
 
-    private fun takeScreenshotNow(composerMode: String?, pushToTalkSessionId: Long = 0L) {
+    private fun takeScreenshotNow(
+        composerMode: String?,
+        pushToTalkSessionId: Long = 0L,
+        pushToTalkSource: PushToTalkSource = PushToTalkSource.ESSENTIAL_KEY,
+    ) {
         try {
             takeScreenshot(
                 Display.DEFAULT_DISPLAY,
-                mainExecutor,
+                screenshotExecutor,
                 object : TakeScreenshotCallback {
                     override fun onSuccess(result: ScreenshotResult) {
-                        val bitmap = try {
-                            Bitmap.wrapHardwareBuffer(
+                        val softwareBitmap = try {
+                            val wrapped = Bitmap.wrapHardwareBuffer(
                                 result.hardwareBuffer,
                                 result.colorSpace,
                             )
+                            if (wrapped != null) {
+                                val copied = copyToSoftwareBitmap(wrapped)
+                                if (copied !== wrapped) wrapped.recycle()
+                                copied
+                            } else {
+                                null
+                            }
                         } catch (e: Exception) {
                             null
                         } finally {
                             result.hardwareBuffer.close()
                         }
-                        if (bitmap == null) {
-                            toast("Screenshot could not be read")
-                            if (pushToTalkSessionId != 0L) {
-                                PushToTalk.disarm(pushToTalkSessionId)
+                        if (softwareBitmap == null) {
+                            handler.post {
+                                toast("Screenshot could not be read")
+                                if (pushToTalkSessionId != 0L) {
+                                    PushToTalk.disarm(pushToTalkSessionId)
+                                }
                             }
                             return
                         }
-                        saveBitmap(bitmap, composerMode, pushToTalkSessionId)
+                        handler.post {
+                            handleCapturedBitmap(
+                                softwareBitmap,
+                                composerMode,
+                                pushToTalkSessionId,
+                                pushToTalkSource,
+                            )
+                        }
                     }
 
                     override fun onFailure(errorCode: Int) {
-                        toast("Screenshot failed")
-                        if (pushToTalkSessionId != 0L) {
-                            PushToTalk.disarm(pushToTalkSessionId)
+                        handler.post {
+                            toast("Screenshot failed")
+                            if (pushToTalkSessionId != 0L) {
+                                PushToTalk.disarm(pushToTalkSessionId)
+                            }
                         }
                     }
                 },
@@ -538,10 +579,11 @@ class EssentialKeyService : AccessibilityService() {
         }
     }
 
-    private fun saveBitmap(
+    private fun handleCapturedBitmap(
         bitmap: Bitmap,
         composerMode: String?,
         pushToTalkSessionId: Long = 0L,
+        pushToTalkSource: PushToTalkSource = PushToTalkSource.ESSENTIAL_KEY,
     ) {
         val sourcePackage = lastPackage
         val sourceLabel = if (
@@ -557,6 +599,54 @@ class EssentialKeyService : AccessibilityService() {
         } else {
             "Screenshot"
         }
+        if (composerMode != null) {
+            // Native TYPE_ACCESSIBILITY_OVERLAY composer: zero-copy in-memory
+            // Bitmap handoff, zero cacheDir JPEG write on open (disk I/O is
+            // deferred to Send), and no SystemUI bar-hide flicker.
+            var activeRecorder: VoiceRecorder? = null
+            val isLocked =
+                (getSystemService(KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
+            val outlineOrigin = resolveOutlineOrigin(pushToTalkSource)
+            val shown = overlayHost.show(
+                onDismissCleanup = {
+                    val abandoned = activeRecorder
+                    activeRecorder = null
+                    if (abandoned != null) {
+                        Thread { runCatching { abandoned.stop() } }.start()
+                    }
+                    if (!bitmap.isRecycled) {
+                        bitmap.recycle()
+                    }
+                },
+            ) { registerCancel, onWindowAlpha, finish ->
+                ComposerContent(
+                    initialMode = composerMode,
+                    imagePath = "",
+                    sourceTitle = title,
+                    pushToTalkSessionId = pushToTalkSessionId,
+                    initialBitmap = null,
+                    inMemoryBitmap = bitmap,
+                    showCloseButton = isLocked,
+                    outlineOrigin = outlineOrigin,
+                    onRecorderReady = { activeRecorder = it },
+                    onFinish = finish,
+                    onRegisterCancel = registerCancel,
+                    onWindowAlpha = onWindowAlpha,
+                )
+            }
+            if (shown) {
+                return
+            }
+            // Fallback path if WindowManager rejects TYPE_ACCESSIBILITY_OVERLAY.
+            saveBitmapToCacheAndLaunchActivity(
+                bitmap,
+                composerMode,
+                title,
+                pushToTalkSessionId,
+                pushToTalkSource,
+            )
+            return
+        }
         Thread {
             try {
                 val file = File(cacheDir, "screenshot-${System.currentTimeMillis()}.jpg")
@@ -564,26 +654,6 @@ class EssentialKeyService : AccessibilityService() {
                     bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
                 }
                 bitmap.recycle()
-                if (composerMode != null) {
-                    // Combo flow (ADR-0038/0039, deferred save ADR-0052):
-                    // the screenshot is NOT saved yet — the composer
-                    // receives the temp file + title and saves the
-                    // (possibly cropped) capture only on send.
-                    // Dismissing the composer discards the temp file
-                    // and leaves nothing in Library.
-                    handler.post {
-                        startActivity(
-                            CaptureComposerActivity.intent(
-                                this@EssentialKeyService,
-                                composerMode,
-                                file.absolutePath,
-                                title,
-                                pushToTalkSessionId,
-                            ),
-                        )
-                    }
-                    return@Thread
-                }
                 val core = SyncStateHolder.core
                 if (core == null) {
                     toast("Essencia workspace is not open yet — open the app once")
@@ -599,13 +669,49 @@ class EssentialKeyService : AccessibilityService() {
                 if (AutoProcessQueue.isEnabled(this@EssentialKeyService)) {
                     AutoProcessQueue.enqueue(this@EssentialKeyService, saved.id)
                 }
-                // No success toast (ADR-0046): the composer opening
-                // (or the capture landing in Library) is feedback
-                // enough — the user pressed the key. Error toasts
-                // above remain.
             } catch (e: Exception) {
                 if (pushToTalkSessionId != 0L) {
                     PushToTalk.disarm(pushToTalkSessionId)
+                }
+                toast("Screenshot could not be saved")
+            }
+        }.start()
+    }
+
+    private fun saveBitmapToCacheAndLaunchActivity(
+        bitmap: Bitmap,
+        composerMode: String,
+        title: String,
+        pushToTalkSessionId: Long,
+        outlineSource: PushToTalkSource = PushToTalkSource.ESSENTIAL_KEY,
+    ) {
+        Thread {
+            try {
+                val file = File(cacheDir, "screenshot-${System.currentTimeMillis()}.jpg")
+                FileOutputStream(file).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+                }
+                if (!bitmap.isRecycled) {
+                    bitmap.recycle()
+                }
+                handler.post {
+                    startActivity(
+                        CaptureComposerActivity.intent(
+                            this@EssentialKeyService,
+                            composerMode,
+                            file.absolutePath,
+                            title,
+                            pushToTalkSessionId,
+                            outlineSource,
+                        ),
+                    )
+                }
+            } catch (e: Exception) {
+                if (pushToTalkSessionId != 0L) {
+                    PushToTalk.disarm(pushToTalkSessionId)
+                }
+                if (!bitmap.isRecycled) {
+                    bitmap.recycle()
                 }
                 toast("Screenshot could not be saved")
             }
