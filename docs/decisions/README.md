@@ -25,7 +25,12 @@ Reading guidance:
   spacing density (0083), Capture organisation + Engine
   configuration (0084), Engine configuration advanced dropdown
   (0085), inspector parity (0086), design-sync register (0087),
-  pairing text transfer (0088), clipboard capture (0089),\n  vault merge on pairing (0090), pairing payload v2 (0091).
+  pairing text transfer (0088), clipboard capture (0089), vault merge on pairing (0090), pairing payload v2 (0091).
+- `0092`–`0103` — release & shell evolution: self-update (0092), spacing
+  rhythm (0093), composer yellow bar (0094), canonical radius 20 (0095),
+  backup media folder (0096), homescreen widgets (0097), prompt writing
+  style (0098), task reminders (0099), MPL uniffi review (0100), GPU spike
+  (0101), power-button tap-to-talk (0102), native overlay composer (0103).
 
 | ADR | Title | Status |
 | --- | --- | --- |
@@ -126,3 +131,9 @@ Reading guidance:
 | [0095](0095-canonical-radius-20.md) | Canonical `radius.medium` overwritten 8 → 20 on both platforms (desktop TOKENS.toml + mirror, mobile token); ADR-0094 radius divergence closed, same radius scale restored | accepted (2026-12-14) |
 | [0096](0096-backup-media-folder.md) | Backup gains default-on media export: sidecar `media/<hash>` folder beside unchanged `backup.json` v1, folder-based verified import; mobile-ahead of desktop's records-only exporter | accepted (2026-12-14) |
 | [0097](0097-homescreen-widgets.md) | Homescreen widgets (2×2): most-upcoming-task (live vault read, no plaintext snapshot) + Text/Voice quick capture via the standalone composer’s new no-screenshot branch; framework RemoteViews, no new dependency | accepted (2026-12-14) |
+| [0098](0098-prompt-writing-style-divergence.md) | Mobile extraction prompt gains a writing-style block (divergence) | accepted (2026-12-15) |
+| [0099](0099-task-reminders.md) | Opt-in due-task reminders (exact-alarm chain) | accepted (2026-12-15) |
+| [0100](0100-mpl-uniffi-review.md) | MPL-2.0 `uniffi` review — Larger Work under GPL-3.0 permitted, distribution duties recorded | accepted (2026-12-15) |
+| [0101](0101-gpu-backend-spike.md) | GPU backend spike — Vulkan crashes, OpenCL slower than CPU; CPU remains the shipped engine | accepted (2026-12-15) |
+| [0102](0102-power-button-tap-to-talk.md) | Power-button assistant is tap-to-talk; hold-to-talk governs the Essential Key only | accepted (2026-12-15) |
+| [0103](0103-native-overlay-composer.md) | Native system overlay composer for gesture/assistant capture (TYPE_ACCESSIBILITY_OVERLAY + TYPE_VOICE_INTERACTION; activity retained as fallback) | accepted (2026-12-18). Supersedes ADR-0039/0058 for hardware-key and assistant entry points |

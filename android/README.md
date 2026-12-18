@@ -19,8 +19,14 @@ ADR-0008/0010). "Pair device" opens the QR pairing screen (show our
 `sync/SyncService` (notification + Cancel + multicast lock) against
 the first paired device. Share-sheet text/image capture, a Quick
 Settings tile, the Essential Key / volume / power gestures all feed
-the capture pipelines (gesture screenshot combos open the standalone
-composer activity directly, ADR-0039).
+the capture pipelines: gesture screenshot combos and the assistant
+power button open the **native system overlay composer**
+(`capture/OverlayComposeHost.kt`, `TYPE_ACCESSIBILITY_OVERLAY`; the
+assistant session hosts it via `TYPE_VOICE_INTERACTION`) with
+zero-copy in-memory bitmap handoff and JPEG write deferred to Send
+(ADR-0103) — `CaptureComposerActivity` remains the fallback for
+tiles/widgets/share intents and when WindowManager rejects the
+overlay (ADR-0039).
 **Real-device verification:** performed repeatedly on the
 maintainer's Nothing phone since 2026-12-11 (launch/persistence,
 capture accessibles, composer motion, on-device processing, pairing

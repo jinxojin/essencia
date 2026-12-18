@@ -7,12 +7,12 @@
 
 ## Highlights
 
-- **Fast capture anywhere:** Essential Key press patterns (single, double, triple, press-and-hold), volume-down shortcut, assistant action, Quick Settings tile, launcher shortcuts, share-sheet intake (`text/plain` & images), clipboard suggestions, and a standalone black screenshot/crop/voice composer.
+- **Fast capture anywhere:** Essential Key press patterns (single, double, triple, press-and-hold), volume-down shortcut, assistant action, Quick Settings tile, launcher shortcuts, share-sheet intake (`text/plain` & images), clipboard suggestions, and a **native system overlay composer** — screenshot/crop/voice over whatever is on screen, hosted in a `TYPE_ACCESSIBILITY_OVERLAY` window or the assistant's `TYPE_VOICE_INTERACTION` session with zero-copy in-memory bitmap handoff (ADR-0103; the standalone composer activity remains the fallback for tiles/widgets/share intents).
 - **On-device local AI (Prompt v8c + 2-stage vision gate):** Automatic foreground processing queue with atomic claim-before-inference, deterministic offline fallback when no model is installed, GGUF v2/v3 custom model import, and an on-device **Engine check** benchmark.
   - **Lite** and **Standard** curated model packs (`Qwen 3.5` + fp16 vision projector + `Whisper` ggml).
   - Reasoning is **off by default** on mobile (configurable under *Settings → Local AI → Engine configuration (Advanced)* for Standard/Custom; always disabled for Lite).
 - **Desktop-parity organization:** Four-tab swipeable shell (**For You**, **Library**, **Search**, **Settings**) with overdue/today/tomorrow/future task buckets, 30-minute opt-in task reminder alarms, FTS5 full-text search, collections, inline editing, Trash with 30-day retention & restore, and home-screen widgets.
-- **Encrypted Peer Sync (`ESSA2:`):** Direct device-to-device `iroh` QUIC sync with mDNS LAN discovery, QR pairing (`ESSA2:`, legacy `ESSA1:` still decodes), vault-conflict resolution (merge or wipe), BLAKE3 content-addressed media blobs, synced image/audio/relay preferences, foreground `SyncService` with cancelable notification, and opt-in periodic background Wi-Fi sync (`JobScheduler`, persisted across reboot).
+- **Encrypted Peer Sync (`ESSA2:`):** Direct device-to-device `iroh` QUIC sync with mDNS LAN discovery, QR pairing (`ESSA2:`, legacy `ESSA1:` still decodes), vault-conflict resolution (merge or wipe), BLAKE3 content-addressed media blobs, synced image/audio/relay preferences, foreground `SyncService` with cancelable notification, and opt-in periodic background Wi-Fi sync (`JobScheduler`, persisted across reboot). Real phone↔desktop LAN pairing + sync convergence verified 2026-12-13 (108 captures / 37 tasks on the maintainer network).
 - **Portable Backup & Self-Updater:** Export/import-merge folders containing Markdown notes, lossless `backup.json`, and optional `media/<hash>` sidecars; manual checksum-verified APK updates from GitHub Releases.
 
 ## On-Device Model Packs
@@ -52,7 +52,7 @@ crates/essencia-mobile-ffi/    Android bridge cdylib (records, whisper_dlopen, i
 crates/essencia-whisper-ffi/   whisper.cpp facade cdylib (dlopened, ADR-0008)
 android/                       Kotlin + Jetpack Compose shell
   app/src/main/java/dev/essencia/mobile/
-    capture/                   Composer, AutoProcessQueue, VoiceRecorder, Share
+    capture/                   Composer (overlay + activity hosts), OverlayComposeHost, AutoProcessQueue, VoiceRecorder, Share
     components/                Shared tokens, cards, TabSwipeContainer, Feedback
     essentialkey/              Accessibility gestures & system actions
     home/                      For You, CaptureProcessor, reminders, inspector
