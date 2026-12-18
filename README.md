@@ -1,84 +1,92 @@
-# Essencia Mobile — GPLv3 companion & sync client
+# Essencia Mobile
 
-Essencia is a local-first, privacy-respecting alternative and companion to
-Nothing's Essential Space. **Essencia Desktop** (Rust + Iced, in
-`~/Projects/open-essential`) is the brain: it runs local AI (Gemma 4 E2B / Qwen
-3.5, Whisper `large-v3-turbo`) and owns the workspace. **Essencia Mobile** is the
-fast capture-and-sync client you carry.
+**Essencia Mobile** is a local-first, open-source capture, task, and sync client for Android inspired by Nothing's Essential Space. It runs **fully on-device** with local LLMs/Whisper and pairs directly with **Essencia Desktop** (`open-essential`, Rust + Iced) over encrypted P2P LAN sync — no account, no cloud, no telemetry.
 
-This repository is the mobile team's home: the shared `essencia-core` crate, the
-Android shell, and the sync transports.
+> Independent project inspired by the design language of Nothing OS. Not affiliated with, endorsed by, or sponsored by Nothing Technology Ltd.
+> License: **GPL-3.0-or-later**.
 
-License: **GPL-3.0-or-later** for the whole combined work. No affiliation with
-Nothing Technology Ltd.
+## Highlights
 
-## Layout
+- **Fast capture anywhere:** Essential Key press patterns (single, double, triple, press-and-hold), volume-down shortcut, assistant action, Quick Settings tile, launcher shortcuts, share-sheet intake (`text/plain` & images), clipboard suggestions, and a standalone black screenshot/crop/voice composer.
+- **On-device local AI (Prompt v8c + 2-stage vision gate):** Automatic foreground processing queue with atomic claim-before-inference, deterministic offline fallback when no model is installed, GGUF v2/v3 custom model import, and an on-device **Engine check** benchmark.
+  - **Lite** and **Standard** curated model packs (`Qwen 3.5` + fp16 vision projector + `Whisper` ggml).
+  - Reasoning is **off by default** on mobile (configurable under *Settings → Local AI → Engine configuration (Advanced)* for Standard/Custom; always disabled for Lite).
+- **Desktop-parity organization:** Four-tab swipeable shell (**For You**, **Library**, **Search**, **Settings**) with overdue/today/tomorrow/future task buckets, 30-minute opt-in task reminder alarms, FTS5 full-text search, collections, inline editing, Trash with 30-day retention & restore, and home-screen widgets.
+- **Encrypted Peer Sync (`ESSA2:`):** Direct device-to-device `iroh` QUIC sync with mDNS LAN discovery, QR pairing (`ESSA2:`, legacy `ESSA1:` still decodes), vault-conflict resolution (merge or wipe), BLAKE3 content-addressed media blobs, synced image/audio/relay preferences, foreground `SyncService` with cancelable notification, and opt-in periodic background Wi-Fi sync (`JobScheduler`, persisted across reboot).
+- **Portable Backup & Self-Updater:** Export/import-merge folders containing Markdown notes, lossless `backup.json`, and optional `media/<hash>` sidecars; manual checksum-verified APK updates from GitHub Releases.
 
-```
-Cargo.toml                     workspace (crates/*)
-crates/essencia-core/          shared Rust core (uniffi-exposed)
+## On-Device Model Packs
+
+Downloaded on demand from *Settings → Local AI* (with HTTP `Range` resume and SHA-256 verification):
+
+| Pack | Text / Vision LLM | Vision Projector | Speech-to-Text | Reasoning |
+| :--- | :--- | :--- | :--- | :--- |
+| **Lite** | `Qwen3.5-0.8B-Q6_K.gguf` | `mmproj-Qwen3.5-0.8B-F16.gguf` | `ggml-base-q5_1.bin` | Always off |
+| **Standard** | `Qwen3.5-2B-Q4_K_M.gguf` | `mmproj-Qwen3.5-2B-F16.gguf` | `ggml-small-q5_1.bin` | Off by default (opt-in) |
+
+Custom `.gguf` LLMs, vision projectors, and Whisper `.bin` files can also be imported (GGUF v2/v3 headers probed).
+
+*(For comparison, **Essencia Desktop** shares Lite and Standard and upgrades Quality to `Qwen3.5-4B-Q4_K_M.gguf` + `mmproj-Qwen3.5-4B-F16.gguf` + `ggml-large-v3-turbo-q8_0.bin`.)*
+
+## Download & Install
+
+Signed APKs are published on [GitHub Releases](https://github.com/jinxojin/essencia/releases) from tag-driven builds (ADR-0077). See `docs/DEVICE_VERIFICATION.md` for hardware-only verification items.
+
+## Repository Layout
+
+```text
+Cargo.toml                     Rust workspace (crates/*)
+crates/essencia-core/          Shared Rust core (UniFFI-exposed)
   src/ids.rs                   UUIDv7 entity ids, 16-hex device ids
-  src/hlc.rs                   hybrid logical clock
-  src/domain.rs                Capture/Task/Event/Collection + tags
+  src/hlc.rs                   Hybrid logical clock
+  src/domain.rs                Capture / Task / Event / Collection + tags
   src/crypto.rs                X25519 identity, vault key, ChaCha20-Poly1305
-  src/sync.rs                  append-only events, LWW conflict rules
-  src/store.rs                 rusqlite schema + FTS5 (shared .sql migrations)
-  src/pairing.rs               ESSA2: QR pairing payload (ESSA1 decode retained) + fingerprint
-  src/ffi/                     UniFFI boundary for Kotlin (mod/identity/records/handle)
-  migrations/                  0001..0007 copied verbatim from desktop, 0008 sync
-crates/essencia-transport/     sealed-byte transports (iroh P2P, mDNS LAN, blobs)
-crates/essencia-inference/     on-device AI (llama/whisper native, pure pipeline)
-crates/essencia-mobile-ffi/    Android bridge cdylib (UniFFI TransportHandle)
+  src/sync.rs                  Append-only events, LWW conflict rules
+  src/store.rs                 rusqlite schema + FTS5 (shared migrations)
+  src/pairing.rs               ESSA2 QR pairing payload (ESSA1 decode retained)
+  src/ffi/                     UniFFI boundary for Kotlin
+  migrations/                  0001..0007 shared with desktop, 0008 sync
+crates/essencia-transport/     Sealed-byte transports (iroh P2P, mDNS LAN, blobs)
+crates/essencia-inference/     On-device AI (llama.cpp + whisper.cpp, Prompt v8c)
+crates/essencia-mobile-ffi/    Android bridge cdylib (records, whisper_dlopen, inference, transport)
 crates/essencia-whisper-ffi/   whisper.cpp facade cdylib (dlopened, ADR-0008)
-android/                       Kotlin + Compose shell (desktop-IA tabs, capture
-                               accessibles, standalone composer, Settings)
-docs/                          principles, architecture, sync protocol, ADRs
-                               (index: docs/decisions/README.md)
-.agents/skills/                agent rules for this repo
+android/                       Kotlin + Jetpack Compose shell
+  app/src/main/java/dev/essencia/mobile/
+    capture/                   Composer, AutoProcessQueue, VoiceRecorder, Share
+    components/                Shared tokens, cards, TabSwipeContainer, Feedback
+    essentialkey/              Accessibility gestures & system actions
+    home/                      For You, CaptureProcessor, reminders, inspector
+    library/                   Library grid, collections, Trash, VoiceMemoPlayer
+    models/                    ModelCatalog, ModelDownloader, ModelsController, Import
+    setup/                     Drill-down Settings pages (Appearance/Local AI/Capture/Storage/Sync/About)
+    sync/                      AutoSync, SyncService, BackgroundSyncScheduler, QR pairing
+    widget/                    Next Task & Capture Shortcuts widgets, app shortcuts
+docs/                          Principles, architecture, sync protocol, ADR index
 ```
 
-## Status
+## Development & Side-by-Side Device Testing
 
-- **M0 shared core — done and verified** (`cargo test` + clippy green;
-  see CI — counts rot in prose, so they are not restated here).
-  Migrations, HLC, crypto envelopes, pairing QR, sealed event log, FTS5 search,
-  and generated Kotlin bindings all exercised by tests.
-- **Framework — adopted** (`docs/PRINCIPLES.md`, ADR-0003): P2P-first sync
-  with optional self-hosted `essencia-node` mailbox; internet relay opt-in.
-- **M1/M2 Android shell + capture accessibles — done**: desktop-IA shell
-  (For You / Library / Search / Settings, ADR-0013), Keystore-wrapped
-  persistent identity, share/tile/assistant intake, Essential Key /
-  volume / power gestures opening the standalone screenshot composer
-  (ADR-0039–0065), QR pairing UI (ADR-0007/0035), foreground sync
-  service, and on-device AI processing (Lite/Standard packs, automatic
-  foreground queue, ADR-0008/0010) — all exercised on a physical phone.
-  Remaining: Vulkan A/B, thermal/battery validation.
-- **M3 transport — in progress**: `EventBatch`/`Ack` framing, the
-  role-symmetric `iroh` session, mDNS LAN discovery, and framed blob
-  transfer are implemented and tested; desktop has adopted the shared
-  core and shipped peer-sync ingress/UI (open-essential Phases A/B).
-  LAN phone↔desktop sync verified on real hardware 2026-12-13;
-  open: the self-hosted `essencia-node` mailbox (spec ADR
-  pending) and beyond-LAN reachability.
-- **Releases**: tag-driven release workflow (ADR-0077; signing needs
-  the four `ESSENCIA_*` CI secrets, otherwise the APK is unsigned);
-  physical-only verification rows live in
-  `docs/DEVICE_VERIFICATION.md` (ADR-0078).
-
-See `TASKS.md` for the milestone ledger and `docs/decisions/README.md`
-for the ADR index.
+Debug builds install side-by-side as **`dev.essencia.mobile.debug` (Essencia Dev)** alongside the signed release app (`dev.essencia.mobile`), so you can test local builds over ADB without uninstalling or wiping your daily data. See [`android/README.md`](android/README.md) for toolchain setup and ADB commands.
 
 ## Verify
 
+Rust workspace gates:
+
 ```sh
 cargo fmt --check
-cargo check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test
-cargo build --release
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo test -p essencia-inference --features native-llama
 ```
 
-Binding generation (validated; `.so` is produced by the `cdylib` crate type):
+Android gates (regenerates UniFFI Kotlin bindings automatically):
+
+```sh
+cd android
+./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :app:verifyPaparazziDebug
+```
+
+Manual UniFFI binding generation (if inspecting generated Kotlin outside Gradle):
 
 ```sh
 cargo build -p essencia-mobile-ffi
@@ -87,6 +95,4 @@ cargo run -p essencia-mobile-ffi --bin uniffi-bindgen -- generate \
   --language kotlin --out-dir /tmp/essencia-bindings
 ```
 
-(Android builds regenerate bindings automatically — debug builds install
-side-by-side as `dev.essencia.mobile.debug` / **Essencia Dev** alongside the
-signed release app; see `android/README.md` for device testing and the full gate.)
+See `TASKS.md` for milestone history, `docs/decisions/README.md` for ADRs, and `AGENTS.md` for repository conventions.
