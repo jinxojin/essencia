@@ -176,11 +176,12 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           if [ "$SIGNED" = "true" ]; then SIGNING="signed release build"; else SIGNING="unsigned release build (no signing secrets configured)"; fi
-          TAG_CHANGELOG="$(git for-each-ref --format='%(contents)' "refs/tags/$TAG" | sed '/^-----BEGIN PGP SIGNATURE-----$/,$d' | sed '/./,$!d')"
-          # Fall back to commit subjects since the previous v*.*.* tag if the tag
-          # message only holds a bare "Release vX.Y.Z" header or is lightweight.
-          NON_HEADER_LINES="$(printf '%s\n' "$TAG_CHANGELOG" | grep -v '^$' | grep -vxF "$TAG" | grep -vxF "Release $TAG" || true)"
-          if [ -z "$NON_HEADER_LINES" ]; then
+          # actions/checkout overwrites refs/tags/$TAG with the raw commit SHA when checked
+          # out by tag; re-fetch the tag ref so annotated tag messages stay intact.
+          git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}"
+          RAW_TAG_BODY="$(git for-each-ref --format='%(contents)' "refs/tags/$TAG" | sed '/^-----BEGIN PGP SIGNATURE-----$/,$d' | sed '/./,$!d')"
+          TAG_CHANGELOG="$(printf '%s\n' "$RAW_TAG_BODY" | grep -vxF "$TAG" | grep -vxF "Release $TAG" | sed '/./,$!d' || true)"
+          if [ -z "$TAG_CHANGELOG" ]; then
             PREV_TAG="$(git tag --list 'v*.*.*' --sort=-v:refname | grep -vFx "$TAG" | head -n 1 || true)"
             if [ -n "$PREV_TAG" ]; then
               TAG_CHANGELOG="$(git log --no-merges --pretty=format:'- %s (%h)' "${PREV_TAG}..${TAG}")"
