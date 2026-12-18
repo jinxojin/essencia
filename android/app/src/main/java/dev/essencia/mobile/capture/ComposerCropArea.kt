@@ -2,39 +2,31 @@ package dev.essencia.mobile.capture
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -149,6 +141,7 @@ internal fun CropImageArea(
                 val upperWrapPath = remember { Path() }
                 val lowerWrapPath = remember { Path() }
                 val wrapSegment = remember { Path() }
+                val cropCutoutPath = remember { Path() }
                 val upperMeasure = remember { PathMeasure() }
                 val lowerMeasure = remember { PathMeasure() }
                 val startScale = maxOf(
@@ -269,23 +262,11 @@ internal fun CropImageArea(
                 var moving by remember { mutableStateOf(false) }
                 var creating by remember { mutableStateOf(false) }
                 var anchor by remember { mutableStateOf(Offset.Zero) }
-                val cropLeftDp = with(density) {
-                    (fit.width * crop.left).toDp()
-                }
-                val cropTopDp = with(density) {
-                    (fit.height * crop.top).toDp()
-                }
-                val cropRightDp = with(density) {
-                    (fit.width * crop.right).toDp()
-                }
-                val cropBottomDp = with(density) {
-                    (fit.height * crop.bottom).toDp()
-                }
+                // Mid-drag crop stays local and is read only in the draw phase
+                // so 120Hz drags avoid recomposing ComposerContent or relayouts.
+                var dragCrop by remember { mutableStateOf<NormRect?>(null) }
                 val fitWidthDp = with(density) { fit.width.toDp() }
                 val fitHeightDp = with(density) { fit.height.toDp() }
-                // Crop frame corner radius (ADR-0061): display
-                // radius at full-frame, gentler for partials.
-                val frameRadiusDp = if (crop.isFull()) 38.dp else 24.dp
                 // Shared shrink/alignment transform (ADR-0056,
                 // applied to BOTH the bitmap surface and the
                 // crop overlay, ADR-0060): shrinkAnim.value is
@@ -351,7 +332,10 @@ internal fun CropImageArea(
                                 shape = RoundedCornerShape(38.dp)
                             },
                     )
-                    // Crop overlay (dims/border), transformed identically to the image.
+                    // Crop overlay (rounded dim cutout + border) drawn in a
+                    // single pass reading dragCrop only in the draw phase:
+                    // eliminates overflowing sharp corners past the rounded
+                    // crop outline and avoids per-drag layout/recomposition.
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -359,70 +343,38 @@ internal fun CropImageArea(
                                 layerBlock()
                                 clip = true
                                 shape = RoundedCornerShape(38.dp)
-                            },
-                    ) {
-                    if (!crop.isFull()) {
-                        // Four dim regions partitioning the area
-                        // outside the crop (ADR-0050): top/bottom
-                        // span the full width; left/right are
-                        // explicitly offset to the crop's vertical
-                        // band only. (Centre-aligned left/right
-                        // overlapped top/bottom whenever the crop
-                        // wasn't vertically centred, double-
-                        // darkening the corners.)
-                        val dim = Color.Black.copy(alpha = 0.55f)
-                        val cropHeightDp = cropBottomDp - cropTopDp
-                        Box(
-                            Modifier
-                                .align(Alignment.TopStart)
-                                .fillMaxWidth()
-                                .fillMaxHeight(crop.top)
-                                .background(dim),
-                        )
-                        Box(
-                            Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .fillMaxHeight(1f - crop.bottom)
-                                .background(dim),
-                        )
-                        Box(
-                            Modifier
-                                .offset(x = 0.dp, y = cropTopDp)
-                                .size(
-                                    width = cropLeftDp,
-                                    height = cropHeightDp,
-                                )
-                                .background(dim),
-                        )
-                        Box(
-                            Modifier
-                                .offset(x = cropRightDp, y = cropTopDp)
-                                .size(
-                                    width = fitWidthDp - cropRightDp,
-                                    height = cropHeightDp,
-                                )
-                                .background(dim),
-                        )
-                    }
-                    // Crop frame. Drawn in the draw phase with a
-                    // width that thins to zero as the image
-                    // expands to the screen rect (ADR-0057):
-                    // displayed width = stroke × layer scale, so
-                    // divide the ramp by the scale — the border
-                    // dissolves into the screen edge instead of
-                    // thickening with the expansion and popping
-                    // off when the activity finishes. (Entry is
-                    // the mirror: no border at full-screen start,
-                    // full 1dp once settled.)
-                    Box(
-                        Modifier
-                            .offset(x = cropLeftDp, y = cropTopDp)
-                            .size(
-                                width = cropRightDp - cropLeftDp,
-                                height = cropBottomDp - cropTopDp,
-                            )
+                            }
                             .drawBehind {
+                                val c = dragCrop ?: latestCrop
+                                val cl = size.width * c.left
+                                val ct = size.height * c.top
+                                val cr = size.width * c.right
+                                val cb = size.height * c.bottom
+                                val cw = (cr - cl).coerceAtLeast(0f)
+                                val ch = (cb - ct).coerceAtLeast(0f)
+                                val baseRadiusDp = if (c.isFull()) 38.dp else 24.dp
+                                val radiusPx = baseRadiusDp.toPx()
+                                    .coerceAtMost(minOf(cw, ch) / 2f)
+
+                                if (!c.isFull()) {
+                                    cropCutoutPath.reset()
+                                    cropCutoutPath.addRoundRect(
+                                        RoundRect(
+                                            left = cl,
+                                            top = ct,
+                                            right = cr,
+                                            bottom = cb,
+                                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                                        ),
+                                    )
+                                    clipPath(
+                                        path = cropCutoutPath,
+                                        clipOp = ClipOp.Difference,
+                                    ) {
+                                        drawRect(Color.Black.copy(alpha = 0.55f))
+                                    }
+                                }
+
                                 val s = currentScale()
                                 val f = if (startScale > 1f) {
                                     ((s - 1f) / (startScale - 1f))
@@ -438,14 +390,6 @@ internal fun CropImageArea(
                                 )
                                 val w = (strokeDp.dp.toPx() / s).coerceAtLeast(0f)
                                 if (w > 0f && (reverseShrink || outlineProgress > 0f)) {
-                                    // Rounded frame corners
-                                    // (ADR-0061): display radius
-                                    // at full-frame, gentler
-                                    // radius for partial crops.
-                                    val radiusPx = frameRadiusDp.toPx()
-                                        .coerceAtMost(
-                                            minOf(size.width, size.height) / 2f,
-                                        )
                                     val inset = w / 2f
                                     if (!reverseShrink && outlineProgress < 1f) {
                                         val cornerR = (radiusPx - inset).coerceAtLeast(0f)
@@ -500,10 +444,10 @@ internal fun CropImageArea(
                                     } else {
                                         drawRoundRect(
                                             color = colors.essentialYellow,
-                                            topLeft = Offset(inset, inset),
+                                            topLeft = Offset(cl + inset, ct + inset),
                                             size = Size(
-                                                (size.width - w).coerceAtLeast(0f),
-                                                (size.height - w).coerceAtLeast(0f),
+                                                (cw - w).coerceAtLeast(0f),
+                                                (ch - w).coerceAtLeast(0f),
                                             ),
                                             cornerRadius = CornerRadius(
                                                 (radiusPx - inset).coerceAtLeast(0f),
@@ -515,17 +459,17 @@ internal fun CropImageArea(
                                 }
                             },
                     )
-                    }
                     // Corner handles (outside the clipped
                     // overlay so the 38dp display-radius clip
-                    // doesn't swallow them, ADR-0060).
+                    // doesn't swallow them, ADR-0060), drawn in
+                    // one pass in the draw phase for zero drag lag.
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                         .pointerInput(fit.width, fit.height) {
                             detectDragGestures(
                                 onDragStart = { offset ->
-                                    val c = latestCrop
+                                    val c = dragCrop ?: latestCrop
                                     val corners = listOf(
                                         CropCorner.TOP_LEFT to Offset(
                                             fit.width * c.left,
@@ -573,33 +517,27 @@ internal fun CropImageArea(
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    val c = latestCrop
+                                    val c = dragCrop ?: latestCrop
                                     val fw = fit.width
                                     val fh = fit.height
                                     val pos = change.position
                                     val corner = activeCorner
-                                    when {
+                                    val next = when {
                                         creating -> {
                                             val l = minOf(anchor.x, pos.x) / fw
                                             val t = minOf(anchor.y, pos.y) / fh
                                             val r = maxOf(anchor.x, pos.x) / fw
                                             val b = maxOf(anchor.y, pos.y) / fh
-                                            onCropChange(
-                                                clampNormRect(
-                                                    NormRect(l, t, r, b),
-                                                ),
-                                            )
+                                            clampNormRect(NormRect(l, t, r, b))
                                         }
                                         moving -> {
                                             val nl = c.left + dragAmount.x / fw
                                             val nt = c.top + dragAmount.y / fh
-                                            onCropChange(
-                                                clampNormRect(
-                                                    NormRect(
-                                                        nl, nt,
-                                                        nl + c.width,
-                                                        nt + c.height,
-                                                    ),
+                                            clampNormRect(
+                                                NormRect(
+                                                    nl, nt,
+                                                    nl + c.width,
+                                                    nt + c.height,
                                                 ),
                                             )
                                         }
@@ -609,66 +547,75 @@ internal fun CropImageArea(
                                             // bounds / opposite edge
                                             // instead of flipping the
                                             // crop across (ADR-0050).
-                                            onCropChange(
-                                                resizeCropRect(
-                                                    c,
-                                                    corner,
-                                                    pos.x / fw,
-                                                    pos.y / fh,
-                                                ),
+                                            resizeCropRect(
+                                                c,
+                                                corner,
+                                                pos.x / fw,
+                                                pos.y / fh,
                                             )
+                                        else -> null
+                                    }
+                                    if (next != null) {
+                                        dragCrop = next
                                     }
                                 },
                                 onDragEnd = {
+                                    dragCrop?.let(onCropChange)
+                                    dragCrop = null
                                     activeCorner = null
                                     moving = false
                                     creating = false
                                 },
                                 onDragCancel = {
+                                    dragCrop?.let(onCropChange)
+                                    dragCrop = null
                                     activeCorner = null
                                     moving = false
                                     creating = false
                                 },
                             )
                         }
-                            .graphicsLayer(layerBlock),
-                    ) {
-                    val half = EssenciaSpacing.smd / 2
-                    // Handle centers sit ON the frame's corner
-                    // arcs (ADR-0061): inset from the square
-                    // corner along the diagonal to the arc
-                    // midpoint, r·(1 − 1/√2) — dots ride the
-                    // border instead of floating off-curve.
-                    // Effective radius mirrors the drawBehind
-                    // clamp (≤ half the smaller dimension).
-                    val arcInset = minOf(
-                        frameRadiusDp,
-                        minOf(
-                            cropRightDp - cropLeftDp,
-                            cropBottomDp - cropTopDp,
-                        ) / 2,
-                    ) * (1f - 0.7071f)
-                    listOf(
-                        (cropLeftDp + arcInset) to (cropTopDp + arcInset),
-                        (cropRightDp - arcInset) to (cropTopDp + arcInset),
-                        (cropLeftDp + arcInset) to (cropBottomDp - arcInset),
-                        (cropRightDp - arcInset) to (cropBottomDp - arcInset),
-                    ).forEach { (hx, hy) ->
-                        Box(
-                            Modifier
-                                .offset(x = hx - half, y = hy - half)
-                                .graphicsLayer { alpha = handlesAlpha.value }
-                                .size(EssenciaSpacing.smd)
-                                .clip(CircleShape)
-                                .background(colors.essentialYellow)
-                                .border(
-                                    1.dp,
-                                    colors.essentialYellowInk,
-                                    CircleShape,
-                                ),
-                        )
-                    }
-                    }
+                            .graphicsLayer(layerBlock)
+                            .drawBehind {
+                                val hAlpha = handlesAlpha.value
+                                if (hAlpha <= 0f) return@drawBehind
+                                val c = dragCrop ?: latestCrop
+                                val cl = size.width * c.left
+                                val ct = size.height * c.top
+                                val cr = size.width * c.right
+                                val cb = size.height * c.bottom
+                                val cw = (cr - cl).coerceAtLeast(0f)
+                                val ch = (cb - ct).coerceAtLeast(0f)
+                                val baseRadiusDp = if (c.isFull()) 38.dp else 24.dp
+                                val arcInset = minOf(
+                                    baseRadiusDp.toPx(),
+                                    minOf(cw, ch) / 2f,
+                                ) * (1f - 0.7071f)
+                                val dotRadius = EssenciaSpacing.smd.toPx() / 2f
+                                val borderStroke = Stroke(width = 1.dp.toPx())
+                                val fillColor = colors.essentialYellow.copy(alpha = hAlpha)
+                                val borderColor = colors.essentialYellowInk.copy(alpha = hAlpha)
+                                val centers = arrayOf(
+                                    Offset(cl + arcInset, ct + arcInset),
+                                    Offset(cr - arcInset, ct + arcInset),
+                                    Offset(cl + arcInset, cb - arcInset),
+                                    Offset(cr - arcInset, cb - arcInset),
+                                )
+                                for (center in centers) {
+                                    drawCircle(
+                                        color = fillColor,
+                                        radius = dotRadius,
+                                        center = center,
+                                    )
+                                    drawCircle(
+                                        color = borderColor,
+                                        radius = dotRadius,
+                                        center = center,
+                                        style = borderStroke,
+                                    )
+                                }
+                            },
+                    )
                 }
             }
         }
