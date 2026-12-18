@@ -30,6 +30,7 @@ import dev.essencia.mobile.capture.resolveComposerPalette
 import dev.essencia.mobile.capture.resolveOutlineOrigin
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.essentialkey.EssentialKeyService
+import dev.essencia.mobile.theme.EssenciaPalette
 import dev.essencia.mobile.theme.EssenciaTheme
 
 /**
@@ -74,6 +75,7 @@ class EssenciaAssistSession(
     private var screenshotBitmap by mutableStateOf<Bitmap?>(null)
     private var screenshotResolved by mutableStateOf(false)
     private var showCloseButton by mutableStateOf(false)
+    private var palette by mutableStateOf(EssenciaPalette.Dark)
     private var pendingScreenshot: Bitmap? = null
     private var sessionGeneration: Long = 0L
     private var activeRecorder: VoiceRecorder? = null
@@ -96,7 +98,7 @@ class EssenciaAssistSession(
         treeOwner.attachTo(root)
         treeOwner.attachTo(composeView)
 
-        val palette = resolveComposerPalette(context)
+        palette = resolveComposerPalette(context)
         composeView.setContent {
             val mode = composerMode
             if (mode != null && screenshotResolved) {
@@ -144,6 +146,7 @@ class EssenciaAssistSession(
             val earlyScreenshot = pendingScreenshot
             pendingScreenshot = null
             resetCaptureState()
+            palette = resolveComposerPalette(context)
             showCloseButton =
                 context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
             composerMode = targetComposerMode

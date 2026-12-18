@@ -59,6 +59,12 @@ class OverlayComposeHostTest {
     }
 
     @Test
+    fun composerTextPlaceholderMatchesImagePresenceAcrossHosts() {
+        assertEquals("Write a note…", composerTextPlaceholder(hasImage = false))
+        assertEquals("Add text about this screenshot…", composerTextPlaceholder(hasImage = true))
+    }
+
+    @Test
     fun composerAutoProcessGateStillGuardsOverlayPath() {
         var enqueued = false
         enqueueAutoProcessIfEnabled(

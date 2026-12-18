@@ -213,6 +213,9 @@ internal fun hasComposerImage(
     hasInMemoryBitmap: Boolean,
 ): Boolean = imagePath.isNotBlank() || hasInMemoryBitmap
 
+internal fun composerTextPlaceholder(hasImage: Boolean): String =
+    if (hasImage) "Add text about this screenshot…" else "Write a note…"
+
 @Composable
 internal fun ComposerContent(
     initialMode: String,
@@ -666,11 +669,7 @@ internal fun ComposerContent(
                     EssenciaTextField(
                         value = text,
                         onValueChange = { text = it },
-                        placeholder = if (imageFile == null) {
-                            "Write a note…"
-                        } else {
-                            "Add text about this screenshot…"
-                        },
+                        placeholder = composerTextPlaceholder(hasImage),
                         // Blend into the bar (ADR-0062/0063,
                         // recoloured ADR-0094): same fill AND
                         // border as the dock's yellow in every
