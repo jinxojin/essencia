@@ -237,7 +237,6 @@ internal class OverlayComposeHost(
         context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
     private var rootView: OverlayRootLayout? = null
-    private var layoutParams: WindowManager.LayoutParams? = null
     private var treeOwner: OverlayViewTreeOwner? = null
     private var onCleanup: (() -> Unit)? = null
     private var cancelHandler: (() -> Unit)? = null
@@ -270,6 +269,9 @@ internal class OverlayComposeHost(
         }
         val root = OverlayRootLayout(context, requestCancel)
         root.isFocusableInTouchMode = true
+        // Keep invisible until Compose renders the aligned full-screen frame so
+        // the black surround never flashes before the screenshot texture lands.
+        root.alpha = 0f
 
         val composeView = ComposeView(context)
         owner.attachTo(root)
@@ -299,7 +301,6 @@ internal class OverlayComposeHost(
             windowManager.addView(root, params)
             owner.moveToResumed()
             rootView = root
-            layoutParams = params
             treeOwner = owner
             onCleanup = onDismissCleanup
             registerScreenOffReceiver()
@@ -316,13 +317,12 @@ internal class OverlayComposeHost(
 
     fun updateAlpha(alpha: Float) {
         val root = rootView ?: return
-        val params = layoutParams ?: return
-        if (params.alpha == alpha) return
-        params.alpha = alpha
-        try {
-            windowManager.updateViewLayout(root, params)
-        } catch (_: IllegalArgumentException) {
-            // View was detached concurrently.
+        val clamped = alpha.coerceIn(0f, 1f)
+        // Drive RenderThread view alpha directly (no SurfaceView punch-hole
+        // anymore) so entry/exit fades avoid WindowManager Binder relayout IPC
+        // on every frame.
+        if (root.alpha != clamped) {
+            root.alpha = clamped
         }
     }
 
@@ -334,7 +334,6 @@ internal class OverlayComposeHost(
         unregisterScreenOffReceiver()
         unregisterBackInvokedCallback(root)
         rootView = null
-        layoutParams = null
         treeOwner = null
         onCleanup = null
         cancelHandler = null
@@ -417,9 +416,6 @@ internal class OverlayComposeHost(
             params.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
-        // Keep invisible until BitmapSurfaceView posts its first frame so the
-        // window's black background never flashes before the screenshot layer.
-        params.alpha = 0f
         // Keep IME resize routed directly into the focused overlay window.
         params.softInputMode = softInputModeResize()
         return params

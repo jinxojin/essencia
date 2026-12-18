@@ -334,11 +334,24 @@ internal fun CropImageArea(
                         }
 
                 ) {
-                    // Single GPU-composited screenshot + crop overlay layer:
-                    // avoids SurfaceView's CPU lockCanvas/clipPath draw,
-                    // punch-hole flicker, and per-frame layout offset() passes.
+                    // Static GPU-composited screenshot layer: kept separate from
+                    // the crop overlay below so per-frame drawBehind invalidation
+                    // never re-records the full-screen bitmap or rounded clip mask.
                     // Display corner radius (100px @420dpi ≈ 38dp) hides the
                     // SysUI grey corner triangles in a11y screenshots (ADR-0060).
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.FillBounds,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                layerBlock()
+                                clip = true
+                                shape = RoundedCornerShape(38.dp)
+                            },
+                    )
+                    // Crop overlay (dims/border), transformed identically to the image.
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -348,12 +361,6 @@ internal fun CropImageArea(
                                 shape = RoundedCornerShape(38.dp)
                             },
                     ) {
-                        Image(
-                            bitmap = bitmap,
-                            contentDescription = null,
-                            contentScale = ContentScale.FillBounds,
-                            modifier = Modifier.fillMaxSize(),
-                        )
                     if (!crop.isFull()) {
                         // Four dim regions partitioning the area
                         // outside the crop (ADR-0050): top/bottom
