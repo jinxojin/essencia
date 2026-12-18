@@ -219,5 +219,11 @@ cd android && ./gradlew assembleDebug lintDebug testDebugUnitTest
 cd android && ./gradlew :app:verifyPaparazziDebug   # ADR-0009 screenshot goldens
 ```
 
+Note: `debug` builds use `applicationIdSuffix = ".debug"` (`dev.essencia.mobile.debug`
+/ `Essencia Dev`) so local ADB testing coexists with signed release installs
+without requiring `keystore.properties` (see `android/README.md`). When adding
+or editing launcher shortcuts in `src/main/res/xml/shortcuts.xml`, update
+`src/debug/res/xml/shortcuts.xml` to match (`ArchitectureRulesTest` enforces parity).
+
 When touching Compose UI, also run the mechanical grep check in
 `.agents/skills/essencia-compose-design/SKILL.md`.

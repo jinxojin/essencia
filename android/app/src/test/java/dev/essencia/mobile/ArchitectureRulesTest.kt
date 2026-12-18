@@ -62,4 +62,33 @@ class ArchitectureRulesTest {
             violations.isEmpty(),
         )
     }
+
+    @Test
+    fun debugShortcutsStayInParityWithMainShortcuts() {
+        val sourcesDir = locateSourcesDir()
+            ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
+        // Walk up from .../app/src/main/java/dev/essencia/mobile to .../app/src.
+        val srcRoot = generateSequence(sourcesDir) { it.parentFile }
+            .firstOrNull { it.name == "src" && File(it, "main/res/xml/shortcuts.xml").isFile }
+            ?: error("could not locate app/src from $sourcesDir")
+        val mainShortcuts = File(srcRoot, "main/res/xml/shortcuts.xml")
+        val debugShortcuts = File(srcRoot, "debug/res/xml/shortcuts.xml")
+        assertTrue("missing debug shortcuts.xml at $debugShortcuts", debugShortcuts.isFile)
+
+        val expectedNormalized = mainShortcuts.readText()
+            .replace("android:targetPackage=\"dev.essencia.mobile\"", "android:targetPackage=\"dev.essencia.mobile.debug\"")
+        fun shortcutEntries(xml: String): List<String> =
+            Regex("""<shortcut\s[\s\S]*?</shortcut>""")
+                .findAll(xml.replace("\r\n", "\n"))
+                .map { it.value.trim() }
+                .toList()
+
+        val mainEntries = shortcutEntries(expectedNormalized)
+        val debugEntries = shortcutEntries(debugShortcuts.readText())
+        assertTrue("expected non-empty shortcuts in main shortcuts.xml", mainEntries.isNotEmpty())
+        assertTrue(
+            "debug shortcuts.xml must mirror main shortcuts.xml with dev.essencia.mobile.debug targetPackage",
+            mainEntries == debugEntries,
+        )
+    }
 }

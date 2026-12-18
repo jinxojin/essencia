@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug source-set mirror of src/main/res/xml/shortcuts.xml with
+     targetPackage matching buildTypes.debug's applicationIdSuffix. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_text"
+        android:shortcutId="text_capture"
+        android:shortcutLongLabel="@string/shortcut_text_long"
+        android:shortcutShortLabel="@string/shortcut_text_short">
+        <intent
+            android:action="dev.essencia.mobile.action.SHORTCUT_TEXT"
+            android:targetClass="dev.essencia.mobile.widget.ShortcutTrampolineActivity"
+            android:targetPackage="dev.essencia.mobile.debug" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_voice"
+        android:shortcutId="voice_capture"
+        android:shortcutLongLabel="@string/shortcut_voice_long"
+        android:shortcutShortLabel="@string/shortcut_voice_short">
+        <intent
+            android:action="dev.essencia.mobile.action.SHORTCUT_VOICE"
+            android:targetClass="dev.essencia.mobile.widget.ShortcutTrampolineActivity"
+            android:targetPackage="dev.essencia.mobile.debug" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_sync"
+        android:shortcutId="sync_now"
+        android:shortcutLongLabel="@string/shortcut_sync_long"
+        android:shortcutShortLabel="@string/shortcut_sync_short">
+        <intent
+            android:action="dev.essencia.mobile.action.SHORTCUT_SYNC"
+            android:targetClass="dev.essencia.mobile.widget.ShortcutTrampolineActivity"
+            android:targetPackage="dev.essencia.mobile.debug" />
+    </shortcut>
+</shortcuts>

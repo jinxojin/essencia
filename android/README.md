@@ -64,10 +64,42 @@ Android cmdline-tools → `$ANDROID_HOME/cmdline-tools/latest`, then
 
 ```sh
 cd android
-./gradlew :app:assembleDebug     # debug .so + APK
-./gradlew :app:assembleRelease   # release .so + unsigned APK
-./gradlew :app:lintDebug :app:testDebugUnitTest
+./gradlew :app:assembleDebug     # debug .so + APK (dev.essencia.mobile.debug)
+./gradlew :app:assembleRelease   # release .so + unsigned APK (dev.essencia.mobile)
+./gradlew :app:lintDebug :app:testDebugUnitTest :app:verifyPaparazziDebug
 ```
+
+## Developing on a physical device (side-by-side dev build)
+
+Debug builds configure `applicationIdSuffix = ".debug"` (`dev.essencia.mobile.debug`,
+labeled **Essencia Dev** in `app/src/debug/res/values/strings.xml`) so
+contributors and maintainers can test dev builds alongside an installed
+release APK (`dev.essencia.mobile`) without release signing keys or wiping
+their daily-driver vault:
+
+```sh
+# 1. Connect over USB or Wireless debugging (Android Developer options):
+adb mdns services               # note <ip>:<port> when using Wi-Fi debugging
+adb connect <ip>:<port>
+
+# 2. Build and install Essencia Dev cleanly (never touches prod dev.essencia.mobile):
+cd android
+./gradlew :app:installDebug
+# or: adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Notes for physical-device testing:
+- **Isolated storage:** `Essencia Dev` uses its own `filesDir` database,
+  Android Keystore key alias, `SharedPreferences`, downloaded models, and
+  notification/alarm channels.
+- **System-global triggers:** Android allows only one Digital Assistant app and
+  prioritizes enabled Accessibility services when filtering hardware keys. If
+  testing Essential Key / Power-button triggers on `Essencia Dev`, temporarily
+  switch the active Accessibility service (**Essencia Dev Essential Key**) or
+  default Assistant in Android Settings.
+- **Static shortcuts parity:** Static launcher shortcuts are mirrored in
+  `app/src/debug/res/xml/shortcuts.xml` with `targetPackage="dev.essencia.mobile.debug"`
+  (enforced by `ArchitectureRulesTest`).
 
 The build runs custom Rust tasks before each variant (bridge +
 whisper facade; wired in

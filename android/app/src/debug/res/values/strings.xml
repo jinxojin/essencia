@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Essencia Dev</string>
+    <string name="tile_label">Essencia Dev capture</string>
+    <string name="a11y_label">Essencia Dev Essential Key</string>
+</resources>

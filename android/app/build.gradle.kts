@@ -61,6 +61,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Side-by-side dev package (`dev.essencia.mobile.debug`) so
+            // maintainers can deploy debug builds over ADB without
+            // uninstalling or conflicting with a signed release install.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

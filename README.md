@@ -87,5 +87,6 @@ cargo run -p essencia-mobile-ffi --bin uniffi-bindgen -- generate \
   --language kotlin --out-dir /tmp/essencia-bindings
 ```
 
-(Android builds regenerate bindings automatically — see
-`android/README.md` for the full gate.)
+(Android builds regenerate bindings automatically — debug builds install
+side-by-side as `dev.essencia.mobile.debug` / **Essencia Dev** alongside the
+signed release app; see `android/README.md` for device testing and the full gate.)
