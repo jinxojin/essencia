@@ -250,6 +250,24 @@ class OverlayComposeHostTest {
     }
 
     @Test
+    fun cropCornerRadiusStaysUnifiedSoDotsNeverSnapAtDragStart() {
+        val base = 100f
+        // Full and edge-touching crops share one radius — the cutout, the
+        // yellow border, and the dots (arcInset = r*(1-0.7071)) can no
+        // longer jump between a 38dp and a 24dp outline mid-gesture.
+        assertEquals(base, resolveCropCornerRadiusPx(base, 1080f, 2400f), 0.001f)
+        assertEquals(base, resolveCropCornerRadiusPx(base, 400f, 300f), 0.001f)
+        // Tiny crops clamp to half the shorter side, continuously with the
+        // drag, and degenerate sizes stay well-formed.
+        assertEquals(30f, resolveCropCornerRadiusPx(base, 80f, 60f), 0.001f)
+        assertEquals(10f, resolveCropCornerRadiusPx(base, 20f, 20f), 0.001f)
+        assertEquals(0f, resolveCropCornerRadiusPx(base, 0f, 50f), 0.001f)
+        // Dot anchors ride the curve: inset is proportional to the radius.
+        val r = resolveCropCornerRadiusPx(base, 80f, 60f)
+        assertEquals(30f * (1f - 0.7071f), r * (1f - 0.7071f), 0.001f)
+    }
+
+    @Test
     fun assistScreenshotActionFallsBackToKeyServiceBeforeDockOnly() {
         assertEquals(
             AssistScreenshotAction.SHOW_NATIVE,

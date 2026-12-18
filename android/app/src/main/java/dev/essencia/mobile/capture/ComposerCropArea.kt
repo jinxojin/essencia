@@ -329,7 +329,7 @@ internal fun CropImageArea(
                             .graphicsLayer {
                                 layerBlock()
                                 clip = true
-                                shape = RoundedCornerShape(38.dp)
+                                shape = RoundedCornerShape(CropDisplayCornerRadius)
                             },
                     )
                     // Crop overlay (rounded dim cutout + border) drawn in a
@@ -342,7 +342,7 @@ internal fun CropImageArea(
                             .graphicsLayer {
                                 layerBlock()
                                 clip = true
-                                shape = RoundedCornerShape(38.dp)
+                                shape = RoundedCornerShape(CropDisplayCornerRadius)
                             }
                             .drawBehind {
                                 val c = dragCrop ?: latestCrop
@@ -352,9 +352,11 @@ internal fun CropImageArea(
                                 val cb = size.height * c.bottom
                                 val cw = (cr - cl).coerceAtLeast(0f)
                                 val ch = (cb - ct).coerceAtLeast(0f)
-                                val baseRadiusDp = if (c.isFull()) 38.dp else 24.dp
-                                val radiusPx = baseRadiusDp.toPx()
-                                    .coerceAtMost(minOf(cw, ch) / 2f)
+                                val radiusPx = resolveCropCornerRadiusPx(
+                                    baseRadiusPx = CropDisplayCornerRadius.toPx(),
+                                    cropWidthPx = cw,
+                                    cropHeightPx = ch,
+                                )
 
                                 if (!c.isFull()) {
                                     cropCutoutPath.reset()
@@ -586,10 +588,10 @@ internal fun CropImageArea(
                                 val cb = size.height * c.bottom
                                 val cw = (cr - cl).coerceAtLeast(0f)
                                 val ch = (cb - ct).coerceAtLeast(0f)
-                                val baseRadiusDp = if (c.isFull()) 38.dp else 24.dp
-                                val arcInset = minOf(
-                                    baseRadiusDp.toPx(),
-                                    minOf(cw, ch) / 2f,
+                                val arcInset = resolveCropCornerRadiusPx(
+                                    baseRadiusPx = CropDisplayCornerRadius.toPx(),
+                                    cropWidthPx = cw,
+                                    cropHeightPx = ch,
                                 ) * (1f - 0.7071f)
                                 val dotRadius = EssenciaSpacing.smd.toPx() / 2f
                                 val borderStroke = Stroke(width = 1.dp.toPx())
@@ -626,6 +628,25 @@ internal fun resolveCropHandlesVisible(
     entrySettled: Boolean,
     reverseShrink: Boolean,
 ): Boolean = entrySettled && !reverseShrink
+
+/**
+ * Display corner radius for the screenshot window and every crop outline
+ * (ADR-0060). One radius for the dim cutout, the yellow border, and the
+ * corner dots: the old `if (isFull) 38.dp else 24.dp` snap teleported all
+ * four dots outward the moment a drag started (arcInset = r*(1-0.7071)
+ * shrank with it) and sliced the yellow border corners away when the crop
+ * touched the 38.dp-rounded overlay clip.
+ */
+internal val CropDisplayCornerRadius = 38.dp
+
+/** Unified crop corner radius in px: the constant display radius, clamped
+ * to half the shorter crop side so tiny crops stay well-formed and the
+ * clamp moves continuously with the drag (dots stay anchored on the curve). */
+internal fun resolveCropCornerRadiusPx(
+    baseRadiusPx: Float,
+    cropWidthPx: Float,
+    cropHeightPx: Float,
+): Float = baseRadiusPx.coerceAtMost(minOf(cropWidthPx, cropHeightPx) / 2f)
 
 internal fun resolveOutlineStrokeDp(
     reverseShrink: Boolean,

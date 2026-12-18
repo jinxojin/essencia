@@ -232,9 +232,12 @@ fun CaptureInspectorSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else if (bodyText.isNotBlank()) {
+                // Tight against the voice player (2026-12-18 live pass):
+                // the player's own 48dp row already carries the breathing
+                // room, so the transcript sits at 0dp after it.
                 Spacer(
                     modifier = Modifier.height(
-                        if (audioFile != null) EssenciaSpacing.xs else EssenciaSpacing.sm,
+                        if (audioFile != null) 0.dp else EssenciaSpacing.sm,
                     ),
                 )
                 Text(
