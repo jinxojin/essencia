@@ -427,10 +427,13 @@ class CaptureProcessor(
         val current = getHandle() ?: return
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { current.trashCapture(note.id) }
-                refreshNotes()
-                noteWritten()
-                onTrashed()
+                trashCaptureAndRefresh(
+                    trash = { withContext(Dispatchers.IO) { current.trashCapture(note.id) } },
+                    refreshNotes = { refreshNotes() },
+                    refreshTrashedNotes = { refreshTrashedNotes() },
+                    noteWritten = { noteWritten() },
+                    onTrashed = { onTrashed() },
+                )
                 // Silent (requested 2026-12-13): the card leaving
                 // the list is the confirmation; no notice banner.
             } catch (e: CancellationException) {
@@ -901,4 +904,25 @@ internal fun drainQueueNext(
         startProcess(note) { drainQueueNext(storage, canDrain, findNote, startProcess) }
         return
     }
+}
+
+/**
+ * Post-trash sequence shared between [CaptureProcessor.trashNote] and JVM
+ * unit tests: a successful trash must refresh the active list AND the
+ * trashed list the Library Trash pill reads (regression 2026-12-18: the
+ * trashed refresh was skipped, leaving "Trash 0" / "Trash is empty" until
+ * Library was re-entered). A throwing [trash] skips every refresh.
+ */
+internal suspend fun trashCaptureAndRefresh(
+    trash: suspend () -> Unit,
+    refreshNotes: suspend () -> Unit,
+    refreshTrashedNotes: suspend () -> Unit,
+    noteWritten: () -> Unit,
+    onTrashed: () -> Unit,
+) {
+    trash()
+    refreshNotes()
+    refreshTrashedNotes()
+    noteWritten()
+    onTrashed()
 }

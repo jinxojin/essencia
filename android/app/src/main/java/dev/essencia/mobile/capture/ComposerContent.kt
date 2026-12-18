@@ -135,6 +135,20 @@ internal suspend fun withCore(context: Context, block: (CoreHandle) -> Unit): Bo
         }
     }
 
+/**
+ * Composer send-path auto-process enqueue (ADR-0010): enqueues only when
+ * the user has automatic processing enabled — the same gate as
+ * [AutoProcessQueue.isEnabled] used by CaptureProcessor.maybeAutoProcess
+ * and EssentialKeyService. Pure helper so JVM tests can pin the disabled
+ * path (the composable itself needs Android).
+ */
+internal fun enqueueAutoProcessIfEnabled(
+    isEnabled: () -> Boolean,
+    enqueue: () -> Unit,
+) {
+    if (isEnabled()) enqueue()
+}
+
 
 @Composable
 internal fun ComposerContent(
@@ -491,8 +505,9 @@ internal fun ComposerContent(
                             cropped?.delete()
                             val doneId = newCaptureId
                             if (ok && doneId != null) {
-                                AutoProcessQueue.enqueue(
-                                    context, doneId,
+                                enqueueAutoProcessIfEnabled(
+                                    isEnabled = { AutoProcessQueue.isEnabled(context) },
+                                    enqueue = { AutoProcessQueue.enqueue(context, doneId) },
                                 )
                                 AutoSync.schedule(context)
                             }
@@ -610,8 +625,9 @@ internal fun ComposerContent(
                                 cropped?.delete()
                                 val doneId = newCaptureId
                                 if (ok && doneId != null) {
-                                    AutoProcessQueue.enqueue(
-                                        context, doneId,
+                                    enqueueAutoProcessIfEnabled(
+                                        isEnabled = { AutoProcessQueue.isEnabled(context) },
+                                        enqueue = { AutoProcessQueue.enqueue(context, doneId) },
                                     )
                                     AutoSync.schedule(context)
                                     exiting = true

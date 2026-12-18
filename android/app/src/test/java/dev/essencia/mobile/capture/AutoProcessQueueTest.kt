@@ -129,4 +129,30 @@ class AutoProcessQueueTest {
         assertNull(AutoProcessQueue.claimNextVia(storage))
         assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
     }
+
+    // -- Composer send-path gate (ComposerContent.kt) ----------------
+
+    @Test
+    fun composerSendEnqueuesOnlyWhenAutoProcessEnabled() {
+        val storage = MemoryStorage()
+        val versionBefore = AutoProcessQueue.version.value
+        var enabled = false
+
+        // Auto-process off (user disabled it in Setup): the composer
+        // send must not enqueue, exactly like maybeAutoProcess/EssentialKeyService.
+        enqueueAutoProcessIfEnabled(
+            isEnabled = { enabled },
+            enqueue = { AutoProcessQueue.enqueueVia(storage, "cap-1") },
+        )
+        assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
+        assertEquals(versionBefore, AutoProcessQueue.version.value)
+
+        enabled = true
+        enqueueAutoProcessIfEnabled(
+            isEnabled = { enabled },
+            enqueue = { AutoProcessQueue.enqueueVia(storage, "cap-1") },
+        )
+        assertEquals(listOf("cap-1"), AutoProcessQueue.pendingVia(storage))
+        assertEquals(versionBefore + 1, AutoProcessQueue.version.value)
+    }
 }

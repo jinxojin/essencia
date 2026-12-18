@@ -2,8 +2,10 @@ package dev.essencia.mobile.home
 
 import dev.essencia.mobile.capture.AutoProcessQueue
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import uniffi.essencia_core.CaptureFfi
 
@@ -158,5 +160,43 @@ class CaptureProcessorTest {
 
         assertEquals(listOf("cap-1", "cap-2"), processed)
         assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
+    }
+
+    // -- Trash sequence: the Library Trash pill regression -----------
+
+    @Test
+    fun trashRefreshesTrashedListSoTrashPillUpdatesImmediately() = runBlocking {
+        val calls = mutableListOf<String>()
+        trashCaptureAndRefresh(
+            trash = { calls += "trash" },
+            refreshNotes = { calls += "notes" },
+            refreshTrashedNotes = { calls += "trashed" },
+            noteWritten = { calls += "written" },
+            onTrashed = { calls += "onTrashed" },
+        )
+        // The regression: the sequence skipped "trashed", leaving the
+        // Trash pill at "Trash 0" until Library was re-entered.
+        assertEquals(
+            listOf("trash", "notes", "trashed", "written", "onTrashed"),
+            calls,
+        )
+    }
+
+    @Test
+    fun failedTrashSkipsEveryRefresh() = runBlocking {
+        val calls = mutableListOf<String>()
+        try {
+            trashCaptureAndRefresh(
+                trash = { error("trash failed") },
+                refreshNotes = { calls += "notes" },
+                refreshTrashedNotes = { calls += "trashed" },
+                noteWritten = { calls += "written" },
+                onTrashed = { calls += "onTrashed" },
+            )
+            fail("expected the trash failure to propagate")
+        } catch (_: IllegalStateException) {
+            // Mirrors trashNote's catch: error banner, no refreshes.
+        }
+        assertTrue(calls.isEmpty())
     }
 }
