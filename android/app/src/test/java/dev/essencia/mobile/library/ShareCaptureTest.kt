@@ -1,0 +1,270 @@
+package dev.essencia.mobile.library
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import uniffi.essencia_core.CaptureFfi
+import uniffi.essencia_core.CaptureLinkFfi
+import uniffi.essencia_core.TaskFfi
+import java.time.ZoneId
+
+class ShareCaptureTest {
+
+    private fun sampleNote(
+        kind: String = "screenshot",
+        title: String = "Weekend packing list",
+        summary: String = "Essential items for the mountain trip.",
+        body: String = "Check weather forecast.\n\nPack layers.",
+        transcript: String? = "Remember the headlamp.",
+        tags: List<String> = listOf("travel", "hiking", "Travel"),
+        links: List<CaptureLinkFfi> = listOf(
+            CaptureLinkFfi(
+                url = "https://example.com/checklist",
+                title = "Checklist",
+                domain = "example.com",
+            ),
+        ),
+        createdAt: String? = "2026-12-18T19:40:00Z",
+    ) = CaptureFfi(
+        id = "cap-share-1",
+        sourceId = "mobile",
+        kind = kind,
+        title = title,
+        summary = summary,
+        body = body,
+        createdAt = createdAt,
+        audioPath = null,
+        audioAsset = null,
+        audioDuration = null,
+        transcript = transcript,
+        imageCaption = null,
+        imageAsset = null,
+        aiStatus = "completed",
+        aiDiscardedImage = false,
+        tags = tags,
+        aiHlc = "",
+        aiOriginDevice = "",
+        links = links,
+        collectionIds = emptyList(),
+        trashedAt = null,
+        hlc = "",
+        originDevice = "dev",
+        deleted = false,
+    )
+
+    private fun sampleTask(
+        id: String,
+        title: String,
+        status: String = "open",
+        dueLabel: String = "",
+    ) = TaskFfi(
+        id = id,
+        sourceId = "mobile",
+        captureId = "cap-share-1",
+        title = title,
+        dueLabel = dueLabel,
+        dueAt = null,
+        status = status,
+        hlc = "",
+        originDevice = "dev",
+        deleted = false,
+    )
+
+    @Test
+    fun exportModelIncludesTagsTasksLinksAndFormatsKindAndTimestamp() {
+        val model = buildShareExportModel(
+            note = sampleNote(),
+            tasks = listOf(
+                sampleTask("t1", "Pack tent", status = "completed", dueLabel = "Today 18:00"),
+                sampleTask("t2", "Buy snacks", status = "open", dueLabel = "Tomorrow 09:00"),
+            ),
+            imageFile = null,
+        )
+        assertEquals("SCREENSHOT", model.kindLabel)
+        assertEquals("VOICE NOTE", formatExportKindLabel("voice"))
+        assertEquals("PHOTO", formatExportKindLabel("photo"))
+        assertEquals("WEB", formatExportKindLabel("web"))
+        assertEquals("NOTE", formatExportKindLabel("note"))
+        // Device-local conversion: derive expectations with the same
+        // default zone the model uses so the test passes in any timezone.
+        val (expectedTs, expectedDate) = formatExportTimestamp("2026-12-18T19:40:00Z")
+        assertEquals(expectedTs, model.timestampLabel)
+        assertEquals(expectedDate, model.dateOnlyLabel)
+        assertEquals(listOf("travel", "hiking"), model.tags)
+        assertEquals(2, model.bodyParagraphs.size)
+        assertEquals("Remember the headlamp.", model.transcript)
+        assertEquals(2, model.tasks.size)
+        assertTrue(model.tasks[0].completed)
+        assertFalse(model.tasks[1].completed)
+        assertEquals("Today 18:00", model.tasks[0].dueLabel)
+        assertEquals(1, model.links.size)
+        assertEquals("example.com", model.links[0].domain)
+    }
+
+    @Test
+    fun imageShareActionRoutesCardVsPhotoOnlyCorrectly() {
+        assertEquals(
+            ShareExportAction.EXPORT_RAW_PHOTO,
+            resolveImageShareAction(hasImageFile = true, style = ImageShareStyle.PHOTO_ONLY),
+        )
+        assertEquals(
+            ShareExportAction.RENDER_CARD_PNG,
+            resolveImageShareAction(hasImageFile = true, style = ImageShareStyle.CARD),
+        )
+        // Without a photo file, PHOTO_ONLY safely falls back to rendering the card.
+        assertEquals(
+            ShareExportAction.RENDER_CARD_PNG,
+            resolveImageShareAction(hasImageFile = false, style = ImageShareStyle.PHOTO_ONLY),
+        )
+        assertEquals(
+            ShareExportAction.RENDER_CARD_PNG,
+            resolveImageShareAction(hasImageFile = false, style = ImageShareStyle.CARD),
+        )
+    }
+
+    @Test
+    fun tagChipLayoutWrapsCleanlyAcrossRows() {
+        val (chips, totalHeight) = layoutTagChips(
+            labels = listOf("travel", "mountain-hiking", "gear", "weekend"),
+            maxWidth = 220f,
+            hPad = 10f,
+            gapX = 8f,
+            gapY = 6f,
+            chipHeight = 24f,
+            measureText = { it.length * 8f },
+        )
+        assertEquals(4, chips.size)
+        assertTrue(chips.all { it.x >= 0f && it.x + it.width <= 220f })
+        assertTrue(chips.any { it.y > 0f })
+        assertTrue(totalHeight > 24f)
+        assertEquals(chips.maxOf { it.y + it.height }, totalHeight, 0.001f)
+    }
+
+    @Test
+    fun cardHeightRespectsMinimumForShortNotes() {
+        // Short 1-line note stays >= 680px card height.
+        assertEquals(680f, computeCardHeight(contentHeight = 140f, padY = 52f, minCardHeight = 680f), 0.001f)
+        // Long capture expands smoothly past the minimum.
+        assertEquals(1104f, computeCardHeight(contentHeight = 1000f, padY = 52f, minCardHeight = 680f), 0.001f)
+    }
+
+    @Test
+    fun imageFrameFitPreservesAspectRatioWithinBounds() {
+        val (w1, h1) = computeImageFrameSize(srcWidth = 2000, srcHeight = 1000, maxWidth = 800f, maxHeight = 560f)
+        assertEquals(800f, w1, 0.001f)
+        assertEquals(400f, h1, 0.001f)
+
+        val (w2, h2) = computeImageFrameSize(srcWidth = 1080, srcHeight = 2400, maxWidth = 800f, maxHeight = 560f)
+        assertEquals(560f, h2, 0.001f)
+        assertEquals(252f, w2, 0.01f)
+
+        assertEquals(0f to 0f, computeImageFrameSize(0, 100, 800f, 560f))
+    }
+
+    @Test
+    fun orphanHeaderProtectionBreaksBeforeHeaderPlusFirstItem() {
+        assertFalse(shouldBreakBeforeSection(y = 500f, pageBottom = 714f, headerHeight = 20f, firstItemHeight = 40f))
+        assertTrue(shouldBreakBeforeSection(y = 680f, pageBottom = 714f, headerHeight = 20f, firstItemHeight = 40f))
+    }
+
+    @Test
+    fun fallbackMarkdownIncludesTagsCompletedTasksAndDueLabels() {
+        val md = fallbackMarkdown(
+            note = sampleNote(tags = listOf("travel", "hiking")),
+            tasks = listOf(
+                sampleTask("t1", "Pack tent", status = "completed", dueLabel = "Today 18:00"),
+                sampleTask("t2", "Buy snacks", status = "open"),
+            ),
+        )
+        assertTrue(md.contains("#travel"))
+        assertTrue(md.contains("#hiking"))
+        assertTrue(md.contains("- [x] Pack tent (due: Today 18:00)"))
+        assertTrue(md.contains("- [ ] Buy snacks"))
+        assertTrue(md.contains("[Checklist](https://example.com/checklist)"))
+        assertTrue(md.contains("## Transcript"))
+    }
+
+    @Test
+    fun voiceOnlyCaptureDoesNotRenderTranscriptTwice() {
+        // compose_body keeps the transcript as the whole body for voice-only
+        // captures — the export must show it once, under TRANSCRIPT.
+        val note = sampleNote(
+            kind = "voice",
+            body = "Remember the headlamp.",
+            transcript = "Remember the headlamp.",
+        )
+        val model = buildShareExportModel(note = note, tasks = emptyList(), imageFile = null)
+        assertEquals(emptyList<String>(), model.bodyParagraphs)
+        assertEquals("Remember the headlamp.", model.transcript)
+        val md = fallbackMarkdown(note = note, tasks = emptyList())
+        assertEquals(1, Regex("Remember the headlamp\\.").findAll(md).count())
+    }
+
+    @Test
+    fun typedCaptureStripsEmbeddedTranscriptSection() {
+        // compose_body appends "\n\nTranscript: <voice>" for typed+voice
+        // captures — typed text stays, the duplicate leaves the body.
+        val note = sampleNote(
+            body = "Check weather forecast.\n\nPack layers.\n\nTranscript: Remember the headlamp.",
+            transcript = "Remember the headlamp.",
+        )
+        val model = buildShareExportModel(note = note, tasks = emptyList(), imageFile = null)
+        assertEquals(listOf("Check weather forecast.", "Pack layers."), model.bodyParagraphs)
+        assertEquals("Remember the headlamp.", model.transcript)
+        val md = fallbackMarkdown(note = note, tasks = emptyList())
+        assertTrue(md.contains("Pack layers.\n\n## Transcript"))
+        assertFalse(md.contains("Transcript: Remember"))
+        assertEquals(1, Regex("Remember the headlamp\\.").findAll(md).count())
+    }
+
+    @Test
+    fun undatedTaskSuppressesDuePillAndMarkdownSuffix() {
+        val tasks = listOf(
+            sampleTask("t1", "Pack tent", dueLabel = "No due date"),
+            sampleTask("t2", "Buy snacks", dueLabel = "no due date"),
+            sampleTask("t3", "Hike", dueLabel = "   "),
+            sampleTask("t4", "Rest", dueLabel = "Tomorrow 09:00"),
+        )
+        val model = buildShareExportModel(note = sampleNote(), tasks = tasks, imageFile = null)
+        assertEquals(listOf("", "", "", "Tomorrow 09:00"), model.tasks.map { it.dueLabel })
+        val md = fallbackMarkdown(note = sampleNote(), tasks = tasks)
+        assertFalse(md.contains("(due: No due date)"))
+        assertFalse(md.contains("(due: no due date)"))
+        assertTrue(md.contains("- [ ] Pack tent\n"))
+        assertTrue(md.contains("- [ ] Buy snacks\n"))
+        assertTrue(md.contains("- [ ] Hike\n"))
+        assertTrue(md.contains("- [ ] Rest (due: Tomorrow 09:00)"))
+    }
+
+    @Test
+    fun formatExportTimestampConvertsOffsetToProvidedZone() {
+        val raw = "2026-12-18T19:40:00Z"
+        assertEquals(
+            "18 DEC 2026 · 19:40" to "18 DEC 2026",
+            formatExportTimestamp(raw, ZoneId.of("UTC")),
+        )
+        assertEquals(
+            "19 DEC 2026 · 03:40" to "19 DEC 2026",
+            formatExportTimestamp(raw, ZoneId.of("Asia/Shanghai")),
+        )
+        // Naive timestamps carry no offset to convert.
+        assertEquals(
+            "18 DEC 2026 · 19:40",
+            formatExportTimestamp("2026-12-18 19:40:00", ZoneId.of("Asia/Shanghai")).first,
+        )
+        assertEquals("" to "", formatExportTimestamp(null))
+    }
+
+    @Test
+    fun tagsDedupedCaseInsensitivelyInModelAndMarkdown() {
+        val note = sampleNote(tags = listOf("travel", "Travel", "TRAVEL", "hiking"))
+        val model = buildShareExportModel(note = note, tasks = emptyList(), imageFile = null)
+        assertEquals(listOf("travel", "hiking"), model.tags)
+        val md = fallbackMarkdown(note = note, tasks = emptyList())
+        assertTrue(md.contains("#travel"))
+        assertFalse(md.contains("#Travel"))
+        assertFalse(md.contains("#TRAVEL"))
+        assertTrue(md.contains("#hiking"))
+    }
+}
