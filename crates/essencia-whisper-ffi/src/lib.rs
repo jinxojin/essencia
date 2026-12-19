@@ -14,6 +14,9 @@
 //! - `essencia_whisper_transcribe(model_path, wav_path, threads)`
 //!   returns a malloc-owned C string transcript, or null on any
 //!   failure (bad args, missing model, load/transcribe error).
+//! - `essencia_whisper_transcribe_with_prompt(model_path, wav_path,
+//!   threads, initial_prompt)` — same contract with an optional
+//!   NUL-terminated OCR-seeded prompt (nullable; vision-first hand-off).
 //! - `essencia_whisper_free_string(ptr)` frees a returned string.
 
 use std::ffi::{CStr, CString};
@@ -45,14 +48,54 @@ pub extern "C" fn essencia_whisper_transcribe(
     wav_path: *const c_char,
     threads: u32,
 ) -> *mut c_char {
+    // Legacy entry point: no OCR-seeded prompt (vision-first hand-off
+    // callers use `essencia_whisper_transcribe_with_prompt`).
+    transcribe_impl(model_path, wav_path, threads, None)
+}
+
+/// Transcribes a WAV file with an optional OCR-seeded initial prompt
+/// (vision-first hand-off; `initial_prompt` may be null). Same return
+/// contract as `essencia_whisper_transcribe`: an owned C string the
+/// caller frees with `essencia_whisper_free_string`, or null on failure.
+/// Additive symbol: bridges with only the legacy signature keep working.
+///
+/// # Safety
+/// `model_path`, `wav_path` and `initial_prompt` must be null or point
+/// to NUL-terminated C strings valid for the duration of the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn essencia_whisper_transcribe_with_prompt(
+    model_path: *const c_char,
+    wav_path: *const c_char,
+    threads: u32,
+    initial_prompt: *const c_char,
+) -> *mut c_char {
+    transcribe_impl(
+        model_path,
+        wav_path,
+        threads,
+        c_str_to_string(initial_prompt),
+    )
+}
+
+fn transcribe_impl(
+    model_path: *const c_char,
+    wav_path: *const c_char,
+    threads: u32,
+    initial_prompt: Option<String>,
+) -> *mut c_char {
     let run = AssertUnwindSafe(|| {
         let model = c_str_to_string(model_path)?;
         let wav = c_str_to_string(wav_path)?;
         if model.is_empty() || wav.is_empty() {
             return None;
         }
-        let text =
-            essencia_inference::native_whisper::transcribe_wav_file(&model, &wav, threads).ok()?;
+        let text = essencia_inference::native_whisper::transcribe_wav_file(
+            &model,
+            &wav,
+            threads,
+            initial_prompt.as_deref(),
+        )
+        .ok()?;
         CString::new(text).ok()
     });
     match catch_unwind(run) {
@@ -118,6 +161,26 @@ mod tests {
         unsafe { essencia_whisper_free_string(std::ptr::null_mut()) };
         let empty = CString::new("").unwrap();
         let result = essencia_whisper_transcribe(empty.as_ptr(), empty.as_ptr(), 4);
+        assert!(result.is_null(), "empty paths must fail cleanly");
+        // Prompt-seeded entry point: null model/wav fails cleanly, and a
+        // null initial_prompt behaves exactly like the legacy symbol.
+        let result = unsafe {
+            essencia_whisper_transcribe_with_prompt(
+                std::ptr::null(),
+                std::ptr::null(),
+                4,
+                std::ptr::null(),
+            )
+        };
+        assert!(result.is_null());
+        let result = unsafe {
+            essencia_whisper_transcribe_with_prompt(
+                empty.as_ptr(),
+                empty.as_ptr(),
+                4,
+                empty.as_ptr(),
+            )
+        };
         assert!(result.is_null(), "empty paths must fail cleanly");
     }
 }

@@ -61,6 +61,7 @@ import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.capture.ClipboardKind
 import dev.essencia.mobile.capture.clipboardPreviewDisplay
+import dev.essencia.mobile.home.DiscardedImageStore
 import dev.essencia.mobile.home.ForYouScreen
 import dev.essencia.mobile.home.formatElapsed
 import dev.essencia.mobile.home.rememberCaptureProcessor
@@ -649,6 +650,16 @@ internal fun EssenciaScaffoldScreen(
                     processor.processingNoteId == null,
                 imageFile = inspectorNote.imageAsset?.let {
                     File(context.filesDir, "blobs/$it")
+                },
+                // Non-destructive auto-discard (2026-12-18): the
+                // preserved blob of a hidden screenshot, when the
+                // local store still names one that exists on disk.
+                discardedImageFile = DiscardedImageStore
+                    .savedHash(context, inspectorNote.id)
+                    ?.let { File(context.filesDir, "blobs/$it") }
+                    ?.takeIf { it.isFile },
+                onRestoreDiscardedImage = {
+                    processor.restoreDiscardedImage(inspectorNote)
                 },
                 audioFile = resolvePlayableAudio(
                     inspectorNote.audioPath,

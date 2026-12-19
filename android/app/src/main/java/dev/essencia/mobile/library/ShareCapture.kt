@@ -216,6 +216,33 @@ internal fun formatExportKindLabel(kind: String): String = when (kind.lowercase(
     else -> "NOTE"
 }
 
+/** Kinds whose badge implies an attached picture; without a real image
+ *  file the badge must not claim SCREENSHOT/PHOTO. */
+private val IMAGE_LIKE_EXPORT_KINDS = setOf("screenshot", "photo", "image")
+
+/**
+ * True when [text] is only bracket tokens like `[BLANK_AUDIO]`, `[Music]`,
+ * `[Silence]` (one or more, separated by whitespace) and nothing else —
+ * the deterministic non-speech markers the ASR emits for pure ambience.
+ * Mirrors `is_non_speech_transcript` in essencia-inference pipeline.rs.
+ */
+internal fun isBracketOnlyNonSpeech(text: String): Boolean {
+    var sawBracket = false
+    var i = 0
+    while (i < text.length) {
+        if (text[i] == '[') {
+            val close = text.indexOf(']', i + 1)
+            if (close < 0) return false
+            sawBracket = true
+            i = close + 1
+        } else {
+            if (!text[i].isWhitespace()) return false
+            i += 1
+        }
+    }
+    return sawBracket
+}
+
 private val EXPORT_DATE_TIME_FMT = DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm", Locale.US)
 private val EXPORT_DATE_FMT = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US)
 
@@ -277,6 +304,23 @@ internal fun buildShareExportModel(
     val cleanTitle = note.title.trim().ifBlank { "(untitled)" }
     val cleanSummary = note.summary.trim().takeIf { it.isNotBlank() && it != cleanTitle }.orEmpty()
     val cleanTranscript = note.transcript?.trim()?.takeIf { it.isNotBlank() }
+    val resolvedImageFile = imageFile?.takeIf { it.isFile }
+    // Bracket-only transcripts ([BLANK_AUDIO], [Music]) carry no spoken
+    // words: omit them whenever the capture has real content (an image
+    // file or a summary); keep them on empty voice-only stubs so the
+    // export is never blank.
+    val exportTranscript = cleanTranscript?.takeUnless {
+        isBracketOnlyNonSpeech(it) && (resolvedImageFile != null || cleanSummary.isNotEmpty())
+    }
+    // IMAGE_LIKE kinds without a real image file must not badge as
+    // SCREENSHOT/PHOTO — the picture is gone, what remains is voice/note.
+    val kindLabel = if (resolvedImageFile == null &&
+        note.kind.lowercase(Locale.ROOT) in IMAGE_LIKE_EXPORT_KINDS
+    ) {
+        if (exportTranscript != null) "VOICE NOTE" else "NOTE"
+    } else {
+        formatExportKindLabel(note.kind)
+    }
     val bodyParagraphs = stripEmbeddedTranscript(note.body, note.transcript)
         .split("\n\n")
         .map { it.trim() }
@@ -300,17 +344,17 @@ internal fun buildShareExportModel(
         )
     }
     return ShareExportModel(
-        kindLabel = formatExportKindLabel(note.kind),
+        kindLabel = kindLabel,
         timestampLabel = timestampLabel,
         dateOnlyLabel = dateOnlyLabel,
         title = cleanTitle,
         summary = cleanSummary,
         bodyParagraphs = bodyParagraphs,
-        transcript = cleanTranscript,
+        transcript = exportTranscript,
         tags = cleanTags,
         tasks = exportTasks,
         links = exportLinks,
-        imageFile = imageFile?.takeIf { it.isFile },
+        imageFile = resolvedImageFile,
     )
 }
 

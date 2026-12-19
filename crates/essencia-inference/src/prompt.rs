@@ -1,27 +1,29 @@
 //! The extraction system prompts, JSON schemas, and request shaping.
 //!
 //! Ported from Essencia Desktop `src/integrations/ai/llm.rs`
-//! (same project, GPL-3.0). Prompt v8b (2026-12-18, desktop↔mobile parity):
-//! concise rule-based extraction prompt with four worked examples and no
+//! (same project, GPL-3.0). Prompt v9 (2026-12-19, desktop↔mobile parity):
+//! concise rule-based extraction prompt with five worked examples and no
 //! model persona / image-gate / non-speech prose (those moved out of the
 //! text prompt: screen classification is a separate Stage 1 Vision Gate
 //! prompt, and bracket-only audio is a deterministic pre-LLM gate).
 //! Every hard rule and schema key is identical to desktop.
 
-/// Extraction system prompt: Prompt v8c, exact desktop↔mobile parity.
+/// Extraction system prompt: Prompt v9, exact desktop↔mobile parity.
 pub const SYSTEM_PROMPT: &str = r#"Extract structured JSON from a personal note. Output ONLY one JSON object with keys: "title", "summary", "tags", "extracted_tasks" (array of {"title", "due_text"}).
 
 RULES:
 - Language: Write all fields in the SAME language as the input. Never translate.
 - Voice: Write directly as a short personal note or imperative. Never write in third person, never add assistant framing ("Here is..."), and never mention extraction or notes.
-- Accuracy: Keep key nouns, codes, IDs, numbers, addresses, and URLs verbatim in "summary". Fix obvious spelling/ASR typos (including misspelled leading verbs) and drop spoken filler words ("um", "uh"). Never invent facts, times, or actions, and NEVER copy words, names, or times from the EXAMPLES into your output. Keep questions as questions ending with "?" without answering them.
-- Title: Short sentence-case phrase (2-6 words, no dates/times, no ending period). For actions or reminders, start with the action verb.
-- Summary: 1-2 complete sentences ending with punctuation, containing all important details (full lists, codes, times, and URLs).
+- Accuracy: Keep key nouns, codes, IDs, numbers, addresses, and URLs verbatim in "summary". Fix obvious spelling/ASR typos (including misspelled leading verbs) and drop spoken filler words ("um", "uh"). Never invent facts, times, or actions, and NEVER copy words, names, or times from the EXAMPLES into your output. Keep questions as questions ending with "?" without answering them. When "Image text:" is present, use its exact spelling for names, titles, and codes over phonetic ASR typos.
+- When "Image text:" or "Image scene:" is present alongside a brief remark, extract the concrete subject, names, and key facts from the image into title, summary, and tags instead of only repeating the spoken remark. If the spoken note is clearly unrelated to "Image text:"/"Image scene:", focus title, summary, tags, and tasks on the spoken note.
+- Title: Short sentence-case phrase (2-6 words, no dates/times, no ending period). For actions or reminders, start with the action verb. When the spoken note is a generic capture pointer ("save this", "keep this", "check this out"), title the note from the concrete subject in "Image text:" / "Image scene:".
+- Summary: 1-2 concise complete sentences ending with punctuation. Condense long "Image text:" or articles into 1-2 brief sentences (never paste multi-sentence OCR verbatim, never echo "Image text:" or "Image scene:" labels, and never write subjectless fragments), while keeping exact short lists, booking/confirmation/reference codes, times, and URLs.
 - Tags: 2-4 lowercase topical words (hyphenate multiword topics). No dates, weekdays, clock times, or generic words.
 - Tasks: Extract EVERY concrete personal action, imperative, reminder, scheduled meeting/appointment, spoken plan ("I need to...", "we should..."), or request (including from emails/messages) into "extracted_tasks" as a verb + object phrase, even if undated or already stated in "title"/"summary".
   - Emit separate entries for distinct actions (e.g. an errand followed by a call or email).
   - For ONE multi-item list (shopping/packing list), combine ALL named items into ONE task naming each item (never replace items with a category word like "groceries" or "supplies").
-  - Leave "extracted_tasks": [] ONLY for pure reference info (passwords, standalone codes, URLs with no action), abstract ideas with no concrete action ("someday"), or factual questions.
+  - Treat capture-intent phrases ("save this", "keep this", "check this out") as instructions to store the note—never create a task from them, and never create booking tasks from already-confirmed receipts or tickets.
+  - Leave "extracted_tasks": [] ONLY for pure reference info (passwords, standalone codes, URLs with no action), news, articles, social posts, web pages, announcements, product/model listings, abstract ideas with no concrete action ("someday"), or factual questions. Never turn article statements, headlines, or page items into tasks.
   - "due_text": include ONLY an explicit date, day, or clock time stated in the input (keep exact day/time); omit if none is stated.
 
 EXAMPLES:
@@ -30,6 +32,10 @@ Output: {"title":"Buy tape, nails, and glue","summary":"Buy tape, nails, and glu
 
 Input: what hours is the library open, ref code ab91-4402
 Output: {"title":"Library hours and ref code","summary":"What hours is the library open? Ref code is ab91-4402.","tags":["library","reference"],"extracted_tasks":[]}
+
+Input: Save this release
+Image text: Kestrel 2.0 launched today with a faster incremental compiler. It cuts full rebuilds by 40% and runs offline on laptops. The CLI package is available under MIT license.
+Output: {"title":"Kestrel 2.0 release","summary":"Kestrel 2.0 launched with a faster incremental compiler that cuts full rebuilds by 40%, runs offline, and uses an MIT license.","tags":["kestrel","release","compiler"],"extracted_tasks":[]}
 
 Input: From: Maya — confirming review Monday 15:00 in Hall C, bring laptop
 Output: {"title":"Attend review and bring laptop","summary":"Maya confirmed the review on Monday at 15:00 in Hall C; bring the laptop.","tags":["review","schedule"],"extracted_tasks":[{"title":"Attend review and bring laptop","due_text":"Monday 15:00"}]}
@@ -41,17 +47,17 @@ Output: {"title":"Envoyer le contrat","summary":"Envoyer le contrat mardi à 10h
 /// parity. Produces a strict screen classification plus OCR/scene context;
 /// the deterministic Rust gate turns it into the pipeline keep/discard
 /// decision before Stage 2 extracts the note with [`SYSTEM_PROMPT`].
-pub const VISION_GATE_PROMPT: &str = r#"Inspect the image and output ONLY one JSON object with keys: "screen_type", "discard_reason", "ocr_text", "scene".
+pub const VISION_GATE_PROMPT: &str = r#"Inspect the image and output ONLY one JSON object with keys: "screen_type", "discard_reason", "scene", "ocr_text".
 
 RULES:
-- "screen_type" must be one of: "lockscreen", "homescreen", "essencia_ui", "useful_content".
+- "screen_type" must be one of: "lockscreen", "homescreen", "useful_content".
   - "lockscreen": phone/watch lock screen showing clock, date, weather widget, or lock icons.
   - "homescreen": app launcher grid, empty desktop, or wallpaper.
-  - "essencia_ui": the Essencia app window itself.
   - "useful_content": receipt, event card, checklist, note, document, sign, photo, or app screen with real information.
 - "discard_reason": null if "screen_type" is "useful_content"; otherwise a short phrase (e.g. "Phone lockscreen").
-- "ocr_text": transcribe all salient visible text verbatim (including every item in a list, dates, times, names, and codes). Empty string if none.
-- "scene": one short plain sentence describing the main subject. Never start with "Screenshot of"."#;
+- "scene": one short plain sentence describing the main subject. Never start with "Screenshot of".
+- "ocr_text": capture key visible text (headings, names, checklist items, codes, URLs, main points) rather than transcribing every comment or footer line verbatim. Prioritize the main headline and body text over navbars, sidebars, and related links. Skip UI buttons, menus, upvote counts, sort/filter controls, and status bars. Empty string if none.
+- When in doubt, choose "useful_content". Only discard unambiguous lock screens or blank home screens."#;
 
 /// User message sent alongside the Stage 1 Vision Gate image.
 pub const VISION_GATE_USER_PROMPT: &str = "Inspect the image.";
@@ -61,7 +67,7 @@ pub const VISION_GATE_USER_PROMPT: &str = "Inspect the image.";
 pub const EXTRACTION_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["title","summary","tags","extracted_tasks"],"properties":{"title":{"type":"string"},"summary":{"type":"string"},"tags":{"type":"array","items":{"type":"string"},"maxItems":4},"extracted_tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string"},"due_text":{"type":["string","null"]}}}}}}"#;
 
 /// JSON Schema for the Stage 1 Vision Gate output.
-pub const VISION_GATE_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["screen_type","discard_reason","ocr_text","scene"],"properties":{"screen_type":{"type":"string","enum":["lockscreen","homescreen","essencia_ui","useful_content"]},"discard_reason":{"type":["string","null"]},"ocr_text":{"type":"string"},"scene":{"type":"string"}}}"#;
+pub const VISION_GATE_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["screen_type","discard_reason","scene","ocr_text"],"properties":{"screen_type":{"type":"string","enum":["lockscreen","homescreen","useful_content"]},"discard_reason":{"type":["string","null"]},"scene":{"type":"string"},"ocr_text":{"type":"string"}}}"#;
 
 /// Select the JSON schema matching a known system prompt (used by the native
 /// backend for llama.cpp grammar sampling). Custom prompts get no grammar.
@@ -213,24 +219,38 @@ mod tests {
             "Keep key nouns, codes, IDs, numbers, addresses, and URLs verbatim",
             "Fix obvious spelling/ASR typos (including misspelled leading verbs)",
             "Keep questions as questions ending with \"?\" without answering them.",
-            "Title: Short sentence-case phrase (2-6 words, no dates/times, no ending period). For actions or reminders, start with the action verb.",
-            "Summary: 1-2 complete sentences ending with punctuation, containing all important details (full lists, codes, times, and URLs).",
+            "Title: Short sentence-case phrase (2-6 words, no dates/times, no ending period). For actions or reminders, start with the action verb. When the spoken note is a generic capture pointer (\"save this\", \"keep this\", \"check this out\"), title the note from the concrete subject in \"Image text:\" / \"Image scene:\".",
+            "Summary: 1-2 concise complete sentences ending with punctuation. Condense long \"Image text:\" or articles into 1-2 brief sentences (never paste multi-sentence OCR verbatim, never echo \"Image text:\" or \"Image scene:\" labels, and never write subjectless fragments), while keeping exact short lists, booking/confirmation/reference codes, times, and URLs.",
             "Tags: 2-4 lowercase topical words (hyphenate multiword topics).",
             "No dates, weekdays, clock times, or generic words.",
             "Never invent facts, times, or actions, and NEVER copy words, names, or times from the EXAMPLES into your output.",
             "spoken plan (\"I need to...\", \"we should...\")",
+            "When \"Image text:\" or \"Image scene:\" is present alongside a brief remark, extract the concrete subject, names, and key facts from the image into title, summary, and tags instead of only repeating the spoken remark. If the spoken note is clearly unrelated to \"Image text:\"/\"Image scene:\", focus title, summary, tags, and tasks on the spoken note.",
             "Emit separate entries for distinct actions (e.g. an errand followed by a call or email).",
             "never replace items with a category word like \"groceries\" or \"supplies\"",
+            "Treat capture-intent phrases (\"save this\", \"keep this\", \"check this out\") as instructions to store the note—never create a task from them, and never create booking tasks from already-confirmed receipts or tickets.",
             "Leave \"extracted_tasks\": [] ONLY for pure reference info",
+            "news, articles, social posts, web pages, announcements, product/model listings",
+            "Never turn article statements, headlines, or page items into tasks.",
             "keep exact day/time",
             "EXAMPLES:",
             "buy tape, nails, and glue, then emial Sam friday 10:00",
             "what hours is the library open, ref code ab91-4402",
             "From: Maya — confirming review Monday 15:00 in Hall C, bring laptop",
             "rappelle-moi d'envoyer le contrat mardi à 10h",
+            "Input: Save this release",
+            "Image text: Kestrel 2.0 launched today with a faster incremental compiler. It cuts full rebuilds by 40% and runs offline on laptops. The CLI package is available under MIT license.",
+            "{\"title\":\"Kestrel 2.0 release\",\"summary\":\"Kestrel 2.0 launched with a faster incremental compiler that cuts full rebuilds by 40%, runs offline, and uses an MIT license.\",\"tags\":[\"kestrel\",\"release\",\"compiler\"],\"extracted_tasks\":[]}",
         ] {
             assert!(SYSTEM_PROMPT.contains(needle), "prompt missing: {needle}");
         }
+        // v9 reordering: the image-text example sits third, before the
+        // scheduled-meeting and French examples.
+        assert!(
+            SYSTEM_PROMPT.find("Input: Save this release")
+                < SYSTEM_PROMPT.find("Input: From: Maya"),
+            "Kestrel image example must precede the Maya example"
+        );
         for removed in [
             "Short sentence-case topic phrase",
             "buy tape, nails, and glue tomorrow, gate pin is 73-19",
@@ -260,11 +280,12 @@ mod tests {
     #[test]
     fn vision_gate_prompt_is_exact_and_strict() {
         for needle in [
-            "Inspect the image and output ONLY one JSON object with keys: \"screen_type\", \"discard_reason\", \"ocr_text\", \"scene\".",
-            "\"screen_type\" must be one of: \"lockscreen\", \"homescreen\", \"essencia_ui\", \"useful_content\".",
+            "Inspect the image and output ONLY one JSON object with keys: \"screen_type\", \"discard_reason\", \"scene\", \"ocr_text\".",
+            "\"screen_type\" must be one of: \"lockscreen\", \"homescreen\", \"useful_content\".",
             "\"discard_reason\": null if \"screen_type\" is \"useful_content\"; otherwise a short phrase (e.g. \"Phone lockscreen\").",
-            "\"ocr_text\": transcribe all salient visible text verbatim",
             "\"scene\": one short plain sentence describing the main subject. Never start with \"Screenshot of\".",
+            "\"ocr_text\": capture key visible text (headings, names, checklist items, codes, URLs, main points) rather than transcribing every comment or footer line verbatim. Prioritize the main headline and body text over navbars, sidebars, and related links. Skip UI buttons, menus, upvote counts, sort/filter controls, and status bars. Empty string if none.",
+            "- When in doubt, choose \"useful_content\". Only discard unambiguous lock screens or blank home screens.",
         ] {
             assert!(
                 VISION_GATE_PROMPT.contains(needle),
@@ -272,6 +293,8 @@ mod tests {
             );
         }
         assert!(!VISION_GATE_PROMPT.contains("[Music]"));
+        // 3-class gate: the old app-UI class is gone from the vocabulary.
+        assert!(!VISION_GATE_PROMPT.contains("essencia_ui"));
     }
 
     #[test]
@@ -312,9 +335,12 @@ mod tests {
             &vec![
                 serde_json::json!("lockscreen"),
                 serde_json::json!("homescreen"),
-                serde_json::json!("essencia_ui"),
                 serde_json::json!("useful_content"),
             ]
+        );
+        assert_eq!(
+            vision["required"],
+            serde_json::json!(["screen_type", "discard_reason", "scene", "ocr_text"])
         );
 
         assert_eq!(
@@ -434,7 +460,19 @@ mod tests {
                     [
                         "bench_cafe.png",
                         "bench_todo_list.png",
-                        "bench_lockscreen.png"
+                        "bench_lockscreen.png",
+                        "bench_reddit_dense.png",
+                        "bench_news_headline.png",
+                        "bench_model_listing.png",
+                        "bench_dark_checklist_essencia.png",
+                        "bench_receipt_code.png",
+                        "bench_homescreen_widgets.png",
+                        "bench_lockscreen_notifs.png",
+                        "bench_chat_thread.png",
+                        "bench_desktop_reddit_dense.png",
+                        "bench_desktop_news_headline.png",
+                        "bench_desktop_model_listing.png",
+                        "bench_desktop_dark_checklist_essencia.png",
                     ]
                     .contains(&image),
                     "case {id} references unknown fixture {image}"

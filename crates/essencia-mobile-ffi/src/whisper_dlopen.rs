@@ -5,12 +5,21 @@
 
 type WhisperTranscribeFn =
     unsafe extern "C" fn(*const libc::c_char, *const libc::c_char, u32) -> *mut libc::c_char;
+type WhisperTranscribeWithPromptFn = unsafe extern "C" fn(
+    *const libc::c_char,
+    *const libc::c_char,
+    u32,
+    *const libc::c_char,
+) -> *mut libc::c_char;
 type WhisperFreeFn = unsafe extern "C" fn(*mut libc::c_char);
 type WhisperWarmFn = unsafe extern "C" fn(*const libc::c_char) -> i32;
 type WhisperUnloadFn = unsafe extern "C" fn();
 
 struct WhisperFacade {
     transcribe: WhisperTranscribeFn,
+    // Optional (additive vision-first symbol): absent in older facades,
+    // in which case transcription falls back to the legacy 3-arg entry.
+    transcribe_with_prompt: Option<WhisperTranscribeWithPromptFn>,
     free: WhisperFreeFn,
     // Optional (additive ADR-0011 symbols): absent in older facades.
     warm: Option<WhisperWarmFn>,
@@ -53,10 +62,15 @@ fn whisper_facade() -> Result<&'static WhisperFacade, essencia_inference::Infere
             .map(|ptr| std::mem::transmute::<*mut libc::c_void, WhisperWarmFn>(ptr));
         let unload = symbol(c"essencia_whisper_unload")
             .map(|ptr| std::mem::transmute::<*mut libc::c_void, WhisperUnloadFn>(ptr));
+        let transcribe_with_prompt =
+            symbol(c"essencia_whisper_transcribe_with_prompt").map(|ptr| {
+                std::mem::transmute::<*mut libc::c_void, WhisperTranscribeWithPromptFn>(ptr)
+            });
         Some(WhisperFacade {
             transcribe: std::mem::transmute::<*mut libc::c_void, WhisperTranscribeFn>(
                 transcribe_ptr,
             ),
+            transcribe_with_prompt,
             free: std::mem::transmute::<*mut libc::c_void, WhisperFreeFn>(free_ptr),
             warm,
             unload,
@@ -74,6 +88,7 @@ pub(crate) fn whisper_facade_transcribe(
     model_path: &str,
     wav_path: &str,
     threads: u32,
+    initial_prompt: Option<&str>,
 ) -> Result<String, essencia_inference::InferenceError> {
     use essencia_inference::InferenceError;
     let facade = whisper_facade()?;
@@ -81,9 +96,35 @@ pub(crate) fn whisper_facade_transcribe(
         .map_err(|_| InferenceError::Unavailable("speech model path invalid".to_owned()))?;
     let c_wav = std::ffi::CString::new(wav_path)
         .map_err(|_| InferenceError::Io("audio path invalid".to_owned()))?;
-    // SAFETY: pointers are valid for the call; the returned string is
-    // owned by us and freed through the facade's own free function.
-    let raw = unsafe { (facade.transcribe)(c_model.as_ptr(), c_wav.as_ptr(), threads.max(1)) };
+    // Vision-first hand-off: prefer the prompt-seeded symbol when the
+    // facade exposes it; older facades fall back to the legacy 3-arg
+    // entry (the hint is simply not sent).
+    let raw = match (facade.transcribe_with_prompt, initial_prompt) {
+        (Some(with_prompt), Some(prompt)) => {
+            let Ok(c_prompt) = std::ffi::CString::new(prompt) else {
+                return Err(InferenceError::Unavailable(
+                    "speech prompt hint invalid".to_owned(),
+                ));
+            };
+            // SAFETY: pointers are valid for the call; the returned
+            // string is owned by us and freed through the facade's own
+            // free function.
+            unsafe {
+                (with_prompt)(
+                    c_model.as_ptr(),
+                    c_wav.as_ptr(),
+                    threads.max(1),
+                    c_prompt.as_ptr(),
+                )
+            }
+        }
+        _ => {
+            // SAFETY: pointers are valid for the call; the returned
+            // string is owned by us and freed through the facade's own
+            // free function.
+            unsafe { (facade.transcribe)(c_model.as_ptr(), c_wav.as_ptr(), threads.max(1)) }
+        }
+    };
     if raw.is_null() {
         return Err(InferenceError::Unavailable(
             "speech transcription failed (model load or decode)".to_owned(),

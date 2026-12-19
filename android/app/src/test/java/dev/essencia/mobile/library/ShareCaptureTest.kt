@@ -7,6 +7,7 @@ import org.junit.Test
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CaptureLinkFfi
 import uniffi.essencia_core.TaskFfi
+import java.io.File
 import java.time.ZoneId
 
 class ShareCaptureTest {
@@ -81,7 +82,9 @@ class ShareCaptureTest {
             ),
             imageFile = null,
         )
-        assertEquals("SCREENSHOT", model.kindLabel)
+        // screenshot kind + no image file + spoken transcript falls back
+        // to the VOICE NOTE badge (the picture is gone).
+        assertEquals("VOICE NOTE", model.kindLabel)
         assertEquals("VOICE NOTE", formatExportKindLabel("voice"))
         assertEquals("PHOTO", formatExportKindLabel("photo"))
         assertEquals("WEB", formatExportKindLabel("web"))
@@ -183,6 +186,82 @@ class ShareCaptureTest {
         assertTrue(md.contains("- [ ] Buy snacks"))
         assertTrue(md.contains("[Checklist](https://example.com/checklist)"))
         assertTrue(md.contains("## Transcript"))
+    }
+
+    @Test
+    fun imageLikeKindFallsBackWithoutImageFile() {
+        // (a) screenshot + imageFile=null + spoken transcript -> VOICE NOTE.
+        val spoken = buildShareExportModel(
+            note = sampleNote(kind = "screenshot", transcript = "Remember the headlamp."),
+            tasks = emptyList(),
+            imageFile = null,
+        )
+        assertEquals("VOICE NOTE", spoken.kindLabel)
+        // (b) screenshot + imageFile=null + no transcript -> NOTE.
+        val bare = buildShareExportModel(
+            note = sampleNote(kind = "screenshot", transcript = null),
+            tasks = emptyList(),
+            imageFile = null,
+        )
+        assertEquals("NOTE", bare.kindLabel)
+        // A real image file keeps the honest badge.
+        val withImage = File.createTempFile("share-kind", ".jpg")
+        withImage.deleteOnExit()
+        val kept = buildShareExportModel(
+            note = sampleNote(kind = "screenshot"),
+            tasks = emptyList(),
+            imageFile = withImage,
+        )
+        assertEquals("SCREENSHOT", kept.kindLabel)
+    }
+
+    @Test
+    fun bracketOnlyTranscriptOmittedWhenCaptureHasContent() {
+        // (c) imageFile present -> bracket-only transcript omitted.
+        val img = File.createTempFile("share-blank", ".jpg")
+        img.deleteOnExit()
+        val withImg = buildShareExportModel(
+            note = sampleNote(kind = "screenshot", transcript = "[BLANK_AUDIO]"),
+            tasks = emptyList(),
+            imageFile = img,
+        )
+        assertEquals(null, withImg.transcript)
+        // (d) no image file but non-empty summary -> omitted as well.
+        val withSummary = buildShareExportModel(
+            note = sampleNote(kind = "screenshot", transcript = "[BLANK_AUDIO]"),
+            tasks = emptyList(),
+            imageFile = null,
+        )
+        assertEquals(null, withSummary.transcript)
+        // (e) empty voice-only stub keeps the marker so the export is
+        // never blank.
+        val stub = buildShareExportModel(
+            note = sampleNote(kind = "voice", summary = "", transcript = "[BLANK_AUDIO]"),
+            tasks = emptyList(),
+            imageFile = null,
+        )
+        assertEquals("[BLANK_AUDIO]", stub.transcript)
+        assertEquals("VOICE NOTE", stub.kindLabel)
+        val musicStub = buildShareExportModel(
+            note = sampleNote(kind = "voice", summary = "", transcript = "[Music]"),
+            tasks = emptyList(),
+            imageFile = null,
+        )
+        assertEquals("[Music]", musicStub.transcript)
+    }
+
+    @Test
+    fun bracketOnlyNonSpeechDetectionMatchesPipelineGate() {
+        assertTrue(isBracketOnlyNonSpeech("[BLANK_AUDIO]"))
+        assertTrue(isBracketOnlyNonSpeech("[Music]"))
+        assertTrue(isBracketOnlyNonSpeech("[Silence]"))
+        assertTrue(isBracketOnlyNonSpeech("[BLANK_AUDIO] [Music]"))
+        assertTrue(isBracketOnlyNonSpeech("  [Music]\t\n[Silence]  "))
+        assertFalse(isBracketOnlyNonSpeech(""))
+        assertFalse(isBracketOnlyNonSpeech("Remember the headlamp."))
+        assertFalse(isBracketOnlyNonSpeech("[Music] hello"))
+        assertFalse(isBracketOnlyNonSpeech("hello [Music]"))
+        assertFalse(isBracketOnlyNonSpeech("[unclosed"))
     }
 
     @Test

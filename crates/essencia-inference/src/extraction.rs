@@ -103,16 +103,15 @@ pub struct ExtractedTaskCandidate {
 }
 
 /// Stage 1 screen classification values (exact Prompt v8 gate vocabulary).
-/// Any unrecognized string deserializes to `Unknown`, which the deterministic
-/// gate discards as an unrelated screen (desktop parity).
+/// Any unrecognized string is a parse error so the pipeline's
+/// grammar-enforced retry fires (fail-open) instead of silently mapping a
+/// variant label to a discard decision and deleting the image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum ScreenType {
     #[serde(rename = "lockscreen")]
     Lockscreen,
     #[serde(rename = "homescreen")]
     Homescreen,
-    #[serde(rename = "essencia_ui")]
-    EssenciaUi,
     #[serde(rename = "useful_content")]
     UsefulContent,
     #[serde(rename = "unknown")]
@@ -124,7 +123,6 @@ impl ScreenType {
         match self {
             Self::Lockscreen => "lockscreen",
             Self::Homescreen => "homescreen",
-            Self::EssenciaUi => "essencia_ui",
             Self::UsefulContent => "useful_content",
             Self::Unknown => "unknown",
         }
@@ -134,7 +132,6 @@ impl ScreenType {
         match raw.trim().to_ascii_lowercase().as_str() {
             "lockscreen" => Some(Self::Lockscreen),
             "homescreen" => Some(Self::Homescreen),
-            "essencia_ui" => Some(Self::EssenciaUi),
             "useful_content" => Some(Self::UsefulContent),
             _ => None,
         }
@@ -147,7 +144,8 @@ impl<'de> Deserialize<'de> for ScreenType {
         D: Deserializer<'de>,
     {
         let raw = String::deserialize(deserializer)?;
-        Ok(Self::parse(&raw).unwrap_or(Self::Unknown))
+        Self::parse(&raw)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown screen_type {raw:?}")))
     }
 }
 
@@ -189,7 +187,6 @@ impl VisionGate {
                     match self.screen_type {
                         ScreenType::Lockscreen => "Phone lockscreen",
                         ScreenType::Homescreen => "Phone homescreen",
-                        ScreenType::EssenciaUi => "Essencia app window",
                         ScreenType::UsefulContent | ScreenType::Unknown => "Unrelated screen",
                     }
                     .to_owned(),
@@ -254,10 +251,51 @@ pub fn parse_llm_json(raw: &str) -> Result<LlmExtraction, InferenceError> {
         keep_image: true,
         discard_reason: None,
         title: payload.title,
-        summary: payload.summary,
+        summary: strip_image_context_labels(&payload.summary),
         tags: payload.tags,
         extracted_tasks: payload.extracted_tasks,
     })
+}
+
+/// Remove accidental `"Image text:"` / `"Image scene:"` label leaks from a
+/// model summary: the model sometimes echoes the Stage 2 context headers
+/// verbatim instead of condensing them. Allocation-free `&str` prefix scan:
+/// labels are matched case-insensitively at the current prefix position
+/// (advancing by the label's byte length); every other character is copied
+/// and advanced by its UTF-8 width. Whitespace runs left behind are
+/// collapsed and the ends trimmed (empty-safe).
+fn strip_image_context_labels(summary: &str) -> String {
+    let mut out = String::with_capacity(summary.len());
+    let mut rest = summary;
+    while !rest.is_empty() {
+        let label = ["image text:", "image scene:"].iter().find(|label| {
+            rest.get(..label.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(label))
+        });
+        if let Some(label) = label {
+            rest = rest[label.len()..].trim_start();
+            continue;
+        }
+        let ch = rest.chars().next().expect("rest is non-empty");
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+    // Collapse whitespace runs left where labels were removed, and trim
+    // the ends.
+    let mut collapsed = String::with_capacity(out.len());
+    let mut in_space = false;
+    for c in out.chars() {
+        if c.is_whitespace() {
+            in_space = true;
+            continue;
+        }
+        if in_space && !collapsed.is_empty() {
+            collapsed.push(' ');
+        }
+        in_space = false;
+        collapsed.push(c);
+    }
+    collapsed.trim().to_owned()
 }
 
 /// Strict Stage 1 Vision Gate parser: exact JSON object, exact screen_type
@@ -282,6 +320,140 @@ pub fn parse_vision_gate_json(raw: &str) -> Result<VisionGate, InferenceError> {
     serde_json::from_value::<VisionGate>(value).map_err(|err| {
         InferenceError::Parse(format!("vision gate JSON did not match the schema: {err}"))
     })
+}
+
+/// Best-effort salvage of a Vision Gate reply truncated mid-object (e.g.
+/// the decode cap hit while `ocr_text` was still emitting). Scans the
+/// object field by field with a lenient scanner instead of strict JSON:
+/// - `screen_type` must be a complete, valid class string — missing,
+///   truncated, or invalid yields `None` (the honest fail-open path
+///   stays in charge);
+/// - `scene` / `ocr_text` may end mid-string, yielding their partial
+///   content (a trailing partial escape sequence is dropped);
+/// - `discard_reason` accepts a complete string or `null`; a truncated
+///   or malformed value becomes `None`;
+/// - any unknown key or malformed structure yields `None`.
+pub fn salvage_truncated_vision_gate(raw: &str) -> Option<VisionGate> {
+    let open = raw.find('{')?;
+    let mut chars = raw[open + 1..].char_indices().peekable();
+    let mut screen_type = None;
+    let mut discard_reason = None;
+    let mut ocr_text = String::new();
+    let mut scene = String::new();
+    loop {
+        while matches!(
+            chars.peek().map(|&(_, c)| c),
+            Some(' ') | Some('\t') | Some('\n') | Some('\r') | Some(',')
+        ) {
+            chars.next();
+        }
+        let Some(&(_, c)) = chars.peek() else {
+            // Truncated exactly at a field boundary: salvage whatever
+            // parsed cleanly (screen_type is validated below).
+            break;
+        };
+        if c == '}' {
+            break;
+        }
+        let key = salvage_json_string(&mut chars, false)?;
+        while matches!(
+            chars.peek().map(|&(_, c)| c),
+            Some(' ') | Some('\t') | Some('\n') | Some('\r')
+        ) {
+            chars.next();
+        }
+        if !matches!(chars.peek().map(|&(_, c)| c), Some(':')) {
+            return None;
+        }
+        chars.next();
+        // Pretty-printed JSON puts whitespace after the colon: skip it
+        // before matching the field value.
+        while matches!(
+            chars.peek().map(|&(_, c)| c),
+            Some(' ') | Some('\t') | Some('\n') | Some('\r')
+        ) {
+            chars.next();
+        }
+        match key.as_str() {
+            "screen_type" => {
+                let value = salvage_json_string(&mut chars, false)?;
+                screen_type = ScreenType::parse(&value);
+            }
+            "discard_reason" => match chars.peek().map(|&(_, c)| c) {
+                Some('"') => discard_reason = salvage_json_string(&mut chars, false),
+                Some('n') => {
+                    if !salvage_consume_literal(&mut chars, "null") {
+                        return None;
+                    }
+                }
+                _ => return None,
+            },
+            "scene" => scene = salvage_json_string(&mut chars, true).unwrap_or_default(),
+            "ocr_text" => ocr_text = salvage_json_string(&mut chars, true).unwrap_or_default(),
+            _ => return None,
+        }
+    }
+    Some(VisionGate {
+        screen_type: screen_type?,
+        discard_reason,
+        ocr_text,
+        scene,
+    })
+}
+
+/// Read one JSON string from the scanner, consuming the opening quote.
+/// With `partial` false a truncated (unterminated) string or a
+/// non-string value is `None`; with `partial` true the content read so
+/// far is returned (a trailing lone `\` is dropped).
+fn salvage_json_string(
+    chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>,
+    partial: bool,
+) -> Option<String> {
+    match chars.next() {
+        Some((_, '"')) => {}
+        _ => return None,
+    }
+    let mut value = String::new();
+    loop {
+        let Some((_, c)) = chars.next() else {
+            // Truncated mid-string: keep the partial content when allowed.
+            if partial {
+                return Some(value);
+            }
+            return None;
+        };
+        match c {
+            '"' => return Some(value),
+            '\\' => {
+                let Some((_, escaped)) = chars.next() else {
+                    if partial {
+                        return Some(value);
+                    }
+                    return None;
+                };
+                match escaped {
+                    'n' => value.push('\n'),
+                    't' => value.push('\t'),
+                    'r' => value.push('\r'),
+                    other => value.push(other),
+                }
+            }
+            other => value.push(other),
+        }
+    }
+}
+
+fn salvage_consume_literal(
+    chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>,
+    literal: &str,
+) -> bool {
+    for expected in literal.chars() {
+        match chars.next() {
+            Some((_, c)) if c == expected => {}
+            _ => return false,
+        }
+    }
+    true
 }
 
 fn extract_json_object(raw: &str) -> Option<&str> {
@@ -348,6 +520,44 @@ mod tests {
     }
 
     #[test]
+    fn summary_strips_image_context_label_leaks() {
+        // Leading label leak: the model echoed the Stage 2 context header.
+        let leaked = r#"{"title": "Kestrel release", "summary": "Image text: Kestrel 2.0 launched with a faster incremental compiler.", "tags": [], "extracted_tasks": []}"#;
+        assert_eq!(
+            parse_llm_json(leaked).expect("leading leak").summary,
+            "Kestrel 2.0 launched with a faster incremental compiler."
+        );
+        // Inline label leak mid-summary, case-insensitive.
+        let inline = r#"{"title": "Launch note", "summary": "New build ships. image scene: a laptop on a desk.", "tags": [], "extracted_tasks": []}"#;
+        assert_eq!(
+            parse_llm_json(inline).expect("inline leak").summary,
+            "New build ships. a laptop on a desk."
+        );
+        // Both labels in one summary: whitespace collapses, ends trim.
+        let both = r#"{"title": "Desk", "summary": "Image text:  tickets  Image scene: a cluttered desk.", "tags": [], "extracted_tasks": []}"#;
+        assert_eq!(
+            parse_llm_json(both).expect("both leaks").summary,
+            "tickets a cluttered desk."
+        );
+        // Non-ASCII characters whose lowercase expands in UTF-8 bytes
+        // (e.g. 'İ' -> 3 bytes) must never panic or corrupt offsets.
+        let unicode = r#"{"title": "Travel", "summary": "İstanbul trip. Image text: Flight 42.", "tags": [], "extracted_tasks": []}"#;
+        assert_eq!(
+            parse_llm_json(unicode).expect("unicode leak").summary,
+            "İstanbul trip. Flight 42."
+        );
+        // Multi-byte UTF-8 word directly before the label: the &str prefix
+        // scanner advances by char width and keeps the word intact.
+        assert_eq!(
+            strip_image_context_labels("İstanbul Image text: Kestrel 2.0."),
+            "İstanbul Kestrel 2.0."
+        );
+        // Clean summaries pass through untouched.
+        let clean = parse_llm_json(SAMPLE).expect("clean");
+        assert_eq!(clean.summary, "Notes on the desk blueprint.");
+    }
+
+    #[test]
     fn think_block_is_stripped() {
         let leaked = format!("<think>Let me look at the screen.</think>\n```json\n{SAMPLE}\n```");
         assert_eq!(
@@ -403,16 +613,19 @@ mod tests {
             Some("Phone lockscreen")
         );
         assert_eq!(gate.stage2_text("call mom"), "call mom");
-        let unknown = parse_vision_gate_json(
-            r#"{"screen_type":"unknown","discard_reason":null,"ocr_text":"","scene":"x"}"#,
-        )
-        .expect("unknown screen type still parses to a discard decision");
-        assert_eq!(unknown.screen_type, ScreenType::Unknown);
-        assert!(!unknown.keep_image());
-        assert_eq!(
-            unknown.normalized_discard_reason().as_deref(),
-            Some("Unrelated screen")
-        );
+        // Variant labels (e.g. Lite 0.8B fast-path output) must be parse
+        // errors so the grammar-enforced retry fires — never a silent
+        // Unknown -> discard mapping that deletes the image. The retired
+        // `essencia_ui` class is rejected the same way.
+        for variant in ["widget", "useful", "screenshot", "unknown", "essencia_ui"] {
+            let raw = format!(
+                r#"{{"screen_type":"{variant}","discard_reason":null,"ocr_text":"","scene":"x"}}"#
+            );
+            assert!(
+                matches!(parse_vision_gate_json(&raw), Err(InferenceError::Parse(_))),
+                "variant screen_type {variant} must be rejected"
+            );
+        }
         assert!(matches!(
             parse_vision_gate_json(r#"{"screen_type":"lockscreen","ocr_text":"","scene":"x"}"#),
             Err(InferenceError::Parse(_))
@@ -435,5 +648,86 @@ mod tests {
             parse_vision_gate_json("not json"),
             Err(InferenceError::Parse(_))
         ));
+    }
+
+    #[test]
+    fn salvage_recovers_truncated_gate_with_clean_prefix() {
+        // Decode cap hit mid-ocr_text: screen_type/discard_reason/scene
+        // parsed cleanly, ocr_text is cut -> close the string/object and
+        // keep the partial gate instead of dropping to None.
+        let truncated = r#"{"screen_type":"useful_content","discard_reason":null,"scene":"A packing list.","ocr_text":"Tent\nSun"#;
+        let gate = salvage_truncated_vision_gate(truncated).expect("salvaged gate");
+        assert_eq!(gate.screen_type, ScreenType::UsefulContent);
+        assert_eq!(gate.discard_reason, None);
+        assert_eq!(gate.scene, "A packing list.");
+        assert_eq!(gate.ocr_text, "Tent\nSun");
+        assert!(gate.keep_image());
+
+        // Truncation right after a clean scene also salvages (empty ocr).
+        let gate = salvage_truncated_vision_gate(
+            r#"{"screen_type":"lockscreen","discard_reason":"Phone lockscreen","scene":"A clock"#,
+        )
+        .expect("salvaged lockscreen");
+        assert_eq!(gate.screen_type, ScreenType::Lockscreen);
+        assert_eq!(gate.scene, "A clock");
+        assert_eq!(gate.ocr_text, "");
+
+        // Trailing partial escape sequence (lone backslash) is dropped.
+        let gate = salvage_truncated_vision_gate(
+            r#"{"screen_type":"useful_content","discard_reason":null,"scene":"s","ocr_text":"ab\"#,
+        )
+        .expect("salvaged partial escape");
+        assert_eq!(gate.ocr_text, "ab");
+
+        // Prose prefix around the object is skipped by the brace scan.
+        let gate = salvage_truncated_vision_gate(
+            r#"Sure! {"screen_type":"homescreen","discard_reason":null,"scene":"Home"#,
+        )
+        .expect("salvaged with prefix");
+        assert_eq!(gate.screen_type, ScreenType::Homescreen);
+    }
+
+    #[test]
+    fn salvage_accepts_whitespace_after_colon() {
+        // Pretty-printed gate JSON: whitespace after each ':' must not
+        // poison the field-value match.
+        let spaced = r#"{
+  "screen_type": "useful_content",
+  "discard_reason": null,
+  "scene": "A packing list.",
+  "ocr_text": "Tent
+Sun"#;
+        let gate = salvage_truncated_vision_gate(spaced).expect("salvaged spaced gate");
+        assert_eq!(gate.screen_type, ScreenType::UsefulContent);
+        assert_eq!(gate.discard_reason, None);
+        assert_eq!(gate.scene, "A packing list.");
+        assert_eq!(gate.ocr_text, "Tent\nSun");
+    }
+
+    #[test]
+    fn salvage_rejects_missing_or_invalid_screen_type() {
+        // Truncated before/concurrently with screen_type: no salvage.
+        assert!(salvage_truncated_vision_gate(r#"{"screen_type":"lockscr"#).is_none());
+        assert!(salvage_truncated_vision_gate(r#"{"screen"#).is_none());
+        assert!(salvage_truncated_vision_gate("{}").is_none());
+        assert!(salvage_truncated_vision_gate("no object").is_none());
+        // Invalid/retired class labels are never salvaged into a gate.
+        assert!(
+            salvage_truncated_vision_gate(
+                r#"{"screen_type":"essencia_ui","discard_reason":null,"scene":"s","ocr_text":"t"#
+            )
+            .is_none()
+        );
+        assert!(
+            salvage_truncated_vision_gate(
+                r#"{"screen_type":"widget","discard_reason":null,"scene":"s"#
+            )
+            .is_none()
+        );
+        // Unknown keys make the object untrustworthy.
+        assert!(
+            salvage_truncated_vision_gate(r#"{"screen_type":"lockscreen","extra":1,"scene":"s"#)
+                .is_none()
+        );
     }
 }

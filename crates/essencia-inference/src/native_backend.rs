@@ -186,7 +186,11 @@ impl InferenceBackend for NativeBackend {
         }
     }
 
-    fn transcribe(&mut self, wav_path: &str) -> Result<String, InferenceError> {
+    fn transcribe(
+        &mut self,
+        wav_path: &str,
+        initial_prompt: Option<&str>,
+    ) -> Result<String, InferenceError> {
         #[cfg(feature = "native-whisper")]
         {
             let Some(model) = self.speech_model.as_deref() else {
@@ -194,21 +198,25 @@ impl InferenceBackend for NativeBackend {
                     "no speech model selected".to_owned(),
                 ));
             };
-            crate::native_whisper::transcribe_wav_file(model, wav_path, self.threads).and_then(
-                |text| {
-                    if text.trim().is_empty() {
-                        Err(InferenceError::Unavailable(
-                            "no speech detected in audio".to_owned(),
-                        ))
-                    } else {
-                        Ok(text)
-                    }
-                },
+            crate::native_whisper::transcribe_wav_file(
+                model,
+                wav_path,
+                self.threads,
+                initial_prompt,
             )
+            .and_then(|text| {
+                if text.trim().is_empty() {
+                    Err(InferenceError::Unavailable(
+                        "no speech detected in audio".to_owned(),
+                    ))
+                } else {
+                    Ok(text)
+                }
+            })
         }
         #[cfg(not(feature = "native-whisper"))]
         {
-            let _ = wav_path;
+            let _ = (wav_path, initial_prompt);
             Err(InferenceError::Unavailable(
                 "speech engine not compiled into this build".to_owned(),
             ))
@@ -340,7 +348,7 @@ mod tests {
             Err(InferenceError::Unavailable(_))
         ));
         assert!(matches!(
-            backend.transcribe("/tmp/none.wav"),
+            backend.transcribe("/tmp/none.wav", None),
             Err(InferenceError::Unavailable(_))
         ));
     }

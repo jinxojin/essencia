@@ -9,20 +9,22 @@
 //! - tags normalize through `essencia-core` (cap 8, the mobile schema
 //!   authority) instead of desktop's cap-12 helper.
 //!
-//! Desktop behavior preserved: transcribe first; utterance is typed
-//! text else transcript; degraded attempt ladder; on any model failure
-//! the deterministic chrono fallback runs (`ai_status = "fallback"`);
-//! image-only captures never discard their image; voice-no-speech
-//! captures get the honest label; verb-only and split list tasks are
-//! post-processed deterministically.
+//! Desktop behavior preserved: utterance is typed text else transcript;
+//! degraded attempt ladder; on any model failure the deterministic chrono
+//! fallback runs (`ai_status = "fallback"`); image-only captures never
+//! discard their image; voice-no-speech captures get the honest label;
+//! verb-only and split list tasks are post-processed deterministically.
+//! Mobile adaptation (vision-first hand-off): with an image present the
+//! Stage 1 Vision Gate runs before transcription and its useful-content
+//! OCR seeds whisper's initial prompt via [`whisper_ocr_hint`].
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime};
 use essencia_core::domain::{TaskStatus, normalize_tags};
 
 use crate::datetime::{format_local_iso, format_relative_label, is_overdue, parse_due_input};
 use crate::extraction::{
-    ExtractedTaskCandidate, InferenceError, LlmExtraction, NO_SPEECH_TITLE, VisionGate,
-    parse_llm_json, parse_vision_gate_json,
+    ExtractedTaskCandidate, InferenceError, LlmExtraction, NO_SPEECH_TITLE, ScreenType, VisionGate,
+    parse_llm_json, parse_vision_gate_json, salvage_truncated_vision_gate,
 };
 use crate::prompt::{
     EXTRACTION_TEMPERATURE, ExtractionRequest, VISION_GATE_PROMPT, VISION_GATE_USER_PROMPT,
@@ -44,9 +46,10 @@ const NO_DUE_LABEL: &str = "No due date";
 pub const VOICE_NO_SPEECH_LABEL: &str = "Voice memo (no speech detected)";
 /// Longest natural due phrase, in words (`"next friday 9 am"`).
 const MAX_DUE_WORDS: usize = 4;
-/// Stage 1 Vision Gate only emits four short fields; cap decode tightly so
-/// a looping 0.8B model cannot burn the full user token budget.
-pub const VISION_GATE_MAX_TOKENS: u32 = 256;
+/// Stage 1 Vision Gate emits four short fields (scene + key OCR); cap
+/// decode at 512 so a looping 0.8B model cannot burn the full user token
+/// budget while leaving room for dense OCR before truncation.
+pub const VISION_GATE_MAX_TOKENS: u32 = 512;
 /// Stage 2 extraction cap when reasoning is off; reasoning mode keeps the
 /// user's configured `max_tokens`.
 pub const EXTRACTION_MAX_TOKENS: u32 = 512;
@@ -173,8 +176,15 @@ pub trait InferenceBackend {
     /// the next ladder attempt; `Parse`/`Unavailable`/`Io` stop here.
     fn extract(&mut self, request: &ExtractionRequest) -> Result<String, InferenceError>;
     /// Transcribe a WAV file to text. Blank audio is an error, never
-    /// an empty success (desktop whisper parity).
-    fn transcribe(&mut self, wav_path: &str) -> Result<String, InferenceError>;
+    /// an empty success (desktop whisper parity). `initial_prompt` is the
+    /// optional OCR-seeded whisper hint from the vision-first hand-off
+    /// (only useful-content Stage 1 OCR produces one); native backends
+    /// drop it when the audio carries no speech energy.
+    fn transcribe(
+        &mut self,
+        wav_path: &str,
+        initial_prompt: Option<&str>,
+    ) -> Result<String, InferenceError>;
 }
 
 /// Honest placeholder for when no native engine is compiled or no
@@ -191,16 +201,81 @@ impl InferenceBackend for UnavailableBackend {
         ))
     }
 
-    fn transcribe(&mut self, _wav_path: &str) -> Result<String, InferenceError> {
+    fn transcribe(
+        &mut self,
+        _wav_path: &str,
+        _initial_prompt: Option<&str>,
+    ) -> Result<String, InferenceError> {
         Err(InferenceError::Unavailable(
             "speech engine not installed yet".to_owned(),
         ))
     }
 }
 
-/// Process one capture end-to-end (transcribe → pre-LLM non-speech gate →
-/// Stage 1 Vision Gate for images → Stage 2 Prompt v8b text pass →
-/// deterministic post-processing), mirroring desktop `LocalAiProcessor`.
+/// Longest whisper initial-prompt hint handed to the speech engine
+/// (vision-first hand-off): enough OCR vocabulary to steer decoding
+/// without bloating the prompt (~160–180 chars, clamped on a word
+/// boundary by [`whisper_ocr_hint`]).
+const WHISPER_HINT_MAX_CHARS: usize = 170;
+
+/// OCR text from the Stage 1 Vision Gate turned into a whisper initial
+/// prompt hint: whitespace/newlines cleaned, repeated lines and tokens
+/// deduplicated (OCR loops are common), clamped to
+/// [`WHISPER_HINT_MAX_CHARS`] on a word boundary. `None` when nothing
+/// usable remains so callers pass it straight through as `Option<&str>`.
+pub fn whisper_ocr_hint(ocr_text: &str) -> Option<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for line in ocr_text.lines() {
+        let cleaned = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if cleaned.is_empty() || lines.last().is_some_and(|last| *last == cleaned) {
+            continue;
+        }
+        lines.push(cleaned);
+    }
+    let mut tokens: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for line in &lines {
+        for token in line.split(' ') {
+            if seen.insert(token.to_ascii_lowercase()) {
+                tokens.push(token.to_owned());
+            }
+        }
+    }
+    let mut hint = tokens.join(" ");
+    if hint.len() > WHISPER_HINT_MAX_CHARS {
+        // Clamp on a word boundary: back off to a char boundary, and if
+        // the cut lands inside a word (alphanumeric on both sides) drop
+        // the partial word entirely.
+        let mut end = WHISPER_HINT_MAX_CHARS;
+        while end > 0 && !hint.is_char_boundary(end) {
+            end -= 1;
+        }
+        let before_is_word = hint[..end]
+            .chars()
+            .next_back()
+            .is_some_and(|c| !c.is_whitespace());
+        let after_is_word = hint[end..]
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_whitespace());
+        if before_is_word && after_is_word {
+            end = hint[..end].rfind(' ').unwrap_or(end);
+        }
+        hint.truncate(end);
+    }
+    let hint = hint.trim();
+    if hint.is_empty() {
+        None
+    } else {
+        Some(hint.to_owned())
+    }
+}
+
+/// Process one capture end-to-end (Stage 1 Vision Gate for images first —
+/// its OCR seeds whisper's initial prompt when audio is also present →
+/// transcribe → pre-LLM non-speech gate (no image) → user-intent override
+/// → Stage 2 Prompt v8b text pass → deterministic post-processing),
+/// mirroring desktop `LocalAiProcessor`.
 pub fn process_capture(
     input: &CapturePipelineInput,
     backend: &mut dyn InferenceBackend,
@@ -211,14 +286,51 @@ pub fn process_capture(
         input.audio_path.is_some(),
         input.image_path.is_some(),
     );
+    let had_image = input.image_path.is_some();
+    let temperature = if input.temperature.is_finite() {
+        input.temperature.clamp(0.0, 1.0)
+    } else {
+        EXTRACTION_TEMPERATURE
+    };
+
+    // Vision-first: with an image present, Stage 1 runs before
+    // transcription so its OCR can seed whisper's initial prompt (exact
+    // names/codes the phonetic ASR would otherwise misspell). Only
+    // useful-content OCR seeds; lockscreen/homescreen/app-UI OCR seeds
+    // nothing. A rejected/unparseable gate degrades honestly to the
+    // text-only Stage 2 pass with the image kept (a text-only success
+    // cannot judge image relevance).
+    let vision_gate = if had_image {
+        input
+            .image_path
+            .as_deref()
+            .and_then(|image_path| run_vision_gate(backend, image_path, temperature))
+    } else {
+        None
+    };
+    let whisper_hint = vision_gate
+        .as_ref()
+        .filter(|gate| gate.is_useful_content())
+        .and_then(|gate| whisper_ocr_hint(&gate.ocr_text));
     let transcript = input
         .audio_path
         .as_deref()
-        .and_then(|path| backend.transcribe(path).ok())
+        .and_then(|path| backend.transcribe(path, whisper_hint.as_deref()).ok())
         .map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty());
     let utterance = utterance_text(&input.text, transcript.as_deref());
-    let had_image = input.image_path.is_some();
+    // Stage 2 utterance sanitization: with an image attached, a bracket-only
+    // audio transcript ("[BLANK_AUDIO]") carries no spoken words, so hand
+    // Stage 2 an empty utterance — for the discarded-image empty-utterance
+    // short-circuit and for prompt construction (clean image-only context,
+    // never the bracket marker). The raw transcript stays intact for the
+    // audio player UI.
+    let stage2_base =
+        if had_image && input.text.trim().is_empty() && is_non_speech_transcript(&utterance) {
+            String::new()
+        } else {
+            utterance.clone()
+        };
 
     // Pre-LLM bracket-only non-speech gate: "[Music]" / "[BLANK_AUDIO]" /
     // "[silence]" with no image carry no spoken words, so skip the model
@@ -229,28 +341,16 @@ pub fn process_capture(
         return from_extraction(input, extraction, transcript, &utterance, now, mode);
     }
 
-    let temperature = if input.temperature.is_finite() {
-        input.temperature.clamp(0.0, 1.0)
-    } else {
-        EXTRACTION_TEMPERATURE
-    };
     let system_prompt = system_prompt_with_extra_instructions(&input.extra_instructions);
 
-    // Stage 1: vision perception (thinking OFF). A rejected/unparseable
-    // gate degrades honestly to the text-only Stage 2 pass with the image
-    // kept (a text-only success cannot judge image relevance).
-    let vision_gate = if had_image {
-        input
-            .image_path
-            .as_deref()
-            .and_then(|image_path| run_vision_gate(backend, image_path, temperature))
-    } else {
-        None
-    };
+    // Explicit user intent overrides a Stage 1 discard class: a note that
+    // names visual content ("save this", "look at this screen") keeps the
+    // image and folds Stage 1 scene/OCR into Stage 2.
+    let vision_gate = override_gate_for_user_intent(vision_gate, &utterance);
     // A discarded image-only capture has no user text to extract: Stage 1
     // already gave the scene and discard reason, so short-circuit Stage 2
     // (never spend a second LLM call on a lockscreen).
-    if utterance.trim().is_empty()
+    if stage2_base.trim().is_empty()
         && let Some(gate) = vision_gate.as_ref()
         && !gate.keep_image()
     {
@@ -269,9 +369,24 @@ pub fn process_capture(
         return from_extraction(input, extraction, transcript, &utterance, now, mode);
     }
     let stage2_utterance = match &vision_gate {
-        Some(gate) => gate.stage2_text(&utterance),
-        None => utterance.clone(),
+        Some(gate) => gate.stage2_text(&stage2_base),
+        None => stage2_base,
     };
+    // Empty-Stage-2 guard: an image capture with no spoken words and no
+    // Stage 1 scene/OCR content has nothing to extract. Never spend a
+    // Stage 2 call on an empty utterance: keep the image and label it
+    // honestly (matches the bench harness `run_case` guard).
+    if had_image && stage2_utterance.trim().is_empty() {
+        let extraction = LlmExtraction {
+            keep_image: true,
+            discard_reason: None,
+            title: "Screenshot captured".to_owned(),
+            summary: "Screenshot captured.".to_owned(),
+            tags: Vec::new(),
+            extracted_tasks: Vec::new(),
+        };
+        return from_extraction(input, extraction, transcript, &utterance, now, mode);
+    }
 
     // Stage 2: Prompt v8b text extraction pass (never attaches the image;
     // Stage 1 gate context is folded into the text when useful).
@@ -316,6 +431,78 @@ pub fn pre_llm_non_speech_gate(text: &str, has_image: bool) -> Option<LlmExtract
     Some(LlmExtraction::no_speech())
 }
 
+/// Deterministic user-intent override for the Stage 1 Vision Gate: when the
+/// gate discarded the image but the user's own text explicitly references
+/// visual/screen content, force the gate to keep (useful_content, no
+/// discard reason) so Stage 1 scene/OCR still flow into Stage 2.
+fn override_gate_for_user_intent(gate: Option<VisionGate>, user_text: &str) -> Option<VisionGate> {
+    let discards = gate.as_ref().is_some_and(|gate| !gate.keep_image());
+    if discards && user_references_visual(user_text) {
+        gate.map(|gate| VisionGate {
+            screen_type: ScreenType::UsefulContent,
+            discard_reason: None,
+            ..gate
+        })
+    } else {
+        gate
+    }
+}
+
+/// True when the user's text explicitly references visual/screen content.
+/// Case-insensitive whole-word/phrase matching over a fixed term list
+/// (no substring hits inside larger words, e.g. "screensaver" does not
+/// match "screen"). Deterministic; no model involved.
+pub fn user_references_visual(text: &str) -> bool {
+    const VISUAL_TERMS: &[&str] = &[
+        "screenshot",
+        "screen",
+        "widget",
+        "widgets",
+        "photo",
+        "image",
+        "picture",
+        "wallpaper",
+        "homescreen",
+        "home screen",
+        "lockscreen",
+        "lock screen",
+        "layout",
+        "theme",
+        "icon",
+        "icons",
+        "look at",
+        "save this",
+        "this list",
+        "this page",
+        "this screen",
+    ];
+    let haystack = text.to_ascii_lowercase();
+    VISUAL_TERMS
+        .iter()
+        .any(|term| contains_whole_phrase(&haystack, term))
+}
+
+fn contains_whole_phrase(haystack: &str, phrase: &str) -> bool {
+    let mut start = 0;
+    while let Some(offset) = haystack[start..].find(phrase) {
+        let from = start + offset;
+        let to = from + phrase.len();
+        let before_is_word = haystack[..from]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric());
+        let after_is_word = haystack[to..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric());
+        if !before_is_word && !after_is_word {
+            return true;
+        }
+        start = from + 1;
+    }
+    false
+}
+
 fn run_vision_gate(
     backend: &mut dyn InferenceBackend,
     image_path: &str,
@@ -323,7 +510,10 @@ fn run_vision_gate(
 ) -> Option<VisionGate> {
     let mut corrected = false;
     for attempt in attempt_ladder(false) {
-        let mut user_text = VISION_GATE_USER_PROMPT.to_owned();
+        // Retry keeps the user text completely untouched: the grammar
+        // sampler alone enforces valid JSON, so the model never sees a
+        // "not valid JSON" scold that could perturb extraction.
+        let user_text = VISION_GATE_USER_PROMPT.to_owned();
         loop {
             let request = ExtractionRequest {
                 system_prompt: VISION_GATE_PROMPT.to_owned(),
@@ -340,14 +530,17 @@ fn run_vision_gate(
                 Ok(raw) => match parse_vision_gate_json(&raw) {
                     Ok(gate) => return Some(gate),
                     Err(_) => {
+                        // Grammar-enforced retry already failed strict
+                        // parsing (typically the decode cap hit mid
+                        // ocr_text): salvage the cleanly parsed prefix
+                        // instead of dropping the gate.
+                        if corrected && let Some(gate) = salvage_truncated_vision_gate(&raw) {
+                            return Some(gate);
+                        }
                         if corrected {
                             return None;
                         }
                         corrected = true;
-                        user_text = format!(
-                            "{VISION_GATE_USER_PROMPT}\nYour previous reply was not valid JSON. \
-                             Reply with only the JSON object, nothing else."
-                        );
                     }
                 },
                 Err(InferenceError::Rejected(_)) => break,
@@ -367,7 +560,9 @@ fn run_text_extraction(
 ) -> Option<LlmExtraction> {
     let mut corrected = false;
     for attempt in attempt_ladder(false) {
-        let mut user_text = utterance.to_owned();
+        // Retry keeps the utterance completely untouched (grammar sampler
+        // enforces valid JSON on the corrected attempt).
+        let user_text = utterance.to_owned();
         loop {
             let request = ExtractionRequest {
                 system_prompt: system_prompt.to_owned(),
@@ -388,10 +583,6 @@ fn run_text_extraction(
                             return None;
                         }
                         corrected = true;
-                        user_text = format!(
-                            "{utterance}\nYour previous reply was not valid JSON. \
-                             Reply with only the JSON object, nothing else."
-                        );
                     }
                 },
                 Err(InferenceError::Rejected(_)) => break,
@@ -1395,7 +1586,9 @@ mod tests {
     }
 
     /// Scripted backend: plays back queued extraction replies/errors
-    /// and one canned transcript; records attempt shapes.
+    /// and one canned transcript; records attempt shapes, the whisper
+    /// initial prompts it received, and a cross-call event log so tests
+    /// can assert the vision-first ordering (Stage 1 before transcribe).
     struct FakeBackend {
         replies: Vec<Result<String, InferenceError>>,
         transcript: Option<String>,
@@ -1406,6 +1599,8 @@ mod tests {
         reasoning_flags: Vec<bool>,
         grammar_flags: Vec<bool>,
         max_token_caps: Vec<Option<u32>>,
+        transcribe_prompts: Vec<Option<String>>,
+        events: Vec<String>,
     }
 
     impl FakeBackend {
@@ -1420,12 +1615,15 @@ mod tests {
                 reasoning_flags: Vec::new(),
                 grammar_flags: Vec::new(),
                 max_token_caps: Vec::new(),
+                transcribe_prompts: Vec::new(),
+                events: Vec::new(),
             }
         }
     }
 
     impl InferenceBackend for FakeBackend {
         fn extract(&mut self, request: &ExtractionRequest) -> Result<String, InferenceError> {
+            self.events.push("extract".to_owned());
             self.attempts
                 .push((request.extended, request.image_path.is_some()));
             self.user_texts.push(request.user_text.clone());
@@ -1440,7 +1638,14 @@ mod tests {
             self.replies.remove(0)
         }
 
-        fn transcribe(&mut self, _wav_path: &str) -> Result<String, InferenceError> {
+        fn transcribe(
+            &mut self,
+            _wav_path: &str,
+            initial_prompt: Option<&str>,
+        ) -> Result<String, InferenceError> {
+            self.events.push("transcribe".to_owned());
+            self.transcribe_prompts
+                .push(initial_prompt.map(str::to_owned));
             self.transcript
                 .clone()
                 .ok_or_else(|| InferenceError::Unavailable("no speech".into()))
@@ -1615,7 +1820,11 @@ mod tests {
                 Err(InferenceError::Unavailable("probe".into()))
             }
 
-            fn transcribe(&mut self, _wav_path: &str) -> Result<String, InferenceError> {
+            fn transcribe(
+                &mut self,
+                _wav_path: &str,
+                _initial_prompt: Option<&str>,
+            ) -> Result<String, InferenceError> {
                 Err(InferenceError::Unavailable("no speech".into()))
             }
         }
@@ -1640,7 +1849,7 @@ mod tests {
     }
 
     #[test]
-    fn unparseable_reply_gets_one_corrected_retry() {
+    fn unparseable_reply_gets_one_clean_grammar_retry() {
         let mut backend = FakeBackend::new(vec![
             Ok("here is your answer {{{".to_owned()),
             Ok(GOOD_JSON.to_owned()),
@@ -1648,8 +1857,11 @@ mod tests {
         let out = process_capture(&input("email the studio"), &mut backend, fixed_now());
         assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
         assert_eq!(backend.attempts, [(true, false), (true, false)]);
-        assert!(backend.user_texts[1].contains("not valid JSON"));
-        assert!(backend.user_texts[1].contains("only the JSON object"));
+        // Clean retry: user text untouched, grammar sampler enforces JSON.
+        assert_eq!(backend.grammar_flags, [false, true]);
+        assert_eq!(backend.user_texts[0], "email the studio");
+        assert_eq!(backend.user_texts[1], "email the studio");
+        assert!(!backend.user_texts[1].contains("not valid JSON"));
     }
 
     #[test]
@@ -1787,6 +1999,38 @@ mod tests {
     }
 
     #[test]
+    fn image_only_gate_failure_with_empty_stage2_skips_stage_two() {
+        // Image-only capture, Stage 1 replies unparseable junk twice: the
+        // empty-Stage-2 guard must short-circuit with the deterministic
+        // "Screenshot captured" result and never call Stage 2 at all.
+        let mut backend = FakeBackend::new(vec![
+            Ok("The image shows nothing readable.".to_owned()),
+            Ok("still not json".to_owned()),
+        ]);
+        let mut inp = input("");
+        inp.image_path = Some("/tmp/shot.png".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.mode, CaptureMode::ImageOnly);
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+        // Exactly the two Stage 1 attempts (both extended, image attached);
+        // Stage 2 NEVER runs.
+        assert_eq!(backend.attempts, [(true, true), (true, true)]);
+        assert_eq!(backend.attempts.len(), 2, "Stage 2 must be skipped");
+        assert!(
+            backend
+                .system_prompts
+                .iter()
+                .all(|prompt| prompt == VISION_GATE_PROMPT)
+        );
+        assert!(out.image_path.is_some());
+        assert!(!out.ai_discarded_image);
+        assert_eq!(out.title, "Screenshot captured");
+        assert_eq!(out.summary, "Screenshot captured.");
+        assert!(out.tags.is_empty());
+        assert!(out.extracted_tasks.is_empty());
+    }
+
+    #[test]
     fn irrelevant_screen_discards_when_note_present() {
         let coffee = r#"{"title":"Coffee run","summary":"Buy coffee beans.","tags":[],"extracted_tasks":[]}"#;
         let mut backend =
@@ -1836,6 +2080,115 @@ mod tests {
         assert_eq!(backend.attempts.len(), 2);
         assert!(out.image_path.is_none());
         assert!(out.ai_discarded_image);
+    }
+
+    #[test]
+    fn user_references_visual_matches_explicit_visual_terms() {
+        for text in [
+            "save this",
+            "save This for later",
+            "look at this screen",
+            "check the widgets",
+            "what's this wallpaper",
+            "SCREENSHOT of the deal",
+            "home screen layout",
+            "the lock screen clock",
+            "change the icons",
+            "this page",
+            "this list",
+            "photo of the receipt",
+            "picture",
+            "image",
+            "new theme",
+            "homescreen",
+            "lockscreen",
+        ] {
+            assert!(
+                user_references_visual(text),
+                "should reference visuals: {text:?}"
+            );
+        }
+        for text in [
+            "call the dentist tomorrow about moving my appointment",
+            "buy milk and eggs",
+            "screensaver mode",
+            "picturesque town",
+            "themesong",
+        ] {
+            assert!(
+                !user_references_visual(text),
+                "should not reference visuals: {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn visual_reference_override_keeps_discarded_image() {
+        // Stage 1 says lockscreen, but the note names visual content:
+        // override to keep, and Stage 2 still receives scene/OCR.
+        let widget_json = r#"{"title":"Widget layout","summary":"Save the widget layout idea.","tags":[],"extracted_tasks":[]}"#;
+        let mut backend = FakeBackend::new(vec![
+            Ok(LOCKSCREEN_GATE.to_owned()),
+            Ok(widget_json.to_owned()),
+        ]);
+        let mut inp = input("save this widget layout");
+        inp.image_path = Some("/tmp/shot.png".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+        assert!(out.image_path.is_some());
+        assert!(!out.ai_discarded_image);
+        assert_eq!(
+            backend.user_texts[1],
+            "save this widget layout\nImage text: 12:30\nImage scene: A phone lock screen with the time."
+        );
+    }
+
+    #[test]
+    fn unrelated_note_does_not_override_discard() {
+        let coffee = r#"{"title":"Coffee run","summary":"Buy coffee beans.","tags":[],"extracted_tasks":[]}"#;
+        let mut backend =
+            FakeBackend::new(vec![Ok(LOCKSCREEN_GATE.to_owned()), Ok(coffee.to_owned())]);
+        let mut inp = input("call the dentist tomorrow about moving my appointment");
+        inp.image_path = Some("/tmp/shot.png".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert!(out.ai_discarded_image);
+        assert!(out.image_path.is_none());
+        assert_eq!(
+            backend.user_texts[1],
+            "call the dentist tomorrow about moving my appointment"
+        );
+        assert!(!backend.user_texts[1].contains("12:30"));
+    }
+
+    #[test]
+    fn variant_screen_type_retries_with_grammar_and_fails_open() {
+        // Fast path (grammar off) emits a variant label -> parse error ->
+        // one grammar-enforced retry with untouched user text; that also
+        // fails -> fail open: gate None keeps the image and Stage 2 runs
+        // on the plain utterance.
+        let variant = r#"{"screen_type":"widget","discard_reason":null,"ocr_text":"","scene":"x"}"#;
+        let mut backend = FakeBackend::new(vec![
+            Ok(variant.to_owned()),
+            Ok(variant.to_owned()),
+            Ok(GOOD_JSON.to_owned()),
+        ]);
+        let mut inp = input("email the studio");
+        inp.image_path = Some("/tmp/shot.png".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(
+            backend.attempts,
+            [(true, true), (true, true), (true, false)]
+        );
+        assert_eq!(backend.grammar_flags, [false, true, false]);
+        // Clean retry: the gate prompt is re-sent verbatim, no scold suffix.
+        assert_eq!(backend.user_texts[0], VISION_GATE_USER_PROMPT);
+        assert_eq!(backend.user_texts[1], VISION_GATE_USER_PROMPT);
+        assert!(!backend.user_texts[1].contains("not valid JSON"));
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+        assert!(out.image_path.is_some());
+        assert!(!out.ai_discarded_image);
+        assert_eq!(backend.system_prompts[2], SYSTEM_PROMPT);
+        assert_eq!(backend.user_texts[2], "email the studio");
     }
 
     #[test]
@@ -1984,6 +2337,103 @@ mod tests {
     }
 
     #[test]
+    fn whisper_ocr_hint_cleans_dedupes_and_clamps() {
+        // Nothing usable seeds nothing.
+        assert_eq!(whisper_ocr_hint(""), None);
+        assert_eq!(whisper_ocr_hint("  \n\t \n"), None);
+
+        // Whitespace/newline cleanup, adjacent duplicate lines dropped,
+        // repeated tokens deduplicated case-insensitively (first spelling
+        // wins).
+        assert_eq!(
+            whisper_ocr_hint("  Tent\nTent\nsunscreen  sun SCREEN\n"),
+            Some("Tent sunscreen sun SCREEN".to_owned())
+        );
+
+        // Long hints clamp on a word boundary at WHISPER_HINT_MAX_CHARS:
+        // whole words only, no trailing space, never mid-word.
+        let words: Vec<String> = (0..40).map(|i| format!("token{i:03}")).collect();
+        let hint = whisper_ocr_hint(&words.join(" ")).expect("hint");
+        let mut expected = String::new();
+        for word in &words {
+            let candidate = if expected.is_empty() {
+                word.clone()
+            } else {
+                format!("{expected} {word}")
+            };
+            if candidate.len() > WHISPER_HINT_MAX_CHARS {
+                break;
+            }
+            expected = candidate;
+        }
+        assert_eq!(hint, expected);
+        assert!(hint.len() <= WHISPER_HINT_MAX_CHARS);
+        assert!(!hint.ends_with(' '));
+    }
+
+    #[test]
+    fn multimodal_useful_content_seeds_whisper_after_vision_gate() {
+        // Vision-first ordering: Stage 1 runs BEFORE transcription and its
+        // useful-content OCR is handed to whisper as the initial prompt.
+        let packing = r#"{"title":"Packing list","summary":"Pack the tent and sunscreen.","tags":[],"extracted_tasks":[]}"#;
+        let mut backend =
+            FakeBackend::new(vec![Ok(USEFUL_GATE.to_owned()), Ok(packing.to_owned())]);
+        backend.transcript = Some("pack the tent and sunscreen".into());
+        let mut inp = input("");
+        inp.audio_path = Some("/tmp/voice.wav".into());
+        inp.image_path = Some("/tmp/shot.png".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.mode, CaptureMode::VoiceImage);
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+        assert_eq!(backend.events, ["extract", "transcribe", "extract"]);
+        assert_eq!(
+            backend.transcribe_prompts,
+            vec![Some("Tent Sunscreen".to_owned())]
+        );
+    }
+
+    #[test]
+    fn multimodal_lockscreen_seeds_no_whisper_hint() {
+        // Lockscreen OCR must not seed whisper: the hint stays None.
+        let coffee =
+            r#"{"title":"Coffee run","summary":"Buy coffee.","tags":[],"extracted_tasks":[]}"#;
+        let mut backend =
+            FakeBackend::new(vec![Ok(LOCKSCREEN_GATE.to_owned()), Ok(coffee.to_owned())]);
+        backend.transcript = Some("buy coffee".into());
+        let mut inp = input("");
+        inp.audio_path = Some("/tmp/voice.wav".into());
+        inp.image_path = Some("/tmp/shot.png".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.mode, CaptureMode::VoiceImage);
+        assert!(out.ai_discarded_image);
+        assert_eq!(backend.events, ["extract", "transcribe", "extract"]);
+        assert_eq!(backend.transcribe_prompts, vec![None]);
+    }
+
+    #[test]
+    fn multimodal_user_intent_override_still_applies_after_transcribe() {
+        // Override runs after transcription: the transcript names visual
+        // content, so the lockscreen discard flips to keep and Stage 2
+        // still receives scene/OCR.
+        let widget = r#"{"title":"Widget layout","summary":"Save the widget layout.","tags":[],"extracted_tasks":[]}"#;
+        let mut backend =
+            FakeBackend::new(vec![Ok(LOCKSCREEN_GATE.to_owned()), Ok(widget.to_owned())]);
+        backend.transcript = Some("save this widget layout".into());
+        let mut inp = input("");
+        inp.audio_path = Some("/tmp/voice.wav".into());
+        inp.image_path = Some("/tmp/shot.png".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+        assert!(out.image_path.is_some());
+        assert!(!out.ai_discarded_image);
+        assert_eq!(backend.transcribe_prompts, vec![None]);
+        assert_eq!(
+            backend.user_texts[1],
+            "save this widget layout\nImage text: 12:30\nImage scene: A phone lock screen with the time."
+        );
+    }
+
+    #[test]
     fn voice_plus_image_with_music_transcript_preserves_useful_image_fields() {
         let gate = r#"{"screen_type":"useful_content","discard_reason":null,"ocr_text":"Tent","scene":"A packing list."}"#;
         let stage2 = r#"{"title":"Packing list","summary":"Tent on the list.","tags":["packing"],"extracted_tasks":[{"title":"Pack the tent"}]}"#;
@@ -2005,7 +2455,7 @@ mod tests {
 
     #[test]
     fn fast_path_skips_grammar_and_enables_it_on_retry_with_stage_caps() {
-        // Stage 1: bad JSON on first attempt -> retry enables grammar; both capped at 256.
+        // Stage 1: bad JSON on first attempt -> retry enables grammar; both capped at 512.
         // Stage 2 (reasoning OFF): bad JSON on first attempt -> retry enables grammar; both capped at 512.
         let mut backend = FakeBackend::new(vec![
             Ok("not json".to_owned()),
@@ -2020,7 +2470,7 @@ mod tests {
         assert_eq!(backend.grammar_flags, vec![false, true, false, true]);
         assert_eq!(
             backend.max_token_caps,
-            vec![Some(256), Some(256), Some(512), Some(512)]
+            vec![Some(512), Some(512), Some(512), Some(512)]
         );
 
         // Reasoning ON leaves Stage 2 uncapped so user's max_tokens is honored.
@@ -2030,5 +2480,82 @@ mod tests {
         let _ = process_capture(&reasoning_inp, &mut reasoning_backend, fixed_now());
         assert_eq!(reasoning_backend.grammar_flags, vec![false]);
         assert_eq!(reasoning_backend.max_token_caps, vec![None]);
+    }
+
+    #[test]
+    fn vision_gate_cap_is_512_for_dense_ocr() {
+        assert_eq!(VISION_GATE_MAX_TOKENS, 512);
+        assert_eq!(stage_max_tokens_cap(true, false), Some(512));
+    }
+
+    #[test]
+    fn truncated_gate_after_grammar_retry_is_salvaged_not_dropped() {
+        // Fast path garbage -> grammar-enforced retry hits the decode cap
+        // mid-ocr_text: strict parse fails, salvage recovers the clean
+        // prefix instead of failing open and dropping the gate.
+        let truncated = r#"{"screen_type":"useful_content","discard_reason":null,"scene":"A packing list.","ocr_text":"Tent"#;
+        let mut backend = FakeBackend::new(vec![
+            Ok("not json".to_owned()),
+            Ok(truncated.to_owned()),
+            Ok(GOOD_JSON.to_owned()),
+        ]);
+        let mut inp = input("");
+        inp.image_path = Some("/tmp/shot.png".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+        assert!(out.image_path.is_some(), "salvaged useful gate keeps image");
+        assert!(!out.ai_discarded_image);
+        assert_eq!(backend.grammar_flags, vec![false, true, false]);
+        assert_eq!(
+            backend.max_token_caps,
+            vec![Some(512), Some(512), Some(512)]
+        );
+        assert_eq!(backend.user_texts[1], VISION_GATE_USER_PROMPT);
+        // Stage 2 sees the salvaged scene + partial OCR as image-only context.
+        assert_eq!(backend.user_texts[2], "A packing list.\nTent");
+    }
+
+    #[test]
+    fn blank_audio_voice_image_kept_passes_clean_context_to_stage_two() {
+        // VoiceImage with a bracket-only transcript and a kept UsefulContent
+        // gate: Stage 2 receives the clean image-only context, never the
+        // "[BLANK_AUDIO]" marker; the raw transcript stays for the player.
+        let mut backend =
+            FakeBackend::new(vec![Ok(USEFUL_GATE.to_owned()), Ok(GOOD_JSON.to_owned())]);
+        backend.transcript = Some("[BLANK_AUDIO]".to_owned());
+        let mut inp = input("");
+        inp.audio_path = Some("/tmp/voice.wav".into());
+        inp.image_path = Some("/tmp/shot.png".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(backend.events, ["extract", "transcribe", "extract"]);
+        assert_eq!(
+            backend.user_texts[1],
+            "A packing checklist on a table.\nTent\nSunscreen"
+        );
+        assert!(!backend.user_texts[1].contains("BLANK_AUDIO"));
+        assert_eq!(out.image_path.as_deref(), Some("/tmp/shot.png"));
+        assert!(!out.ai_discarded_image);
+        assert_eq!(out.transcript.as_deref(), Some("[BLANK_AUDIO]"));
+        assert_eq!(out.body, "[BLANK_AUDIO]");
+        assert_eq!(out.title, "Email the studio");
+    }
+
+    #[test]
+    fn blank_audio_voice_image_discarded_lockscreen_skips_stage_two() {
+        // VoiceImage with a bracket-only transcript and a discarded
+        // Lockscreen gate: the empty-utterance short-circuit fires — no
+        // extra LLM call — while the raw transcript stays for the player.
+        let mut backend = FakeBackend::new(vec![Ok(LOCKSCREEN_GATE.to_owned())]);
+        backend.transcript = Some("[BLANK_AUDIO]".to_owned());
+        let mut inp = input("");
+        inp.audio_path = Some("/tmp/voice.wav".into());
+        inp.image_path = Some("/tmp/shot.png".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(backend.events, ["extract", "transcribe"]);
+        assert_eq!(backend.attempts.len(), 1, "Stage 2 must be skipped");
+        assert!(out.image_path.is_none());
+        assert!(out.ai_discarded_image);
+        assert_eq!(out.transcript.as_deref(), Some("[BLANK_AUDIO]"));
+        assert_eq!(out.title, VOICE_NO_SPEECH_LABEL);
     }
 }

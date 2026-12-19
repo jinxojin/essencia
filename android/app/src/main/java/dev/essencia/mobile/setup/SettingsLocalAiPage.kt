@@ -55,6 +55,12 @@ internal fun SettingsLocalAiPage(
     transport: uniffi.essencia_mobile.TransportHandle?,
 ) {
     val context = LocalContext.current
+    // Non-destructive auto-discard toggle (2026-12-18): lives in the
+    // shared EngineConfig store, so read-modify-write on every flip
+    // keeps the advanced-config card's snapshot from clobbering it.
+    var autoDiscardScreenshots by remember {
+        mutableStateOf(EngineConfigStore.load(context).autoDiscardScreenshots)
+    }
     // Bumped by ModelsContent whenever the active model config
     // (builtin pack or preset) changes, so the Engine configuration
     // card's pack-dependent rows (the Lite pack's Reasoning rule)
@@ -99,6 +105,24 @@ internal fun SettingsLocalAiPage(
                 onEngineAlwaysOnChange(enabled)
                 EngineAlwaysOn.setEnabled(context, enabled)
                 if (enabled) onWarmEngine()
+            },
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        SettingsSwitchSection(
+            title = "Auto-discard irrelevant screenshots",
+            description = "Hide screenshots the model marks irrelevant " +
+                "after processing. Images stay on this phone — restore " +
+                "one any time from its inspector.",
+            checked = autoDiscardScreenshots,
+            onCheckedChange = { enabled ->
+                autoDiscardScreenshots = enabled
+                EngineConfigStore.save(
+                    context,
+                    EngineConfigStore.load(context)
+                        .copy(autoDiscardScreenshots = enabled),
+                )
             },
         )
     }

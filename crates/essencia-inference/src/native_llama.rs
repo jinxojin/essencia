@@ -359,8 +359,10 @@ pub fn generate_text_with_options(
     Ok(generate_measured_with_options(model_path, prompt, config, temperature, options)?.text)
 }
 
-/// Build a sampler chain with optional JSON schema grammar and a light
-/// repetition penalty so small models break out of token loops.
+/// Build a sampler chain with an optional JSON schema grammar plus
+/// temperature (or greedy) sampling. Loop protection comes from
+/// JsonObjectTracker, tight max_tokens caps, the decode timeout, and the
+/// GBNF grammar retry — not from repetition penalties.
 fn build_sampler(
     model: &llama_cpp_2::model::LlamaModel,
     temperature: f32,
@@ -374,7 +376,6 @@ fn build_sampler(
             .map_err(|err| rejected(format!("grammar sampler init failed: {err}")))?;
         samplers.push(grammar_sampler);
     }
-    samplers.push(LlamaSampler::penalties(model.n_vocab(), 64, 1.10, 0.0, 0.0));
     if temperature <= 0.01 {
         samplers.push(LlamaSampler::greedy());
     } else {
@@ -575,8 +576,10 @@ fn generate_measured_with_options(
 pub const MAX_IMAGE_SIDE: u32 = 896;
 pub const MAX_IMAGE_PIXELS: u64 = 896 * 896;
 
-/// Nearest-neighbor downscale of packed RGB24 pixels to fit the
-/// vision budget. Pure; unit-tested.
+/// Bilinear downscale of packed RGB24 pixels to fit the vision budget.
+/// Pure; unit-tested. Pixel-center sampling averages neighboring samples
+/// so 1-2 px UI text stays legible where nearest-neighbor aliasing drops
+/// it to a single hard sample.
 pub fn downscale_rgb_limit(
     nx: u32,
     ny: u32,
@@ -596,13 +599,35 @@ pub fn downscale_rgb_limit(
     let scale = scale_side.min(scale_pixels).min(1.0);
     let new_nx = ((f64::from(nx) * scale) as u32).max(1);
     let new_ny = ((f64::from(ny) * scale) as u32).max(1);
-    let mut out = Vec::with_capacity((new_nx * new_ny * 3) as usize);
+    let mut out = vec![0u8; (new_nx * new_ny * 3) as usize];
+    let max_x = nx as usize - 1;
+    let max_y = ny as usize - 1;
     for y in 0..new_ny {
-        let src_y = (u64::from(y) * u64::from(ny) / u64::from(new_ny)) as usize;
+        let src_y = ((f64::from(y) + 0.5) * f64::from(ny) / f64::from(new_ny) - 0.5)
+            .clamp(0.0, max_y as f64);
+        let y0 = src_y.floor() as usize;
+        let y1 = (y0 + 1).min(max_y);
+        let fy = (src_y - y0 as f64) as f32;
+        let wy0 = 1.0 - fy;
         for x in 0..new_nx {
-            let src_x = (u64::from(x) * u64::from(nx) / u64::from(new_nx)) as usize;
-            let src = (src_y * nx as usize + src_x) * 3;
-            out.extend_from_slice(&rgb[src..src + 3]);
+            let src_x = ((f64::from(x) + 0.5) * f64::from(nx) / f64::from(new_nx) - 0.5)
+                .clamp(0.0, max_x as f64);
+            let x0 = src_x.floor() as usize;
+            let x1 = (x0 + 1).min(max_x);
+            let fx = (src_x - x0 as f64) as f32;
+            let wx0 = 1.0 - fx;
+            let top = (y0 * nx as usize + x0) * 3;
+            let top_right = (y0 * nx as usize + x1) * 3;
+            let bottom = (y1 * nx as usize + x0) * 3;
+            let bottom_right = (y1 * nx as usize + x1) * 3;
+            let dst = (y as usize * new_nx as usize + x as usize) * 3;
+            for channel in 0..3usize {
+                let row_top =
+                    rgb[top + channel] as f32 * wx0 + rgb[top_right + channel] as f32 * fx;
+                let row_bottom =
+                    rgb[bottom + channel] as f32 * wx0 + rgb[bottom_right + channel] as f32 * fx;
+                out[dst + channel] = (row_top * wy0 + row_bottom * fy).round() as u8;
+            }
         }
     }
     (new_nx, new_ny, out)
@@ -935,12 +960,75 @@ mod tests {
     }
 
     #[test]
-    fn downscale_picks_nearest_pixels() {
-        // 2x1: red, green -> 1x1 keeps the first pixel.
+    fn downscale_averages_pixels_bilinearly() {
+        // 2x1: red, green -> 1x1 averages to half-intensity red+green.
         let data = vec![255, 0, 0, 0, 255, 0];
         let (nx, ny, out) = downscale_rgb_limit(2, 1, &data, 1, u64::MAX);
         assert_eq!((nx, ny), (1, 1));
-        assert_eq!(out, vec![255, 0, 0]);
+        assert_eq!(out, vec![128, 128, 0]);
+    }
+
+    #[test]
+    fn downscale_checkerboard_averages_not_aliases() {
+        // 8x8 single-pixel checkerboard -> 4x4 bilinear: every output
+        // pixel straddles a black/white border and averages to mid-gray
+        // 128. Nearest-neighbor aliasing would emit pure 0/255 blocks.
+        let (nx, ny) = (8u32, 8u32);
+        let mut data = Vec::with_capacity((nx * ny * 3) as usize);
+        for y in 0..ny {
+            for x in 0..nx {
+                let level = if (x + y) % 2 == 0 { 255 } else { 0 };
+                data.extend_from_slice(&[level, level, level]);
+            }
+        }
+        let (out_x, out_y, out) = downscale_rgb_limit(nx, ny, &data, 4, u64::MAX);
+        assert_eq!((out_x, out_y), (4, 4));
+        assert_eq!(out.len(), (out_x * out_y * 3) as usize);
+        for pixel in out.as_chunks::<3>().0 {
+            assert_eq!(
+                *pixel,
+                [128, 128, 128],
+                "checkerboard must average to mid-gray"
+            );
+        }
+    }
+
+    #[test]
+    fn downscale_stripe_produces_smooth_intermediates() {
+        // 20x1 alternating 1px stripes -> 8x1 bilinear: sample positions
+        // land at quarter/three-quarter weights, so the output carries
+        // smooth intermediates (64/191), never hard 0/255 drops.
+        let (nx, ny) = (20u32, 1u32);
+        let mut data = Vec::with_capacity((nx * ny * 3) as usize);
+        for x in 0..nx {
+            let level = if x % 2 == 0 { 255 } else { 0 };
+            data.extend_from_slice(&[level, level, level]);
+        }
+        let (out_x, out_y, out) = downscale_rgb_limit(nx, ny, &data, 8, u64::MAX);
+        assert_eq!((out_x, out_y), (8, 1));
+        let levels: Vec<u8> = out.as_chunks::<3>().0.iter().map(|px| px[0]).collect();
+        assert_eq!(levels, vec![64, 64, 191, 191, 64, 64, 191, 191]);
+        for level in &levels {
+            assert!(
+                (1..=254).contains(level),
+                "expected smooth intermediate, got {level}"
+            );
+        }
+    }
+
+    #[test]
+    fn downscale_respects_max_image_side_bound() {
+        // 2000x1500 through the shipped budget constants keeps the long
+        // side at exactly MAX_IMAGE_SIDE (896) and the pixel cap.
+        let (nx, ny) = (2000u32, 1500u32);
+        let data = vec![90u8; (nx * ny * 3) as usize];
+        let (out_x, out_y, out) =
+            downscale_rgb_limit(nx, ny, &data, MAX_IMAGE_SIDE, MAX_IMAGE_PIXELS);
+        assert_eq!(out_x.max(out_y), MAX_IMAGE_SIDE);
+        assert_eq!(out_x, 896);
+        assert_eq!(out_y, 672);
+        assert!(u64::from(out_x) * u64::from(out_y) <= MAX_IMAGE_PIXELS);
+        assert_eq!(out.len(), (out_x * out_y * 3) as usize);
     }
 
     #[test]

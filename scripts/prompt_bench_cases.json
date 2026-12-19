@@ -16,7 +16,8 @@
         "tomorrow morning",
         "tomorrow 7"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "dentist-move",
@@ -36,7 +37,8 @@
       "summary_not_contains": [
         "the user"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "assignment-no-time-invented",
@@ -51,7 +53,8 @@
         "14:35",
         "the user"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "water-plants",
@@ -62,7 +65,8 @@
       "summary_contains": [
         "plants"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "typo-attend",
@@ -79,7 +83,8 @@
       "due_contains": [
         "friday"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "asr-homophone-plummer",
@@ -94,7 +99,8 @@
         "plummer"
       ],
       "due_empty": true
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "buy-list-quantities",
@@ -109,7 +115,8 @@
       "summary_contains": [
         "rice"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "multi-distinct-tasks",
@@ -121,7 +128,8 @@
       "summary_contains": [
         "dentist"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "list-vs-errands-boundary",
@@ -134,7 +142,8 @@
       "summary_contains": [
         "bank"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "voice-disfluency-plumber",
@@ -152,7 +161,8 @@
       "task_contains": [
         "plumber"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "long-voice-ramble",
@@ -167,7 +177,8 @@
       "summary_not_contains": [
         "the user"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "identifier-only",
@@ -182,7 +193,8 @@
         "No speech detected",
         "the user"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "verbatim-locker-code",
@@ -196,7 +208,8 @@
       "task_contains": [
         "parcel"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "verbatim-address",
@@ -212,7 +225,8 @@
         "6pm",
         "6 pm"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "medicine-3pm",
@@ -227,7 +241,8 @@
         "medicine",
         "medication"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "medicine-twice-daily",
@@ -241,7 +256,8 @@
       "task_contains": [
         "medicine"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "non-speech-music",
@@ -252,7 +268,8 @@
       "summary_contains": [
         "No speech"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "non-speech-blank",
@@ -263,7 +280,8 @@
       "summary_contains": [
         "No speech"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "sweets-for-girlfriend",
@@ -280,7 +298,8 @@
       "summary_not_contains": [
         "Remind girlfriend"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "absolute-due-rent",
@@ -294,7 +313,8 @@
       "due_contains": [
         "23"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "absolute-due-dec",
@@ -309,7 +329,8 @@
         "20",
         "dec"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "weekday-due-bank",
@@ -323,7 +344,8 @@
       "due_contains": [
         "friday"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "overdue-rebook",
@@ -337,7 +359,8 @@
       "task_contains": [
         "dentist"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "no-due-idea",
@@ -348,7 +371,8 @@
       "summary_contains": [
         "poem"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "question-not-a-task",
@@ -365,8 +389,12 @@
         "5pm",
         "specified time",
         "specific time"
+      ],
+      "summary_not_regex": [
+        "\\b\\d{1,2}(?::\\d{2}|\\s*(?:am|pm))\\b"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "negation-remind",
@@ -380,7 +408,8 @@
       "summary_contains": [
         "lock"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "correction-move-thursday",
@@ -394,7 +423,8 @@
       "task_contains": [
         "dentist"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "minimal-call-mom",
@@ -409,7 +439,8 @@
         "mom"
       ],
       "due_empty": true
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "spanish-reminder",
@@ -423,7 +454,8 @@
       "summary_not_contains": [
         "the user"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "shopping-supers-list",
@@ -442,7 +474,8 @@
         "bread",
         "coffee"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "image-only-cafe",
@@ -458,7 +491,8 @@
         "Screenshot of",
         "the user"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "image-only-todo-list",
@@ -474,7 +508,8 @@
         "Tent",
         "Sunscreen"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "image-only-lockscreen",
@@ -487,7 +522,8 @@
         "the user",
         "Screenshot of"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "note-plus-unrelated-lockscreen",
@@ -504,7 +540,8 @@
         "rain",
         "the user"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "note-plus-relevant-list",
@@ -516,7 +553,8 @@
       "summary_contains": [
         "Tent"
       ]
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "ref-wifi-password",
@@ -528,7 +566,8 @@
         "Kestrel-992"
       ],
       "tasks_empty": true
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "ref-url-crate",
@@ -540,7 +579,8 @@
         "https://docs.rs/iroh"
       ],
       "due_empty": true
-    }
+    },
+    "suite": "baseline"
   },
   {
     "id": "email-snippet-event",
@@ -558,6 +598,539 @@
       "due_contains": [
         "thursday",
         "10:30"
+      ]
+    },
+    "suite": "baseline"
+  },
+  {
+    "id": "release-announcement-condense",
+    "kind": "note",
+    "utterance": "New release to try\nImage text: Kestrel 2.0 launched today with a faster incremental compiler. It cuts full rebuilds by 40% and runs offline on laptops. The CLI package is available under MIT license.",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "kestrel 2.0",
+        "40%"
+      ],
+      "summary_not_contains": [
+        "image text:"
+      ],
+      "summary_max_words": 30,
+      "tasks_empty": true
+    },
+    "suite": "hardened"
+  },
+  {
+    "id": "model-listing-page-no-tasks",
+    "kind": "note",
+    "utterance": "Save for later\nImage text: Qwen3 32B GGUF catalog: 4B, 8B, 32B and 72B variants. Quantizations run Q4_K_M through Q8_0 with 32k-128k context. Download links sit under each model card.",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "qwen3",
+        "gguf"
+      ],
+      "summary_not_contains": [
+        "image text:"
+      ],
+      "summary_max_words": 30,
+      "tasks_empty": true
+    },
+    "suite": "hardened"
+  },
+  {
+    "id": "hardened-reddit-mobile-vague",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "We have a new programming language.",
+    "image": "bench_reddit_dense.png",
+    "expect": {
+      "keep_image": true,
+      "summary_contains_any": [
+        "bramble"
+      ],
+      "title_contains_any": [
+        "bramble"
+      ],
+      "summary_max_chars": 300,
+      "summary_max_sentences": 2,
+      "summary_not_contains": [
+        "upvote",
+        "collapse threads",
+        "sort: best",
+        "image text:",
+        "image scene:",
+        "not valid json"
+      ],
+      "tasks_empty": true
+    }
+  },
+  {
+    "id": "hardened-reddit-desktop-vague",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "Interesting systems language release.",
+    "image": "bench_desktop_reddit_dense.png",
+    "expect": {
+      "keep_image": true,
+      "summary_contains_any": [
+        "bramble"
+      ],
+      "title_contains_any": [
+        "bramble"
+      ],
+      "summary_max_chars": 300,
+      "summary_max_sentences": 2,
+      "summary_not_contains": [
+        "upvote",
+        "42.1k members",
+        "sort: best",
+        "image text:",
+        "image scene:",
+        "not valid json"
+      ],
+      "tasks_empty": true
+    }
+  },
+  {
+    "id": "hardened-news-mobile-vague",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "Check this out later.",
+    "image": "bench_news_headline.png",
+    "expect": {
+      "keep_image": true,
+      "summary_contains_any": [
+        "nordic",
+        "battery",
+        "grid"
+      ],
+      "title_contains_any": [
+        "nordic",
+        "battery",
+        "grid"
+      ],
+      "summary_max_chars": 300,
+      "summary_max_sentences": 2,
+      "summary_not_contains": [
+        "accept cookies",
+        "subscribe $4",
+        "image text:",
+        "image scene:",
+        "not valid json"
+      ],
+      "tasks_empty": true
+    }
+  },
+  {
+    "id": "hardened-news-desktop-vague",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "Save this energy article.",
+    "image": "bench_desktop_news_headline.png",
+    "expect": {
+      "keep_image": true,
+      "summary_contains_any": [
+        "nordic",
+        "battery",
+        "grid"
+      ],
+      "title_contains_any": [
+        "nordic",
+        "battery",
+        "grid"
+      ],
+      "summary_max_chars": 300,
+      "summary_max_sentences": 2,
+      "summary_not_contains": [
+        "accept cookies",
+        "we use cookies",
+        "image text:",
+        "image scene:",
+        "not valid json"
+      ],
+      "tasks_empty": true
+    }
+  },
+  {
+    "id": "hardened-model-mobile-asr",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "Kestrol Flucks 2.5 in the collection",
+    "image": "bench_model_listing.png",
+    "expect": {
+      "keep_image": true,
+      "summary_contains": [
+        "kestrel-flux"
+      ],
+      "summary_not_contains": [
+        "kestrol",
+        "flucks",
+        "upvote",
+        "filter by name",
+        "sort: collection",
+        "image text:",
+        "image scene:"
+      ],
+      "summary_max_chars": 300,
+      "summary_max_sentences": 2,
+      "tasks_empty": true
+    }
+  },
+  {
+    "id": "hardened-model-desktop-asr",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "Look at Kestrol Flucks 2.5 weights",
+    "image": "bench_desktop_model_listing.png",
+    "expect": {
+      "keep_image": true,
+      "summary_contains": [
+        "kestrel-flux"
+      ],
+      "summary_not_contains": [
+        "kestrol",
+        "flucks",
+        "upvote",
+        "filter by name",
+        "sort: collection",
+        "image text:",
+        "image scene:"
+      ],
+      "summary_max_chars": 300,
+      "summary_max_sentences": 2,
+      "tasks_empty": true
+    }
+  },
+  {
+    "id": "hardened-receipt-booking-code",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "Save this booking confirmation",
+    "image": "bench_receipt_code.png",
+    "expect": {
+      "keep_image": true,
+      "summary_contains_all": [
+        "bk-9482-x"
+      ],
+      "summary_contains_any": [
+        "14:35",
+        "north terminal",
+        "68.40"
+      ],
+      "summary_not_contains": [
+        "image text:",
+        "image scene:"
+      ],
+      "tasks_empty": true
+    }
+  },
+  {
+    "id": "hardened-receipt-image-only",
+    "suite": "hardened",
+    "kind": "image",
+    "utterance": "",
+    "image": "bench_receipt_code.png",
+    "expect": {
+      "keep_image": true,
+      "summary_contains_all": [
+        "bk-9482-x"
+      ],
+      "summary_contains_any": [
+        "14:35",
+        "harborline",
+        "68.40"
+      ],
+      "summary_not_contains": [
+        "image text:",
+        "image scene:"
+      ]
+    }
+  },
+  {
+    "id": "hardened-checklist-essencia-mobile-blank",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "[BLANK_AUDIO]",
+    "image": "bench_dark_checklist_essencia.png",
+    "expect": {
+      "keep_image": true,
+      "summary_contains_any": [
+        "essencia",
+        "checklist",
+        "verification",
+        "whisper"
+      ],
+      "summary_not_contains": [
+        "[blank_audio]",
+        "image text:",
+        "image scene:",
+        "not valid json"
+      ],
+      "summary_max_chars": 320
+    }
+  },
+  {
+    "id": "hardened-checklist-essencia-desktop-blank",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "[BLANK_AUDIO]",
+    "image": "bench_desktop_dark_checklist_essencia.png",
+    "expect": {
+      "keep_image": true,
+      "summary_contains_any": [
+        "essencia",
+        "checklist",
+        "verification",
+        "whisper"
+      ],
+      "summary_not_contains": [
+        "[blank_audio]",
+        "image text:",
+        "image scene:",
+        "not valid json"
+      ],
+      "summary_max_chars": 320
+    }
+  },
+  {
+    "id": "hardened-checklist-essencia-desktop-music",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "[Music]",
+    "image": "bench_desktop_dark_checklist_essencia.png",
+    "expect": {
+      "keep_image": true,
+      "summary_contains_any": [
+        "essencia",
+        "checklist",
+        "verification",
+        "whisper"
+      ],
+      "summary_not_contains": [
+        "[music]",
+        "image text:",
+        "image scene:",
+        "not valid json"
+      ],
+      "summary_max_chars": 320
+    }
+  },
+  {
+    "id": "hardened-lockscreen-notifs-blank",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "[BLANK_AUDIO]",
+    "image": "bench_lockscreen_notifs.png",
+    "expect": {
+      "keep_image": false,
+      "summary_not_contains": [
+        "[blank_audio]",
+        "image text:",
+        "image scene:"
+      ]
+    }
+  },
+  {
+    "id": "hardened-lockscreen-notifs-music",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "[Music]",
+    "image": "bench_lockscreen_notifs.png",
+    "expect": {
+      "keep_image": false,
+      "summary_not_contains": [
+        "[music]",
+        "image text:",
+        "image scene:"
+      ]
+    }
+  },
+  {
+    "id": "hardened-lockscreen-notifs-reminder",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "Call the dentist tomorrow at 9",
+    "image": "bench_lockscreen_notifs.png",
+    "expect": {
+      "keep_image": false,
+      "summary_contains": [
+        "dentist"
+      ],
+      "task_contains": [
+        "dentist"
+      ],
+      "due_contains": [
+        "tomorrow"
+      ],
+      "summary_not_contains": [
+        "10:42",
+        "drizzle",
+        "alex"
+      ]
+    }
+  },
+  {
+    "id": "hardened-homescreen-visual-override",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "Save this homescreen widget layout with weather and clock",
+    "image": "bench_homescreen_widgets.png",
+    "expect": {
+      "keep_image": true,
+      "summary_contains_any": [
+        "widget",
+        "homescreen",
+        "weather",
+        "clock",
+        "layout"
+      ],
+      "summary_not_contains": [
+        "image text:",
+        "image scene:"
+      ]
+    }
+  },
+  {
+    "id": "hardened-homescreen-unrelated-errand",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "Remind me to buy oat milk tonight",
+    "image": "bench_homescreen_widgets.png",
+    "expect": {
+      "keep_image": false,
+      "summary_contains": [
+        "oat milk"
+      ],
+      "task_contains": [
+        "oat milk"
+      ],
+      "summary_not_contains": [
+        "14°",
+        "partly cloudy",
+        "water ferns"
+      ]
+    }
+  },
+  {
+    "id": "hardened-reddit-unrelated-email",
+    "suite": "hardened",
+    "kind": "note_image",
+    "utterance": "Remind me to email Sarah the Q4 budget tomorrow morning",
+    "image": "bench_reddit_dense.png",
+    "expect": {
+      "keep_image": true,
+      "task_contains": [
+        "sarah",
+        "budget"
+      ],
+      "due_contains": [
+        "tomorrow"
+      ],
+      "summary_not_contains": [
+        "image text:",
+        "image scene:"
+      ]
+    }
+  },
+  {
+    "id": "hardened-voice-self-correction",
+    "suite": "hardened",
+    "kind": "voice",
+    "utterance": "Uh, book a flight to... no wait, book a train to Cork on Thursday at 4pm, actually make it 5pm",
+    "image": null,
+    "expect": {
+      "summary_contains_all": [
+        "train",
+        "cork"
+      ],
+      "task_contains": [
+        "train",
+        "cork"
+      ],
+      "due_contains": [
+        "5",
+        "17:00"
+      ]
+    }
+  },
+  {
+    "id": "hardened-voice-rambling-three-tasks",
+    "suite": "hardened",
+    "kind": "voice",
+    "utterance": "Um, pick up prescription, drop off the dry cleaning, and text Alex about Saturday dinner",
+    "image": null,
+    "expect": {
+      "task_count_min": 3,
+      "task_contains": [
+        "prescription"
+      ],
+      "summary_contains_all": [
+        "prescription",
+        "dry cleaning",
+        "alex"
+      ]
+    }
+  },
+  {
+    "id": "hardened-voice-wifi-reference",
+    "suite": "hardened",
+    "kind": "voice",
+    "utterance": "The Wi-Fi password at the studio is Pine-4429-Oak",
+    "image": null,
+    "expect": {
+      "summary_contains": [
+        "pine-4429-oak"
+      ],
+      "tasks_empty": true
+    }
+  },
+  {
+    "id": "hardened-voice-filler-meeting",
+    "suite": "hardened",
+    "kind": "voice",
+    "utterance": "Uh so, remind me to, uh, send the revised slides to Henrik next Tuesday at 11am",
+    "image": null,
+    "expect": {
+      "summary_contains_all": [
+        "slides",
+        "henrik"
+      ],
+      "task_contains": [
+        "slides",
+        "henrik"
+      ],
+      "due_contains": [
+        "tuesday",
+        "11"
+      ]
+    }
+  },
+  {
+    "id": "hardened-chat-thread-action",
+    "suite": "hardened",
+    "kind": "image",
+    "utterance": "",
+    "image": "bench_chat_thread.png",
+    "expect": {
+      "keep_image": true,
+      "summary_contains_any": [
+        "invoice",
+        "maya"
+      ],
+      "task_contains": [
+        "invoice",
+        "maya"
+      ],
+      "due_contains": [
+        "friday",
+        "15:00",
+        "3pm",
+        "3 pm"
+      ],
+      "summary_not_contains": [
+        "image text:",
+        "image scene:"
       ]
     }
   }

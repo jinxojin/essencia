@@ -85,13 +85,22 @@ impl essencia_inference::InferenceBackend for CombinedBackend {
         ))
     }
 
-    fn transcribe(&mut self, wav_path: &str) -> Result<String, essencia_inference::InferenceError> {
+    fn transcribe(
+        &mut self,
+        wav_path: &str,
+        initial_prompt: Option<&str>,
+    ) -> Result<String, essencia_inference::InferenceError> {
         if self.speech_model_path.is_empty() {
             return Err(essencia_inference::InferenceError::Unavailable(
                 "no speech model selected".to_owned(),
             ));
         }
-        whisper_facade_transcribe(&self.speech_model_path, wav_path, self.threads)
+        whisper_facade_transcribe(
+            &self.speech_model_path,
+            wav_path,
+            self.threads,
+            initial_prompt,
+        )
     }
 }
 
@@ -148,7 +157,9 @@ mod tests {
         let model = std::env::var("ESSENCIA_SPIKE_WHISPER").expect("set ESSENCIA_SPIKE_WHISPER");
         let wav = std::env::var("ESSENCIA_SPIKE_WAV").expect("set ESSENCIA_SPIKE_WAV");
         let mut backend = make_backend("", 0, &model, "", 0, 0);
-        let text = backend.transcribe(&wav).expect("facade transcription");
+        let text = backend
+            .transcribe(&wav, None)
+            .expect("facade transcription");
         eprintln!("facade transcript: {text:?}");
         assert!(
             text.contains("fellow Americans"),

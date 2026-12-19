@@ -49,13 +49,33 @@ pub struct BenchOutcomeFfi {
 /// context size, reply length, temperature, and extra prompt
 /// instructions. `0`/unknown values mean the engine defaults
 /// (4096 / 1024 / 0.1) — clamped in the bridge.
-#[derive(Clone, Debug, Default, uniffi::Record)]
+#[derive(Clone, Debug, uniffi::Record)]
 pub struct EngineConfigFfi {
     pub n_ctx: u32,
     pub max_tokens: u32,
     pub temperature: f32,
     pub extra_instructions: String,
     pub enable_reasoning: bool,
+    /// Non-destructive auto-discard (2026-12-18): when `true` and the
+    /// pipeline deems a screenshot irrelevant, the blob file stays in
+    /// `blob_dir` and the outcome carries its hash for the shell's
+    /// one-tap restore. When `false`, the discard decision is
+    /// suppressed entirely and the image stays attached.
+    pub auto_discard_screenshots: bool,
+}
+
+impl Default for EngineConfigFfi {
+    fn default() -> Self {
+        Self {
+            n_ctx: 0,
+            max_tokens: 0,
+            temperature: 0.0,
+            extra_instructions: String::new(),
+            enable_reasoning: false,
+            // The feature default is ON (hide, never delete).
+            auto_discard_screenshots: true,
+        }
+    }
 }
 
 /// All inputs for one `process_and_apply_capture` call (ADR-0084:
@@ -80,6 +100,11 @@ pub struct ProcessOutcomeFfi {
     /// `completed` (model) or `fallback` (deterministic/no engine).
     pub ai_status: String,
     pub ai_discarded_image: bool,
+    /// BLAKE3 hash of a hidden (auto-discarded) screenshot blob that
+    /// was deliberately kept in `blob_dir` — the shell persists it
+    /// and offers a one-tap restore. `None` unless the image was
+    /// hidden by this run.
+    pub discarded_image_hash: Option<String>,
     pub tasks_created: i64,
     pub title: String,
 }

@@ -523,8 +523,12 @@ impl TransportHandle {
     /// (ADR-0008): user fields (title/body/tags/image-asset) through
     /// the normal save path, AI fields through `enrich_capture`
     /// (this device becomes the AI-group writer), extracted tasks as
-    /// new task records. Discarded image blobs are deleted from
-    /// `blob_dir`. With the `native` feature and a non-empty
+    /// new task records. Auto-discarded screenshot blobs are never
+    /// deleted: the blob stays in `blob_dir`, its hash travels back
+    /// in the outcome for the shell's one-tap restore, and the
+    /// Local AI auto-discard setting can suppress discarding
+    /// entirely (image stays attached). With the `native` feature
+    /// and a non-empty
     /// `text_model_path` (a GGUF file the registry selected), the
     /// llama.cpp engine runs the extraction; a non-empty
     /// `speech_model_path` (whisper `.bin`) is transcribed through
@@ -541,18 +545,36 @@ impl TransportHandle {
         &self,
         request: ProcessCaptureRequestFfi,
     ) -> Result<ProcessOutcomeFfi, CoreError> {
+        let backend = make_backend(
+            &request.text_model_path,
+            request.text_threads,
+            &request.speech_model_path,
+            &request.vision_projector_path,
+            request.engine_config.n_ctx,
+            request.engine_config.max_tokens,
+        );
+        self.process_and_apply_inner(request, backend)
+    }
+}
+
+impl TransportHandle {
+    /// Shared body of `process_and_apply_capture`: takes the resolved
+    /// backend so unit tests can inject a fake vision gate without
+    /// linking a real engine. The exported entry point builds the
+    /// combined engine backend via `make_backend`.
+    fn process_and_apply_inner(
+        &self,
+        request: ProcessCaptureRequestFfi,
+        mut backend: Box<dyn essencia_inference::InferenceBackend>,
+    ) -> Result<ProcessOutcomeFfi, CoreError> {
         let ProcessCaptureRequestFfi {
             capture_id,
             blob_dir,
-            text_model_path,
-            text_threads,
-            speech_model_path,
-            vision_projector_path,
             engine_config,
+            ..
         } = request;
         use essencia_core::domain::{CaptureKind, SyncStamp, Task};
         use essencia_core::ids::EntityId;
-        use essencia_inference::InferenceBackend;
 
         let entity = EntityId::parse(capture_id)?;
         let capture = self
@@ -588,28 +610,25 @@ impl TransportHandle {
             temperature: engine_config.temperature,
             enable_reasoning: engine_config.enable_reasoning,
         };
-        let mut backend: Box<dyn InferenceBackend> = make_backend(
-            &text_model_path,
-            text_threads,
-            &speech_model_path,
-            &vision_projector_path,
-            engine_config.n_ctx,
-            engine_config.max_tokens,
-        );
         let out = essencia_inference::process_capture(
             &input,
             &mut *backend,
             essencia_inference::datetime::now_local(),
         );
 
-        // The pipeline only *decides* discard; deleting the blob file
-        // is the apply layer's job (the pure crate never touches disk).
-        if out.ai_discarded_image
-            && let Some(hash) = &capture.image_asset
-            && essencia_core::crypto::is_valid_blob_hash(hash)
-        {
-            let _ = std::fs::remove_file(dir.join(hash));
-        }
+        // Non-destructive auto-discard (2026-12-18): the pipeline only
+        // *decides* discard (the pure crate never touches disk). With
+        // the Local AI setting off, the decision is suppressed — the
+        // image stays attached. With it on, the blob file stays in
+        // `blob_dir` (never `remove_file`d): only the capture's
+        // attachment is cleared below, and the preserved hash travels
+        // back for the shell's one-tap restore.
+        let discard_image = engine_config.auto_discard_screenshots && out.ai_discarded_image;
+        let discarded_image_hash = if discard_image {
+            capture.image_asset.clone()
+        } else {
+            None
+        };
 
         // User-group fields through the normal stamped save (the
         // engine preserves any newer AI fields, ADR-0005).
@@ -623,7 +642,7 @@ impl TransportHandle {
                 if !out.tags.is_empty() {
                     updated.tags = out.tags.clone();
                 }
-                if out.ai_discarded_image {
+                if discard_image {
                     updated.image_asset = None;
                 }
                 engine.save_capture(db, &mut updated)?;
@@ -643,7 +662,7 @@ impl TransportHandle {
                     enrichment.image_caption = Some(out.summary.clone());
                 }
                 enrichment.ai_status = out.ai_status.clone();
-                enrichment.ai_discarded_image = out.ai_discarded_image;
+                enrichment.ai_discarded_image = discard_image;
                 engine.enrich_capture(db, &enrichment)?;
                 Ok(())
             })
@@ -686,12 +705,16 @@ impl TransportHandle {
             capture_id: entity.to_string(),
             mode: out.mode.as_str().to_owned(),
             ai_status: out.ai_status,
-            ai_discarded_image: out.ai_discarded_image,
+            ai_discarded_image: discard_image,
+            discarded_image_hash,
             tasks_created,
             title: out.title,
         })
     }
+}
 
+#[uniffi::export]
+impl TransportHandle {
     /// Post-download engine calibration for one text model (ADR-0008
     /// §6): benchmarks CPU thread counts (and a GPU candidate when
     /// this build has a GPU backend), disqualifies wrong answers, and
@@ -1224,6 +1247,127 @@ mod tests {
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "  BUY COFFEE  ");
         assert_eq!(tasks[0].status, "completed");
+    }
+
+    /// Fake backend answering the Stage 1 vision gate with the
+    /// lockscreen discard verdict (same JSON the pipeline tests use),
+    /// so transport-level tests can drive a real discard decision
+    /// without linking an engine.
+    struct LockscreenBackend;
+
+    impl essencia_inference::InferenceBackend for LockscreenBackend {
+        fn extract(
+            &mut self,
+            request: &essencia_inference::ExtractionRequest,
+        ) -> Result<String, essencia_inference::InferenceError> {
+            if request.image_path.is_some() {
+                return Ok(
+                    r#"{"screen_type":"lockscreen","discard_reason":"Phone lockscreen","ocr_text":"12:30","scene":"A phone lock screen with the time."}"#
+                        .to_owned(),
+                );
+            }
+            Ok(
+                r#"{"title":"Phone lockscreen","summary":"A phone lock screen with the time.","tags":[],"extracted_tasks":[]}"#
+                    .to_owned(),
+            )
+        }
+
+        fn transcribe(
+            &mut self,
+            _wav_path: &str,
+            _initial_prompt: Option<&str>,
+        ) -> Result<String, essencia_inference::InferenceError> {
+            Err(essencia_inference::InferenceError::Unavailable(
+                "no speech engine in test".to_owned(),
+            ))
+        }
+    }
+
+    /// Screenshot capture with its blob file present in `blob_dir`;
+    /// returns `(capture id, blob hash)`.
+    fn screenshot_capture_with_blob(core: &CoreHandle, blob_dir: &Path) -> (String, String) {
+        let blob: Vec<u8> = b"test-screenshot-bytes".to_vec();
+        let hash = essencia_core::crypto::content_hash(&blob);
+        std::fs::write(blob_dir.join(&hash), &blob).unwrap();
+        let id = core
+            .workspace()
+            .with(|db, engine| {
+                let mut capture = essencia_core::domain::Capture::screenshot(
+                    "Lock screen",
+                    hash.clone(),
+                    essencia_core::domain::SyncStamp::legacy(),
+                );
+                engine.save_capture(db, &mut capture).unwrap();
+                capture.id.to_string()
+            })
+            .unwrap();
+        (id, hash)
+    }
+
+    fn screenshot_request(
+        capture_id: String,
+        blob_dir: String,
+        auto_discard: bool,
+    ) -> ProcessCaptureRequestFfi {
+        ProcessCaptureRequestFfi {
+            capture_id,
+            blob_dir,
+            text_model_path: String::new(),
+            text_threads: 0,
+            speech_model_path: String::new(),
+            vision_projector_path: String::new(),
+            engine_config: EngineConfigFfi {
+                auto_discard_screenshots: auto_discard,
+                ..EngineConfigFfi::default()
+            },
+        }
+    }
+
+    #[test]
+    fn auto_discard_off_keeps_screenshot_image_attached() {
+        let (core_a, _core_b, secret_a, _secret_b, _device_b) = pair_handles();
+        let handle = new_transport_handle(core_a.clone(), secret_a).unwrap();
+        let dir = unique_dir("discard-off");
+        let (capture_id, hash) = screenshot_capture_with_blob(&core_a, &dir);
+        let outcome = handle
+            .process_and_apply_inner(
+                screenshot_request(
+                    capture_id.clone(),
+                    dir.to_string_lossy().into_owned(),
+                    false,
+                ),
+                Box::new(LockscreenBackend),
+            )
+            .unwrap();
+        // The setting suppresses the pipeline's discard decision.
+        assert!(!outcome.ai_discarded_image);
+        assert_eq!(outcome.discarded_image_hash, None);
+        assert!(dir.join(&hash).is_file());
+        let stored = core_a.get_capture(capture_id).unwrap().unwrap();
+        assert_eq!(stored.image_asset.as_deref(), Some(hash.as_str()));
+        assert!(!stored.ai_discarded_image);
+    }
+
+    #[test]
+    fn auto_discard_hides_image_without_deleting_blob_and_returns_hash() {
+        let (core_a, _core_b, secret_a, _secret_b, _device_b) = pair_handles();
+        let handle = new_transport_handle(core_a.clone(), secret_a).unwrap();
+        let dir = unique_dir("discard-on");
+        let (capture_id, hash) = screenshot_capture_with_blob(&core_a, &dir);
+        let outcome = handle
+            .process_and_apply_inner(
+                screenshot_request(capture_id.clone(), dir.to_string_lossy().into_owned(), true),
+                Box::new(LockscreenBackend),
+            )
+            .unwrap();
+        assert!(outcome.ai_discarded_image);
+        assert_eq!(outcome.discarded_image_hash.as_deref(), Some(hash.as_str()));
+        // Non-destructive: the blob file itself stays on disk for the
+        // shell's one-tap restore.
+        assert!(dir.join(&hash).is_file());
+        let stored = core_a.get_capture(capture_id).unwrap().unwrap();
+        assert_eq!(stored.image_asset, None);
+        assert!(stored.ai_discarded_image);
     }
 
     #[test]

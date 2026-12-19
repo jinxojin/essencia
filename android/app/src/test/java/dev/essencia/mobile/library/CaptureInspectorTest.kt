@@ -28,4 +28,15 @@ class CaptureInspectorTest {
         assertTrue(inspectorNeedsProcess("completed", processing = true))
         assertTrue(inspectorNeedsProcess("idle", processing = true))
     }
+
+    @Test
+    fun restorePillNeedsDiscardFlagAndPreservedBlob() {
+        // Hidden + blob on disk -> pill shown.
+        assertTrue(inspectorShowsRestorePill(aiDiscarded = true, blobFile = java.io.File("blob")))
+        // Never discarded -> no pill, blob irrelevant.
+        assertFalse(inspectorShowsRestorePill(aiDiscarded = false, blobFile = java.io.File("blob")))
+        // Preserved blob missing (deleted elsewhere) -> nothing to
+        // restore, so no pill even while flagged.
+        assertFalse(inspectorShowsRestorePill(aiDiscarded = true, blobFile = null))
+    }
 }

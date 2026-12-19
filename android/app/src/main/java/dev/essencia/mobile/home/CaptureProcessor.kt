@@ -466,6 +466,46 @@ class CaptureProcessor(
         }
     }
 
+    /**
+     * One-tap restore of an auto-discarded screenshot (2026-12-18):
+     * re-attach the preserved blob (processing never deletes it),
+     * clear the discard flag through the AI-group writer, and drop
+     * the local store entry. Silent on success — the restored image
+     * appearing is the confirmation.
+     */
+    fun restoreDiscardedImage(note: CaptureFfi) {
+        val current = getHandle() ?: return
+        val blobHash = DiscardedImageStore.savedHash(context, note.id) ?: return
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val blobDir = File(context.filesDir, "blobs")
+                    val blobFile = File(blobDir, blobHash)
+                    current.replaceCaptureImage(
+                        note.id,
+                        blobFile.absolutePath,
+                        blobDir.absolutePath,
+                    )
+                    current.enrichCaptureAi(
+                        id = note.id,
+                        summary = null,
+                        transcript = null,
+                        imageCaption = null,
+                        aiStatus = note.aiStatus,
+                        aiDiscardedImage = false,
+                    )
+                }
+                DiscardedImageStore.clear(context, note.id)
+                refreshNotes()
+                noteWritten()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "could not restore image"
+            }
+        }
+    }
+
     /** Permanently deletes a trashed capture (confirmed in the
      *  trash-tailored inspector before this is called). */
     fun deleteCaptureForever(note: CaptureFfi) {
@@ -586,7 +626,7 @@ class CaptureProcessor(
                 val selection = resolveSelection()
                 val effectiveReasoning =
                     selection.engineConfig.enableReasoning && selection.reasoningAllowed
-                withContext(Dispatchers.IO) {
+                val outcome = withContext(Dispatchers.IO) {
                     if (cancelRequested.get()) {
                         throw CancellationException("capture processing cancelled")
                     }
@@ -610,9 +650,20 @@ class CaptureProcessor(
                                     extraInstructions =
                                         selection.engineConfig.extraInstructions,
                                     enableReasoning = effectiveReasoning,
+                                    autoDiscardScreenshots =
+                                        selection.engineConfig.autoDiscardScreenshots,
                                 ),
                         ),
                     )
+                }
+                // Non-destructive auto-discard (2026-12-18): remember
+                // the preserved blob hash while the image is hidden;
+                // a run that hides nothing forgets any stale entry.
+                val discardedHash = outcome.discardedImageHash
+                if (discardedHash != null) {
+                    DiscardedImageStore.save(context, note.id, discardedHash)
+                } else {
+                    DiscardedImageStore.clear(context, note.id)
                 }
                 // Rust has already committed to SQLite by the time the
                 // synchronous JNI call above returns, so refresh even when

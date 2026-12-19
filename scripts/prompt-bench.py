@@ -39,7 +39,7 @@ CASES_PATH = Path(__file__).resolve().parent / "prompt_bench_cases.json"
 IMAGES_DIR = Path(__file__).resolve().parent / "prompt_bench_images"
 PROMPT_PATH = "crates/essencia-inference/src/prompt.rs"
 
-SCREEN_TYPES = {"lockscreen", "homescreen", "essencia_ui", "useful_content"}
+SCREEN_TYPES = {"lockscreen", "homescreen", "useful_content"}
 NO_SPEECH_TITLE = "No speech detected"
 NO_SPEECH_SUMMARY = "No speech was detected in the audio."
 FILLER_DUE_TEXTS = {
@@ -102,24 +102,25 @@ def load_assets(rev: str | None) -> dict:
 
 
 def chat_completion(port, messages, schema, schema_name, seed,
-                    reasoning=False, reasoning_budget=None, max_tokens=512):
-    response_format = {
-        "type": "json_schema",
-        "json_schema": {
-            "name": schema_name,
-            "strict": True,
-            "schema": schema,
-        },
-    }
+                    reasoning=False, reasoning_budget=None, max_tokens=512,
+                    use_grammar=True):
     body = {
         "messages": messages,
         "temperature": 0.1,
         "top_p": 0.95,
         "max_tokens": max_tokens,
         "seed": seed,
-        "response_format": response_format,
         "chat_template_kwargs": {"enable_thinking": bool(reasoning)},
     }
+    if use_grammar and schema is not None:
+        body["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": schema_name,
+                "strict": True,
+                "schema": schema,
+            },
+        }
     if reasoning:
         body["reasoning_effort"] = "low"
     if reasoning_budget is not None:
@@ -183,10 +184,101 @@ def parse_json(content):
         return None
 
 
+def salvage_truncated_vision_gate(content):
+    """Best-effort salvage of a Vision Gate reply truncated mid-object
+    (mirrors extraction.rs salvage_truncated_vision_gate): a complete,
+    valid screen_type is required; scene/ocr_text may end mid-string;
+    discard_reason accepts a complete string or null; anything malformed
+    yields None."""
+    if not isinstance(content, str):
+        return None
+    open_idx = content.find("{")
+    if open_idx == -1:
+        return None
+    n = len(content)
+    i = open_idx + 1
+    screen_type = None
+    discard_reason = None
+    ocr_text = ""
+    scene = ""
+
+    def read_string(partial):
+        nonlocal i
+        if i >= n or content[i] != '"':
+            return None
+        i += 1
+        value = []
+        while i < n:
+            c = content[i]
+            if c == '"':
+                i += 1
+                return "".join(value)
+            if c == "\\":
+                if i + 1 >= n:
+                    return "".join(value) if partial else None
+                value.append({"n": "\n", "t": "\t", "r": "\r"}.get(content[i + 1], content[i + 1]))
+                i += 2
+                continue
+            value.append(c)
+            i += 1
+        return "".join(value) if partial else None
+
+    while True:
+        while i < n and content[i] in " \t\n\r,":
+            i += 1
+        if i >= n or content[i] == "}":
+            break
+        key = read_string(False)
+        if key is None:
+            return None
+        while i < n and content[i] in " \t\n\r":
+            i += 1
+        if i >= n or content[i] != ":":
+            return None
+        i += 1
+        # Pretty-printed JSON puts whitespace after the colon: skip it
+        # before matching the field value.
+        while i < n and content[i] in " \t\n\r":
+            i += 1
+        if key == "screen_type":
+            value = read_string(False)
+            if value is None or value not in SCREEN_TYPES:
+                return None
+            screen_type = value
+        elif key == "discard_reason":
+            if i < n and content[i] == '"':
+                # Truncated string value degrades to None (mirrors the
+                # Rust scanner); parsing continues to the next field.
+                discard_reason = read_string(False)
+            elif content.startswith("null", i):
+                i += 4
+            else:
+                return None
+        elif key == "scene":
+            scene = read_string(True) or ""
+        elif key == "ocr_text":
+            ocr_text = read_string(True) or ""
+        else:
+            return None
+    if screen_type is None:
+        return None
+    return {
+        "screen_type": screen_type,
+        "discard_reason": discard_reason,
+        "ocr_text": ocr_text,
+        "scene": scene,
+    }
+
+
 def parse_vision_gate(content):
     obj = parse_json(content)
     if obj is None:
-        return None
+        # Truncated decode: salvage the cleanly parsed prefix instead of
+        # dropping the gate (mirrors the Rust grammar-retry salvage).
+        obj = salvage_truncated_vision_gate(content)
+        if obj is None:
+            return None
+        return obj
     required = {"screen_type", "discard_reason", "ocr_text", "scene"}
     if set(obj.keys()) != required:
         return None
@@ -207,7 +299,6 @@ def gate_decision(gate):
         reason = {
             "lockscreen": "Phone lockscreen",
             "homescreen": "Homescreen",
-            "essencia_ui": "Essencia app screen",
         }[gate["screen_type"]]
     return False, reason, None
 
@@ -538,7 +629,7 @@ def postprocess(obj, utterance: str, now: dt.datetime):
         summary = title
     else:
         summary = strip_narrator_prefix(summary)
-    summary = ensure_trailing_period(summary)
+    summary = ensure_trailing_period(strip_image_context_labels(summary))
     out["title"] = title
     out["summary"] = summary
     raw_tags = out.get("tags") if isinstance(out.get("tags"), list) else []
@@ -561,6 +652,110 @@ def postprocess(obj, utterance: str, now: dt.datetime):
     return out
 
 
+VISUAL_TERMS = (
+    "screenshot",
+    "screen",
+    "widget",
+    "widgets",
+    "photo",
+    "image",
+    "picture",
+    "wallpaper",
+    "homescreen",
+    "home screen",
+    "lockscreen",
+    "lock screen",
+    "layout",
+    "theme",
+    "icon",
+    "icons",
+    "look at",
+    "save this",
+    "this list",
+    "this page",
+    "this screen",
+)
+
+
+def user_references_visual(text: str) -> bool:
+    haystack = (text or "").lower()
+    for term in VISUAL_TERMS:
+        start = 0
+        while True:
+            idx = haystack.find(term, start)
+            if idx == -1:
+                break
+            end = idx + len(term)
+            before_word = idx > 0 and haystack[idx - 1].isalnum()
+            after_word = end < len(haystack) and haystack[end].isalnum()
+            if not before_word and not after_word:
+                return True
+            start = idx + 1
+    return False
+
+
+def override_gate_for_user_intent(utterance: str, gate, gate_keep: bool, gate_reason):
+    """Mirror pipeline.rs override_gate_for_user_intent: if the user explicitly
+    references the visual, keep the image even when Stage 1 classified it as
+    lockscreen/homescreen."""
+    if gate is not None and not gate_keep and user_references_visual(utterance):
+        overridden = dict(gate)
+        overridden["screen_type"] = "useful_content"
+        overridden["discard_reason"] = None
+        return overridden, True, None
+    return gate, gate_keep, gate_reason
+
+
+def strip_image_context_labels(summary: str) -> str:
+    """Mirror extraction.rs strip_image_context_labels."""
+    cleaned = re.sub(r"(?i)(?:image text:|image scene:)\s*", "", summary or "")
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def count_sentences(text: str) -> int:
+    """Count sentences while avoiding splitting on decimals/versions (e.g. 0.9, $68.40)."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return 0
+    # Mask dots between digits (versions, prices) and common abbreviations.
+    masked = re.sub(r"(?<=\d)\.(?=\d)", "<DOT>", cleaned)
+    masked = re.sub(r"\b(?:e\.g|i\.e|vs|Dr|Mr|Ms|Mrs|St)\.", lambda m: m.group(0)[:-1] + "<DOT>", masked, flags=re.I)
+    parts = [p.strip() for p in re.split(r"[.!?…]+(?:\s+|$)", masked) if p.strip()]
+    return len(parts)
+
+
+def classify_failure_category(fails, flags):
+    """Map failures/hard flags to a concise report bucket."""
+    buckets = set()
+    if "PARSE-FAIL" in flags or "parse-fail" in fails:
+        buckets.add("parse-fail")
+    if "prompt-label" in flags or "retry-meta" in flags:
+        buckets.add("prompt-leak")
+    if "subjectless-fragment" in flags:
+        buckets.add("fragment")
+    for f in fails:
+        fl = f.lower()
+        if fl.startswith("keep_image="):
+            buckets.add("gate-mismatch")
+        elif "max chars" in fl or "max sentences" in fl or "words > max" in fl:
+            buckets.add("ocr-dump")
+        elif "expected no tasks" in fl or "tasks " in fl and "> max" in fl:
+            buckets.add("false-task")
+        elif any(k in fl for k in ("upvote", "filter by name", "sort:", "accept cookies", "subscribe", "collapse threads", "42.1k")):
+            buckets.add("chrome-leak")
+        elif any(k in fl for k in ("kestrol", "flucks", "kestrel", "bramble", "plummer", "plumber", "bk-9482")):
+            buckets.add("spelling")
+        elif "no task" in fl or "< min" in fl:
+            buckets.add("missed-task")
+        elif "no due" in fl or "expected no due_text" in fl:
+            buckets.add("due-error")
+        elif "image text:" in fl or "image scene:" in fl or "not valid json" in fl or "[blank_audio]" in fl or "[music]" in fl:
+            buckets.add("prompt-leak")
+        elif not buckets:
+            buckets.add("other")
+    return sorted(buckets) if buckets else ["other"]
+
+
 def style_flags(obj):
     if not obj:
         return ["PARSE-FAIL"]
@@ -572,6 +767,12 @@ def style_flags(obj):
         f.append("narrator")
     if re.search(r'\b(not a screenshot|extracted|provided|no specific task|not currently)\b', summary, re.I):
         f.append("meta")
+    if re.search(r'(?i)\b(?:image text:|image scene:)', summary):
+        f.append("prompt-label")
+    if re.search(r'(?i)not valid json', summary):
+        f.append("retry-meta")
+    if re.match(r'^\s*(?:Is|Are|Was|Were)\s+\w+ing\b', summary):
+        f.append("subjectless-fragment")
     if title and title.strip().lower().rstrip('.') == summary.strip().lower().rstrip('.'):
         f.append("title==summary")
     if summary and not summary.rstrip().endswith(('.', '!', '?')):
@@ -594,7 +795,8 @@ def check_expectations(obj, expect):
         return ["parse-fail"]
     fails = []
     title = str(obj.get("title", "")).lower()
-    summary = str(obj.get("summary", "")).lower()
+    raw_summary = str(obj.get("summary", ""))
+    summary = raw_summary.lower()
     tasks = obj.get("extracted_tasks") or []
     task_titles = [str(t.get("title", "")).lower() for t in tasks if isinstance(t, dict)]
     dues = [str(t.get("due_text", "")).strip().lower() for t in tasks if isinstance(t, dict) and t.get("due_text")]
@@ -607,12 +809,37 @@ def check_expectations(obj, expect):
     for needle in expect.get("summary_not_contains", []):
         if needle.lower() in summary:
             fails.append(f"summary contains {needle!r}")
+    for pattern in expect.get("summary_not_regex", []):
+        if re.search(pattern, raw_summary, re.IGNORECASE):
+            fails.append(f"summary matches forbidden pattern {pattern!r}")
+    if "summary_max_words" in expect:
+        words = summary.split()
+        if len(words) > expect["summary_max_words"]:
+            fails.append(
+                f"summary has {len(words)} words > max {expect['summary_max_words']}"
+            )
+    if "summary_max_chars" in expect and len(raw_summary.strip()) > expect["summary_max_chars"]:
+        fails.append(
+            f"summary has {len(raw_summary.strip())} chars > max chars {expect['summary_max_chars']}"
+        )
+    if "summary_max_sentences" in expect:
+        sc = count_sentences(raw_summary)
+        if sc > expect["summary_max_sentences"]:
+            fails.append(
+                f"summary has {sc} sentences > max sentences {expect['summary_max_sentences']}"
+            )
     for needle in expect.get("title_contains", []):
         if needle.lower() not in title:
             fails.append(f"title lacks {needle!r}")
+    if expect.get("title_contains_any"):
+        if not any(n.lower() in title for n in expect["title_contains_any"]):
+            fails.append(f"title lacks any of {expect['title_contains_any']}")
     if expect.get("task_contains"):
         if not any(n.lower() in t for t in task_titles for n in expect["task_contains"]):
             fails.append(f"no task containing {expect['task_contains']}")
+    for needle in expect.get("task_not_contains", []):
+        if any(needle.lower() in t for t in task_titles):
+            fails.append(f"task contains forbidden {needle!r}")
     if "task_count_min" in expect and len(task_titles) < expect["task_count_min"]:
         fails.append(f"tasks {len(task_titles)} < min {expect['task_count_min']}")
     if "task_count_max" in expect and len(task_titles) > expect["task_count_max"]:
@@ -629,6 +856,31 @@ def check_expectations(obj, expect):
     return fails
 
 
+def call_with_optional_fast_path(port, messages, schema, schema_name, seed,
+                                 parser, reasoning=False, reasoning_budget=None,
+                                 max_tokens=512, fast_path=False):
+    """Run one inference call; with --fast-path, attempt 1 skips json_schema
+    grammar and retries once with json_schema enabled and unmodified messages."""
+    calls = 0
+    if fast_path:
+        content = chat_completion(
+            port, messages, schema, schema_name, seed,
+            reasoning=reasoning, reasoning_budget=reasoning_budget,
+            max_tokens=max_tokens, use_grammar=False,
+        )
+        calls += 1
+        parsed = parser(content)
+        if parsed is not None:
+            return parsed, calls, content
+    content = chat_completion(
+        port, messages, schema, schema_name, seed,
+        reasoning=reasoning, reasoning_budget=reasoning_budget,
+        max_tokens=max_tokens, use_grammar=True,
+    )
+    calls += 1
+    return parser(content), calls, content
+
+
 def run_case(case, assets, args, seed, now):
     utterance = case.get("utterance", "")
     image_name = case.get("image")
@@ -643,78 +895,113 @@ def run_case(case, assets, args, seed, now):
         if gated is not None:
             return gated, postprocess(gated, utterance, now), 0, None
 
+    # Mirror pipeline.rs: sanitize bracket-only non-speech transcripts on
+    # multimodal captures so [BLANK_AUDIO] / [Music] never leak to Stage 2.
+    effective_utterance = "" if (has_image and is_bracket_only_nonspeech(utterance)) else utterance
+
     extraction_schema = assets["extraction_schema"]
     if has_image and args.pipeline == "two-stage":
         image_path = IMAGES_DIR / image_name
-        content = chat_completion(
+        gate, c1, _ = call_with_optional_fast_path(
             args.port,
             vision_messages(assets["vision_gate"], assets["vision_user"], image_path),
             assets["vision_schema"],
             "vision_gate",
             seed,
+            parse_vision_gate,
             reasoning=False,
             reasoning_budget=None,
+            fast_path=args.fast_path,
         )
-        model_calls += 1
-        gate = parse_vision_gate(content)
+        model_calls += c1
         gate_keep, gate_reason, _ = gate_decision(gate) if gate else (True, None, None)
-        if gate is not None and not gate_keep and not (utterance or "").strip():
-            scene = ensure_trailing_period(str(gate.get("scene", "")).strip())
+        gate, gate_keep, gate_reason = override_gate_for_user_intent(
+            effective_utterance, gate, gate_keep, gate_reason
+        )
+        if gate is not None and not gate_keep and not (effective_utterance or "").strip():
+            if is_bracket_only_nonspeech(utterance):
+                raw = {
+                    "title": NO_SPEECH_TITLE,
+                    "summary": NO_SPEECH_SUMMARY,
+                    "tags": [],
+                    "extracted_tasks": [],
+                    "keep_image": False,
+                    "discard_reason": gate_reason,
+                }
+            else:
+                scene = ensure_trailing_period(str(gate.get("scene", "")).strip())
+                raw = {
+                    "title": gate_reason or "Discarded screenshot",
+                    "summary": scene,
+                    "tags": [],
+                    "extracted_tasks": [],
+                    "keep_image": False,
+                    "discard_reason": gate_reason,
+                }
+            processed = postprocess(raw, effective_utterance, now)
+            return raw, processed, model_calls, gate
+        user_text = stage2_user_text(effective_utterance, gate)
+        if not user_text.strip():
+            # Mirror pipeline.rs empty-Stage-2 guard: an image capture with
+            # no spoken words and no scene/OCR has nothing to extract —
+            # never spend a Stage 2 call, keep the image honestly.
             raw = {
-                "title": gate_reason or "Discarded screenshot",
-                "summary": scene,
+                "title": "Screenshot captured",
+                "summary": "Screenshot captured.",
                 "tags": [],
                 "extracted_tasks": [],
-                "keep_image": False,
+                "keep_image": gate_keep,
                 "discard_reason": gate_reason,
             }
-            processed = postprocess(raw, utterance, now)
+            processed = postprocess(raw, effective_utterance, now)
             return raw, processed, model_calls, gate
-        user_text = stage2_user_text(utterance, gate)
-        content = chat_completion(
+        raw, c2, _ = call_with_optional_fast_path(
             args.port,
             text_messages(assets["system"], user_text),
             extraction_schema,
             "extraction",
             seed,
+            parse_json,
             reasoning=args.reasoning,
             reasoning_budget=args.reasoning_budget,
+            fast_path=args.fast_path,
         )
-        model_calls += 1
-        raw = parse_json(content)
+        model_calls += c2
         if raw is not None:
             raw["keep_image"] = gate_keep
             raw["discard_reason"] = gate_reason
     elif has_image:
         image_path = IMAGES_DIR / image_name
-        content = chat_completion(
+        raw, c1, _ = call_with_optional_fast_path(
             args.port,
-            vision_messages(assets["system"], utterance or "Describe this image.", image_path),
+            vision_messages(assets["system"], effective_utterance or "Describe this image.", image_path),
             extraction_schema,
             "extraction",
             seed,
+            parse_json,
             reasoning=args.reasoning,
             reasoning_budget=args.reasoning_budget,
+            fast_path=args.fast_path,
         )
-        model_calls += 1
-        raw = parse_json(content)
+        model_calls += c1
         if raw is not None:
             raw.setdefault("keep_image", True)
             raw.setdefault("discard_reason", None)
     else:
-        content = chat_completion(
+        raw, c1, _ = call_with_optional_fast_path(
             args.port,
-            text_messages(assets["system"], utterance),
+            text_messages(assets["system"], effective_utterance),
             extraction_schema,
             "extraction",
             seed,
+            parse_json,
             reasoning=args.reasoning,
             reasoning_budget=args.reasoning_budget,
+            fast_path=args.fast_path,
         )
-        model_calls += 1
-        raw = parse_json(content)
+        model_calls += c1
 
-    processed = postprocess(raw, utterance, now)
+    processed = postprocess(raw, effective_utterance, now)
     return raw, processed, model_calls, gate
 
 
@@ -727,7 +1014,11 @@ def main():
                     help="truncate the prompt at the first EXAMPLE block (keep rules, drop worked examples)")
     ap.add_argument("--seeds", default="42", help="comma-separated seeds")
     ap.add_argument("--filter", default="", help="only run cases whose id contains this")
+    ap.add_argument("--suites", default="", help="comma-separated suites to run (baseline,hardened)")
     ap.add_argument("--strict", action="store_true", help="exit 1 if any Pipeline case fails")
+    ap.add_argument("--fast-path", action="store_true",
+                    help="attempt 1 runs without json_schema grammar and retries with grammar on parse failure")
+    ap.add_argument("--json-out", default="", help="optional path to write full JSON results & answers")
     ap.add_argument("--pipeline", choices=["two-stage", "single-stage"], default="two-stage",
                     help="vision pipeline: two-stage gate (default) or single-stage A/B")
     ap.add_argument("--reasoning", action="store_true",
@@ -737,6 +1028,9 @@ def main():
     args = ap.parse_args()
 
     cases = json.loads(CASES_PATH.read_text())
+    if args.suites:
+        allowed_suites = {s.strip() for s in args.suites.split(",") if s.strip()}
+        cases = [c for c in cases if c.get("suite", "baseline") in allowed_suites]
     if args.filter:
         cases = [c for c in cases if args.filter in c["id"]]
     assets = load_assets(args.prompt_rev)
@@ -750,16 +1044,21 @@ def main():
     print(
         f"prompt chars={len(system)} cases={len(cases)} seeds={args.seeds} "
         f"rev={args.prompt_rev or 'worktree'} pipeline={args.pipeline} "
-        f"reasoning={args.reasoning} budget={args.reasoning_budget}"
+        f"fast_path={args.fast_path} reasoning={args.reasoning} budget={args.reasoning_budget}"
     )
 
-    hard_flags = {"narrator", "meta", "PARSE-FAIL"}
+    hard_flags = {"narrator", "meta", "PARSE-FAIL", "prompt-label", "subjectless-fragment", "retry-meta"}
     raw_total = pipe_total = total = 0
     raw_clean_total = pipe_clean_total = 0
+    suite_stats = {}
+    failure_categories = {}
+    records = []
     for seed in [int(s) for s in args.seeds.split(",") if s.strip()]:
         raw_passed = pipe_passed = raw_clean = pipe_clean = 0
         now = dt.datetime.now()
         for case in cases:
+            suite = case.get("suite", "baseline")
+            st = suite_stats.setdefault(suite, {"n": 0, "raw_ok": 0, "pipe_ok": 0, "raw_clean": 0, "pipe_clean": 0})
             expect = case.get("expect", {})
             t0 = time.time()
             try:
@@ -767,6 +1066,11 @@ def main():
             except Exception as e:
                 tag = "SKIP-VISION" if case.get("image") else "ERROR"
                 print(f"[{case['id']}] {tag} {e}")
+                records.append({
+                    "id": case["id"], "suite": suite, "kind": case.get("kind"),
+                    "image": case.get("image"), "utterance": case.get("utterance", ""),
+                    "seed": seed, "error": str(e),
+                })
                 continue
             elapsed = time.time() - t0
             raw_flags = style_flags(raw)
@@ -779,6 +1083,16 @@ def main():
             pipe_passed += 1 if pipe_ok else 0
             raw_clean += 1 if (raw_ok and not raw_flags) else 0
             pipe_clean += 1 if (pipe_ok and not pipe_flags) else 0
+            st["n"] += 1
+            st["raw_ok"] += 1 if raw_ok else 0
+            st["pipe_ok"] += 1 if pipe_ok else 0
+            st["raw_clean"] += 1 if (raw_ok and not raw_flags) else 0
+            st["pipe_clean"] += 1 if (pipe_ok and not pipe_flags) else 0
+            cats = []
+            if not pipe_ok:
+                cats = classify_failure_category(pipe_fails, pipe_flags)
+                for cat in cats:
+                    failure_categories[cat] = failure_categories.get(cat, 0) + 1
 
             def fail_str(fails):
                 return (" FAIL:" + "; ".join(fails)) if fails else ""
@@ -791,7 +1105,7 @@ def main():
             )
             gate_str = gate["screen_type"] if gate else "-"
             print(
-                f"[{case['id']}] ({elapsed:.1f}s) calls={calls} gate={gate_str} "
+                f"[{case['id']}] ({suite}, {elapsed:.1f}s) calls={calls} gate={gate_str} "
                 f"Raw[{'ok' if raw_ok else 'FAIL'},{','.join(raw_flags) or 'ok'}]"
                 f"{fail_str(raw_fails)} "
                 f"Pipeline[{'ok' if pipe_ok else 'FAIL'},{','.join(pipe_flags) or 'ok'}]"
@@ -799,23 +1113,73 @@ def main():
                 f"T={obj.get('title')!r} S={obj.get('summary')!r} "
                 f"tags={obj.get('tags')} tasks=[{tstr}] keep={obj.get('keep_image')}"
             )
+            records.append({
+                "id": case["id"],
+                "suite": suite,
+                "kind": case.get("kind"),
+                "image": case.get("image"),
+                "utterance": case.get("utterance", ""),
+                "seed": seed,
+                "elapsed_s": round(elapsed, 2),
+                "calls": calls,
+                "gate": gate,
+                "raw": raw,
+                "pipeline": processed,
+                "raw_ok": raw_ok,
+                "raw_flags": raw_flags,
+                "raw_fails": raw_fails,
+                "pipeline_ok": pipe_ok,
+                "pipeline_flags": pipe_flags,
+                "pipeline_fails": pipe_fails,
+                "failure_categories": cats,
+            })
         print(
             f"== {args.label} seed={seed}: Raw {raw_passed}/{len(cases)} "
             f"(clean_style {raw_clean}/{len(cases)}) | "
             f"Pipeline {pipe_passed}/{len(cases)} (clean_style {pipe_clean}/{len(cases)})"
         )
-        raw_passed_total = raw_passed
-        pipe_passed_total = pipe_passed
-        raw_total += raw_passed_total
-        pipe_total += pipe_passed_total
+        raw_total += raw_passed
+        pipe_total += pipe_passed
         raw_clean_total += raw_clean
         pipe_clean_total += pipe_clean
         total += len(cases)
+    for suite_name in ("baseline", "hardened"):
+        if suite_name in suite_stats:
+            st = suite_stats[suite_name]
+            print(
+                f"== {args.label} {suite_name.upper()}: Raw {st['raw_ok']}/{st['n']} "
+                f"(clean_style {st['raw_clean']}/{st['n']}) | "
+                f"Pipeline {st['pipe_ok']}/{st['n']} (clean_style {st['pipe_clean']}/{st['n']})"
+            )
+    if failure_categories:
+        cat_str = ", ".join(f"{k}={v}" for k, v in sorted(failure_categories.items(), key=lambda kv: (-kv[1], kv[0])))
+        print(f"== {args.label} FAIL_CATEGORIES: {cat_str}")
     print(
         f"== {args.label} TOTAL: Raw score {raw_total}/{total} "
         f"(clean_style {raw_clean_total}/{total}) | "
         f"Pipeline score {pipe_total}/{total} (clean_style {pipe_clean_total}/{total})"
     )
+    if args.json_out:
+        out_path = Path(args.json_out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps({
+            "label": args.label,
+            "pipeline": args.pipeline,
+            "fast_path": args.fast_path,
+            "reasoning": args.reasoning,
+            "reasoning_budget": args.reasoning_budget,
+            "seeds": args.seeds,
+            "prompt_rev": args.prompt_rev or "worktree",
+            "suite_stats": suite_stats,
+            "failure_categories": failure_categories,
+            "raw_total": raw_total,
+            "raw_clean_total": raw_clean_total,
+            "pipe_total": pipe_total,
+            "pipe_clean_total": pipe_clean_total,
+            "total": total,
+            "cases": records,
+        }, indent=2, ensure_ascii=False) + "\n")
+        print(f"wrote json report to {out_path}")
     sys.exit(1 if (args.strict and pipe_total < total) else 0)
 
 

@@ -76,7 +76,9 @@ import java.time.LocalDateTime
  * no standing AI-status chip (ADR-0020). Process is the sheet's
  * single Execute (AI-proceed), shown only while needed (see
  * [inspectorNeedsProcess]). Voice memos with a locally playable
- * file get the inline player (see [VoiceMemoPlayer]). Opened from
+ * file get the inline player (see [VoiceMemoPlayer]). Auto-hidden
+ * screenshots show the "Screenshot hidden · Restore image" pill
+ * (non-destructive discard, 2026-12-18). Opened from
  * Library, Search, and For You rows.
  */
 
@@ -89,6 +91,16 @@ import java.time.LocalDateTime
  */
 internal fun inspectorNeedsProcess(aiStatus: String, processing: Boolean): Boolean =
     processing || !aiStatus.equals("completed", ignoreCase = true)
+
+/**
+ * Restore-pill visibility (non-destructive auto-discard, 2026-12-18):
+ * shown only while the capture is marked discarded AND its preserved
+ * blob file is still on disk — a missing file means nothing to
+ * restore, so the pill stays hidden and the capture simply reads as
+ * image-less.
+ */
+internal fun inspectorShowsRestorePill(aiDiscarded: Boolean, blobFile: File?): Boolean =
+    aiDiscarded && blobFile != null
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CaptureInspectorSheet(
@@ -97,6 +109,12 @@ fun CaptureInspectorSheet(
     processEnabled: Boolean,
     imageFile: File?,
     audioFile: File?,
+    // Non-destructive auto-discard (2026-12-18): the preserved blob
+    // of an AI-hidden screenshot (null = nothing hidden/available)
+    // and the one-tap restore action (null disables the pill, e.g.
+    // the trash-mode inspector).
+    discardedImageFile: File? = null,
+    onRestoreDiscardedImage: (() -> Unit)? = null,
     onProcess: () -> Unit,
     onTrash: (() -> Unit)?,
     // Trash-mode actions (2026-12-14): when the capture is
@@ -177,6 +195,21 @@ fun CaptureInspectorSheet(
                     style = TextStyle(fontFeatureSettings = "tnum"),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (!editing && !trashed &&
+                inspectorShowsRestorePill(note.aiDiscardedImage, discardedImageFile) &&
+                onRestoreDiscardedImage != null
+            ) {
+                // Subtle inline notice where the image would sit: the
+                // whole pill is the one-tap restore (re-attaches the
+                // preserved blob, clears the discard flag).
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                EssenciaPill(
+                    label = "Screenshot hidden · Restore image",
+                    selected = false,
+                    compact = true,
+                    onClick = onRestoreDiscardedImage,
                 )
             }
             if (bitmap != null) {

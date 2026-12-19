@@ -23,6 +23,7 @@ data class EngineConfig(
     val maxTokens: Int = DEFAULT_MAX_TOKENS,
     val temperature: Float = DEFAULT_TEMPERATURE,
     val enableReasoning: Boolean = DEFAULT_ENABLE_REASONING,
+    val autoDiscardScreenshots: Boolean = DEFAULT_AUTO_DISCARD_SCREENSHOTS,
 ) {
     companion object {
         const val DEFAULT_CONTEXT_TOKENS = 4096
@@ -30,6 +31,11 @@ data class EngineConfig(
         const val DEFAULT_TEMPERATURE = 0.1f
         /** Default OFF on mobile CPU (2.5x latency / 3.3x tokens); configurable in Advanced mode. */
         const val DEFAULT_ENABLE_REASONING = false
+        /** Non-destructive auto-discard on by default: irrelevant
+         *  screenshots are hidden after processing, never deleted —
+         *  the blob stays on disk and the inspector offers a
+         *  one-tap restore. Off = the image stays attached. */
+        const val DEFAULT_AUTO_DISCARD_SCREENSHOTS = true
 
         /** Reasoning is always disabled for the Lite (0.8B) pack. */
         fun effectiveReasoning(packId: String?, enableReasoning: Boolean): Boolean =
@@ -90,6 +96,7 @@ object EngineConfigStore {
     private const val KEY_MAX_TOKENS = "max_tokens"
     private const val KEY_TEMPERATURE = "temperature"
     private const val KEY_ENABLE_REASONING = "enable_reasoning"
+    private const val KEY_AUTO_DISCARD = "auto_discard_screenshots"
 
     fun load(context: Context): EngineConfig {
         val prefs = prefs(context)
@@ -110,6 +117,10 @@ object EngineConfigStore {
                 KEY_ENABLE_REASONING,
                 EngineConfig.DEFAULT_ENABLE_REASONING,
             ),
+            autoDiscardScreenshots = prefs.getBoolean(
+                KEY_AUTO_DISCARD,
+                EngineConfig.DEFAULT_AUTO_DISCARD_SCREENSHOTS,
+            ),
         )
     }
 
@@ -123,6 +134,7 @@ object EngineConfigStore {
             .putInt(KEY_MAX_TOKENS, EngineConfig.clampMaxTokens(config.maxTokens))
             .putFloat(KEY_TEMPERATURE, EngineConfig.clampTemperature(config.temperature))
             .putBoolean(KEY_ENABLE_REASONING, config.enableReasoning)
+            .putBoolean(KEY_AUTO_DISCARD, config.autoDiscardScreenshots)
             .commit()
     }
 
