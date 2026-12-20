@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
 import java.io.File
+import kotlin.io.path.createTempDirectory
 
 /** Byte-budget LRU backing the Library bitmap cache: eviction must
  *  retire least-recently-used entries (the scroll/tab-switch jank fix
@@ -73,7 +74,7 @@ class BitmapCacheTest {
 
     @Test
     fun cacheKeyChangesWhenFileChanges() {
-        val dir = createTempDir(prefix = "bitmap-cache-test")
+        val dir = createTempDirectory(prefix = "bitmap-cache-test").toFile()
         try {
             val file = File(dir, "blob").apply { writeBytes(byteArrayOf(1, 2, 3)) }
             file.setLastModified(1_000L)

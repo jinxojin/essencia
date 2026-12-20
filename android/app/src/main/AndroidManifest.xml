@@ -65,6 +65,23 @@
             android:name="libOpenCL.so"
             android:required="false" />
 
+        <!-- Experimental LiteRT-LM engine (2026-12-19): the SDK's JNI
+             layer dlopen()s vendor native libs outside the app
+             namespace — libvndksupport.so (Android namespace bridge
+             for HWUI/GPU libs) and libOpenCL.so (GPU delegate). On
+             Android 12+ these must be declared as native libraries
+             or the dlopen fails with a namespace error on devices
+             that do have them. required=false: CPU-only devices
+             (and the llama.cpp stable path) stay unaffected. The
+             <uses-library> above predates this and stays for the
+             OpenCL-linked bridge .so spike. -->
+        <uses-native-library
+            android:name="libvndksupport.so"
+            android:required="false" />
+        <uses-native-library
+            android:name="libOpenCL.so"
+            android:required="false" />
+
         <!-- Share-sheet exports (2026-12-14): staged files under
              cache/share/ handed to other apps via content URIs;
              the provider itself is never exported. -->

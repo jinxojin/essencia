@@ -1,5 +1,6 @@
 import java.io.File
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 // Optional release signing (ADR-0077): when android/keystore.properties
 // exists (git-ignored; CI materialises it from secrets) the release
@@ -84,8 +85,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
+    kotlin {
+        compilerOptions {
+            jvmTarget = JvmTarget.JVM_17
+        }
     }
     buildFeatures {
         compose = true
@@ -96,6 +99,22 @@ android {
             useLegacyPackaging = true
         }
     }
+}
+
+// Keep the Kotlin family + coroutines on the project's pinned
+// versions: LiteRT-LM POMs declare their own (0.21.0 pulls
+// kotlin-reflect 2.4.0 / coroutines 1.11.0). Forcing one
+// stdlib/reflect/coroutines version keeps the classpath
+// unambiguous. Verified 2026-12-19 (ADR-0104): assembleDebug +
+// testDebugUnitTest green with these forces under Kotlin 2.4.21.
+configurations.all {
+    resolutionStrategy.force(
+        "org.jetbrains.kotlin:kotlin-stdlib:2.4.21",
+        "org.jetbrains.kotlin:kotlin-reflect:2.4.21",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0",
+    )
 }
 
 dependencies {
@@ -113,6 +132,16 @@ dependencies {
     // QR pairing (ADR-0007): generation + camera scanning, Apache-2.0.
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // Experimental inference engine (2026-12-19, ADR-0104): Google
+    // LiteRT-LM Kotlin SDK, Apache-2.0 — powers the
+    // LITERT_EXPERIMENTAL engine (Gemma 4 E2B bundle) behind
+    // home/LiteRtEngineDriver.kt. The stable llama.cpp path never
+    // touches this SDK. 0.21.0: the Gemma 4 E2B bundle is container
+    // format 1.9, which needs the >= 0.19.1 loader (0.16.1 failed
+    // every backend at engine creation); 0.21.0 matches the project's
+    // Kotlin 2.4.21 metadata. Fallback 0.20.1 if 0.21.0 trips a
+    // manifest merge error (both ship the format-1.9 loader).
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     // Test-only (Rollout #1 parity suite): no runtime footprint.
     testImplementation("junit:junit:4.13.2")
