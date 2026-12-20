@@ -18,7 +18,7 @@ mod records;
 mod transport;
 mod whisper_dlopen;
 
-pub use inference::warm_engine_at_paths;
+pub use inference::{ExternalLlmDriver, InferenceFfiError, warm_engine_at_paths};
 pub use records::{
     BenchOutcomeFfi, EngineConfigFfi, PairRequestOutcomeFfi, ProcessCaptureRequestFfi,
     ProcessOutcomeFfi, SyncOutcomeFfi, SyncStatusFfi,

@@ -555,6 +555,30 @@ impl TransportHandle {
         );
         self.process_and_apply_inner(request, backend)
     }
+
+    /// Same pipeline run as `process_and_apply_capture`, with the text
+    /// generation delegated to a Kotlin-hosted [`ExternalLlmDriver`]
+    /// (experimental LiteRT-LM engine) instead of the linked llama.cpp
+    /// backend. Every prompt stage, parse/retry ladder, and apply step
+    /// is the shared `process_and_apply_inner` body — zero duplicated
+    /// logic. Speech still transcribes through the whisper facade, and
+    /// the driver's `release()` hook runs before it (RAM mutual
+    /// exclusion). The request's `text_model_path`/`vision_projector_path`
+    /// are ignored by this backend; `speech_model_path` and
+    /// `text_threads` still select the whisper model and its threads.
+    /// Blocks the calling thread; call from IO.
+    pub fn process_and_apply_capture_with_driver(
+        &self,
+        request: ProcessCaptureRequestFfi,
+        driver: Arc<dyn crate::inference::ExternalLlmDriver>,
+    ) -> Result<ProcessOutcomeFfi, CoreError> {
+        let backend = crate::inference::ExternalBackend::new(
+            driver,
+            request.speech_model_path.clone(),
+            request.text_threads,
+        );
+        self.process_and_apply_inner(request, Box::new(backend))
+    }
 }
 
 impl TransportHandle {
