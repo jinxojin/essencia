@@ -78,30 +78,39 @@ pub struct BenchConfig {
     pub summary: String,
 }
 
+/// Estimated wall time (seconds) for one extraction workload: a
+/// ~1000-token prompt prefill plus a ~90-token decode. Lower is
+/// better; this is the score [`choose_config`] ranks candidates by.
+fn estimated_capture_secs(prefill_tok_s: f64, decode_tok_s: f64) -> f64 {
+    1000.0 / prefill_tok_s + 90.0 / decode_tok_s
+}
+
 /// Selection policy: among backends that loaded AND answered the text
 /// probe correctly (and the vision probe when one was run), pick the
-/// best weighted throughput (prefill counts, since extraction prompts
-/// are long and outputs short); ties break toward lower peak RSS,
-/// then fewer threads. Returns `None` when nothing passed — the
-/// caller then stays on the deterministic fallback, honestly.
+/// lowest estimated capture wall time (prefill ~1000 tokens + decode
+/// ~90 tokens); ties break toward lower peak RSS. Returns `None` when
+/// nothing passed — the caller then stays on the deterministic
+/// fallback, honestly.
 pub fn choose_config(results: &[BackendBench], model_file: &str) -> Option<BenchConfig> {
     let mut best: Option<(&BackendBench, f64)> = None;
     for result in results {
         if !result.load_ok || !result.correct_text || result.correct_vision == Some(false) {
             continue;
         }
+        // Both rates must be finite and strictly positive — a zero or
+        // NaN rate would poison the wall-time estimate (division).
         if !(result.prefill_tok_s.is_finite() && result.decode_tok_s.is_finite())
+            || result.prefill_tok_s <= 0.0
             || result.decode_tok_s <= 0.0
         {
             continue;
         }
-        // Extraction workload: long prompts, ≤1024 output tokens —
-        // prefill and decode both matter, prefill a little more.
-        let score = result.prefill_tok_s * 0.6 + result.decode_tok_s * 0.4;
+        // Extraction workload: ~1000-token prompt, ~90-token output.
+        let score = estimated_capture_secs(result.prefill_tok_s, result.decode_tok_s);
         let better = match best {
             None => true,
             Some((current, current_score)) => {
-                score > current_score
+                score < current_score
                     || (score == current_score
                         && result.peak_rss_kib.unwrap_or(u64::MAX)
                             < current.peak_rss_kib.unwrap_or(u64::MAX))
@@ -157,6 +166,32 @@ mod tests {
         assert_eq!(cfg.backend, BackendKind::Npu);
         assert_eq!(cfg.model_file, "model.gguf");
         assert!(cfg.summary.contains("npu"));
+    }
+
+    #[test]
+    fn wall_time_scoring_prefers_balanced_threads() {
+        // 2t: 1000/71 + 90/16 ≈ 19.71 s vs 4t: 1000/80 + 90/8 ≈ 23.75 s.
+        // The weighted-throughput scorer preferred 4t's prefill; the
+        // wall-time scorer sees the decode collapse and picks 2t.
+        let two_t = BackendBench {
+            threads: 2,
+            ..bench(BackendKind::Cpu, 71.0, 16.0)
+        };
+        let four_t = BackendBench {
+            threads: 4,
+            ..bench(BackendKind::Cpu, 80.0, 8.0)
+        };
+        let cfg = choose_config(&[four_t, two_t], "m.gguf").expect("2t wins on wall time");
+        assert_eq!(cfg.threads, 2);
+    }
+
+    #[test]
+    fn non_positive_rates_are_disqualified() {
+        let zero_decode = bench(BackendKind::Npu, 2500.0, 0.0);
+        let nan_prefill = bench(BackendKind::Gpu, f64::NAN, 27.0);
+        let good = bench(BackendKind::Cpu, 200.0, 35.0);
+        let cfg = choose_config(&[zero_decode, nan_prefill, good], "m.gguf").expect("cpu wins");
+        assert_eq!(cfg.backend, BackendKind::Cpu);
     }
 
     #[test]

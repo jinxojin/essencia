@@ -840,10 +840,220 @@ fn load_model(
 const BENCH_PROMPT: &str = "What is 2 + 2? Answer with just the number, nothing else.";
 const BENCH_EXPECTED: &str = "4";
 
+/// Fixed ~256-token calibration passage for the timed speed pass: long
+/// enough that prefill dominates the first window, plus a count-up
+/// instruction that keeps the model generating for the full forced
+/// decode budget.
+const BENCH_TIMED_PROMPT: &str = "You are calibrating a local inference engine on a phone. The following passage is a fixed, deliberate measurement workload: read all of it, then count upward from one.\n\
+Essencia keeps every capture on the device first and syncs later. A capture may be text, an audio recording, or a photograph. The phone transcribes audio locally, describes photographs locally, and extracts titles, notes, and tags locally before anything leaves the device. Sync carries sealed bytes to the desktop and back without ever exposing the vault key. The home screen lists what is due today, what is overdue, and what is coming up this week. The library shows every capture in a two column masonry grid, and the inspector sheet opens any item for editing. Search runs over titles, notes, and tags with the same text the extraction pipeline produced. Models, pairing, trash, and appearance settings each live in their own screen so the main tabs stay quiet. The engine check measures prefill and decode throughput so the calibration can pick the fastest backend honestly.\n\
+Prefill throughput counts the tokens this prompt consumes per second. Decode throughput counts the tokens the answer produces per second. The calibration bench ignores the end-of-generation token inside the timed loop so the measurement always covers the full forced token count.\n\
+Now count from 1 to 60, one number per line.";
+
+/// Forced decode tokens for the timed pass (EOG/EOS ignored inside the
+/// bench loop so throughput is always measurable over the full budget).
+const BENCH_TIMED_TOKENS: u32 = 64;
+/// Discarded warmup decode tokens: kernels/allocator hot before timing.
+const BENCH_WARMUP_TOKENS: u32 = 12;
+
+/// Timed speed measurement for one benchmark candidate (decoupled from
+/// the correctness probe): prefill/decode tok/s from a warmup + forced
+/// decode pass, plus time-to-first-token at token 0.
+struct BenchTiming {
+    prefill_tok_s: f64,
+    decode_tok_s: f64,
+    ttft_ms: u64,
+}
+
+/// Decode [forced_tokens] tokens greedily into [ctx], ignoring EOG/EOS
+/// (bench throughput must cover the full budget), feeding one reused
+/// [LlamaBatch] per step. Returns the number of tokens actually decoded.
+fn bench_decode_forced(
+    ctx: &mut llama_cpp_2::context::LlamaContext<'_>,
+    sampler: &mut LlamaSampler,
+    prompt_len: usize,
+    forced_tokens: u32,
+) -> Result<usize, InferenceError> {
+    let mut batch = LlamaBatch::new(1, 1);
+    let mut decoded = 0usize;
+    while decoded < forced_tokens as usize {
+        let token = sampler.sample(ctx, -1);
+        let pos = i32::try_from(prompt_len + decoded).unwrap_or(i32::MAX);
+        batch.clear();
+        batch
+            .add(token, pos, &[0], true)
+            .map_err(|err| unavailable(format!("llama.cpp batch failed: {err}")))?;
+        ctx.decode(&mut batch)
+            .map_err(|err| unavailable(format!("llama.cpp decode failed: {err}")))?;
+        decoded += 1;
+    }
+    Ok(decoded)
+}
+
+/// Prefill `prompt_tokens` into [ctx] in n_batch-sized chunks.
+fn bench_prefill(
+    ctx: &mut llama_cpp_2::context::LlamaContext<'_>,
+    prompt_tokens: &[llama_cpp_2::token::LlamaToken],
+) -> Result<(), InferenceError> {
+    let n_batch = usize::try_from(ctx.n_batch()).unwrap_or(1).max(1);
+    let batches = prefill_batches(prompt_tokens.len(), n_batch);
+    let batch_capacity = batches.iter().map(Vec::len).max().unwrap_or(1);
+    let mut batch = LlamaBatch::new(batch_capacity, 1);
+    for planned in &batches {
+        batch.clear();
+        for entry in planned {
+            let token_pos = i32::try_from(entry.pos).unwrap_or(i32::MAX);
+            batch
+                .add(
+                    prompt_tokens[entry.pos],
+                    token_pos,
+                    &[0],
+                    entry.is_last_token,
+                )
+                .map_err(|err| unavailable(format!("llama.cpp batch failed: {err}")))?;
+        }
+        ctx.decode(&mut batch)
+            .map_err(|err| unavailable(format!("llama.cpp prefill failed: {err}")))?;
+    }
+    Ok(())
+}
+
+/// Dedicated benchmark pass for one candidate config (never used by
+/// production generation): a discarded warmup pass on a fresh context,
+/// then a timed pass on another fresh context (clean KV cache) with the
+/// fixed ~256-token [BENCH_TIMED_PROMPT] and [BENCH_TIMED_TOKENS] forced
+/// decode tokens — EOG/EOS ignored inside the loop, one reused
+/// [LlamaBatch] across decode steps, ttft recorded at token 0, and
+/// decode tok/s strictly over the (N - 1) inter-token intervals after
+/// token 0.
+fn run_candidate_bench(
+    model_path: &str,
+    config: &LlamaConfig,
+) -> Result<BenchTiming, InferenceError> {
+    if !Path::new(model_path).is_file() {
+        return Err(unavailable(format!(
+            "text model file not found: {model_path}"
+        )));
+    }
+    let backend = backend()?;
+    let mut model_params = LlamaModelParams::default();
+    if config.gpu_layers > 0 {
+        model_params =
+            model_params.with_n_gpu_layers(u32::try_from(config.gpu_layers).unwrap_or(u32::MAX));
+    }
+    let model = cached_model(backend, model_path, &model_params, config.gpu_layers)?;
+    let vocab = model.vocab();
+    // Fresh params per context (LlamaContextParams is not Copy): the
+    // warmup and timed passes each get their own clean context.
+    let new_ctx_params = || {
+        let threads = i32::try_from(config.threads.clamp(1, 16)).unwrap_or(4);
+        LlamaContextParams::default()
+            .with_n_ctx(NonZeroU32::new(config.n_ctx.max(64)))
+            .with_n_threads(threads)
+            .with_n_threads_batch(threads)
+    };
+    let mut sampler = build_sampler(&model, 0.0, None)?;
+
+    // Discarded warmup: fresh context, forced tokens (EOG ignored) so
+    // kernels and the allocator are hot before the timed pass starts.
+    {
+        let mut ctx = model
+            .new_context(backend, new_ctx_params())
+            .map_err(|err| unavailable(format!("llama.cpp context failed: {err}")))?;
+        let warmup_prompt = crate::prompt::build_chat_prompt(
+            "You are a helpful assistant. Answer concisely.",
+            BENCH_PROMPT,
+            false,
+        );
+        let warmup_tokens = vocab.tokenize(warmup_prompt.as_bytes(), false, true);
+        if warmup_tokens.is_empty() {
+            return Err(InferenceError::Rejected(
+                "warmup prompt tokenized to nothing".to_owned(),
+            ));
+        }
+        bench_prefill(&mut ctx, &warmup_tokens)?;
+        bench_decode_forced(
+            &mut ctx,
+            &mut sampler,
+            warmup_tokens.len(),
+            BENCH_WARMUP_TOKENS,
+        )?;
+    }
+
+    // Timed pass: fresh context so the KV cache starts clean.
+    let prompt_tokens = vocab.tokenize(BENCH_TIMED_PROMPT.as_bytes(), false, true);
+    if prompt_tokens.is_empty() {
+        return Err(InferenceError::Rejected(
+            "bench prompt tokenized to nothing".to_owned(),
+        ));
+    }
+    let budget = (config.n_ctx as usize).saturating_sub(prompt_tokens.len());
+    if budget == 0 {
+        return Err(InferenceError::Rejected(format!(
+            "bench prompt ({} tokens) does not fit the {}-token context",
+            prompt_tokens.len(),
+            config.n_ctx
+        )));
+    }
+    let forced = (BENCH_TIMED_TOKENS as usize).min(budget);
+    let mut ctx = model
+        .new_context(backend, new_ctx_params())
+        .map_err(|err| unavailable(format!("llama.cpp context failed: {err}")))?;
+
+    let prefill_started = Instant::now();
+    bench_prefill(&mut ctx, &prompt_tokens)?;
+    let prefill_secs = prefill_started.elapsed().as_secs_f64();
+
+    // Token 0: first sample ends prefill wait — that is ttft.
+    let first_token = sampler.sample(&ctx, -1);
+    let ttft_ms = prefill_started.elapsed().as_millis() as u64;
+    let mut batch = LlamaBatch::new(1, 1);
+    let first_pos = i32::try_from(prompt_tokens.len()).unwrap_or(i32::MAX);
+    batch
+        .add(first_token, first_pos, &[0], true)
+        .map_err(|err| unavailable(format!("llama.cpp batch failed: {err}")))?;
+    ctx.decode(&mut batch)
+        .map_err(|err| unavailable(format!("llama.cpp decode failed: {err}")))?;
+
+    // Inter-token timing: (N - 1) intervals strictly after token 0.
+    let decode_started = Instant::now();
+    let mut decoded = 1usize;
+    while decoded < forced {
+        let token = sampler.sample(&ctx, -1);
+        let pos = i32::try_from(prompt_tokens.len() + decoded).unwrap_or(i32::MAX);
+        batch.clear();
+        batch
+            .add(token, pos, &[0], true)
+            .map_err(|err| unavailable(format!("llama.cpp batch failed: {err}")))?;
+        ctx.decode(&mut batch)
+            .map_err(|err| unavailable(format!("llama.cpp decode failed: {err}")))?;
+        decoded += 1;
+    }
+    let decode_secs = decode_started.elapsed().as_secs_f64();
+
+    let decode_tok_s = if decoded > 1 && decode_secs > 0.0 {
+        (decoded as f64 - 1.0) / decode_secs
+    } else {
+        0.0
+    };
+    let prefill_tok_s = if prefill_secs > 0.0 {
+        prompt_tokens.len() as f64 / prefill_secs
+    } else {
+        0.0
+    };
+    Ok(BenchTiming {
+        prefill_tok_s,
+        decode_tok_s,
+        ttft_ms,
+    })
+}
+
 /// Calibration runner (ADR-0008 §6): measures each candidate config
 /// (CPU thread counts, plus a GPU-offload entry when this build has a
-/// GPU backend) and returns one [`BackendBench`] per candidate. A
-/// candidate that fails to load, generate, or answer the correctness
+/// GPU backend) and returns one [`BackendBench`] per candidate. The
+/// correctness probe ("What is 2 + 2?") runs strictly on the production
+/// generation path; speed timing comes from the dedicated
+/// [`run_candidate_bench`] pass and is never derived from the 1-token
+/// math probe. A candidate that fails to load, generate, or answer the
 /// probe is reported with `load_ok`/`correct_text` false — speed can
 /// never rescue wrong answers (the selection policy enforces that).
 pub fn benchmark_text_model(model_path: &str, thread_counts: &[u32]) -> Vec<BackendBench> {
@@ -871,22 +1081,28 @@ pub fn benchmark_text_model(model_path: &str, thread_counts: &[u32]) -> Vec<Back
                 max_tokens: 32,
                 ..LlamaConfig::default()
             };
+            // Correctness probe: production path, strictly text.
             let probe = crate::prompt::build_chat_prompt(
                 "You are a helpful assistant. Answer concisely.",
                 BENCH_PROMPT,
                 false,
             );
-            match generate_measured(model_path, &probe, &config, 0.0) {
-                Ok(stats) => BackendBench {
+            let correct_text = match generate_measured(model_path, &probe, &config, 0.0) {
+                Ok(stats) => stats.text.contains(BENCH_EXPECTED),
+                Err(_) => false,
+            };
+            // Speed: dedicated warmup + forced-decode timed pass.
+            match run_candidate_bench(model_path, &config) {
+                Ok(timing) => BackendBench {
                     backend: kind,
                     threads,
                     gpu_layers: (kind == BackendKind::Cpu).then_some(0).or(Some(gpu_layers)),
                     load_ok: true,
-                    prefill_tok_s: per_second(stats.prompt_tokens, stats.prefill_ms),
-                    decode_tok_s: per_second(stats.generated_tokens, stats.decode_ms),
-                    time_to_first_token_ms: stats.time_to_first_token_ms,
+                    prefill_tok_s: timing.prefill_tok_s,
+                    decode_tok_s: timing.decode_tok_s,
+                    time_to_first_token_ms: timing.ttft_ms,
                     peak_rss_kib: peak_rss_kib(),
-                    correct_text: stats.text.contains(BENCH_EXPECTED),
+                    correct_text,
                     // Vision probe lands with the mtmd slice (slice 5).
                     correct_vision: None,
                 },
@@ -905,13 +1121,6 @@ pub fn benchmark_text_model(model_path: &str, thread_counts: &[u32]) -> Vec<Back
             }
         })
         .collect()
-}
-
-fn per_second(tokens: usize, ms: u64) -> f64 {
-    if tokens == 0 || ms == 0 {
-        return 0.0;
-    }
-    tokens as f64 / (ms as f64 / 1000.0)
 }
 
 /// Peak RSS (KiB) from /proc/self/status where available (Linux /
