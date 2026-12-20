@@ -20,15 +20,17 @@ pipeline. Everything here is strictly tooling: the receiver lives in
   single top-level `engineForModelFile(fileName)` helper (no duplicated
   extension checks): llama.cpp cases run
   `TransportHandle.processAndApplyCapture`; the experimental branch
-  routes `.litertlm` bundles through a service-owned
+  routes `.litertlm` bundles through a process-scoped
   `LiteRtEngineDriver` + `processAndApplyCaptureWithDriver` (compiled
-  cache under `cacheDir/litert_cache`, released on `clear_cache`,
-  engine switch, and `onDestroy`). The optional `model` extra accepts
+  cache under `cacheDir/litert_cache`; warm across `stopSelfResult()`
+  restarts, released only on `clear_cache`, engine switch, or process
+  kill). The optional `model` extra accepts
   catalog GGUF ids, `gemma4-e2b-experimental`, or an installed
   `.litertlm` bundle name under `models/litert/`; a missing bundle is
   an honest error result, never a silent downgrade. Each result JSON
   carries `engine` (`llama.cpp` / `litert-lm`), `model`, real
-  `wall_ms`, and — llama.cpp only — prefill/decode/prefix telemetry
+  `wall_ms`, the Stage 1 gate fields on BOTH engines, and —
+  llama.cpp only — prefill/decode/prefix telemetry
   (LiteRT rows report null timings + `"n/a"` prefix source;
   `resetDebugRunTelemetry()` runs before every case so stale values
   never leak). Results are written atomically to app-owned
