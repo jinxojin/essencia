@@ -46,6 +46,29 @@
         "expect_contains": ["plants"],
         "expect_not_contains": ["dentist", "the user"]
       }
+    },
+    {
+      "id": "disk_prefix_cold",
+      "text": "Water the plants tomorrow after lunch",
+      "clear_cache": true,
+      "expect": {
+        "expect_discarded": false,
+        "expect_contains": ["plants"],
+        "expect_prefix_cache_hit": false
+      }
+    },
+    {
+      "id": "disk_prefix_warm_after_kill",
+      "text": "Water the plants tomorrow after lunch",
+      "force_stop_before": true,
+      "clear_cache": false,
+      "expect": {
+        "expect_discarded": false,
+        "expect_contains": ["plants"],
+        "expect_prefix_cache_hit": true,
+        "expect_prefill_lt_case": "disk_prefix_cold",
+        "expect_match_output_case": "disk_prefix_cold"
+      }
     }
   ]
 }

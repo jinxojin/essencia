@@ -1,12 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Debug-only automated capture harness (tools/device_bench):
-     registers the DEBUG_CAPTURE receiver used by the stdlib Python
-     adb runner for headless fixture sweeps. Lives strictly in the
-     debug source set, so release manifests never carry it and the
-     release build has no such surface. exported=true is required
-     for `adb shell am broadcast`; the debug applicationId
-     (dev.essencia.mobile.debug) keeps this off any production
-     install. -->
+     registers the DEBUG_CAPTURE receiver (hand-off only — it never
+     runs inference inline) and the DebugCaptureService that executes
+     the fixture runs sequentially in the foreground, so dense cold
+     vision+LLM cases can never hit the ~60s goAsync() broadcast ANR.
+     Both live strictly in the debug source set, so release manifests
+     never carry them and the release build has no such surface. The
+     receiver stays exported=true for `adb shell am broadcast`; the
+     service is exported=false (internal hand-off only). The debug
+     applicationId (dev.essencia.mobile.debug) keeps this off any
+     production install. foregroundServiceType=dataSync matches the
+     main manifest's FOREGROUND_SERVICE_DATA_SYNC permission. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <receiver
@@ -16,5 +20,9 @@
                 <action android:name="dev.essencia.mobile.DEBUG_CAPTURE" />
             </intent-filter>
         </receiver>
+        <service
+            android:name="dev.essencia.mobile.debug.DebugCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 </manifest>

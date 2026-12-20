@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Stdlib-only adb driver for the debug-only capture harness.
 
-Pushes the fixture PNGs to the debug app's external harness dir,
-broadcasts ``dev.essencia.mobile.DEBUG_CAPTURE`` for every case in
+Streams the fixture PNGs into the debug app's OWNED internal harness
+dir ``files/debug_harness/`` (created/read/written via ``run-as <pkg>``
+so the app UID never hits EACCES on shell-owned storage), broadcasts
+``dev.essencia.mobile.DEBUG_CAPTURE`` for every case in
 ``fixtures.json`` (in file order — cold/warm pairs depend on it),
-polls for each atomic ``results/<run_id>.json``, pulls them into
-``runs/<timestamp>/``, runs the assertions, and prints a compact
-Markdown scoreboard. Exits non-zero on any device, run, or assertion
-failure.
+polls each atomic ``results/<run_id>.json``, pulls it back with raw
+binary ``adb exec-out`` bytes into ``runs/<timestamp>/``, runs the
+assertions, and prints a compact Markdown scoreboard. Exits non-zero
+on any device, run, or assertion failure.
 
 Requires only the Python 3 standard library and an ``adb`` binary on
 PATH. ``--self-test`` exercises the assertion engine offline (no
@@ -16,6 +18,7 @@ device needed).
 
 import argparse
 import json
+import shlex
 import subprocess
 import sys
 import time
@@ -26,7 +29,7 @@ DEFAULT_PKG = "dev.essencia.mobile.debug"
 ACTION = "dev.essencia.mobile.DEBUG_CAPTURE"
 HARNESS_DIR = "debug_harness"
 POLL_INTERVAL_S = 1.0
-DEFAULT_TIMEOUT_S = 120.0
+DEFAULT_TIMEOUT_S = 180.0
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 RUNS_ROOT = Path(__file__).resolve().parent / "runs"
 
@@ -37,12 +40,26 @@ RUNS_ROOT = Path(__file__).resolve().parent / "runs"
 
 
 def adb(args, serial=None, timeout=30):
-    """Run one adb command; returns the CompletedProcess."""
+    """Run one adb command in text mode; returns the CompletedProcess."""
     cmd = ["adb"]
     if serial:
         cmd += ["-s", serial]
     cmd += args
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+
+def adb_bytes(args, serial=None, timeout=30, input=None):
+    """Run one adb command in raw binary mode (no text decoding).
+
+    Used for fixture push (stdin bytes) and result pull (stdout bytes)
+    so PNG/WAV payloads and UTF-8 JSON are never mangled. Returns the
+    CompletedProcess with ``capture_output=True`` and no ``text=True``.
+    """
+    cmd = ["adb"]
+    if serial:
+        cmd += ["-s", serial]
+    cmd += args
+    return subprocess.run(cmd, capture_output=True, input=input, timeout=timeout)
 
 
 def attached_devices():
@@ -57,20 +74,39 @@ def attached_devices():
 
 
 def harness_paths(pkg):
-    base = f"/sdcard/Android/data/{pkg}/files/{HARNESS_DIR}"
+    """App-owned harness dirs, relative to the app's data directory
+    (what ``run-as <pkg>`` sees as its cwd). Never shell-owned external
+    storage — that is what caused the EACCES bug."""
+    base = f"files/{HARNESS_DIR}"
     return {"base": base, "fixtures": f"{base}/fixtures", "results": f"{base}/results"}
 
 
 def push_fixtures(serial, pkg, fixtures_dir):
-    """Push every fixture file (PNGs, JSON) into the device harness dir."""
+    """Create the app-owned harness dirs, then stream every fixture file
+    (PNGs, WAVs, JSON) in as raw binary stdin through run-as."""
     paths = harness_paths(pkg)
+    res = adb(
+        ["shell", "run-as", pkg, "mkdir", "-p", paths["fixtures"], paths["results"]],
+        serial,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"run-as mkdir failed: {res.stderr.strip()}")
     pushed = []
     for local in sorted(fixtures_dir.iterdir()):
         if not local.is_file() or local.name == "README.md":
             continue
-        res = adb(["push", str(local), f"{paths['fixtures']}/{local.name}"], serial)
+        remote = shlex.quote(f"{paths['fixtures']}/{local.name}")
+        res = adb_bytes(
+            ["exec-in", "run-as", pkg, "sh", "-c", f"cat > {remote}"],
+            serial,
+            timeout=120,
+            input=local.read_bytes(),
+        )
         if res.returncode != 0:
-            raise RuntimeError(f"adb push {local.name} failed: {res.stderr.strip()}")
+            raise RuntimeError(
+                f"fixture push {local.name} failed: "
+                f"{res.stderr.decode('utf-8', 'replace').strip()}"
+            )
         pushed.append(local.name)
     return pushed
 
@@ -78,39 +114,62 @@ def push_fixtures(serial, pkg, fixtures_dir):
 def clear_results(serial, pkg):
     paths = harness_paths(pkg)
     adb(
-        ["shell", f"rm -f {paths['results']}/*.json {paths['results']}/*.tmp"],
+        ["shell", "run-as", pkg, "sh", "-c",
+         shlex.quote(f"rm -f {paths['results']}/*.json {paths['results']}/*.tmp")],
         serial,
     )
 
 
 def broadcast_case(serial, pkg, case):
     cmd = ["shell", "am", "broadcast", "-p", pkg, "-a", ACTION,
-           "--es", "run_id", case["id"]]
+           "--es", "run_id", shlex.quote(case["id"])]
     for extra in ("image", "audio", "text", "model"):
         value = case.get(extra)
         if value:
-            cmd += ["--es", extra, str(value)]
+            cmd += ["--es", extra, shlex.quote(str(value))]
     if case.get("clear_cache"):
         cmd += ["--ez", "clear_cache", "true"]
-    res = adb(cmd, serial)
+    # The receiver hands off to DebugCaptureService and returns
+    # immediately (no goAsync() held across inference — that was the
+    # 60s broadcast ANR), so this returns fast; the generous timeout
+    # is belt-and-braces for slow broadcast delivery.
+    res = adb(cmd, serial, timeout=180)
     if res.returncode != 0:
         raise RuntimeError(f"broadcast {case['id']} failed: {res.stderr.strip()}")
 
 
+def force_stop(serial, pkg):
+    """Kill the app process outright (a cold start, like Settings >
+    Force stop) so the next case proves the disk tier of the prefix
+    cache survives process death. The 2s settle keeps the following
+    broadcast from racing the process teardown."""
+    res = adb(["shell", "am", "force-stop", pkg], serial)
+    if res.returncode != 0:
+        raise RuntimeError(f"force-stop {pkg} failed: {res.stderr.strip()}")
+    time.sleep(2)
+
+
 def wait_for_result(serial, pkg, run_id, timeout_s):
     """Poll for the atomic result file; returns its remote path or None."""
-    remote = f"{harness_paths(pkg)['results']}/{run_id}.json"
+    paths = harness_paths(pkg)
+    remote = f"{paths['results']}/{run_id}.json"
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
-        if adb(["shell", "test", "-f", remote], serial).returncode == 0:
+        res = adb(["shell", "run-as", pkg, "test", "-f", remote], serial)
+        if res.returncode == 0:
             return remote
         time.sleep(POLL_INTERVAL_S)
     return None
 
 
-def pull_result(serial, remote, local):
-    res = adb(["pull", remote, str(local)], serial, timeout=60)
-    return res.returncode == 0
+def pull_result(serial, pkg, remote, local):
+    """Pull one result as raw bytes via `exec-out run-as cat` and write
+    them straight to disk (no text mode, so JSON bytes stay intact)."""
+    res = adb_bytes(["exec-out", "run-as", pkg, "cat", remote], serial, timeout=60)
+    if res.returncode != 0:
+        return False
+    local.write_bytes(res.stdout)
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -160,9 +219,13 @@ def check_case(case, result, results_by_id):
             failures.append(
                 f"ai_discarded_image={actual!r}, expected {expect['expect_discarded']!r}"
             )
-    if expect.get("expect_prefix_cache_hit"):
-        if (result.get("timings") or {}).get("prefix_cache_hit") is not True:
-            failures.append("timings.prefix_cache_hit is not true")
+    if "expect_prefix_cache_hit" in expect:
+        actual = (result.get("timings") or {}).get("prefix_cache_hit")
+        if actual is not expect["expect_prefix_cache_hit"]:
+            failures.append(
+                f"timings.prefix_cache_hit={actual!r}, "
+                f"expected {expect['expect_prefix_cache_hit']!r}"
+            )
     reference = expect.get("expect_prefill_lt_case")
     if reference:
         this_prefill = (result.get("timings") or {}).get("prefill_ms")
@@ -173,10 +236,23 @@ def check_case(case, result, results_by_id):
                 f"prefill comparison unavailable (this={this_prefill!r}, "
                 f"{reference}={ref_prefill!r})"
             )
-        elif not this_prefill < ref_prefill:
+        elif not int(this_prefill) < int(ref_prefill):
             failures.append(
                 f"prefill_ms {this_prefill} not < {reference} {ref_prefill}"
             )
+    match_reference = expect.get("expect_match_output_case")
+    if match_reference:
+        # Extraction parity across a process kill: the warm run's
+        # user-visible stage-2 fields must equal the reference case's
+        # exactly (a disk-tier restore that drifts is a real failure).
+        ref_stage2 = (results_by_id.get(match_reference) or {}).get("stage2_output") or {}
+        this_stage2 = result.get("stage2_output") or {}
+        for field in ("title", "summary", "tasks"):
+            if this_stage2.get(field) != ref_stage2.get(field):
+                failures.append(
+                    f"stage2_output.{field} {this_stage2.get(field)!r} != "
+                    f"{match_reference} {ref_stage2.get(field)!r}"
+                )
     return not failures, failures
 
 
@@ -229,7 +305,17 @@ def self_test():
         "timings": {"prefill_ms": 300, "decode_ms": 900, "prefix_cache_hit": True},
     }
     cold = {"run_id": "t0", "timings": {"prefill_ms": 900}}
-    results = {"t0": cold}
+    ref = {"run_id": "t0ref", "ok": True, "stage2_output": {
+        "title": "Water plants",
+        "summary": "s",
+        "tasks": [{"title": "water plants", "due_label": "", "status": "upcoming"}],
+    }}
+    matched = {"ok": True, "stage2_output": {
+        "title": "Water plants",
+        "summary": "s",
+        "tasks": [{"title": "water plants", "due_label": "", "status": "upcoming"}],
+    }}
+    results = {"t0": cold, "t0ref": ref}
     checks = [
         ({"id": "a", "expect": {"expect_contains": ["bramble"],
                                 "expect_not_contains": ["the user"],
@@ -245,6 +331,17 @@ def self_test():
          {**good, "timings": {"prefill_ms": 1200, "prefix_cache_hit": True}}, False),
         ({"id": "i", "expect": {"expect_prefill_lt_case": "missing"}}, good, False),
         ({"id": "j", "expect": {}}, {"ok": False, "error": "boom"}, False),
+        # Cold-seed expectation: prefix_cache_hit must be exactly false.
+        ({"id": "k", "expect": {"expect_prefix_cache_hit": False}},
+         {**good, "timings": {"prefill_ms": 900, "prefix_cache_hit": False}}, True),
+        ({"id": "l", "expect": {"expect_prefix_cache_hit": False}},
+         {**good, "timings": {"prefill_ms": 300, "prefix_cache_hit": True}}, False),
+        # Output-parity across a process kill: stage2 title/summary/tasks
+        # must equal the reference case exactly.
+        ({"id": "m", "expect": {"expect_match_output_case": "t0ref"}}, matched, True),
+        ({"id": "n", "expect": {"expect_match_output_case": "t0ref"}},
+         {**matched, "stage2_output": {**matched["stage2_output"], "title": "Other"}}, False),
+        ({"id": "o", "expect": {"expect_match_output_case": "missing"}}, matched, False),
     ]
     failures = 0
     for case, result, want_ok in checks:
@@ -327,6 +424,8 @@ def main(argv=None):
     for case in cases:
         run_id = case["id"]
         try:
+            if case.get("force_stop_before"):
+                force_stop(serial, args.pkg)
             broadcast_case(serial, args.pkg, case)
             remote = wait_for_result(serial, args.pkg, run_id, args.timeout)
             if remote is None:
@@ -337,7 +436,7 @@ def main(argv=None):
                 })
                 continue
             local = out_dir / f"{run_id}.json"
-            if not pull_result(serial, remote, local):
+            if not pull_result(serial, args.pkg, remote, local):
                 rows.append({"id": run_id, "ok": False,
                              "failures": ["adb pull failed"], "result": {}})
                 continue
