@@ -72,89 +72,9 @@ class ModelsControllerTest {
     }
 
     @Test
-    fun slotRows_coverAllTasksInOrderWithMissingLabelAndVisionHint() {
-        val custom = CustomModel(
-            displayName = "Big custom",
-            fileName = "big.gguf",
-            kind = CustomModelKind.GGUF,
-            sizeBytes = 10,
-        )
-        val preset = ModelPreset(
-            id = "p1",
-            name = "Big",
-            textRef = "custom:big.gguf",
-            speechRef = null,
-            visionRef = "missing-projector",
-        )
-        val rows = buildModelSlotRows(
-            preset = preset,
-            customs = listOf(custom),
-            missingRefs = setOf("missing-projector"),
-        )
-        assertEquals(
-            listOf(ModelTask.TEXT, ModelTask.SPEECH, ModelTask.VISION),
-            rows.map { it.task },
-        )
-        val text = rows[0]
-        assertEquals("Big custom", text.name)
-        assertEquals("Big custom", text.label)
-        assertFalse(text.missing)
-        assertNull(text.hint)
-
-        val speech = rows[1]
-        assertEquals("Not set", speech.name)
-        assertEquals("Not set", speech.label)
-        assertFalse(speech.missing)
-        assertNull(speech.hint)
-
-        val vision = rows[2]
-        assertEquals("missing-projector", vision.name)
-        assertEquals("missing-projector (missing)", vision.label)
-        assertTrue(vision.missing)
-        assertEquals("Must match the text model", vision.hint)
-    }
-
-    @Test
-    fun slotCandidates_useInstalledSnapshotAndPairingGuard() {
-        val lite = ModelCatalog.PACKS.first { it.id == "lite" }
-        val standard = ModelCatalog.PACKS.first { it.id == "standard" }
-        val liteVision = lite.models.first { it.task == ModelTask.VISION }
-        val standardVision = standard.models.first { it.task == ModelTask.VISION }
-        val liteText = lite.models.first { it.task == ModelTask.TEXT }
-        val preset = ModelPreset(
-            id = "p1",
-            name = "Lite",
-            textRef = liteText.id,
-            speechRef = null,
-            visionRef = null,
-        )
-        val custom = CustomModel(
-            displayName = "My speech",
-            fileName = "speech.bin",
-            kind = CustomModelKind.WHISPER_BIN,
-            sizeBytes = 10,
-        )
-        val candidates = buildSlotCandidates(
-            preset = preset,
-            task = ModelTask.VISION,
-            customs = listOf(custom),
-            installedIds = setOf(liteVision.id, standardVision.id),
-        )
-        val byRef = candidates.associateBy { it.ref }
-        val liteCandidate = byRef[liteVision.id]!!
-        val standardCandidate = byRef[standardVision.id]!!
-        assertTrue(liteCandidate.enabled)
-        assertFalse(standardCandidate.enabled)
-        assertTrue(candidates.any { it.ref == null && it.label == "Not set" })
-        // Whisper custom is not offered for the vision task.
-        assertFalse(candidates.any { it.ref == ModelRegistry.customRef(custom.fileName) })
-    }
-
-    @Test
     fun switchingFromBenchedPackToUnbenchedConfigRefreshesBenchAndAllowsAutoBench() {
         val lite = ModelCatalog.PACKS.first { it.id == "lite" }
         val standard = ModelCatalog.PACKS.first { it.id == "standard" }
-        val liteText = lite.models.first { it.task == ModelTask.TEXT }
         val liteState = ModelsUiState(
             selectedPackId = lite.id,
             activeConfigKey = "pack:${lite.id}",
@@ -180,17 +100,9 @@ class ModelsControllerTest {
         )
 
         // Switching to an unbenched preset likewise resets benchSummary.
-        val preset = ModelPreset(
-            id = "p1",
-            name = "Standard",
-            textRef = liteText.id,
-            speechRef = null,
-            visionRef = null,
-        )
         val presetState = standardState.withConfigRefresh(
-            activeConfigKey = "preset:${preset.id}",
+            activeConfigKey = "preset:p1",
             benchSummary = null,
-            presets = listOf(preset),
         )
         assertEquals("preset:p1", presetState.activeConfigKey)
         assertNull(presetState.benchSummary)
@@ -367,7 +279,82 @@ class ModelsControllerTest {
     }
 
     @Test
-    fun chooseSlotTextChangeResetsBenchThreadsPair() {
+    fun tierSwitchResetsBenchCalibrationOnlyOnRealModelChange() {
+        val filesDir = tempDir()
+        val customDir = File(filesDir, "models/custom").apply { mkdirs() }
+        File(customDir, "bench.gguf").writeBytes(byteArrayOf(1))
+        val context = FakeModelsContext(filesDir)
+        val registry = ModelRegistry(context)
+        registry.addCustom(
+            CustomModel(
+                displayName = "Bench",
+                fileName = "bench.gguf",
+                kind = CustomModelKind.GGUF,
+                sizeBytes = 1,
+            ),
+        )
+        // Seed calibration for the default pack:lite configuration.
+        registry.benchSummary = "4 threads · cpu"
+        registry.benchBackend = "cpu"
+        registry.benchThreads = 4
+        registry.benchThreadsBatch = 2
+        // No transport: no auto-bench re-persists over the assertions.
+        val controller = ModelsController(
+            context = context,
+            scope = CoroutineScope(Job() + Dispatchers.Default),
+            transport = null,
+            onActiveConfigChange = {},
+        )
+        val lite = ModelCatalog.PACKS.first { it.id == "lite" }
+
+        // No-op re-select of the already-active Lite tier keeps the
+        // calibration and the persisted engine untouched.
+        controller.usePack(lite)
+        assertEquals("4 threads · cpu", registry.benchSummary)
+        assertEquals(4, registry.benchThreads)
+        assertEquals(2, registry.benchThreadsBatch)
+        assertEquals(
+            InferenceEngine.LLAMA_STABLE,
+            EngineConfigStore.load(context).engine,
+        )
+
+        // Switching to Recommended changes the active text model: the
+        // calibration resets and the engine routes to LiteRT-LM with
+        // the built-in bundle selection.
+        controller.useRecommendedTier()
+        assertNull(registry.benchSummary)
+        assertNull(registry.benchBackend)
+        assertEquals(0, registry.benchThreads)
+        assertEquals(0, registry.benchThreadsBatch)
+        assertEquals(
+            InferenceEngine.LITERT_EXPERIMENTAL,
+            EngineConfigStore.load(context).engine,
+        )
+        assertEquals(
+            LiteRtPreset.ID,
+            EngineConfigStore.load(context).activeLiteRtPresetId,
+        )
+
+        // No-op re-select of Recommended keeps the cleared calibration.
+        controller.useRecommendedTier()
+        assertEquals(0, registry.benchThreads)
+        assertEquals(0, registry.benchThreadsBatch)
+
+        // Switching to a custom GGUF changes the text model again: the
+        // engine routes back to Stable (deterministic routing) and the
+        // calibration stays reset.
+        controller.useCustomTextFile("bench.gguf")
+        assertEquals(0, registry.benchThreads)
+        assertEquals(0, registry.benchThreadsBatch)
+        assertEquals(
+            InferenceEngine.LLAMA_STABLE,
+            EngineConfigStore.load(context).engine,
+        )
+        filesDir.deleteRecursively()
+    }
+
+    @Test
+    fun customTextFileSwitchResetsBenchOnlyWhenFileChanges() {
         val filesDir = tempDir()
         val customDir = File(filesDir, "models/custom").apply { mkdirs() }
         File(customDir, "bench.gguf").writeBytes(byteArrayOf(1))
@@ -390,31 +377,38 @@ class ModelsControllerTest {
                 sizeBytes = 2,
             ),
         )
-        registry.addPreset(
-            ModelPreset(
-                id = "p1",
-                name = "Bench cfg",
-                textRef = "custom:bench.gguf",
-                speechRef = null,
-                visionRef = null,
-            ),
-        )
-        registry.activatePreset("p1")
-        registry.benchThreads = 2
-        registry.benchThreadsBatch = 4
-        // No transport: the reset assertions stay synchronous (no
-        // auto-bench would re-persist over them).
+        // No transport: resets stay synchronous (no auto-bench).
         val controller = ModelsController(
             context = context,
             scope = CoroutineScope(Job() + Dispatchers.Default),
             transport = null,
             onActiveConfigChange = {},
         )
-        controller.chooseSlot("p1", ModelTask.TEXT, "custom:other.gguf")
+        // First custom selection activates a synthesized preset.
+        controller.useCustomTextFile("bench.gguf")
+        registry.benchSummary = "cpu · 2d/4p thread(s)"
+        registry.benchThreads = 2
+        registry.benchThreadsBatch = 4
+        val activeKeyAfterFirst = controller.state.value.activeConfigKey
+        assertTrue(activeKeyAfterFirst.startsWith("preset:"))
+
+        // No-op re-select of the same file keeps the calibration.
+        controller.useCustomTextFile("bench.gguf")
+        assertEquals("cpu · 2d/4p thread(s)", registry.benchSummary)
+        assertEquals(2, registry.benchThreads)
+        assertEquals(4, registry.benchThreadsBatch)
+
+        // Switching to another custom file changes the text model:
+        // the calibration resets.
+        controller.useCustomTextFile("other.gguf")
+        assertNull(registry.benchSummary)
         assertEquals(0, registry.benchThreads)
         assertEquals(0, registry.benchThreadsBatch)
-        assertNull(registry.benchSummary)
-        assertNull(registry.benchBackend)
+        // GGUF stays on the stable engine (deterministic routing).
+        assertEquals(
+            InferenceEngine.LLAMA_STABLE,
+            EngineConfigStore.load(context).engine,
+        )
         filesDir.deleteRecursively()
     }
 

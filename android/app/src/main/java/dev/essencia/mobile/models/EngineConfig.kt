@@ -26,6 +26,21 @@ enum class InferenceEngine(val storageKey: String, val label: String) {
     }
 }
 
+/** Deterministic engine routing (2026-12-20, replaces the retired
+ *  manual engine switcher): the model file's extension decides the
+ *  engine — `.litertlm` bundles (built-in Gemma 4 E2B and imports)
+ *  route to LiteRT-LM (Experimental); everything else (GGUF packs,
+ *  custom GGUF imports) stays on llama.cpp (Stable). Pure and
+ *  unit-tested; the UI persists the result through
+ *  [EngineConfigStore.routeEngineForModelFile] so the untouched
+ *  CaptureProcessor keeps reading the same two persisted fields. */
+fun engineForModelFile(fileName: String): InferenceEngine =
+    if (LiteRtImport.isLitertFile(fileName)) {
+        InferenceEngine.LITERT_EXPERIMENTAL
+    } else {
+        InferenceEngine.LLAMA_STABLE
+    }
+
 /**
  * The Gemma 4 E2B experimental preset (LiteRT-LM only): a single
  * `.litertlm` bundle (text + vision) under the engine-scoped
@@ -372,6 +387,32 @@ object EngineConfigStore {
         return next
     }
 
+    /** Auto-routing persistence (2026-12-20): derive the engine from
+      *  the selected model file via [engineForModelFile] and persist
+      *  it. `.litertlm` -> LITERT_EXPERIMENTAL plus the active bundle
+      *  selection (CaptureProcessor reads both fields); the built-in
+      *  bundle file routes to the built-in preset id, imports to their
+      *  file name. GGUF -> LLAMA_STABLE with the LiteRT selection
+      *  untouched (it is ignored under llama.cpp). */
+    fun routeEngineForModelFile(context: Context, fileName: String): EngineConfig {
+        val engine = engineForModelFile(fileName)
+        val current = load(context)
+        val next = current.copy(
+            engine = engine,
+            activeLiteRtPresetId = if (engine == InferenceEngine.LITERT_EXPERIMENTAL) {
+                if (fileName == LiteRtPreset.FILE_NAME) {
+                    LiteRtPreset.ID
+                } else {
+                    LiteRtImport.sanitizeActivePresetId(fileName)
+                }
+            } else {
+                current.activeLiteRtPresetId
+            },
+        )
+        save(context, next)
+        return next
+    }
+
     /** Remove an imported `.litertlm` bundle (custom import,
       *  2026-12-20): deletes the copied file under `models/litert/` —
       *  the built-in Gemma 4 E2B bundle is never touched — and reverts
@@ -394,4 +435,52 @@ object EngineConfigStore {
 
     private fun prefs(context: Context) = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+}
+
+/** Safe unused-file cleanup for the Local Models storage card
+ *  (2026-12-20): deletes only `.part` download temp files and custom
+ *  files no selection references — never the built-in Gemma 4 E2B
+ *  bundle, never the active LiteRT selection, and never anything the
+ *  caller marks referenced (active/preset model files). Pure planning
+ *  + disk apply, unit-tested on the JVM. */
+object UnusedModelFiles {
+
+    /** Absolute paths of the custom/imported model files under the
+      *  storage root, excluding the built-in bundle (which is only
+      *  deleted through its own Download/Delete row, never cleanup). */
+    private fun customFileCandidates(modelsDir: File): List<File> {
+        val custom = File(modelsDir, "custom")
+        val litert = LiteRtPreset.storageDir(modelsDir)
+        val fromCustom = custom.listFiles()?.filter { it.isFile } ?: emptyList()
+        val fromLitert = litert.listFiles()?.filter {
+            it.isFile && it.name != LiteRtPreset.FILE_NAME
+        } ?: emptyList()
+        return fromCustom + fromLitert
+    }
+
+    /** Files safe to delete right now: every `.part` temp file under
+      *  the storage root, plus custom/imported files whose name is not
+      *  in [referencedFileNames] (active tier, preset slots, speech
+      *  slot, and the active LiteRT bundle are all passed in by the
+      *  caller). The built-in Gemma 4 E2B bundle is never a candidate,
+      *  and `.part` files are listed once even inside custom/litert. */
+    fun planCleanup(modelsDir: File, referencedFileNames: Set<String>): List<File> {
+        val parts = modelsDir.walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".part") }
+            .toList()
+        val partNames = parts.mapTo(mutableSetOf()) { it.name }
+        val unusedCustoms = customFileCandidates(modelsDir)
+            .filter { it.name !in referencedFileNames && it.name !in partNames }
+        return parts + unusedCustoms
+    }
+
+    /** Apply [planCleanup]: deletes every planned file and returns how
+      *  many were actually removed (IO — callers run it off the main
+      *  thread). */
+    fun applyCleanup(modelsDir: File, referencedFileNames: Set<String>): Int {
+        val plan = planCleanup(modelsDir, referencedFileNames)
+        var removed = 0
+        plan.forEach { if (it.delete()) removed++ }
+        return removed
+    }
 }

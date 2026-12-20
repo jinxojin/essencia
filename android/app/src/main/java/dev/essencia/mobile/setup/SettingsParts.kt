@@ -103,7 +103,7 @@ internal enum class SetupPage(
         dev.essencia.mobile.R.drawable.ic_appearance,
     ),
     LocalAi(
-        "Local AI",
+        "Local Models",
         "Processing & model packs",
         dev.essencia.mobile.R.drawable.ic_brain,
     ),

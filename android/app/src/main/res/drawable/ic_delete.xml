@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Solid trash can (system tints the fill); quiet delete
+         affordance on the active model rows. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M9.4,3.2 L14.6,3.2 L15.8,4.4 L20,4.4 L20,6.4 L4,6.4 L4,4.4 L8.2,4.4 Z M6,8.4 L18,8.4 L18,19.2 C18,20.4 17,21.4 15.8,21.4 L8.2,21.4 C7,21.4 6,20.4 6,19.2 Z" />
+</vector>

@@ -4,7 +4,7 @@
     android:viewportWidth="24"
     android:viewportHeight="24">
     <!-- Top-down brain: lobed outline with center groove and squiggle
-         cutouts (system tints the fill); Settings > Local AI row glyph. -->
+         cutouts (system tints the fill); Settings > Local Models row glyph. -->
     <path
         android:fillColor="#FFFFFF"
         android:fillType="evenOdd"

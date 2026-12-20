@@ -18,30 +18,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import uniffi.essencia_mobile.TransportHandle
 
-/** One task slot as rendered in a preset card or its configure sheet. */
-data class ModelSlotRow(
-    val task: ModelTask,
-    val ref: String?,
-    val name: String,
-    val missing: Boolean,
-    val hint: String?,
-) {
-    /** Display label, marking a missing file without extra lookups. */
-    val label: String get() = if (missing) "$name (missing)" else name
-}
+/** Name of the dedicated preset carrying the active Whisper
+ *  (speech) selection — the Speech card activates it internally. */
+internal const val SPEECH_PRESET_NAME = "Speech"
 
-/** One selectable entry in the preset slot picker sheet. */
-data class ModelSlotCandidate(
-    val ref: String?,
-    val label: String,
-    val enabled: Boolean,
-)
-
-/** Display name for a preset slot ref, or "Not set". */
+/** Display name for a slot ref (catalog id or `custom:<file>`), or
+ *  "Not set" — shared by the speech row and file lists. */
 internal fun slotDisplayName(ref: String?, customs: List<CustomModel>): String {
     if (ref == null) return "Not set"
     return if (ref.startsWith("custom:")) {
@@ -49,71 +34,6 @@ internal fun slotDisplayName(ref: String?, customs: List<CustomModel>): String {
         customs.firstOrNull { it.fileName == fileName }?.displayName ?: ref
     } else {
         ModelCatalog.modelById(ref)?.displayName ?: ref
-    }
-}
-
-/**
- * Builds the task list shared by the expanded preset card and the
- * configuring-preset modal sheet. Pure snapshot data — no disk IO.
- */
-internal fun buildModelSlotRows(
-    preset: ModelPreset,
-    customs: List<CustomModel>,
-    missingRefs: Set<String>,
-): List<ModelSlotRow> = ModelTask.entries.map { task ->
-    val ref = preset.refFor(task)
-    ModelSlotRow(
-        task = task,
-        ref = ref,
-        name = slotDisplayName(ref, customs),
-        missing = ref != null && ref in missingRefs,
-        hint = if (task == ModelTask.VISION && ref != null) {
-            "Must match the text model"
-        } else {
-            null
-        },
-    )
-}
-
-/** Picker candidates built from the installed-file snapshot and pairing guard. */
-internal fun buildSlotCandidates(
-    preset: ModelPreset,
-    task: ModelTask,
-    customs: List<CustomModel>,
-    installedIds: Set<String>,
-): List<ModelSlotCandidate> {
-    val otherPackId = ModelRegistry.catalogPackIdForRef(
-        when (task) {
-            ModelTask.TEXT -> preset.visionRef
-            ModelTask.VISION -> preset.textRef
-            ModelTask.SPEECH -> null
-        },
-    )
-    return buildList {
-        add(ModelSlotCandidate(ref = null, label = "Not set", enabled = true))
-        customs.filter { ModelImport.kindSupportsTask(it.kind, task) }.forEach { custom ->
-            add(
-                ModelSlotCandidate(
-                    ref = ModelRegistry.customRef(custom.fileName),
-                    label = custom.displayName,
-                    enabled = true,
-                ),
-            )
-        }
-        ModelCatalog.PACKS.forEach { pack ->
-            pack.models
-                .filter { it.task == task && it.id in installedIds }
-                .forEach { model ->
-                    val enabled = otherPackId == null || pack.id == otherPackId
-                    add(
-                        ModelSlotCandidate(
-                            ref = model.id,
-                            label = model.displayName,
-                            enabled = enabled,
-                        ),
-                    )
-                }
-        }
     }
 }
 
@@ -148,8 +68,8 @@ internal object ModelsDiskProbe {
     }
 
     /** Ensure [dir] (or an existing ancestor) exists before querying
-     *  `usableSpace`: Android returns `0L` for uncreated directories,
-     *  which falsely blocked downloads on fresh installs. */
+      *  `usableSpace`: Android returns `0L` for uncreated directories,
+      *  which falsely blocked downloads on fresh installs. */
     fun availableStorageBytes(dir: File): Long {
         dir.mkdirs()
         val existing = generateSequence(dir) { it.parentFile }
@@ -159,7 +79,7 @@ internal object ModelsDiskProbe {
 }
 
 /**
- * Immutable snapshot of every value the Models UI renders.
+ * Immutable snapshot of every value the Local Models cards render.
  * Owned by [ModelsController]; Compose collects the flow and never
  * touches disk or SharedPreferences for model/existence checks.
  */
@@ -172,23 +92,29 @@ data class ModelsUiState(
     val missingRefs: Set<String> = emptySet(),
     val missingActiveTasks: Set<ModelTask> = emptySet(),
     val activeTextModelReady: Boolean = false,
-    val expandedPresets: Set<String> = emptySet(),
-    val showPresetNameSheet: Boolean = false,
-    val renamingPresetId: String? = null,
-    val presetNameDraft: String = "",
-    val presetNameError: String? = null,
-    val pickerPresetId: String? = null,
-    val pickerTask: ModelTask? = null,
-    val configuringPresetId: String? = null,
-    val pendingDeletePreset: ModelPreset? = null,
+    /** Active text-model identity for the bench-reset rule:
+      *  `pack:<id>`, `preset:<id>`, or `litert:<bundleId>`. */
+    val activeTextModelKey: String = "",
+    /** File name of the active custom text model, or null when the
+      *  active slot resolves to a built-in pack model. */
+    val activeTextFileName: String? = null,
+    /** Human name of the active speech (Whisper) model, or null. */
+    val activeSpeechModelName: String? = null,
+    /** Ref of the active speech (Whisper) slot (catalog id or
+      *  `custom:<file>`), or null when unset. */
+    val activeSpeechRef: String? = null,
+    /** Imported/sideloaded `.litertlm` bundles under `models/litert/`. */
+    val litertImports: List<LiteRtImportedModel> = emptyList(),
+    /** Built-in Gemma 4 E2B bundle downloaded at its pinned size. */
+    val litertBuiltinInstalled: Boolean = false,
+    val litertDownloading: Boolean = false,
+    val litertProgress: Float = 0f,
     val pendingDeleteCustom: CustomModel? = null,
     val pendingConsentCustom: CustomModel? = null,
-    val pendingDeletePackModel: CatalogModel? = null,
     val downloadingId: String? = null,
     val downloadProgress: Float = 0f,
     val benchRunning: Boolean = false,
     val benchSummary: String? = null,
-    val packsExpanded: Boolean = false,
     val showImportedFiles: Boolean = false,
     val message: String? = null,
     val messageIsError: Boolean = false,
@@ -204,13 +130,11 @@ internal fun ModelsUiState.withConfigRefresh(
     benchSummary: String?,
     selectedPackId: String = this.selectedPackId,
     customs: List<CustomModel> = this.customs,
-    presets: List<ModelPreset> = this.presets,
 ): ModelsUiState = copy(
     selectedPackId = selectedPackId,
     activeConfigKey = activeConfigKey,
     benchSummary = benchSummary,
     customs = customs,
-    presets = presets,
 )
 
 /** Guard shared by the UI state and [ModelsController.maybeAutoBench]. */
@@ -218,9 +142,9 @@ internal fun ModelsUiState.canAutoBench(hasTransport: Boolean): Boolean =
     !benchRunning && benchSummary == null && hasTransport
 
 /**
- * State holder for the Models screen (embedded Settings > Local AI).
- * Owns download queues, engine checks, custom import/MediaStore deletion,
- * preset CRUD, and all disk existence probes. Disk checks always run on
+ * State holder for the Local Models cards (embedded Settings > Local
+ * Models). Owns download queues, engine checks, custom import/MediaStore
+ * deletion, and all disk existence probes. Disk checks always run on
  * [ioDispatcher] and land in the immutable [ModelsUiState] snapshot.
  */
 class ModelsController(
@@ -243,6 +167,11 @@ class ModelsController(
             presets = registry.presets(),
             activeConfigKey = registry.activeConfigKey,
             benchSummary = registry.benchSummary,
+            activeTextModelKey = currentTextModelKey(),
+            activeSpeechRef = registry.slotRef(ModelTask.SPEECH),
+            activeSpeechModelName = registry.slotRef(ModelTask.SPEECH)?.let {
+                slotDisplayName(it, registry.customs())
+            },
         ),
     )
     val state: StateFlow<ModelsUiState> = _state.asStateFlow()
@@ -290,12 +219,30 @@ class ModelsController(
                         registry.resolvedModelPath(ModelTask.TEXT) != null,
                 )
             }
+            val litert = withContext(ioDispatcher) {
+                val modelFile = LiteRtPreset.modelFile(modelsDir)
+                Triple(
+                    LiteRtImport.scanImported(modelsDir),
+                    modelFile.isFile && modelFile.length() == LiteRtPreset.SIZE_BYTES,
+                    registry.slotRef(ModelTask.SPEECH),
+                )
+            }
             _state.update {
                 it.copy(
                     installedIds = snapshot.installedIds,
                     missingRefs = snapshot.missingRefs,
                     missingActiveTasks = snapshot.missingActiveTasks,
                     activeTextModelReady = snapshot.activeTextModelReady,
+                    presets = registry.presets(),
+                    litertImports = litert.first,
+                    litertBuiltinInstalled = litert.second,
+                    activeSpeechRef = litert.third,
+                    activeSpeechModelName = litert.third?.let {
+                        slotDisplayName(it, registry.customs())
+                    },
+                    activeTextModelKey = currentTextModelKey(),
+                    activeTextFileName = registry.resolvedModelPath(ModelTask.TEXT)
+                        ?.let { File(it).name },
                 )
             }
         }
@@ -304,66 +251,7 @@ class ModelsController(
     // -- Snapshot-derived helpers (no disk IO) ---------------------------
 
     fun isPackActive(packId: String): Boolean =
-        state.value.activeConfigKey == "pack:$packId"
-
-    fun isPresetActive(presetId: String): Boolean =
-        state.value.activeConfigKey == "preset:$presetId"
-
-    fun presetSlotMissing(ref: String?): Boolean =
-        ref != null && ref in state.value.missingRefs
-
-    /** Resolved display name for an active-config task slot, or null if unset. */
-    fun activeModelName(task: ModelTask): String? {
-        val current = state.value
-        val config = current.activeConfigKey
-        val ref = if (config.startsWith("preset:")) {
-            current.presets
-                .firstOrNull { it.id == config.removePrefix("preset:") }
-                ?.refFor(task)
-        } else {
-            val pack = ModelCatalog.packById(config.removePrefix("pack:"))
-                ?: ModelCatalog.PACKS.first()
-            pack.forTask(task)?.id
-        } ?: return null
-        return slotDisplayName(ref, current.customs)
-    }
-
-    fun isPresetIncomplete(preset: ModelPreset): Boolean {
-        val missing = state.value.missingRefs
-        return ModelTask.entries.any { task ->
-            val ref = preset.refFor(task)
-            ref == null || ref in missing
-        }
-    }
-
-    fun slotRows(preset: ModelPreset): List<ModelSlotRow> =
-        buildModelSlotRows(preset, state.value.customs, state.value.missingRefs)
-
-    fun pickerCandidates(
-        preset: ModelPreset,
-        task: ModelTask,
-    ): List<ModelSlotCandidate> = buildSlotCandidates(
-        preset = preset,
-        task = task,
-        customs = state.value.customs,
-        installedIds = state.value.installedIds,
-    )
-
-    fun presetSizeBytes(preset: ModelPreset): Long {
-        val customs = state.value.customs
-        return ModelTask.entries.sumOf { task ->
-            when (val ref = preset.refFor(task)) {
-                null -> 0L
-                else -> if (ref.startsWith("custom:")) {
-                    customs.firstOrNull {
-                        ModelRegistry.customRef(it.fileName) == ref
-                    }?.sizeBytes ?: 0L
-                } else {
-                    ModelCatalog.modelById(ref)?.sizeBytes ?: 0L
-                }
-            }
-        }
-    }
+        state.value.activeTextModelKey == "pack:$packId"
 
     /** "In: Big (text), Quiet (speech)" — or "Not in any preset". */
     fun usedByLine(custom: CustomModel): String {
@@ -390,81 +278,8 @@ class ModelsController(
         setMessage(null)
     }
 
-    fun togglePacksExpanded() {
-        val expanded = !_state.value.packsExpanded
-        _state.update { it.copy(packsExpanded = expanded) }
-        if (expanded) refreshInstalledModels()
-    }
-
     fun toggleShowImportedFiles() {
         _state.update { it.copy(showImportedFiles = !it.showImportedFiles) }
-    }
-
-    fun toggleExpandedPreset(presetId: String) {
-        _state.update { current ->
-            val expanded = current.expandedPresets
-            current.copy(
-                expandedPresets = if (presetId in expanded) {
-                    expanded - presetId
-                } else {
-                    expanded + presetId
-                },
-            )
-        }
-    }
-
-    fun openNewPresetSheet() {
-        _state.update {
-            it.copy(
-                renamingPresetId = null,
-                presetNameDraft = "",
-                presetNameError = null,
-                showPresetNameSheet = true,
-            )
-        }
-    }
-
-    fun openRenamePresetSheet(preset: ModelPreset) {
-        _state.update {
-            it.copy(
-                renamingPresetId = preset.id,
-                presetNameDraft = preset.name,
-                presetNameError = null,
-                showPresetNameSheet = true,
-            )
-        }
-    }
-
-    fun dismissPresetNameSheet() {
-        _state.update { it.copy(showPresetNameSheet = false) }
-    }
-
-    fun updatePresetNameDraft(value: String) {
-        _state.update { it.copy(presetNameDraft = value, presetNameError = null) }
-    }
-
-    fun openConfiguringPreset(presetId: String?) {
-        _state.update { it.copy(configuringPresetId = presetId) }
-    }
-
-    fun dismissConfiguringPreset() {
-        _state.update { it.copy(configuringPresetId = null) }
-    }
-
-    fun openPicker(presetId: String, task: ModelTask) {
-        _state.update { it.copy(pickerPresetId = presetId, pickerTask = task) }
-    }
-
-    fun dismissPicker() {
-        _state.update { it.copy(pickerPresetId = null, pickerTask = null) }
-    }
-
-    fun requestDeletePreset(preset: ModelPreset?) {
-        _state.update { it.copy(pendingDeletePreset = preset) }
-    }
-
-    fun requestDeletePackModel(model: CatalogModel?) {
-        _state.update { it.copy(pendingDeletePackModel = model) }
     }
 
     fun requestDeleteCustom(custom: CustomModel?) {
@@ -475,46 +290,173 @@ class ModelsController(
         cancelFlag.set(true)
     }
 
-    // -- Preset CRUD ------------------------------------------------------
+    // -- Engine routing (auto, 2026-12-20) --------------------------------
 
-    fun savePresetName() {
-        val current = _state.value
-        try {
-            val cleanName = ModelRegistry.sanitizePresetName(current.presetNameDraft)
-            val renameId = current.renamingPresetId
-            var createdPresetId: String? = null
-            if (renameId == null) {
-                val newPreset = ModelPreset(
-                    id = UUID.randomUUID().toString(),
-                    name = cleanName,
-                    textRef = null,
-                    speechRef = null,
-                    visionRef = null,
-                )
-                registry.addPreset(newPreset)
-                createdPresetId = newPreset.id
-            } else {
-                val existing = registry.presetById(renameId) ?: return
-                registry.updatePreset(existing.copy(name = cleanName))
-            }
-            _state.update {
-                it.copy(
-                    presets = registry.presets(),
-                    activeConfigKey = registry.activeConfigKey,
-                    showPresetNameSheet = false,
-                    presetNameError = null,
-                    configuringPresetId = createdPresetId ?: it.configuringPresetId,
-                )
-            }
-            refreshInstalledModels()
-        } catch (e: IllegalArgumentException) {
-            _state.update {
-                it.copy(presetNameError = e.message ?: "Could not save this preset.")
-            }
+    /** Active text-model identity for the bench-reset rule: the
+      *  LiteRT bundle when the experimental engine is persisted,
+      *  otherwise the registry config key. */
+    private fun currentTextModelKey(): String {
+        val engineConfig = EngineConfigStore.load(appContext)
+        return if (engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL) {
+            "litert:${engineConfig.activeLiteRtPresetId}"
+        } else {
+            registry.activeConfigKey
         }
     }
 
-    fun activatePreset(presetId: String) {
+    /** Bench-reset rule (2026-12-20): calibration (summary, backend,
+      *  threads pair) is cleared only when the active text model
+      *  actually changes; a no-op re-select of the same model keeps it. */
+    private fun resetBenchCalibrationIfNeeded(previousKey: String, nextKey: String) {
+        if (previousKey.isEmpty() || previousKey == nextKey) return
+        registry.benchSummary = null
+        registry.benchBackend = null
+        registry.benchThreads = 0
+        registry.benchThreadsBatch = 0
+    }
+
+    /** Activate the Lite tier (built-in GGUF pack). No-op when it is
+      *  already active — the bench calibration survives a no-op
+      *  re-select; a real switch resets it and auto-downloads missing
+      *  ingredients (ADR-0032). GGUF routes to llama.cpp (Stable). */
+    fun usePack(pack: ModelPack) {
+        val newKey = "pack:${pack.id}"
+        if (state.value.activeTextModelKey == newKey && registry.isPackActive(pack.id)) {
+            refreshInstalledModels()
+            return
+        }
+        val previousKey = state.value.activeTextModelKey
+        registry.selectedPackId = pack.id
+        EngineConfigStore.routeEngineForModelFile(appContext, packFileName(pack))
+        resetBenchCalibrationIfNeeded(previousKey, newKey)
+        _state.update {
+            it.withConfigRefresh(
+                activeConfigKey = registry.activeConfigKey,
+                benchSummary = registry.benchSummary,
+                selectedPackId = pack.id,
+            ).copy(activeTextModelKey = newKey)
+        }
+        onActiveConfigChange()
+        scope.launch {
+            val missing = withContext(ioDispatcher) {
+                pack.models.filter { !ModelsDiskProbe.isInstalled(it, modelsDir) }
+            }
+            if (missing.isNotEmpty()) {
+                startDownloads(missing, "${pack.displayName} pack is ready.")
+            } else {
+                maybeAutoBench()
+            }
+            refreshInstalledModels()
+        }
+    }
+
+    /** Built-in text model file name of a pack (routing key). */
+    private fun packFileName(pack: ModelPack): String =
+        pack.forTask(ModelTask.TEXT)?.fileName ?: ""
+
+    /** Activate the Recommended tier: the built-in Gemma 4 E2B bundle.
+      *  Persists the LiteRT-LM engine + built-in bundle selection via
+      *  the deterministic router; the registry config (llama fallback
+      *  path) stays untouched. No-op on re-select. */
+    fun useRecommendedTier() = useLitertBundle(LiteRtPreset.ID)
+
+    /** Activate a `.litertlm` bundle (built-in id or an imported
+      *  file name) as the text model: engine routes to LiteRT-LM
+      *  (Experimental) and [EngineConfig.activeLiteRtPresetId] points
+      *  at the bundle. No-op on re-select of the same bundle. */
+    fun useLitertBundle(bundleId: String) {
+        val newKey = "litert:$bundleId"
+        if (state.value.activeTextModelKey == newKey) {
+            refreshInstalledModels()
+            return
+        }
+        val previousKey = state.value.activeTextModelKey
+        EngineConfigStore.routeEngineForModelFile(
+            appContext,
+            if (bundleId == LiteRtPreset.ID) LiteRtPreset.FILE_NAME else bundleId,
+        )
+        resetBenchCalibrationIfNeeded(previousKey, newKey)
+        _state.update { it.copy(activeTextModelKey = newKey) }
+        onActiveConfigChange()
+        refreshInstalledModels()
+    }
+
+    /** Activate a custom text model file. `.litertlm` routes through
+      *  [useLitertBundle]; a GGUF activates (or reuses) a preset whose
+      *  text slot points at the imported file and routes to llama.cpp
+      *  (Stable). No-op when that file is already the active text
+      *  model — the bench calibration survives. */
+    fun useCustomTextFile(fileName: String) {
+        if (LiteRtImport.isLitertFile(fileName)) {
+            useLitertBundle(fileName)
+            return
+        }
+        val current = state.value
+        if (current.activeTextModelKey.startsWith("preset:") &&
+            current.activeTextFileName == fileName
+        ) {
+            refreshInstalledModels()
+            return
+        }
+        val ref = ModelRegistry.customRef(fileName)
+        val preset = registry.presets().firstOrNull { it.textRef == ref }
+            ?: ModelPreset(
+                id = java.util.UUID.randomUUID().toString(),
+                name = uniquePresetName(fileName.substringBeforeLast('.', fileName)),
+                textRef = ref,
+                speechRef = null,
+                visionRef = null,
+            ).also { registry.addPreset(it) }
+        val previousKey = current.activeTextModelKey
+        val newKey = "preset:${preset.id}"
+        registry.activatePreset(preset.id)
+        EngineConfigStore.routeEngineForModelFile(appContext, fileName)
+        resetBenchCalibrationIfNeeded(previousKey, newKey)
+        _state.update {
+            it.withConfigRefresh(
+                activeConfigKey = registry.activeConfigKey,
+                benchSummary = registry.benchSummary,
+            ).copy(activeTextModelKey = newKey)
+        }
+        onActiveConfigChange()
+        maybeAutoBench()
+        refreshInstalledModels()
+    }
+
+    /** Preset names are unique (registry rule): append -2, -3, … */
+    private fun uniquePresetName(base: String): String {
+        val existing = registry.presets().map { it.name }.toSet()
+        if (base !in existing) return base
+        var counter = 2
+        while ("$base-$counter" in existing) counter++
+        return "$base-$counter"
+    }
+
+    /** Activate a Whisper model for transcription (Speech card) without
+      *  touching the active text/vision picks: a dedicated "Speech"
+      *  preset carries the speech ref plus copies of the current
+      *  text/vision slots. Speech changes never reset the text bench
+      *  (the rule keys on the text model only). */
+    fun useSpeechModel(ref: String?) {
+        val textRef = registry.slotRef(ModelTask.TEXT)
+        val visionRef = registry.slotRef(ModelTask.VISION)
+        val existing = registry.presets().firstOrNull { it.name == SPEECH_PRESET_NAME }
+        val presetId = if (existing != null) {
+            registry.updatePreset(
+                existing.copy(textRef = textRef, visionRef = visionRef, speechRef = ref),
+            )
+            existing.id
+        } else {
+            val preset = ModelPreset(
+                id = java.util.UUID.randomUUID().toString(),
+                name = SPEECH_PRESET_NAME,
+                textRef = textRef,
+                speechRef = ref,
+                visionRef = visionRef,
+            )
+            registry.addPreset(preset)
+            preset.id
+        }
         registry.activatePreset(presetId)
         _state.update {
             it.withConfigRefresh(
@@ -524,79 +466,9 @@ class ModelsController(
         }
         onActiveConfigChange()
         refreshInstalledModels()
-        maybeAutoBench()
     }
 
-    fun chooseSlot(presetId: String, task: ModelTask, ref: String?) {
-        val preset = registry.presetById(presetId) ?: return
-        val wasActiveText = task == ModelTask.TEXT && registry.isPresetActive(presetId)
-        val changedText = wasActiveText && ref != preset.textRef
-        try {
-            registry.updatePreset(preset.withRef(task, ref))
-        } catch (e: IllegalArgumentException) {
-            setMessage(e.message ?: "Could not update this preset.", isError = true)
-            return
-        }
-        if (changedText) {
-            registry.benchSummary = null
-            registry.benchBackend = null
-            registry.benchThreads = 0
-            registry.benchThreadsBatch = 0
-        }
-        _state.update {
-            it.copy(
-                presets = registry.presets(),
-                activeConfigKey = registry.activeConfigKey,
-                benchSummary = registry.benchSummary,
-                pickerPresetId = null,
-                pickerTask = null,
-            )
-        }
-        refreshInstalledModels()
-        if (changedText) {
-            onActiveConfigChange()
-            maybeAutoBench()
-        }
-    }
-
-    fun confirmDeletePreset(preset: ModelPreset) {
-        registry.removePreset(preset.id)
-        _state.update {
-            it.withConfigRefresh(
-                activeConfigKey = registry.activeConfigKey,
-                benchSummary = registry.benchSummary,
-                presets = registry.presets(),
-            ).copy(pendingDeletePreset = null)
-        }
-        onActiveConfigChange()
-        refreshInstalledModels()
-    }
-
-    // -- Packs + downloads ------------------------------------------------
-
-    fun usePack(pack: ModelPack) {
-        registry.selectedPackId = pack.id
-        _state.update {
-            it.withConfigRefresh(
-                activeConfigKey = registry.activeConfigKey,
-                benchSummary = registry.benchSummary,
-                selectedPackId = pack.id,
-            )
-        }
-        onActiveConfigChange()
-        scope.launch {
-            val missing = withContext(ioDispatcher) {
-                pack.models.filter { !ModelsDiskProbe.isInstalled(it, modelsDir) }
-            }
-            if (missing.isNotEmpty()) {
-                _state.update { it.copy(packsExpanded = true) }
-                startDownloads(missing, "${pack.displayName} pack is ready.")
-            } else {
-                maybeAutoBench()
-            }
-            refreshInstalledModels()
-        }
-    }
+    // -- Downloads ---------------------------------------------------------
 
     /**
      * Downloads [queue] sequentially in one foreground coroutine
@@ -680,13 +552,96 @@ class ModelsController(
         startDownloads(listOf(model), null)
     }
 
-    fun confirmDeletePackModel(model: CatalogModel) {
+    /** Download the built-in Gemma 4 E2B bundle: checksum-verified,
+      *  `.part` + resume, honest progress (the retired experimental
+      *  card's exact download chrome). */
+    fun downloadLitertBuiltin() {
+        if (_state.value.litertDownloading) return
+        cancelFlag.set(false)
+        _state.update { it.copy(litertDownloading = true, litertProgress = 0f) }
+        val modelFile = LiteRtPreset.modelFile(modelsDir)
         scope.launch {
-            withContext(ioDispatcher) {
-                File(modelsDir, model.fileName).delete()
+            try {
+                val needed = withContext(ioDispatcher) {
+                    (
+                        LiteRtPreset.SIZE_BYTES -
+                            File(
+                                modelFile.parentFile,
+                                LiteRtPreset.FILE_NAME + ".part",
+                            ).length()
+                        ).coerceAtLeast(0L)
+                }
+                val usable = withContext(ioDispatcher) {
+                    ModelsDiskProbe.availableStorageBytes(modelsDir)
+                }
+                if (usable < needed + 50_000_000L) {
+                    setMessage(
+                        "Not enough free space on this phone " +
+                            "for ${LiteRtPreset.LABEL}.",
+                        isError = true,
+                    )
+                    return@launch
+                }
+                withContext(ioDispatcher) {
+                    ModelDownloader.download(
+                        url = LiteRtPreset.DOWNLOAD_URL,
+                        dest = modelFile,
+                        expectedSha256 = LiteRtPreset.SHA256,
+                        expectedSizeBytes = LiteRtPreset.SIZE_BYTES,
+                        isCancelled = { cancelFlag.get() },
+                        onProgress = { downloadedBytes, total ->
+                            if (total > 0) {
+                                _state.update {
+                                    it.copy(
+                                        litertProgress = (downloadedBytes.toFloat() /
+                                            total.toFloat()).coerceIn(0f, 1f),
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
+                setMessage("Installed ${LiteRtPreset.LABEL}.")
+            } catch (e: CancellationException) {
+                setMessage("Download cancelled.")
+            } catch (e: Exception) {
+                setMessage(e.message ?: "download failed", isError = true)
+            } finally {
+                _state.update { it.copy(litertDownloading = false) }
+                refreshInstalledModels()
             }
+        }
+    }
+
+    /** Delete the built-in Gemma 4 E2B bundle file (the retired
+      *  experimental card's Delete action, unchanged semantics). */
+    fun deleteLitertBuiltin() {
+        scope.launch {
+            withContext(ioDispatcher) { LiteRtPreset.modelFile(modelsDir).delete() }
             refreshInstalledModels()
-            _state.update { it.copy(pendingDeletePackModel = null) }
+        }
+    }
+
+    /** Delete the installed ingredient files of a built-in pack tier
+      *  (text + vision only — the speech model stays for the Speech
+      *  card). */
+    fun deletePackTierFiles(packId: String) {
+        val pack = ModelCatalog.packById(packId) ?: return
+        val files = pack.models
+            .filter { it.task != ModelTask.SPEECH }
+            .map { File(modelsDir, it.fileName) }
+        scope.launch {
+            val removed = withContext(ioDispatcher) {
+                files.count { it.delete() }
+            }
+            setMessage(
+                if (removed > 0) {
+                    "Deleted ${pack.displayName} model files."
+                } else {
+                    "No ${pack.displayName} files to delete."
+                },
+            )
+            refreshInstalledModels()
         }
     }
 
@@ -748,7 +703,6 @@ class ModelsController(
                 _state.update {
                     it.copy(
                         customs = registry.customs(),
-                        presets = registry.presets(),
                         activeConfigKey = registry.activeConfigKey,
                         message = "Imported ${imported.displayName}.",
                         messageIsError = false,
@@ -769,6 +723,47 @@ class ModelsController(
         }
     }
 
+    /** Import a `.litertlm` bundle into `models/litert/` (the retired
+      *  experimental card's import path: suffix-validated, deduplicated
+      *  copy, built-in bundle never overwritten) and activate it. */
+    fun importLitert(uri: Uri) {
+        scope.launch {
+            var target: File? = null
+            try {
+                val entry = withContext(ioDispatcher) {
+                    val displayName = queryDisplayName(appContext, uri) ?: "model"
+                    // Honest suffix validation: .gguf / .bin / .part are
+                    // not LiteRT-LM bundles.
+                    if (!LiteRtImport.isLitertFile(displayName)) {
+                        throw IllegalArgumentException(
+                            "Only .litertlm files can be imported here.",
+                        )
+                    }
+                    LiteRtPreset.storageDir(modelsDir).mkdirs()
+                    val dest = LiteRtImport.uniqueImportFile(modelsDir, displayName)
+                    target = dest
+                    val input = appContext.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("could not open selected file")
+                    input.use { stream -> dest.outputStream().use { out -> stream.copyTo(out) } }
+                    LiteRtImportedModel(
+                        fileName = dest.name,
+                        displayName = dest.name.substringBeforeLast('.', dest.name),
+                        sizeBytes = dest.length(),
+                    )
+                }
+                useLitertBundle(entry.fileName)
+                setMessage("Imported ${entry.displayName}.")
+            } catch (e: CancellationException) {
+                withContext(NonCancellable + ioDispatcher) { target?.delete() }
+                setMessage("Import cancelled.")
+            } catch (e: Exception) {
+                // Clean up the partial copy — never leave .part debris.
+                withContext(NonCancellable + ioDispatcher) { target?.delete() }
+                setMessage(e.message ?: "import failed", isError = true)
+            }
+        }
+    }
+
     // Two-tier custom removal (2026-12-15): Remove from app deletes
     // only the app-private copy (+ unregisters, clears slots);
     // Delete from phone also deletes the Downloads original via
@@ -784,7 +779,6 @@ class ModelsController(
                     activeConfigKey = registry.activeConfigKey,
                     benchSummary = registry.benchSummary,
                     customs = registry.customs(),
-                    presets = registry.presets(),
                 ).copy(
                     pendingDeleteCustom = null,
                     pendingConsentCustom = null,
@@ -845,6 +839,68 @@ class ModelsController(
                 onConsentRequest(request.intentSender)
             }
         }
+    }
+
+    /** Remove an imported `.litertlm` bundle (built-in file untouched;
+      *  the store reverts the selection when the removed file was
+      *  active). */
+    fun removeLitertImport(fileName: String) {
+        scope.launch {
+            val removed = withContext(ioDispatcher) {
+                EngineConfigStore.removeImportedLiteRt(appContext, modelsDir, fileName)
+            }
+            setMessage(
+                if (removed) "Removed $fileName." else "Could not remove $fileName.",
+                isError = !removed,
+            )
+            refreshInstalledModels()
+        }
+    }
+
+    /** Safe unused-file cleanup (Card 4): deletes only `.part` temp
+      *  files and unreferenced custom/imported files — never the
+      *  built-in Gemma 4 E2B bundle, the active LiteRT selection, or
+      *  any file the active/preset slots reference. */
+    fun clearUnusedFiles() {
+        val referenced = referencedModelFileNames()
+        scope.launch {
+            val removed = withContext(ioDispatcher) {
+                UnusedModelFiles.applyCleanup(modelsDir, referenced)
+            }
+            setMessage(
+                if (removed > 0) {
+                    "Cleared $removed unused file${if (removed == 1) "" else "s"}."
+                } else {
+                    "No unused files to clear."
+                },
+            )
+            refreshInstalledModels()
+        }
+    }
+
+    /** File names the cleanup must never delete: every slot ref of the
+      *  active config and of every preset, the active LiteRT bundle,
+      *  and the built-in bundle (defense in depth — the planner also
+      *  excludes it structurally). */
+    private fun referencedModelFileNames(): Set<String> {
+        val names = mutableSetOf<String>()
+        for (task in ModelTask.entries) {
+            registry.slotRef(task)
+                ?.takeIf { it.startsWith("custom:") }
+                ?.let { names += it.removePrefix("custom:") }
+        }
+        registry.presets().forEach { preset ->
+            for (task in ModelTask.entries) {
+                preset.refFor(task)
+                    ?.takeIf { it.startsWith("custom:") }
+                    ?.let { names += it.removePrefix("custom:") }
+            }
+        }
+        val engineConfig = EngineConfigStore.load(appContext)
+        val activePresetId = engineConfig.activeLiteRtPresetId
+        if (activePresetId != LiteRtPreset.ID) names += activePresetId
+        names += LiteRtPreset.FILE_NAME
+        return names
     }
 
     // -- Engine check -----------------------------------------------------

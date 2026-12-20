@@ -262,6 +262,109 @@ class EngineConfigTest {
         )
     }
 
+    // -- Deterministic engine routing (2026-12-20) -------------------------
+
+    @Test
+    fun engineRoutingIsDeterministicByExtension() {
+        // GGUF packs and whisper bins stay on llama.cpp (Stable)…
+        assertEquals(
+            InferenceEngine.LLAMA_STABLE,
+            engineForModelFile("Qwen3.5-0.8B-Q6_K.gguf"),
+        )
+        assertEquals(InferenceEngine.LLAMA_STABLE, engineForModelFile("mmproj-F16.gguf"))
+        assertEquals(InferenceEngine.LLAMA_STABLE, engineForModelFile("ggml-base-q5_1.bin"))
+        // …while .litertlm bundles (built-in Gemma 4 E2B and imports)
+        // route to LiteRT-LM (Experimental) — no manual flag involved.
+        assertEquals(
+            InferenceEngine.LITERT_EXPERIMENTAL,
+            engineForModelFile(LiteRtPreset.FILE_NAME),
+        )
+        assertEquals(InferenceEngine.LITERT_EXPERIMENTAL, engineForModelFile("my-model.litertlm"))
+        assertEquals(
+            InferenceEngine.LITERT_EXPERIMENTAL,
+            engineForModelFile("MY-MODEL.LITERTLM"),
+        )
+        // Unknown names stay on the stable default (never a silent
+        // experimental switch).
+        assertEquals(InferenceEngine.LLAMA_STABLE, engineForModelFile("notes.txt"))
+    }
+
+    @Test
+    fun routingPersistsEngineAndLitertSelection() {
+        val context = FakeEngineConfigContext()
+        // A .gguf selection routes to Stable; the LiteRT selection is
+        // untouched (it is ignored under llama.cpp).
+        EngineConfigStore.routeEngineForModelFile(context, "big.gguf")
+        val stable = EngineConfigStore.load(context)
+        assertEquals(InferenceEngine.LLAMA_STABLE, stable.engine)
+        assertEquals(LiteRtPreset.ID, stable.activeLiteRtPresetId)
+        // A .litertlm selection routes to Experimental and points the
+        // active bundle at the imported file.
+        EngineConfigStore.routeEngineForModelFile(context, "qwen3.litertlm")
+        val litert = EngineConfigStore.load(context)
+        assertEquals(InferenceEngine.LITERT_EXPERIMENTAL, litert.engine)
+        assertEquals("qwen3.litertlm", litert.activeLiteRtPresetId)
+        // The built-in bundle routes to the built-in selection.
+        EngineConfigStore.routeEngineForModelFile(context, LiteRtPreset.FILE_NAME)
+        val builtin = EngineConfigStore.load(context)
+        assertEquals(InferenceEngine.LITERT_EXPERIMENTAL, builtin.engine)
+        assertEquals(LiteRtPreset.ID, builtin.activeLiteRtPresetId)
+    }
+
+    @Test
+    fun cleanupDeletesOnlyPartsAndUnreferencedCustomFiles() = withTempModelsDir { modelsDir ->
+        val customDir = java.io.File(modelsDir, "custom").apply { mkdirs() }
+        val litertDir = LiteRtPreset.storageDir(modelsDir).apply { mkdirs() }
+        // Junk: .part temp files at every level…
+        java.io.File(modelsDir, "half.gguf.part").writeText("p")
+        java.io.File(customDir, "old.bin.part").writeText("p")
+        java.io.File(litertDir, "stale.litertlm.part").writeText("p")
+        // …an unreferenced custom file…
+        java.io.File(customDir, "unused.gguf").writeText("u")
+        // …and an unreferenced sideloaded bundle.
+        java.io.File(litertDir, "sideload.litertlm").writeText("s")
+        // Protected: the built-in bundle, the active LiteRT selection,
+        // a referenced custom file, and a built-in pack file in the
+        // models root (never a cleanup candidate by construction).
+        val builtin = java.io.File(litertDir, LiteRtPreset.FILE_NAME)
+        builtin.writeText("b")
+        val activeImport = java.io.File(litertDir, "active.litertlm")
+        activeImport.writeText("a")
+        val referenced = java.io.File(customDir, "used.gguf")
+        referenced.writeText("r")
+        val packFile = java.io.File(modelsDir, "Qwen3.5-0.8B-Q6_K.gguf")
+        packFile.writeText("pack")
+
+        val referencedNames = setOf("used.gguf", "active.litertlm", LiteRtPreset.FILE_NAME)
+        val plan = UnusedModelFiles.planCleanup(modelsDir, referencedNames)
+        val plannedNames = plan.map { it.name }.toSet()
+        assertEquals(
+            setOf(
+                "half.gguf.part",
+                "old.bin.part",
+                "stale.litertlm.part",
+                "unused.gguf",
+                "sideload.litertlm",
+            ),
+            plannedNames,
+        )
+        // Nothing active/built-in/referenced is ever planned.
+        assertFalse(plannedNames.contains(LiteRtPreset.FILE_NAME))
+        assertFalse(plannedNames.contains("active.litertlm"))
+        assertFalse(plannedNames.contains("used.gguf"))
+        assertFalse(plannedNames.contains("Qwen3.5-0.8B-Q6_K.gguf"))
+        // Applying removes exactly the planned files and spares the rest.
+        val removed = UnusedModelFiles.applyCleanup(modelsDir, referencedNames)
+        assertEquals(5, removed)
+        assertTrue(builtin.isFile)
+        assertTrue(activeImport.isFile)
+        assertTrue(referenced.isFile)
+        assertTrue(packFile.isFile)
+        assertFalse(java.io.File(customDir, "unused.gguf").exists())
+        assertFalse(java.io.File(litertDir, "sideload.litertlm").exists())
+        assertFalse(java.io.File(modelsDir, "half.gguf.part").exists())
+    }
+
     @Test
     fun autoDiscardScreenshotsPersistsAndResets() {
         val context = FakeEngineConfigContext()

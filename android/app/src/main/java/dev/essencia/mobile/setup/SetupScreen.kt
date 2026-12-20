@@ -106,8 +106,8 @@ fun SettingsScreen(
     onClipboardSuggestChange: (Boolean) -> Unit = {},
     // Experimental engine (2026-12-19): scaffold-owned LiteRT-LM
     // probe + one-tap switch back to Stable + the live capture
-    // fallback notice, threaded to the Local AI page's Gemma 4 E2B
-    // card (ModelsContent > LiteRtPresetCard).
+    // fallback notice, threaded to the Local Models page's
+    // Recommended tier (Engine check & Diagnostics probe).
     onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit = {},
     onLiteRtFallbackToStable: () -> Unit = {},
     liteRtFallbackNotice: String? = null,
