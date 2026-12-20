@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,6 +20,246 @@ class EngineConfigTest {
         assertEquals(1024, config.maxTokens)
         assertEquals(0.1f, config.temperature)
         assertTrue(config.autoDiscardScreenshots)
+        // llama.cpp stays the default engine (zero-regression rule).
+        assertEquals(InferenceEngine.LLAMA_STABLE, config.engine)
+        assertEquals(InferenceEngine.LLAMA_STABLE, EngineConfig.DEFAULT_ENGINE)
+    }
+
+    @Test
+    fun inferenceEnginePersistsRoundTripAndFallsBack() {
+        val context = FakeEngineConfigContext()
+        // Unwritten store loads the stable default.
+        assertEquals(InferenceEngine.LLAMA_STABLE, EngineConfigStore.load(context).engine)
+        // Experimental persists and survives a reload.
+        EngineConfigStore.save(
+            context,
+            EngineConfigStore.load(context).copy(
+                engine = InferenceEngine.LITERT_EXPERIMENTAL,
+            ),
+        )
+        assertEquals(
+            InferenceEngine.LITERT_EXPERIMENTAL,
+            EngineConfigStore.load(context).engine,
+        )
+        // Unknown/absent storage values parse back to the stable
+        // default — never a silent engine switch.
+        assertEquals(InferenceEngine.LLAMA_STABLE, InferenceEngine.fromStorageKey(null))
+        assertEquals(InferenceEngine.LLAMA_STABLE, InferenceEngine.fromStorageKey("??"))
+        assertEquals(
+            InferenceEngine.LITERT_EXPERIMENTAL,
+            InferenceEngine.fromStorageKey("litert_experimental"),
+        )
+        // The one-tap fallback switch keeps every other value.
+        EngineConfigStore.save(
+            context,
+            EngineConfigStore.load(context)
+                .copy(temperature = 0.6f),
+        )
+        val fallback = EngineConfigStore.fallbackToStableEngine(context)
+        assertEquals(InferenceEngine.LLAMA_STABLE, fallback.engine)
+        assertEquals(0.6f, fallback.temperature)
+        assertEquals(InferenceEngine.LLAMA_STABLE, EngineConfigStore.load(context).engine)
+    }
+
+    @Test
+    fun presetsAndStorageAreScopedPerEngine() {
+        val modelsDir = java.io.File("/data/data/dev.essencia.mobile/files/models")
+        // llama.cpp lists stay exactly the GGUF packs + customs.
+        assertEquals(
+            listOf("lite", "standard", "custom"),
+            availablePresetsForEngine(InferenceEngine.LLAMA_STABLE),
+        )
+        // Experimental lists the built-in bundle (no imports scanned
+        // when no models dir is handed in).
+        assertEquals(
+            listOf(LiteRtPreset.ID),
+            availablePresetsForEngine(InferenceEngine.LITERT_EXPERIMENTAL),
+        )
+        assertEquals("gemma4-e2b-experimental", LiteRtPreset.ID)
+        // Storage isolation: packs stay in models/, the LiteRT-LM
+        // bundle lives in models/litert/ and never collides.
+        assertEquals(modelsDir, storageDirForEngine(modelsDir, InferenceEngine.LLAMA_STABLE))
+        val litertDir = storageDirForEngine(modelsDir, InferenceEngine.LITERT_EXPERIMENTAL)
+        assertEquals(java.io.File(modelsDir, "litert"), litertDir)
+        assertEquals(
+            java.io.File(modelsDir, "litert/gemma-4-E2B-it.litertlm"),
+            LiteRtPreset.modelFile(modelsDir),
+        )
+        assertEquals("gemma-4-E2B-it.litertlm", LiteRtPreset.FILE_NAME)
+        assertEquals(2_481_831_936L, LiteRtPreset.SIZE_BYTES)
+        assertEquals(
+            "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415",
+            LiteRtPreset.SHA256,
+        )
+    }
+
+    // -- Custom .litertlm import (2026-12-20) -----------------------------
+
+    @Test
+    fun litertSuffixValidationRejectsForeignFiles() {
+        assertTrue(LiteRtImport.isLitertFile("qwen3-0.8b.litertlm"))
+        assertTrue(LiteRtImport.isLitertFile("MY-MODEL.LITERTLM"))
+        assertFalse(LiteRtImport.isLitertFile("model.gguf"))
+        assertFalse(LiteRtImport.isLitertFile("model.bin"))
+        assertFalse(LiteRtImport.isLitertFile("model.litertlm.part"))
+        assertFalse(LiteRtImport.isLitertFile("model.litertLMx"))
+        assertFalse(LiteRtImport.isLitertFile("litertlm"))
+    }
+
+    @Test
+    fun activePresetIdSanitizingNeverEscapesTheLitertDir() {
+        assertEquals(LiteRtPreset.ID, LiteRtImport.sanitizeActivePresetId(null))
+        assertEquals(LiteRtPreset.ID, LiteRtImport.sanitizeActivePresetId(""))
+        assertEquals(LiteRtPreset.ID, LiteRtImport.sanitizeActivePresetId("garbage"))
+        assertEquals(LiteRtPreset.ID, LiteRtImport.sanitizeActivePresetId("model.gguf"))
+        // Path separators and traversal are rejected outright.
+        assertEquals(LiteRtPreset.ID, LiteRtImport.sanitizeActivePresetId("../evil.litertlm"))
+        assertEquals(LiteRtPreset.ID, LiteRtImport.sanitizeActivePresetId("/data/x.litertlm"))
+        assertEquals("qwen3.litertlm", LiteRtImport.sanitizeActivePresetId("qwen3.litertlm"))
+        assertEquals(LiteRtPreset.ID, LiteRtImport.sanitizeActivePresetId(LiteRtPreset.ID))
+    }
+
+    @Test
+    fun directoryScanIgnoresPartFilesAndTheBuiltInBundle() = withTempModelsDir { modelsDir ->
+        val litertDir = LiteRtPreset.storageDir(modelsDir)
+        litertDir.mkdirs()
+        java.io.File(litertDir, "sideload-a.litertlm").writeText("a")
+        java.io.File(litertDir, "sideload-b.litertlm").writeText("bb")
+        java.io.File(litertDir, "gemma-4-E2B-it.litertlm").writeText("builtin")
+        java.io.File(litertDir, "half-done.litertlm.part").writeText("partial")
+        java.io.File(litertDir, "notes.txt").writeText("ignored")
+        val scanned = LiteRtImport.scanImported(modelsDir)
+        assertEquals(
+            listOf("sideload-a.litertlm", "sideload-b.litertlm"),
+            scanned.map { it.fileName },
+        )
+        assertEquals(listOf("sideload-a", "sideload-b"), scanned.map { it.displayName })
+        assertEquals(1L, scanned[0].sizeBytes)
+        assertEquals(2L, scanned[1].sizeBytes)
+        assertEquals(scanned.map { it.fileName }, scanned.map { it.id })
+        // A missing directory scans to an empty list, never throws.
+        assertTrue(
+            LiteRtImport.scanImported(java.io.File("/nonexistent/models-dir")).isEmpty(),
+        )
+    }
+
+    @Test
+    fun importCopyTargetsDeduplicateWithoutOverwriting() = withTempModelsDir { modelsDir ->
+        val litertDir = LiteRtPreset.storageDir(modelsDir)
+        litertDir.mkdirs()
+        // First copy takes the sanitized base name…
+        val first = LiteRtImport.uniqueImportFile(modelsDir, "My Model.litertlm")
+        assertEquals("My_Model.litertlm", first.name)
+        first.writeText("a")
+        // …a second import of the same name never overwrites: -2.
+        val second = LiteRtImport.uniqueImportFile(modelsDir, "My Model.litertlm")
+        assertEquals("My_Model-2.litertlm", second.name)
+        // The built-in bundle name is never a copy target either.
+        java.io.File(litertDir, LiteRtPreset.FILE_NAME).writeText("builtin")
+        val builtinClash = LiteRtImport.uniqueImportFile(
+            modelsDir,
+            LiteRtPreset.FILE_NAME,
+        )
+        assertEquals("gemma-4-E2B-it-2.litertlm", builtinClash.name)
+    }
+
+    @Test
+    fun activeModelFileSwitchesBetweenBuiltInAndImported() = withTempModelsDir { modelsDir ->
+        val litertDir = LiteRtPreset.storageDir(modelsDir)
+        litertDir.mkdirs()
+        val imported = java.io.File(litertDir, "qwen3.litertlm")
+        imported.writeText("bundle")
+        // Nothing installed at all: honest null (not downloaded).
+        assertNull(LiteRtImport.activeModelFile(modelsDir, LiteRtPreset.ID))
+        assertNull(LiteRtImport.activeModelFile(modelsDir, null))
+        // Selecting the imported file routes the driver at it…
+        assertEquals(
+            imported.absolutePath,
+            LiteRtImport.activeModelFile(modelsDir, "qwen3.litertlm")?.absolutePath,
+        )
+        // …while the built-in selection never resolves to the import
+        // (the built-in bundle is absent here at its pinned size).
+        assertNull(LiteRtImport.activeModelFile(modelsDir, LiteRtPreset.ID))
+        // A selection pointing at a file that vanished falls back to
+        // the built-in check (null here) — never a dangling path.
+        assertNull(LiteRtImport.activeModelFile(modelsDir, "gone.litertlm"))
+    }
+
+    @Test
+    fun removalNeverTouchesTheBuiltInBundle() = withTempModelsDir { modelsDir ->
+        val litertDir = LiteRtPreset.storageDir(modelsDir)
+        litertDir.mkdirs()
+        val imported = java.io.File(litertDir, "qwen3.litertlm")
+        imported.writeText("bundle")
+        val builtin = java.io.File(litertDir, LiteRtPreset.FILE_NAME)
+        builtin.writeText("builtin")
+        // Foreign suffixes and the built-in file name are refused.
+        assertFalse(LiteRtImport.removeImportedFile(modelsDir, "notes.txt"))
+        assertFalse(LiteRtImport.removeImportedFile(modelsDir, LiteRtPreset.FILE_NAME))
+        assertTrue(builtin.isFile)
+        // The imported bundle is removed for real.
+        assertTrue(LiteRtImport.removeImportedFile(modelsDir, "qwen3.litertlm"))
+        assertFalse(imported.exists())
+        assertFalse(LiteRtImport.removeImportedFile(modelsDir, "qwen3.litertlm"))
+    }
+
+    @Test
+    fun activeLiteRtSelectionPersistsAndSanitizes() {
+        val context = FakeEngineConfigContext()
+        // Unwritten store: built-in Gemma 4 E2B is the active preset.
+        assertEquals(
+            LiteRtPreset.ID,
+            EngineConfigStore.load(context).activeLiteRtPresetId,
+        )
+        // An imported selection persists and survives a reload.
+        EngineConfigStore.save(
+            context,
+            EngineConfigStore.load(context).copy(
+                activeLiteRtPresetId = "qwen3.litertlm",
+            ),
+        )
+        assertEquals(
+            "qwen3.litertlm",
+            EngineConfigStore.load(context).activeLiteRtPresetId,
+        )
+        // Garbage stored out-of-band sanitizes back to the built-in
+        // preset — never a silent switch to a foreign path.
+        val prefs = context.getSharedPreferences(
+            "essencia_engine_config",
+            Context.MODE_PRIVATE,
+        )
+        prefs.edit().putString("active_litert_preset", "../../evil").commit()
+        assertEquals(
+            LiteRtPreset.ID,
+            EngineConfigStore.load(context).activeLiteRtPresetId,
+        )
+        // Removing the active imported file reverts the selection.
+        EngineConfigStore.save(
+            context,
+            EngineConfigStore.load(context).copy(
+                activeLiteRtPresetId = "qwen3.litertlm",
+            ),
+        )
+        val modelsDir = java.io.File("/data/data/dev.essencia.mobile/files/models")
+        val removed = EngineConfigStore.removeImportedLiteRt(context, modelsDir, "qwen3.litertlm")
+        // The file is absent in this fake dir, so nothing was removed…
+        assertFalse(removed)
+        // …and the selection is untouched; only a real removal reverts.
+        assertEquals(
+            "qwen3.litertlm",
+            EngineConfigStore.load(context).activeLiteRtPresetId,
+        )
+    }
+
+    @Test
+    fun importedPresetsJoinTheExperimentalList() = withTempModelsDir { modelsDir ->
+        val litertDir = LiteRtPreset.storageDir(modelsDir)
+        litertDir.mkdirs()
+        java.io.File(litertDir, "sideload-a.litertlm").writeText("a")
+        assertEquals(
+            listOf(LiteRtPreset.ID, "sideload-a.litertlm"),
+            availablePresetsForEngine(InferenceEngine.LITERT_EXPERIMENTAL, modelsDir),
+        )
     }
 
     @Test
@@ -106,6 +347,18 @@ class EngineConfigTest {
                 EngineConfig.sanitizeExtraInstructionsDraft("Keep titles short.  "),
             ),
         )
+    }
+}
+
+/** Runs [block] against a fresh JVM temp directory standing in for
+ *  the models root, then removes it — disk-backed scan/copy/removal
+ *  tests without touching the device storage layout. */
+private fun withTempModelsDir(block: (java.io.File) -> Unit) {
+    val dir = java.nio.file.Files.createTempDirectory("litert-import-test").toFile()
+    try {
+        block(dir)
+    } finally {
+        dir.deleteRecursively()
     }
 }
 

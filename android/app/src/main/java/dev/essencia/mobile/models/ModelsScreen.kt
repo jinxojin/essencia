@@ -47,6 +47,7 @@ import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaSectionLabel
+import dev.essencia.mobile.home.LiteRtProbeResult
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -72,7 +73,15 @@ import uniffi.essencia_mobile.TransportHandle
 @Composable
 fun ModelsContent(
     transport: TransportHandle? = null,
+    engine: InferenceEngine = InferenceEngine.LLAMA_STABLE,
     onActiveConfigChange: () -> Unit = {},
+    // Experimental engine (2026-12-19): scaffold-owned LiteRT-LM probe
+    // + one-tap switch back to Stable + the live capture fallback
+    // notice, so the Gemma 4 E2B row can Test engine and never fail
+    // silently. Unused under llama.cpp (Stable).
+    onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit = {},
+    onLiteRtFallbackToStable: () -> Unit = {},
+    liteRtFallbackNotice: String? = null,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -100,6 +109,29 @@ fun ModelsContent(
 
     LaunchedEffect(controller) {
         controller.refreshInstalledModels()
+    }
+
+    // Experimental engine (2026-12-19): the LiteRT-LM path shows the
+    // experimental model card — built-in Gemma 4 E2B plus imported /
+    // adb-sideloaded `.litertlm` presets (custom import, 2026-12-20) —
+    // with GGUF packs, presets, and the llama.cpp Engine check
+    // untouched under Stable (zero-regression rule).
+    if (engine == InferenceEngine.LITERT_EXPERIMENTAL) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            LiteRtPresetCard(
+                onProbeEngine = onProbeLiteRtEngine,
+                onSwitchToStable = onLiteRtFallbackToStable,
+                fallbackNotice = liteRtFallbackNotice,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Text(
+                "Downloaded only when you ask. Text, transcription, and vision " +
+                    "run locally — nothing is uploaded.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+        }
+        return
     }
 
     // Local AI density rhythm (ADR-0083): page cards pad at md,

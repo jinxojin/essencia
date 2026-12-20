@@ -37,8 +37,11 @@ import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaPillRow
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.capture.EngineAlwaysOn
+import dev.essencia.mobile.home.LiteRtProbeResult
 import dev.essencia.mobile.models.EngineConfig
 import dev.essencia.mobile.models.EngineConfigStore
+import dev.essencia.mobile.models.InferenceEngine
+import dev.essencia.mobile.models.InferenceEngineSelectorCard
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -53,6 +56,12 @@ internal fun SettingsLocalAiPage(
     onEngineAlwaysOnChange: (Boolean) -> Unit,
     onWarmEngine: () -> Unit,
     transport: uniffi.essencia_mobile.TransportHandle?,
+    // Experimental engine (2026-12-19): scaffold-owned LiteRT-LM
+    // probe, one-tap switch back to Stable, and the live capture
+    // fallback notice (ModelsContent > LiteRtPresetCard).
+    onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit = {},
+    onLiteRtFallbackToStable: () -> Unit = {},
+    liteRtFallbackNotice: String? = null,
 ) {
     val context = LocalContext.current
     // Non-destructive auto-discard toggle (2026-12-18): lives in the
@@ -60,6 +69,13 @@ internal fun SettingsLocalAiPage(
     // keeps the advanced-config card's snapshot from clobbering it.
     var autoDiscardScreenshots by remember {
         mutableStateOf(EngineConfigStore.load(context).autoDiscardScreenshots)
+    }
+    // Inference engine selector (experimental, 2026-12-19): the
+    // persisted choice decides which model entries render below —
+    // GGUF packs under llama.cpp (Stable), the Gemma 4 E2B bundle
+    // under LiteRT-LM (Experimental).
+    var inferenceEngine by remember {
+        mutableStateOf(EngineConfigStore.load(context).engine)
     }
     // Bumped by ModelsContent whenever the active model config
     // (builtin pack or preset) changes, so the Engine configuration
@@ -128,13 +144,33 @@ internal fun SettingsLocalAiPage(
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
     EngineConfigurationCard(activeConfigTick = activeConfigTick)
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    InferenceEngineSelectorCard(
+        engine = inferenceEngine,
+        onEngineChange = { engine ->
+            inferenceEngine = engine
+            EngineConfigStore.save(
+                context,
+                EngineConfigStore.load(context).copy(engine = engine),
+            )
+        },
+    )
     // Model packs, engine check, and custom imports live
     // inline here (ADR-0029) — the former standalone
     // Models screen's content, cleaned into cards.
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
     dev.essencia.mobile.models.ModelsContent(
         transport = transport,
+        engine = inferenceEngine,
         onActiveConfigChange = { activeConfigTick += 1 },
+        onProbeLiteRtEngine = onProbeLiteRtEngine,
+        onLiteRtFallbackToStable = {
+            // Flip the selector pill in the same frame; the scaffold
+            // callback persists Stable + releases the driver.
+            inferenceEngine = InferenceEngine.LLAMA_STABLE
+            onLiteRtFallbackToStable()
+        },
+        liteRtFallbackNotice = liteRtFallbackNotice,
     )
 }
 

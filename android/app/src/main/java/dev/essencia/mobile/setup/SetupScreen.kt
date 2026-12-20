@@ -51,6 +51,7 @@ import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.CaptureNotification
 import dev.essencia.mobile.capture.EngineAlwaysOn
 import dev.essencia.mobile.capture.GesturePrewarm
+import dev.essencia.mobile.home.LiteRtProbeResult
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.NativeCpuGate
@@ -103,6 +104,13 @@ fun SettingsScreen(
     // Clipboard suggestion toggle changes (ADR-0089): the scaffold
     // owns probe/clear since the processor hosts intake there.
     onClipboardSuggestChange: (Boolean) -> Unit = {},
+    // Experimental engine (2026-12-19): scaffold-owned LiteRT-LM
+    // probe + one-tap switch back to Stable + the live capture
+    // fallback notice, threaded to the Local AI page's Gemma 4 E2B
+    // card (ModelsContent > LiteRtPresetCard).
+    onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit = {},
+    onLiteRtFallbackToStable: () -> Unit = {},
+    liteRtFallbackNotice: String? = null,
 ) {
     val context = LocalContext.current
     var peers by remember { mutableStateOf<List<PairedDeviceFfi>>(emptyList()) }
@@ -334,6 +342,9 @@ fun SettingsScreen(
                         onEngineAlwaysOnChange = { engineAlwaysOn = it },
                         onWarmEngine = { warmEngineNow() },
                         transport = transport,
+                        onProbeLiteRtEngine = onProbeLiteRtEngine,
+                        onLiteRtFallbackToStable = onLiteRtFallbackToStable,
+                        liteRtFallbackNotice = liteRtFallbackNotice,
                     )
                     SetupPage.Capture -> SettingsCapturePage(
                         accessibilityOn = accessibilityOn,

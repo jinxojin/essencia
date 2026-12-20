@@ -38,6 +38,9 @@ import dev.essencia.mobile.capture.withHandledKey
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.models.EngineConfig
 import dev.essencia.mobile.models.EngineConfigStore
+import dev.essencia.mobile.models.InferenceEngine
+import dev.essencia.mobile.models.LiteRtImport
+import dev.essencia.mobile.models.LiteRtPreset
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.NativeCpuGate
@@ -123,6 +126,18 @@ class CaptureProcessor(
     var notice by mutableStateOf<String?>(null)
     var error by mutableStateOf<String?>(null)
     var notesLoaded by mutableStateOf(false)
+
+    // Experimental LiteRT-LM engine (2026-12-19): the scaffold-owned
+    // driver instance (lazy, single-threaded) plus the one-tap
+    // fallback notice — set when the experimental engine cannot run
+    // (model missing / init failure), cleared by the user switching
+    // back to llama.cpp (Stable).
+    private var liteRtDriver: LiteRtEngineDriver? = null
+
+    /** Absolute path of the bundle [liteRtDriver] was created for —
+      *  a change (built-in <-> imported `.litertlm`) recreates it. */
+    private var liteRtDriverModelPath: String? = null
+    var engineFallbackNotice by mutableStateOf<String?>(null)
 
     // Clipboard suggestion (ADR-0089): the current probe result
     // awaiting Capture/Dismiss. Dismissed or captured content is
@@ -612,6 +627,7 @@ class CaptureProcessor(
         // never leaves the offending capture stuck at the queue head.
         AutoProcessQueue.remove(context, note.id)
         activeJob = scope.launch {
+            var liteRtAttempted = false
             try {
                 val blobDir = File(
                     context.filesDir,
@@ -626,35 +642,82 @@ class CaptureProcessor(
                 val selection = resolveSelection()
                 val effectiveReasoning =
                     selection.engineConfig.enableReasoning && selection.reasoningAllowed
+                // Experimental engine routing (2026-12-19): the
+                // persisted InferenceEngine decides between the linked
+                // llama.cpp backend (default, untouched) and the
+                // LiteRT-LM driver bridge. The ACTIVE bundle is the
+                // selected imported .litertlm when present, else the
+                // built-in Gemma 4 E2B (custom import, 2026-12-20). A
+                // missing bundle is a user-fixable state, not a
+                // processing failure: offer the one-tap fallback
+                // instead of an error.
+                val useLiteRt =
+                    selection.engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL
+                val liteRtActiveFile = if (useLiteRt) {
+                    LiteRtImport.activeModelFile(
+                        File(context.filesDir, "models"),
+                        selection.engineConfig.activeLiteRtPresetId,
+                    )
+                } else {
+                    null
+                }
+                if (useLiteRt && liteRtActiveFile == null) {
+                    engineFallbackNotice =
+                        if (selection.engineConfig.activeLiteRtPresetId == LiteRtPreset.ID) {
+                            "Gemma 4 E2B (Experimental) is not downloaded. " +
+                                "Download it in Settings > Local AI, or switch " +
+                                "back to llama.cpp (Stable)."
+                        } else {
+                            "The selected LiteRT-LM model is missing. " +
+                                "Pick another preset in Settings > Local AI, or " +
+                                "switch back to llama.cpp (Stable)."
+                        }
+                    return@launch
+                }
                 val outcome = withContext(Dispatchers.IO) {
                     if (cancelRequested.get()) {
                         throw CancellationException("capture processing cancelled")
                     }
-                    currentTransport.processAndApplyCapture(
-                        ProcessCaptureRequestFfi(
-                            captureId = note.id,
-                            blobDir = blobDir,
-                            textModelPath = selection.textModelPath,
-                            textThreads = selection.textThreads.toUInt(),
-                            speechModelPath = selection.speechModelPath,
-                            visionProjectorPath =
-                                selection.visionProjectorPath,
-                            engineConfig =
-                                EngineConfigFfi(
-                                    nCtx =
-                                        selection.engineConfig.contextTokens.toUInt(),
-                                    maxTokens =
-                                        selection.engineConfig.maxTokens.toUInt(),
-                                    temperature =
-                                        selection.engineConfig.temperature,
-                                    extraInstructions =
-                                        selection.engineConfig.extraInstructions,
-                                    enableReasoning = effectiveReasoning,
-                                    autoDiscardScreenshots =
-                                        selection.engineConfig.autoDiscardScreenshots,
-                                ),
-                        ),
+                    val request = ProcessCaptureRequestFfi(
+                        captureId = note.id,
+                        blobDir = blobDir,
+                        textModelPath = selection.textModelPath,
+                        textThreads = selection.textThreads.toUInt(),
+                        speechModelPath = selection.speechModelPath,
+                        visionProjectorPath =
+                            selection.visionProjectorPath,
+                        engineConfig =
+                            EngineConfigFfi(
+                                nCtx =
+                                    selection.engineConfig.contextTokens.toUInt(),
+                                maxTokens =
+                                    selection.engineConfig.maxTokens.toUInt(),
+                                temperature =
+                                    selection.engineConfig.temperature,
+                                extraInstructions =
+                                    selection.engineConfig.extraInstructions,
+                                enableReasoning = effectiveReasoning,
+                                autoDiscardScreenshots =
+                                    selection.engineConfig.autoDiscardScreenshots,
+                            ),
                     )
+                    if (useLiteRt) {
+                        liteRtAttempted = true
+                        // RAM honesty: drop the resident llama.cpp
+                        // engines before LiteRT-LM loads its bundle.
+                        runCatching { currentTransport.unloadProcessingEngine() }
+                        val driver = liteRtDriverOrCreate(liteRtActiveFile)
+                            ?: throw IllegalStateException(
+                                "selected LiteRT-LM model is not available",
+                            )
+                        currentTransport.processAndApplyCaptureWithDriver(request, driver)
+                    } else {
+                        // Stable path unchanged — but free the
+                        // experimental engine's memory first if it was
+                        // previously active.
+                        closeLiteRtDriver()
+                        currentTransport.processAndApplyCapture(request)
+                    }
                 }
                 // Non-destructive auto-discard (2026-12-18): remember
                 // the preserved blob hash while the image is hidden;
@@ -694,10 +757,37 @@ class CaptureProcessor(
                     notice = "Fallback used: this device lacks the " +
                         "ARM features the engine needs."
                 }
+                // Experimental engine honesty (2026-12-19): a driver
+                // error never throws into Kotlin — Rust maps it to
+                // aiStatus "fallback" — so a silent clear would hide
+                // liteRtDriver.lastError completely. Surface it with
+                // the one-tap fallback instead; only a genuinely clean
+                // run retires the notice.
+                val liteRtError = if (useLiteRt) liteRtDriver?.lastError else null
+                if (useLiteRt && (outcome.aiStatus == "fallback" || liteRtError != null)) {
+                    engineFallbackNotice =
+                        "LiteRT-LM fell back: " +
+                            (liteRtError ?: "pipeline reported \"${outcome.aiStatus}\"") +
+                            ". Switch back to llama.cpp (Stable), or " +
+                            "re-download the experimental model."
+                } else {
+                    engineFallbackNotice = null
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "processing failed"
+                if (liteRtAttempted) {
+                    // Experimental engine failure (init/JNI/generation):
+                    // clear user-facing notice + one-tap fallback back
+                    // to llama.cpp (Stable) instead of a bare error.
+                    engineFallbackNotice =
+                        "LiteRT-LM engine failed: " +
+                            (e.message ?: "unknown error") +
+                            ". Switch back to llama.cpp (Stable), or " +
+                            "re-download the experimental model."
+                } else {
+                    error = e.message ?: "processing failed"
+                }
             } finally {
                 val cleared = finishActiveProcessing(
                     currentProcessingId = processingNoteId,
@@ -755,6 +845,14 @@ class CaptureProcessor(
     // this tab leaves composition. Best-effort — failures surface at
     // process time as before.
     fun warmEngine() {
+        // Experimental engine: no llama pre-warm — LiteRT-LM inits
+        // lazily on first generate (and the two engines must never
+        // hold model RAM at once).
+        if (EngineConfigStore.load(context).engine ==
+            InferenceEngine.LITERT_EXPERIMENTAL
+        ) {
+            return
+        }
         val currentTransport = getTransport() ?: return
         scope.launch {
             val selection = resolveSelection()
@@ -775,10 +873,96 @@ class CaptureProcessor(
     }
 
     fun unloadEngine() {
+        // Idle/dispose teardown also releases the experimental engine
+        // (same RAM rule as the whisper hand-off); it re-inits lazily
+        // on the next experimental capture.
+        closeLiteRtDriver()
         val currentTransport = getTransport() ?: return
         unloadExecutor.execute {
             runCatching { currentTransport.unloadProcessingEngine() }
         }
+    }
+
+    // -- Experimental LiteRT-LM driver lifecycle ------------------------
+
+    /** Lazy scaffold-owned driver for [activeFile] — the ACTIVE bundle
+      *  (built-in Gemma 4 E2B or the selected imported `.litertlm`,
+      *  custom import 2026-12-20), resolved by the caller. When the
+      *  active model path changes, the old driver is closed before a
+      *  new one is created for the new file. Null input (nothing
+      *  installed) returns null — an honest missing-model state. */
+    private fun liteRtDriverOrCreate(activeFile: File?): LiteRtEngineDriver? {
+        val activePath = activeFile?.absolutePath ?: return null
+        liteRtDriver?.let { existing ->
+            if (!existing.isClosed) {
+                if (liteRtDriverModelPath == activePath) return existing
+                // Active bundle switched (built-in <-> imported):
+                // release the old engine before loading the new one.
+                existing.close()
+            }
+        }
+        return LiteRtEngineDriver(
+            modelFile = File(activePath),
+            // Device finding: Engine.initialize() writes compiled cache
+            // files — hand it a directory that provably exists, under
+            // context.cacheDir (OS-cleanable, never backup scope).
+            cacheDir = File(context.cacheDir, "litert_cache").apply { mkdirs() },
+        ).also {
+            liteRtDriver = it
+            liteRtDriverModelPath = activePath
+        }
+    }
+
+    /** Terminal release of the experimental engine (engine switch,
+      *  idle unload): idempotent, frees its model memory. */
+    private fun closeLiteRtDriver() {
+        liteRtDriver?.close()
+        liteRtDriver = null
+        liteRtDriverModelPath = null
+    }
+
+    /** Scaffold-owned "Test engine" probe (Settings > Local AI): runs
+      *  [LiteRtEngineDriver.probe] on IO against the ACTIVE bundle; a
+      *  missing bundle degrades to an honest Failure instead of
+      *  initializing nothing. */
+    fun probeLiteRtEngine(onResult: (LiteRtProbeResult) -> Unit) {
+        val config = EngineConfigStore.load(context)
+        val activeFile = LiteRtImport.activeModelFile(
+            File(context.filesDir, "models"),
+            config.activeLiteRtPresetId,
+        )
+        if (activeFile == null) {
+            onResult(
+                LiteRtProbeResult.Failure(
+                    if (config.activeLiteRtPresetId == LiteRtPreset.ID) {
+                        "Gemma 4 E2B (Experimental) is not downloaded."
+                    } else {
+                        "The selected LiteRT-LM model is missing."
+                    },
+                ),
+            )
+            return
+        }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    liteRtDriverOrCreate(activeFile)?.probe()
+                        ?: LiteRtProbeResult.Failure("probe failed")
+                }.getOrElse {
+                    LiteRtProbeResult.Failure(it.message ?: "probe failed")
+                }
+            }
+            onResult(result)
+        }
+    }
+
+    /** One-tap fallback (notice action): persist llama.cpp (Stable),
+      *  release the experimental engine, and confirm with a notice. */
+    fun fallbackToStableEngine() {
+        EngineConfigStore.fallbackToStableEngine(context)
+        closeLiteRtDriver()
+        engineFallbackNotice = null
+        notice = "Switched back to llama.cpp (Stable)."
     }
 
     private companion object {

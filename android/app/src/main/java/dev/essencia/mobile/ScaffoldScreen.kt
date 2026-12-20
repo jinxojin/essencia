@@ -483,6 +483,23 @@ internal fun EssenciaScaffoldScreen(
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         }
 
+        // Experimental LiteRT-LM failure (2026-12-19): the notice +
+        // one-tap fallback back to llama.cpp (Stable) render right
+        // where the failure surfaced — no trip through Settings.
+        processor.engineFallbackNotice?.let { fallbackNotice ->
+            EssenciaBanner(
+                message = fallbackNotice,
+                tone = EssenciaBannerTone.Error,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaButton(
+                label = "Use llama.cpp (Stable)",
+                variant = EssenciaButtonVariant.Primary,
+                onClick = { processor.fallbackToStableEngine() },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        }
+
         // Clipboard suggestion (ADR-0089): the foreground probe
         // found copied content on opening Essencia. Scaffold-level
         // (like the recording chrome), so it offers capture on
@@ -588,6 +605,18 @@ internal fun EssenciaScaffoldScreen(
                                 processor.clearClipboardSuggestion()
                             }
                         },
+                        // Experimental engine (2026-12-19): the
+                        // scaffold-owned processor hosts the single
+                        // LiteRT-LM driver — Settings' Test engine
+                        // probe and the one-tap Stable switch both go
+                        // through it (one driver, one RAM budget).
+                        onProbeLiteRtEngine = { callback ->
+                            processor.probeLiteRtEngine(callback)
+                        },
+                        onLiteRtFallbackToStable = {
+                            processor.fallbackToStableEngine()
+                        },
+                        liteRtFallbackNotice = processor.engineFallbackNotice,
                     )
                 }
             }
