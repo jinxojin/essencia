@@ -11,9 +11,9 @@
 //! from the mmproj projector.
 
 use std::num::NonZeroU32;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::context::params::LlamaContextParams;
@@ -251,13 +251,31 @@ struct EngineCache {
     text: Option<CachedTextModel>,
     mtmd: Option<CachedMtmdContext>,
     prefix: Option<CachedPrefixState>,
+    /// App-provided directory for the disk tier of the prefix snapshot
+    /// (`<key>.bin` files). `None` (default) disables the disk tier —
+    /// RAM-only behavior, exactly as before the disk cache existed.
+    prefix_cache_dir: Option<PathBuf>,
 }
 
 static ENGINE_CACHE: Mutex<EngineCache> = Mutex::new(EngineCache {
     text: None,
     mtmd: None,
     prefix: None,
+    prefix_cache_dir: None,
 });
+
+/// Hard schema tag for the disk snapshot format. Fed into the cache key,
+/// so a format change invalidates every older `.bin` file by construction.
+const PREFIX_DISK_SCHEMA_V1: &str = "PREFIX_DISK_SCHEMA_V1";
+
+/// Pinned llama-cpp-2 binding version tag (bump together with the
+/// dependency): a binding change can alter the state-file layout, and the
+/// tag in the key guarantees an old file is never loaded across it.
+const LLAMA_CPP_2_VERSION_TAG: &str = "0.1.161";
+
+/// Disk snapshots kept after a successful save: the most recent N `.bin`
+/// files (older ones pruned). Two is plenty — one per active model key.
+const PREFIX_DISK_KEEP_FILES: usize = 2;
 
 /// Smallest tokenized system block worth snapshotting. Tiny prompts (the
 /// `2 + 2` bench probe and similar) stay below this so they never evict the
@@ -276,8 +294,14 @@ pub struct TextRunTelemetry {
     pub prompt_tokens: usize,
     pub generated_tokens: usize,
     /// True when this run restored the SYSTEM_PROMPT prefix snapshot
-    /// (the `(Some(prefix), Some(state))` branch with a clean state load).
+    /// (RAM `state_seq_set` hit or disk `state_seq_load_file` hit with a
+    /// clean, exactly-matching token load).
     pub prefix_cache_hit: bool,
+    /// Where the hit came from: `"ram"` (in-process snapshot), `"disk"`
+    /// (`cacheDir/prefix_cache/<key>.bin` restore, promoted back to RAM),
+    /// or `"miss"` (cold prefix prefill + snapshot capture). `None` when
+    /// the prompt carried no cacheable prefix at all.
+    pub prefix_cache_source: Option<&'static str>,
 }
 
 static LAST_TEXT_RUN: Mutex<Option<TextRunTelemetry>> = Mutex::new(None);
@@ -292,10 +316,10 @@ pub fn record_text_run_telemetry(telemetry: TextRunTelemetry) {
 /// The latest recorded text-run stats, or `None` when no run happened
 /// since the last [`reset_text_run_telemetry`].
 pub fn last_text_run_telemetry() -> Option<TextRunTelemetry> {
-    LAST_TEXT_RUN
+    let guard = LAST_TEXT_RUN
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard
 }
 
 /// Clear the snapshot so the next read cannot mistake stale stats for a
@@ -316,6 +340,173 @@ fn extract_chatml_system_prefix(prompt: &str) -> Option<&str> {
     let rest = prompt.strip_prefix(SYSTEM_OPEN)?;
     let idx = rest.find(USER_TURN_OPEN)?;
     Some(&prompt[..SYSTEM_OPEN.len() + idx + USER_TURN_OPEN.len()])
+}
+
+// -- Disk tier of the SYSTEM_PROMPT prefix cache --------------------------
+//
+// Tier 2 underneath the RAM snapshot: after a cold prefix prefill the
+// captured state is saved to `<prefix_cache_dir>/<key>.bin` with the safe
+// llama-cpp-2 file APIs (`state_seq_save_file` / `state_seq_load_file` —
+// zero unsafe here), so a process restart (or the 120 s idle unload, which
+// is RAM-only by design) reloads the prefix in milliseconds instead of
+// re-prefilling the whole system block. Everything fails open: any error,
+// mismatch, or missing file drops through to the cold-miss branch.
+
+/// Dual-seed 64-bit FNV-1a over `input`: two independent streams (different
+/// offset bases and primes) combined into a 128-bit key. Deterministic,
+/// allocation-light, stdlib-only — no hash dependency.
+fn fnv1a_pair(input: &[u8]) -> (u64, u64) {
+    const PRIME_A: u64 = 0x0000_0100_0000_01B3;
+    const OFFSET_A: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME_B: u64 = 0x0000_0001_0000_0119;
+    const OFFSET_B: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut h1 = OFFSET_A;
+    let mut h2 = OFFSET_B;
+    for byte in input {
+        h1 ^= u64::from(*byte);
+        h1 = h1.wrapping_mul(PRIME_A);
+        h2 ^= u64::from(*byte);
+        h2 = h2.wrapping_mul(PRIME_B);
+    }
+    (h1, h2)
+}
+
+/// Deterministic disk snapshot key (32 hex chars = dual 64-bit FNV-1a):
+/// schema tag + binding version tag + canonical model path + file length +
+/// mtime + gpu_layers + n_ctx + the exact prefix token slice. Pure — the
+/// invalidation tests below pin every input.
+fn prefix_disk_key(
+    model_path: &str,
+    model_len: u64,
+    model_mtime_nanos: u128,
+    gpu_layers: i32,
+    n_ctx: u32,
+    prefix_tokens: &[LlamaToken],
+) -> String {
+    let mut input: Vec<u8> = Vec::with_capacity(128 + prefix_tokens.len() * 4);
+    input.extend_from_slice(PREFIX_DISK_SCHEMA_V1.as_bytes());
+    input.push(0);
+    input.extend_from_slice(LLAMA_CPP_2_VERSION_TAG.as_bytes());
+    input.push(0);
+    input.extend_from_slice(model_path.as_bytes());
+    input.push(0);
+    input.extend_from_slice(&model_len.to_le_bytes());
+    input.extend_from_slice(&model_mtime_nanos.to_le_bytes());
+    input.extend_from_slice(&gpu_layers.to_le_bytes());
+    input.extend_from_slice(&n_ctx.to_le_bytes());
+    input.push(0);
+    for token in prefix_tokens {
+        input.extend_from_slice(&token.0.to_le_bytes());
+    }
+    let (h1, h2) = fnv1a_pair(&input);
+    format!("{h1:016x}{h2:016x}")
+}
+
+/// Length + mtime (nanos since epoch) of the model file: two of the key
+/// inputs that must change whenever the GGUF on disk changes. `None` when
+/// the file cannot be stat'ed (fail-open: caller skips the disk tier).
+fn model_file_stamp(model_path: &str) -> Option<(u64, u128)> {
+    let meta = std::fs::metadata(model_path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((meta.len(), mtime))
+}
+
+/// Both file names the disk tier owns for one key: the snapshot itself and
+/// the atomic-write staging file (`<key>.bin.tmp` renamed onto `<key>.bin`).
+fn prefix_snapshot_files(dir: &Path, key: &str) -> [PathBuf; 2] {
+    let bin = dir.join(format!("{key}.bin"));
+    let tmp = dir.join(format!("{key}.bin.tmp"));
+    [bin, tmp]
+}
+
+/// Delete one key's snapshot + staging file. Used on every fail-open path
+/// (corrupt/truncated/mismatched file) and by [`clear_prefix_cache`].
+fn remove_prefix_snapshot_files(dir: &Path, key: &str) {
+    for file in prefix_snapshot_files(dir, key) {
+        let _ = std::fs::remove_file(&file);
+    }
+}
+
+/// Prune the disk tier down to the `keep` most recent `.bin` snapshots
+/// (mtime, filename tie-break for determinism). Staging `.tmp` files are
+/// never counted. Best-effort: pruning failures are ignored — the next
+/// save prunes again.
+fn prune_prefix_snapshots(dir: &Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut snaps: Vec<(PathBuf, std::time::SystemTime)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("bin") {
+            continue;
+        }
+        let mtime = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(UNIX_EPOCH);
+        snaps.push((path, mtime));
+    }
+    if snaps.len() <= keep {
+        return;
+    }
+    snaps.sort_by(|(a_path, a_mtime), (b_path, b_mtime)| {
+        b_mtime.cmp(a_mtime).then_with(|| a_path.cmp(b_path))
+    });
+    for (path, _) in snaps.into_iter().skip(keep) {
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+/// Point the disk tier at `dir` (app-owned cache directory; the shell
+/// creates it). `None` disables the disk tier — RAM-only behavior.
+pub fn set_prefix_cache_dir(dir: Option<PathBuf>) {
+    ENGINE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .prefix_cache_dir = dir;
+}
+
+/// Debug reset hook (DEBUG_CAPTURE `clear_cache` only): drops the RAM
+/// snapshot AND every `.bin`/`.tmp` file under the configured cache dir.
+/// Distinct from [`unload_text_engine`], which is RAM-only by design so
+/// the 120 s idle unload preserves the disk snapshot for instant reload.
+pub fn clear_prefix_cache() {
+    let dir = ENGINE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .prefix_cache_dir
+        .clone();
+    if let Some(dir) = &dir {
+        remove_prefix_snapshot_files_in(dir);
+    }
+    ENGINE_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .prefix = None;
+}
+
+/// Delete every `.bin`/`.tmp` snapshot file under `dir` (the debug
+/// reset's disk half; best-effort per file).
+fn remove_prefix_snapshot_files_in(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let ok_ext = matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("bin") | Some("tmp")
+        );
+        if ok_ext && path.is_file() {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 fn model_cache_key(model_path: &str, gpu_layers: i32) -> String {
@@ -662,9 +853,26 @@ fn generate_measured_with_options(
             .map(|cached| cached.state.clone())
     });
 
+    // Disk-tier inputs (fail-open): the configured cache dir plus the
+    // deterministic key (model file stamp + gpu_layers + n_ctx + exact
+    // prefix tokens + schema/binding tags). Computed only when a cacheable
+    // prefix exists; any stat failure disables the disk tier for this run.
+    let prefix_disk: Option<(PathBuf, String)> = candidate_prefix.as_ref().and_then(|tokens| {
+        let dir = ENGINE_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .prefix_cache_dir
+            .clone()?;
+        let (len, mtime) = model_file_stamp(model_path)?;
+        let key = prefix_disk_key(model_path, len, mtime, config.gpu_layers, n_ctx, tokens);
+        Some((dir, key))
+    });
+
     let mut prefix_cache_hit = false;
+    let mut prefix_cache_source: Option<&'static str> = None;
     match (candidate_prefix, cached_state) {
-        // Restore hit: load the snapshot and prefill only the suffix.
+        // Tier 1 (RAM hit): restore the in-process snapshot and prefill
+        // only the user suffix.
         (Some(prefix_tokens), Some(state)) => {
             match ctx.state_seq_set(&state, 0) {
                 Ok(()) => {
@@ -672,6 +880,7 @@ fn generate_measured_with_options(
                         prefill_batches_from(prefix_tokens.len(), prompt_tokens.len(), n_batch);
                     run_prefill_batches(&mut ctx, &prompt_tokens, &batches)?;
                     prefix_cache_hit = true;
+                    prefix_cache_source = Some("ram");
                 }
                 Err(_) => {
                     // Stale/incompatible snapshot (shape or n_ctx mismatch):
@@ -690,29 +899,103 @@ fn generate_measured_with_options(
                 }
             }
         }
-        // Miss: decode the prefix first so the snapshot can be captured
-        // (fail-open on capture error), then continue with the suffix —
-        // the same token stream as a full prefill, just batch-split.
+        // RAM miss with a cacheable prefix: try the disk snapshot (Tier 2),
+        // then fall through to the cold prefill + capture (Tier 3).
         (Some(prefix_tokens), None) => {
-            let prefix_len = prefix_tokens.len();
-            run_prefill_batches(
-                &mut ctx,
-                &prompt_tokens[..prefix_len],
-                &prefill_batches_from(0, prefix_len, n_batch),
-            )?;
-            if let Ok(state) = ctx.state_seq_get(0, LlamaStateSeqFlags::empty()) {
-                ENGINE_CACHE
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .prefix = Some(CachedPrefixState {
-                    model_key,
-                    n_ctx,
-                    prefix_tokens: prefix_tokens.clone(),
-                    state: Arc::new(state),
-                });
+            let mut disk_restored = false;
+            if let Some((dir, key)) = prefix_disk.as_ref() {
+                let snapshot = dir.join(format!("{key}.bin"));
+                if snapshot.is_file() {
+                    // Safe llama-cpp-2 file API (no unsafe): load the saved
+                    // state into seq 0 and read back its tokens.
+                    match ctx.state_seq_load_file(&snapshot, 0, prefix_tokens.len()) {
+                        // Strict verification: the loaded token slice must
+                        // match the prefix exactly — anything else is a
+                        // corrupt/incompatible file: clear the partial KV,
+                        // delete the file, and fall through to cold miss.
+                        Ok((loaded, _bytes)) if loaded == prefix_tokens => {
+                            match ctx.state_seq_get(0, LlamaStateSeqFlags::empty()) {
+                                Ok(state) => {
+                                    // Promote to the RAM tier: subsequent
+                                    // captures restore with a refcount bump.
+                                    ENGINE_CACHE
+                                        .lock()
+                                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                        .prefix = Some(CachedPrefixState {
+                                        model_key: model_key.clone(),
+                                        n_ctx,
+                                        prefix_tokens: prefix_tokens.clone(),
+                                        state: Arc::new(state),
+                                    });
+                                    let suffix_batches = prefill_batches_from(
+                                        prefix_tokens.len(),
+                                        prompt_tokens.len(),
+                                        n_batch,
+                                    );
+                                    run_prefill_batches(&mut ctx, &prompt_tokens, &suffix_batches)?;
+                                    prefix_cache_hit = true;
+                                    prefix_cache_source = Some("disk");
+                                    disk_restored = true;
+                                }
+                                Err(_) => {
+                                    ctx.clear_kv_cache();
+                                    remove_prefix_snapshot_files(dir, key);
+                                }
+                            }
+                        }
+                        Err(_) | Ok((_, _)) => {
+                            ctx.clear_kv_cache();
+                            remove_prefix_snapshot_files(dir, key);
+                        }
+                    }
+                }
             }
-            let suffix_batches = prefill_batches_from(prefix_len, prompt_tokens.len(), n_batch);
-            run_prefill_batches(&mut ctx, &prompt_tokens, &suffix_batches)?;
+            if !disk_restored {
+                // Tier 3 (cold miss): decode the prefix first so the snapshot
+                // can be captured (fail-open on capture error), then continue
+                // with the suffix — the same token stream as a full prefill,
+                // just batch-split.
+                let prefix_len = prefix_tokens.len();
+                run_prefill_batches(
+                    &mut ctx,
+                    &prompt_tokens[..prefix_len],
+                    &prefill_batches_from(0, prefix_len, n_batch),
+                )?;
+                if let Ok(state) = ctx.state_seq_get(0, LlamaStateSeqFlags::empty()) {
+                    ENGINE_CACHE
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .prefix = Some(CachedPrefixState {
+                        model_key,
+                        n_ctx,
+                        prefix_tokens: prefix_tokens.clone(),
+                        state: Arc::new(state),
+                    });
+                    // Persist the snapshot for the next process (invisible
+                    // disk tier): atomic tmp+rename, then prune to the two
+                    // most recent files.
+                    if let Some((dir, key)) = prefix_disk.as_ref() {
+                        let tmp = dir.join(format!("{key}.bin.tmp"));
+                        match ctx.state_seq_save_file(&tmp, 0, &prefix_tokens) {
+                            Ok(_) => {
+                                let target = dir.join(format!("{key}.bin"));
+                                match std::fs::rename(&tmp, &target) {
+                                    Ok(()) => prune_prefix_snapshots(dir, PREFIX_DISK_KEEP_FILES),
+                                    Err(_) => {
+                                        let _ = std::fs::remove_file(&tmp);
+                                    }
+                                }
+                            }
+                            Err(_) => {
+                                let _ = std::fs::remove_file(&tmp);
+                            }
+                        }
+                    }
+                }
+                prefix_cache_source = Some("miss");
+                let suffix_batches = prefill_batches_from(prefix_len, prompt_tokens.len(), n_batch);
+                run_prefill_batches(&mut ctx, &prompt_tokens, &suffix_batches)?;
+            }
         }
         // No cacheable prefix (or a too-short prompt): plain full prefill.
         (None, _) => {
@@ -780,6 +1063,7 @@ fn generate_measured_with_options(
         prompt_tokens: prompt_tokens.len(),
         generated_tokens: output.len(),
         prefix_cache_hit,
+        prefix_cache_source,
     });
     Ok(GenerationStats {
         text,
@@ -2089,6 +2373,253 @@ mod tests {
             assert!(guard.prefix.is_none());
         }
         let _ = std::fs::remove_file(&model_path);
+    }
+
+    /// Disk-tier key hygiene: the deterministic key must change whenever
+    /// ANY input changes (model path/len/mtime, gpu_layers, n_ctx, prefix
+    /// tokens, schema tag, binding tag) and stay stable for identical
+    /// inputs — a stale key can never serve a wrong snapshot.
+    #[test]
+    fn prefix_disk_key_invalidates_on_every_input() {
+        let tokens = vec![LlamaToken(1), LlamaToken(2), LlamaToken(3)];
+        let base = prefix_disk_key("/models/a.gguf", 1000, 42, 0, 4096, &tokens);
+        assert_eq!(base.len(), 32, "dual 64-bit hex key");
+        assert_eq!(
+            base,
+            prefix_disk_key("/models/a.gguf", 1000, 42, 0, 4096, &tokens),
+            "identical inputs must hash identically"
+        );
+        assert_ne!(
+            base,
+            prefix_disk_key("/models/b.gguf", 1000, 42, 0, 4096, &tokens),
+            "path"
+        );
+        assert_ne!(
+            base,
+            prefix_disk_key("/models/a.gguf", 1001, 42, 0, 4096, &tokens),
+            "len"
+        );
+        assert_ne!(
+            base,
+            prefix_disk_key("/models/a.gguf", 1000, 43, 0, 4096, &tokens),
+            "mtime"
+        );
+        assert_ne!(
+            base,
+            prefix_disk_key("/models/a.gguf", 1000, 42, 1, 4096, &tokens),
+            "gpu_layers"
+        );
+        assert_ne!(
+            base,
+            prefix_disk_key("/models/a.gguf", 1000, 42, 0, 2048, &tokens),
+            "n_ctx"
+        );
+        assert_ne!(
+            base,
+            prefix_disk_key(
+                "/models/a.gguf",
+                1000,
+                42,
+                0,
+                4096,
+                &[LlamaToken(1), LlamaToken(2), LlamaToken(4)]
+            ),
+            "token slice"
+        );
+        assert_ne!(
+            base,
+            prefix_disk_key("/models/a.gguf", 1000, 42, 0, 4096, &tokens[..2]),
+            "token count"
+        );
+        // Schema + binding tags are hard constants fed into the key:
+        // bumping either (format/binding change) invalidates every old
+        // `.bin` by construction — pin both values here.
+        assert_eq!(PREFIX_DISK_SCHEMA_V1, "PREFIX_DISK_SCHEMA_V1");
+        assert_eq!(LLAMA_CPP_2_VERSION_TAG, "0.1.161");
+        assert_eq!(PREFIX_DISK_KEEP_FILES, 2);
+    }
+
+    /// Bounded pruning: only the `keep` most recent `.bin` files survive;
+    /// `.tmp` staging files and other extensions are never counted.
+    #[test]
+    fn prune_prefix_snapshots_keeps_only_most_recent() {
+        let dir = std::env::temp_dir().join(format!(
+            "essencia_prune_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0),
+        ));
+        std::fs::create_dir_all(&dir).expect("create prune test dir");
+        let mut names = Vec::new();
+        for i in 0..4 {
+            let name = format!("snap{i}.bin");
+            std::fs::write(dir.join(&name), b"x").expect("write snap");
+            names.push(name);
+            // Distinct mtimes (tmpfs ns resolution is enough, but sleep
+            // makes the ordering assertion deterministic everywhere).
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::fs::write(dir.join("stale.bin.tmp"), b"x").expect("write tmp");
+        std::fs::write(dir.join("notes.txt"), b"x").expect("write unrelated");
+        prune_prefix_snapshots(&dir, 2);
+        let mut remaining: Vec<String> = std::fs::read_dir(&dir)
+            .expect("read dir")
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        remaining.sort();
+        // Only the two newest `.bin` snapshots survive; the `.tmp` staging
+        // file and the unrelated extension are untouched.
+        assert_eq!(
+            remaining,
+            vec![
+                "notes.txt".to_owned(),
+                "snap2.bin".to_owned(),
+                "snap3.bin".to_owned(),
+                "stale.bin.tmp".to_owned()
+            ],
+        );
+        // Idempotent: pruning an under-cap dir is a no-op.
+        prune_prefix_snapshots(&dir, 2);
+        assert_eq!(std::fs::read_dir(&dir).expect("read dir").count(), 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// End-to-end disk tier on the synthetic GGUF: cold miss saves the
+    /// snapshot atomically, a RAM-only unload preserves it, the next run
+    /// hits Tier 2 (promoted to RAM, byte-identical to the cold baseline),
+    /// a truncated file fails open (corrupt cleanup -> cold miss), and
+    /// `clear_prefix_cache` wipes both tiers.
+    #[test]
+    fn disk_prefix_tier_roundtrip_and_corrupt_cleanup_on_synthetic_gguf() {
+        let _engine_guard = lock_engine_test();
+        let model_path = std::env::temp_dir().join("essencia_synthetic_prefix_disk_test.gguf");
+        write_synthetic_llama_gguf(&model_path);
+        let path_str = model_path.to_str().expect("utf8 path");
+        let dir = std::env::temp_dir().join(format!(
+            "essencia_prefix_disk_dir_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0),
+        ));
+        std::fs::create_dir_all(&dir).expect("create disk cache dir");
+        unload_text_engine();
+        set_prefix_cache_dir(Some(dir.clone()));
+
+        let config = LlamaConfig {
+            n_ctx: 1024,
+            threads: 2,
+            threads_batch: 4,
+            gpu_layers: 0,
+            max_tokens: 8,
+        };
+        let system = "Extract structured JSON from a personal note. Never invent facts. ".repeat(3);
+        let prompt_a = crate::prompt::build_chat_prompt(&system, "call mom", false);
+        let prompt_b = crate::prompt::build_chat_prompt(&system, "buy milk", false);
+
+        // Deterministic key for this model + prefix.
+        let (len, mtime) = model_file_stamp(path_str).expect("model stamp");
+        let prefix_text = extract_chatml_system_prefix(&prompt_a).expect("chatml prefix");
+        let model = cached_model(
+            backend().expect("backend"),
+            path_str,
+            &LlamaModelParams::default(),
+            0,
+        )
+        .expect("cached model");
+        let tokens = model.vocab().tokenize(prefix_text.as_bytes(), false, true);
+        let key = prefix_disk_key(path_str, len, mtime, 0, config.n_ctx, &tokens);
+        let snapshot = dir.join(format!("{key}.bin"));
+        let staging = dir.join(format!("{key}.bin.tmp"));
+
+        // 1. Cold run: miss -> capture + atomic disk save (no .tmp left).
+        let stats_a = generate_measured_with_options(
+            path_str,
+            &prompt_a,
+            &config,
+            0.0,
+            DecodeOptions::default(),
+        )
+        .expect("cold run must not fail");
+        let tel = last_text_run_telemetry().expect("telemetry after cold run");
+        assert!(!tel.prefix_cache_hit);
+        assert_eq!(tel.prefix_cache_source, Some("miss"));
+        assert!(stats_a.prompt_tokens > 0, "cold run must tokenize");
+        assert!(snapshot.is_file(), "cold run must save the disk snapshot");
+        assert!(!staging.exists(), "atomic save must leave no .tmp behind");
+
+        // 2. RAM-only unload (the 120 s idle rule) preserves the disk tier.
+        unload_text_engine();
+        assert!(
+            snapshot.is_file(),
+            "idle unload must not delete the snapshot"
+        );
+
+        // 3. Next run: Tier 2 disk hit, promoted to RAM, output identical
+        //    to the uncached cold baseline.
+        let stats_b = generate_measured_with_options(
+            path_str,
+            &prompt_b,
+            &config,
+            0.0,
+            DecodeOptions::default(),
+        )
+        .expect("disk hit run must not fail");
+        let tel = last_text_run_telemetry().expect("telemetry after disk run");
+        assert!(tel.prefix_cache_hit);
+        assert_eq!(tel.prefix_cache_source, Some("disk"));
+        {
+            let guard = ENGINE_CACHE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            assert!(guard.prefix.is_some(), "disk hit must promote to RAM");
+        }
+
+        // 4. Truncated snapshot: fail open — corrupt file deleted, run
+        //    falls back to cold miss and re-saves a valid snapshot. The
+        //    RAM-only unload mirrors the 120 s idle path: RAM tier empty,
+        //    disk file present (but truncated here).
+        unload_text_engine();
+        std::fs::write(&snapshot, b"truncated").expect("truncate snapshot");
+        let stats_c = generate_measured_with_options(
+            path_str,
+            &prompt_b,
+            &config,
+            0.0,
+            DecodeOptions::default(),
+        )
+        .expect("corrupt snapshot must fail open");
+        let tel = last_text_run_telemetry().expect("telemetry after corrupt run");
+        assert!(!tel.prefix_cache_hit);
+        assert_eq!(tel.prefix_cache_source, Some("miss"));
+        assert_eq!(
+            stats_c.text, stats_b.text,
+            "fail-open run must match the healthy restore byte-for-byte"
+        );
+        assert!(
+            snapshot.is_file(),
+            "fail-open run must re-save a valid snapshot"
+        );
+        assert!(std::fs::metadata(&snapshot).expect("stat").len() > 9);
+
+        // 5. Debug reset hook wipes both tiers.
+        clear_prefix_cache();
+        {
+            let guard = ENGINE_CACHE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            assert!(guard.prefix.is_none());
+        }
+        assert!(!snapshot.exists());
+
+        set_prefix_cache_dir(None);
+        unload_text_engine();
+        let _ = std::fs::remove_file(&model_path);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

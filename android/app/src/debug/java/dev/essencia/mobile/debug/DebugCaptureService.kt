@@ -30,9 +30,11 @@ import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_mobile.EngineConfigFfi
 import uniffi.essencia_mobile.ProcessCaptureRequestFfi
+import uniffi.essencia_mobile.clearPrefixCache
 import uniffi.essencia_mobile.lastDebugRunTelemetry
 import uniffi.essencia_mobile.newTransportHandle
 import uniffi.essencia_mobile.resetDebugRunTelemetry
+import uniffi.essencia_mobile.setPrefixCacheDir
 
 /**
  * Debug-only serial execution host for the automated capture harness
@@ -209,10 +211,17 @@ class DebugCaptureService : Service() {
                 }
             }
 
+            // Point the native engine at the app-owned disk tier before
+            // the run (invisible + automatic; no capture-logic change).
+            setPrefixCacheDir(File(context.cacheDir, "prefix_cache").absolutePath)
             if (clearCache) {
                 // Deterministic cold run: drop the resident engine and
                 // the prefix snapshot inside ENGINE_CACHE before the run.
                 transport.unloadProcessingEngine()
+                // Disk-tier reset (the only caller of the debug hook):
+                // wipe cacheDir/prefix_cache/*.bin too, so the cold case
+                // genuinely re-seeds the snapshot from scratch.
+                clearPrefixCache()
             }
 
             // Save the fixture as a temporary capture through the same
@@ -327,6 +336,7 @@ class DebugCaptureService : Service() {
             timings.putOpt("prompt_tokens", telemetry.promptTokens?.toLong())
             timings.putOpt("generated_tokens", telemetry.generatedTokens?.toLong())
             timings.putOpt("prefix_cache_hit", telemetry.prefixCacheHit)
+            timings.putOpt("prefix_cache_source", telemetry.prefixCacheSource)
             result.put("timings", timings)
             writeResult(context, runId, result)
         } finally {

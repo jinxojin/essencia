@@ -52,6 +52,9 @@ pub struct DebugRunTelemetryFfi {
     pub prompt_tokens: Option<u32>,
     pub generated_tokens: Option<u32>,
     pub prefix_cache_hit: Option<bool>,
+    /// Where the prefix restore came from: "ram", "disk", or "miss"
+    /// (cold prefix prefill). `None` when the run had no cacheable prefix.
+    pub prefix_cache_source: Option<String>,
     pub screen_type: Option<String>,
     pub discard_reason: Option<String>,
     pub ocr_chars: Option<u32>,
@@ -67,6 +70,7 @@ struct TextRunFields {
     prompt_tokens: Option<u32>,
     generated_tokens: Option<u32>,
     prefix_cache_hit: Option<bool>,
+    prefix_cache_source: Option<String>,
 }
 
 fn last_text_run_fields() -> TextRunFields {
@@ -78,6 +82,7 @@ fn last_text_run_fields() -> TextRunFields {
             prompt_tokens: Some(t.prompt_tokens as u32),
             generated_tokens: Some(t.generated_tokens as u32),
             prefix_cache_hit: Some(t.prefix_cache_hit),
+            prefix_cache_source: t.prefix_cache_source.map(str::to_owned),
         };
     }
     TextRunFields {
@@ -86,6 +91,7 @@ fn last_text_run_fields() -> TextRunFields {
         prompt_tokens: None,
         generated_tokens: None,
         prefix_cache_hit: None,
+        prefix_cache_source: None,
     }
 }
 
@@ -110,11 +116,39 @@ pub fn last_debug_run_telemetry() -> DebugRunTelemetryFfi {
         prompt_tokens: text.prompt_tokens,
         generated_tokens: text.generated_tokens,
         prefix_cache_hit: text.prefix_cache_hit,
+        prefix_cache_source: text.prefix_cache_source,
         screen_type: pipeline.as_ref().and_then(|p| p.screen_type.clone()),
         discard_reason: pipeline.as_ref().and_then(|p| p.discard_reason.clone()),
         ocr_chars: pipeline.as_ref().and_then(|p| p.ocr_chars),
         ocr_seeded_whisper: pipeline.map(|p| p.ocr_seeded_whisper),
     }
+}
+
+/// Point the inference disk tier (SYSTEM_PROMPT prefix snapshot,
+/// `cacheDir/prefix_cache/<key>.bin`) at `path`. Empty string clears it
+/// (RAM-only behavior). Invisible + automatic: no UI, no capture-logic
+/// change — the native engine saves/restores snapshots under the hood.
+#[uniffi::export]
+pub fn set_prefix_cache_dir(path: String) {
+    #[cfg(feature = "native")]
+    essencia_inference::native_llama::set_prefix_cache_dir(if path.is_empty() {
+        None
+    } else {
+        Some(std::path::PathBuf::from(path))
+    });
+    #[cfg(not(feature = "native"))]
+    let _ = path;
+}
+
+/// Debug reset hook (DEBUG_CAPTURE `clear_cache` only): wipes the RAM
+/// prefix snapshot AND every `.bin`/`.tmp` file under the configured
+/// cache dir. Deliberately separate from `unloadProcessingEngine`,
+/// which is RAM-only so the 120 s idle unload preserves the disk
+/// snapshot for instant reload.
+#[uniffi::export]
+pub fn clear_prefix_cache() {
+    #[cfg(feature = "native")]
+    essencia_inference::native_llama::clear_prefix_cache();
 }
 
 /// Combined on-device backend (ADR-0008 slices 3–4): text extraction
@@ -439,6 +473,7 @@ mod tests {
         assert_eq!(telemetry.prompt_tokens, None);
         assert_eq!(telemetry.generated_tokens, None);
         assert_eq!(telemetry.prefix_cache_hit, None);
+        assert_eq!(telemetry.prefix_cache_source, None);
         assert_eq!(telemetry.screen_type, None);
         assert_eq!(telemetry.discard_reason, None);
         assert_eq!(telemetry.ocr_chars, None);

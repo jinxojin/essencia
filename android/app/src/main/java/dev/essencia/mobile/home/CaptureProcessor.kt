@@ -63,6 +63,7 @@ import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_mobile.EngineConfigFfi
 import uniffi.essencia_mobile.ProcessCaptureRequestFfi
 import uniffi.essencia_mobile.TransportHandle
+import uniffi.essencia_mobile.setPrefixCacheDir
 
 /** Recording timer label, e.g. "1:05" (minutes not wrapped). */
 fun formatElapsed(ms: Long): String {
@@ -693,6 +694,11 @@ class CaptureProcessor(
                     if (cancelRequested.get()) {
                         throw CancellationException("capture processing cancelled")
                     }
+                    // Invisible disk tier for the SYSTEM_PROMPT prefix
+                    // cache: app-owned cache dir handed to the native
+                    // engine once per run; save/restore happen under the
+                    // hood (fail-open, no UI, no capture-logic change).
+                    setPrefixCacheDir(File(context.cacheDir, "prefix_cache").absolutePath)
                     val request = ProcessCaptureRequestFfi(
                         captureId = note.id,
                         blobDir = blobDir,
