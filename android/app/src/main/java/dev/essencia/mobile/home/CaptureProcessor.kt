@@ -681,11 +681,11 @@ class CaptureProcessor(
                     engineFallbackNotice =
                         if (selection.engineConfig.activeLiteRtPresetId == LiteRtPreset.ID) {
                             "Gemma 4 E2B (Experimental) is not downloaded. " +
-                                "Download it in Settings > Local AI, or switch " +
+                                "Download it in Settings > Local Models, or switch " +
                                 "back to llama.cpp (Stable)."
                         } else {
                             "The selected LiteRT-LM model is missing. " +
-                                "Pick another preset in Settings > Local AI, or " +
+                                "Pick another preset in Settings > Local Models, or " +
                                 "switch back to llama.cpp (Stable)."
                         }
                     return@launch
@@ -698,7 +698,7 @@ class CaptureProcessor(
                     // cache: app-owned cache dir handed to the native
                     // engine once per run; save/restore happen under the
                     // hood (fail-open, no UI, no capture-logic change).
-                    setPrefixCacheDir(File(context.cacheDir, "prefix_cache").absolutePath)
+                    setPrefixCacheDir(File(context.cacheDir, "prefix_cache").apply { mkdirs() }.absolutePath)
                     val request = ProcessCaptureRequestFfi(
                         captureId = note.id,
                         blobDir = blobDir,
@@ -943,7 +943,7 @@ class CaptureProcessor(
         liteRtDriverModelPath = null
     }
 
-    /** Scaffold-owned "Test engine" probe (Settings > Local AI): runs
+    /** Scaffold-owned "Test engine" probe (Settings > Local Models): runs
       *  [LiteRtEngineDriver.probe] on IO against the ACTIVE bundle; a
       *  missing bundle degrades to an honest Failure instead of
       *  initializing nothing. */
