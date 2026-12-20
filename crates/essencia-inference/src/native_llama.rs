@@ -463,8 +463,9 @@ fn prune_prefix_snapshots(dir: &Path, keep: usize) {
     }
 }
 
-/// Point the disk tier at `dir` (app-owned cache directory; the shell
-/// creates it). `None` disables the disk tier — RAM-only behavior.
+/// Point the disk tier at `dir` (app-owned cache directory; if it does
+/// not exist yet, the first snapshot save creates it lazily). `None`
+/// disables the disk tier — RAM-only behavior.
 pub fn set_prefix_cache_dir(dir: Option<PathBuf>) {
     ENGINE_CACHE
         .lock()
@@ -972,9 +973,14 @@ fn generate_measured_with_options(
                         state: Arc::new(state),
                     });
                     // Persist the snapshot for the next process (invisible
-                    // disk tier): atomic tmp+rename, then prune to the two
-                    // most recent files.
-                    if let Some((dir, key)) = prefix_disk.as_ref() {
+                    // disk tier): create the dir lazily (defense in depth —
+                    // a shell may hand us a path that does not exist yet),
+                    // then atomic tmp+rename, prune to the two most recent
+                    // files. Fail-open throughout: a failed mkdir/save just
+                    // skips the disk tier for this run.
+                    if let Some((dir, key)) = prefix_disk.as_ref()
+                        && std::fs::create_dir_all(dir).is_ok()
+                    {
                         let tmp = dir.join(format!("{key}.bin.tmp"));
                         match ctx.state_seq_save_file(&tmp, 0, &prefix_tokens) {
                             Ok(_) => {
@@ -2615,6 +2621,30 @@ mod tests {
             assert!(guard.prefix.is_none());
         }
         assert!(!snapshot.exists());
+
+        // 6. Missing-dir defense in depth: hand the engine a directory that
+        //    does not exist yet (no pre-create_dir_all). The cold save must
+        //    create it lazily and write the snapshot; after a RAM-only
+        //    unload the next run must hit the disk tier.
+        let missing_dir = dir.join("nested_missing");
+        assert!(!missing_dir.exists());
+        set_prefix_cache_dir(Some(missing_dir.clone()));
+        generate_measured_with_options(path_str, &prompt_a, &config, 0.0, DecodeOptions::default())
+            .expect("cold run into missing dir must not fail");
+        let tel = last_text_run_telemetry().expect("telemetry after missing-dir run");
+        assert!(!tel.prefix_cache_hit);
+        assert_eq!(tel.prefix_cache_source, Some("miss"));
+        assert!(missing_dir.is_dir(), "cold save must create the dir");
+        assert!(
+            missing_dir.join(format!("{key}.bin")).is_file(),
+            "cold save must write the snapshot into the new dir"
+        );
+        unload_text_engine();
+        generate_measured_with_options(path_str, &prompt_b, &config, 0.0, DecodeOptions::default())
+            .expect("disk hit after lazy mkdir must not fail");
+        let tel = last_text_run_telemetry().expect("telemetry after lazy-mkdir hit run");
+        assert!(tel.prefix_cache_hit);
+        assert_eq!(tel.prefix_cache_source, Some("disk"));
 
         set_prefix_cache_dir(None);
         unload_text_engine();
