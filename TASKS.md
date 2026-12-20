@@ -192,6 +192,16 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   counts, and inline title/body edit via `set_capture_text` —
   all resolved whole-workspace by the new `inspector_context`
   FFI. Library smart filtering still future work.
+- [x] Experimental inference engine selector ✅ 2026-12-19:
+  llama.cpp (Stable, default — untouched) vs LiteRT-LM
+  (Experimental) in Settings > Local AI; the Gemma 4 E2B
+  `gemma-4-E2B-it.litertlm` bundle (pinned HF metadata,
+  `models/litert/`) routes through the same pipeline stages via
+  the UniFFI `ExternalLlmDriver` bridge (`LiteRtEngineDriver`,
+  GPU→CPU fallback, whisper keeps audio); one-tap fallback back
+  to Stable on missing model / init failure. Mobile-only
+  (DESIGN_SYNC "Inference engine selector" row). Device
+  verification of the LiteRT path still pending.
 
 ## M2 — Capture accessibles — ✅ done (ADR-0012; per-change physical checks continue, see docs/DEVICE_VERIFICATION.md)
 - [x] `AccessibilityService` (`canRequestFilterKeyEvents`, no window
