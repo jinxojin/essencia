@@ -46,7 +46,49 @@ FILLER_DUE_TEXTS = {
     "now", "immediately", "later", "someday", "soon", "asap",
     "right now", "right away", "as soon as possible", "eventually", "whenever",
     "none", "null", "n/a", "unspecified",
+    "none stated", "not specified", "tbd", "unknown",
 }
+TEMPORAL_CUE_WORDS = {
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "mon", "tue", "tues", "wed", "thu", "thur", "thurs", "fri", "sat", "sun",
+    "today", "tonight", "tomorrow", "yesterday", "morning", "afternoon",
+    "evening", "night", "lunch", "dinner", "weekend", "week", "month",
+    "next", "this", "after", "before", "until", "by", "later", "soon", "eod", "asap",
+}
+CAPTURE_META_PREFIXES = ("save this ", "keep this ", "bookmark this ", "check this out")
+CAPTURE_META_ACTION_CLAUSES = (
+    " and call", " and email", " and send", " and text", " and book",
+    " and buy", " and remind", " for later review", " to review",
+)
+
+
+def has_temporal_cue(text: str) -> bool:
+    """True when `text` carries at least one genuine temporal cue (Rust parity)."""
+    lowered = text.lower()
+    for i, ch in enumerate(lowered):
+        if ch in ":/":
+            if 0 < i < len(lowered) - 1 and lowered[i - 1].isdigit() and lowered[i + 1].isdigit():
+                return True
+    for token in re.findall(r"[a-z]+|\d+", lowered):
+        if token.isdigit():
+            if len(token) == 4 and token.startswith("20"):
+                return True
+            continue
+        if token in TEMPORAL_CUE_WORDS or token in MONTHS:
+            return True
+    # \d+\s*(am|pm)\b — am/pm glued or split across the digit run.
+    for m in re.finditer(r"\d+\s*(am|pm)\b", lowered):
+        if m.group(1) in ("am", "pm"):
+            return True
+    return False
+
+
+def is_capture_meta_task(title: str) -> bool:
+    """True for pure capture bookkeeping titles with no action clause (Rust parity)."""
+    lowered = title.strip().lower()
+    if not lowered.startswith(CAPTURE_META_PREFIXES):
+        return False
+    return not any(clause in lowered for clause in CAPTURE_META_ACTION_CLAUSES)
 GENERIC_TAGS = {
     "app", "essencia", "screenshot", "screenshots", "note", "notes",
     "text", "time", "extraction", "capture", "captures", "content",
@@ -543,6 +585,8 @@ def sanitize_due_text(raw: str, now: dt.datetime) -> str | None:
         return None
     if is_invalid_date_text(trimmed, now):
         return None
+    if not has_temporal_cue(trimmed):
+        return None
     return trimmed
 
 
@@ -642,6 +686,8 @@ def postprocess(obj, utterance: str, now: dt.datetime):
             continue
         task_title = strip_narrator_prefix(str(task.get("title", "")).strip())
         if not task_title:
+            continue
+        if is_capture_meta_task(task_title):
             continue
         entry = {"title": task_title}
         due = sanitize_due_text(task.get("due_text"), now) if task.get("due_text") is not None else None

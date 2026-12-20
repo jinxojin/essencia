@@ -760,6 +760,7 @@ fn from_extraction(
             task.title = strip_narrator_prefix(&task.title);
             task.title = enrich_verb_only_task_title(&task.title, &title, utterance);
         }
+        extracted_tasks.retain(|task| !is_capture_meta_task(&task.title));
         (
             normalize_extraction_tags(&extraction.tags),
             collapse_repeated_list_tasks(&extracted_tasks),
@@ -843,7 +844,147 @@ const FILLER_DUE_TEXTS: &[&str] = &[
     "null",
     "n/a",
     "unspecified",
+    "none stated",
+    "not specified",
+    "tbd",
+    "unknown",
 ];
+
+/// Words that count as genuine temporal cues in an unparsed due hint:
+/// weekdays and relative/anchor keywords, matched whole-word.
+const TEMPORAL_CUE_WORDS: &[&str] = &[
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "mon",
+    "tue",
+    "tues",
+    "wed",
+    "thu",
+    "thur",
+    "thurs",
+    "fri",
+    "sat",
+    "sun",
+    "today",
+    "tonight",
+    "tomorrow",
+    "yesterday",
+    "morning",
+    "afternoon",
+    "evening",
+    "night",
+    "lunch",
+    "dinner",
+    "weekend",
+    "week",
+    "month",
+    "next",
+    "this",
+    "after",
+    "before",
+    "until",
+    "by",
+    "later",
+    "soon",
+    "eod",
+    "asap",
+];
+
+/// True when `text` carries at least one genuine temporal cue: a clock
+/// (`HH:MM`), a numeric date (`D/D`), an am/pm time, a standalone 4-digit
+/// year (`20xx`), a weekday or month word, or a relative temporal keyword.
+/// Pure Rust, no crates: guards against non-date filler ("about the card",
+/// "14 Rosewood Lane", "Snapdragon 7s") surviving `sanitize_due_text`.
+fn has_temporal_cue(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let chars: Vec<char> = lower.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == ':' || chars[i] == '/' {
+            // HH:MM or D/D
+            if i > 0
+                && i + 1 < chars.len()
+                && chars[i - 1].is_ascii_digit()
+                && chars[i + 1].is_ascii_digit()
+            {
+                return true;
+            }
+        }
+        if chars[i].is_ascii_digit() {
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+            let run_len = i - start;
+            // Standalone 4-digit year 20xx.
+            if run_len == 4 && chars[start] == '2' && chars[start + 1] == '0' {
+                return true;
+            }
+            // \d+\s*(am|pm)\b
+            let mut j = i;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if chars[j..].len() >= 2
+                && (chars[j..j + 2] == ['a', 'm'] || chars[j..j + 2] == ['p', 'm'])
+                && (j + 2 >= chars.len() || !chars[j + 2].is_alphabetic())
+            {
+                return true;
+            }
+            continue;
+        }
+        if chars[i].is_alphabetic() {
+            let start = i;
+            while i < chars.len() && chars[i].is_alphabetic() {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            if TEMPORAL_CUE_WORDS.contains(&word.as_str()) || month_number(&word).is_some() {
+                return true;
+            }
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// True when a task title is pure capture bookkeeping ("Save this …",
+/// "Keep this …", "Bookmark this …", "Check this out") with no separate
+/// action clause, so it should not become an extracted task.
+fn is_capture_meta_task(title: &str) -> bool {
+    let lower = title.trim().to_lowercase();
+    let meta = [
+        "save this ",
+        "keep this ",
+        "bookmark this ",
+        "check this out",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix));
+    if !meta {
+        return false;
+    }
+    let action_clause = [
+        " and call",
+        " and email",
+        " and send",
+        " and text",
+        " and book",
+        " and buy",
+        " and remind",
+        " for later review",
+        " to review",
+    ]
+    .iter()
+    .any(|clause| lower.contains(clause));
+    !action_clause
+}
 
 /// Drop filler or invalid-date due hints to `None`; keep valid parsed hints
 /// and unresolved-but-plausible natural phrases (e.g. "Dec 20 at 5pm").
@@ -865,6 +1006,9 @@ fn sanitize_due_text(raw: &str, now: NaiveDateTime) -> Option<String> {
         return Some(trimmed.to_owned());
     }
     if is_invalid_date_text(trimmed, now) {
+        return None;
+    }
+    if !has_temporal_cue(&lower) {
         return None;
     }
     Some(trimmed.to_owned())
@@ -1935,6 +2079,57 @@ mod tests {
             Some("tomorrow 9 p.m.")
         );
         assert_eq!(sanitize_due_text("tomorrow 25:00", fixed_now()), None);
+    }
+
+    #[test]
+    fn sanitize_due_text_requires_temporal_cue() {
+        let now = fixed_now();
+        for rejected in [
+            "about the card",
+            "14 Rosewood Lane",
+            "None stated",
+            "Snapdragon 7s",
+            "p99 dropped from 18ms to 2.4ms",
+            "not specified",
+            "tbd",
+            "unknown",
+        ] {
+            assert_eq!(sanitize_due_text(rejected, now), None, "{rejected}");
+        }
+        for preserved in [
+            "tomorrow morning",
+            "Friday 14:30",
+            "Dec 20 at 5pm",
+            "23/04",
+            "after work",
+            "6pm",
+        ] {
+            assert_eq!(
+                sanitize_due_text(preserved, now).as_deref(),
+                Some(preserved),
+                "{preserved}"
+            );
+        }
+    }
+
+    #[test]
+    fn capture_meta_tasks_are_filtered() {
+        for dropped in [
+            "Save this booking confirmation",
+            "Save this homescreen widget layout",
+            "Keep this note",
+            "Bookmark this page",
+            "Check this out",
+        ] {
+            assert!(is_capture_meta_task(dropped), "{dropped}");
+        }
+        for preserved in [
+            "Save the Q4 report and email Sarah",
+            "Save this link for later review",
+            "Book train to Cork",
+        ] {
+            assert!(!is_capture_meta_task(preserved), "{preserved}");
+        }
     }
 
     #[test]
