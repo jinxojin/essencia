@@ -98,6 +98,9 @@ private fun sharedImageTitle(context: Context, uri: Uri): String {
 data class ProcessSelection(
     val textModelPath: String,
     val textThreads: Int,
+    /** Prefill/batch threads (vision encoder + whisper); resolved with
+     *  the decode-thread fallback in [resolveSelection]. */
+    val textThreadsBatch: Int,
     val speechModelPath: String,
     val visionProjectorPath: String,
     val gateBlocked: Boolean,
@@ -587,6 +590,18 @@ class CaptureProcessor(
                             } else {
                                 0
                             },
+                            // Split decode/prefill threads: 0 falls back to
+                            // benchThreads so pre-split installs are unchanged.
+                            textThreadsBatch = if (
+                                resolvedText != null && supported
+                            ) {
+                                ModelRegistry.effectiveThreadsBatch(
+                                    registry.benchThreads,
+                                    registry.benchThreadsBatch,
+                                )
+                            } else {
+                                0
+                            },
                             speechModelPath = if (
                                 resolvedSpeech != null && supported
                             ) {
@@ -683,6 +698,7 @@ class CaptureProcessor(
                         blobDir = blobDir,
                         textModelPath = selection.textModelPath,
                         textThreads = selection.textThreads.toUInt(),
+                        textThreadsBatch = selection.textThreadsBatch.toUInt(),
                         speechModelPath = selection.speechModelPath,
                         visionProjectorPath =
                             selection.visionProjectorPath,

@@ -22,7 +22,11 @@ pub struct NativeBackend {
     /// for vision attempts; `None` keeps vision honestly rejected.
     pub vision_projector: Option<String>,
     pub speech_model: Option<String>,
+    /// Decode (token-generation) thread count.
     pub threads: u32,
+    /// Prefill/batch thread count (vision encoder + whisper stay on
+    /// full prefill cores even when decode is calibrated lower).
+    pub threads_batch: u32,
     pub gpu_layers: i32,
     pub n_ctx: u32,
     pub max_tokens: u32,
@@ -53,6 +57,7 @@ impl Default for NativeBackend {
             vision_projector: None,
             speech_model: None,
             threads: 4,
+            threads_batch: 4,
             gpu_layers: 0,
             n_ctx: 4096,
             max_tokens: 1024,
@@ -115,6 +120,7 @@ impl InferenceBackend for NativeBackend {
             let config = crate::native_llama::LlamaConfig {
                 n_ctx: self.n_ctx,
                 threads: self.threads,
+                threads_batch: self.threads_batch,
                 gpu_layers: self.gpu_layers,
                 max_tokens: effective_max_tokens(self.max_tokens, request.max_tokens_cap),
             };
@@ -158,6 +164,7 @@ impl InferenceBackend for NativeBackend {
             let config = crate::native_llama::LlamaConfig {
                 n_ctx: self.n_ctx,
                 threads: self.threads,
+                threads_batch: self.threads_batch,
                 gpu_layers: self.gpu_layers,
                 max_tokens: effective_max_tokens(self.max_tokens, request.max_tokens_cap),
             };
@@ -198,10 +205,13 @@ impl InferenceBackend for NativeBackend {
                     "no speech model selected".to_owned(),
                 ));
             };
+            // Whisper stays on full prefill cores: calibrating LLM
+            // decode down (e.g. 2 threads) must never throttle
+            // transcription.
             crate::native_whisper::transcribe_wav_file(
                 model,
                 wav_path,
-                self.threads,
+                self.threads_batch.max(self.threads),
                 initial_prompt,
             )
             .and_then(|text| {

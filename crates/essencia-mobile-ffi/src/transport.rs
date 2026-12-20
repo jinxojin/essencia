@@ -548,6 +548,7 @@ impl TransportHandle {
         let backend = make_backend(
             &request.text_model_path,
             request.text_threads,
+            request.text_threads_batch,
             &request.speech_model_path,
             &request.vision_projector_path,
             request.engine_config.n_ctx,
@@ -753,11 +754,19 @@ impl TransportHandle {
             let candidates = results
                 .iter()
                 .map(|r| {
+                    // Split candidates (decode != prefill) surface the
+                    // pair so the on-device toast shows the 2d/4p probe
+                    // alongside the symmetric thread runs.
+                    let thread_label = if r.threads_batch != r.threads {
+                        format!("{}d/{}p", r.threads, r.threads_batch)
+                    } else {
+                        format!("{}t", r.threads)
+                    };
                     format!(
-                        "{} {}t L{}: prefill {:.0} tok/s decode {:.0} tok/s \
+                        "{} {} L{}: prefill {:.0} tok/s decode {:.0} tok/s \
                          ttft {} ms load_ok={} correct={}",
                         r.backend.as_str(),
-                        r.threads,
+                        thread_label,
                         r.gpu_layers
                             .map(|l| l.to_string())
                             .unwrap_or_else(|| "-".into()),
@@ -779,12 +788,14 @@ impl TransportHandle {
                     Some(config) => BenchOutcomeFfi {
                         backend: config.backend.as_str().to_owned(),
                         threads: config.threads,
+                        threads_batch: config.threads_batch,
                         summary: config.summary,
                         candidates,
                     },
                     None => BenchOutcomeFfi {
                         backend: String::new(),
                         threads: 0,
+                        threads_batch: 0,
                         summary: "Engine check: no backend passed the correctness probe \
                                   on this device. Processing will use the deterministic \
                                   fallback."
@@ -800,6 +811,7 @@ impl TransportHandle {
             Ok(BenchOutcomeFfi {
                 backend: String::new(),
                 threads: 0,
+                threads_batch: 0,
                 summary: "Engine check unavailable in this build (native engine not compiled in)."
                     .to_owned(),
                 candidates: String::new(),
@@ -1176,6 +1188,7 @@ mod tests {
                 blob_dir: dir.to_string_lossy().into_owned(),
                 text_model_path: String::new(),
                 text_threads: 0,
+                text_threads_batch: 0,
                 speech_model_path: String::new(),
                 vision_projector_path: String::new(),
                 engine_config: EngineConfigFfi::default(),
@@ -1222,6 +1235,7 @@ mod tests {
                 blob_dir: blob_dir.to_string_lossy().into_owned(),
                 text_model_path: String::new(),
                 text_threads: 0,
+                text_threads_batch: 0,
                 speech_model_path: String::new(),
                 vision_projector_path: String::new(),
                 engine_config: EngineConfigFfi::default(),
@@ -1248,6 +1262,7 @@ mod tests {
             blob_dir: dir.to_string_lossy().into_owned(),
             text_model_path: String::new(),
             text_threads: 0,
+            text_threads_batch: 0,
             speech_model_path: String::new(),
             vision_projector_path: String::new(),
             engine_config: EngineConfigFfi::default(),
@@ -1338,6 +1353,7 @@ mod tests {
             blob_dir,
             text_model_path: String::new(),
             text_threads: 0,
+            text_threads_batch: 0,
             speech_model_path: String::new(),
             vision_projector_path: String::new(),
             engine_config: EngineConfigFfi {
@@ -1401,6 +1417,7 @@ mod tests {
         let outcome = handle.benchmark_text_model(String::new()).unwrap();
         assert!(outcome.backend.is_empty());
         assert_eq!(outcome.threads, 0);
+        assert_eq!(outcome.threads_batch, 0);
         assert!(!outcome.summary.is_empty());
     }
 

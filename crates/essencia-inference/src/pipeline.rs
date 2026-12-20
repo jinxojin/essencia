@@ -20,6 +20,7 @@
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime};
 use essencia_core::domain::{TaskStatus, normalize_tags};
+use std::sync::Mutex;
 
 use crate::datetime::{format_local_iso, format_relative_label, is_overdue, parse_due_input};
 use crate::extraction::{
@@ -39,6 +40,47 @@ pub const AI_STATUS_COMPLETED: &str = "completed";
 pub const AI_STATUS_FALLBACK: &str = "fallback";
 /// AI status label for never-processed captures (core default).
 pub const AI_STATUS_IDLE: &str = "idle";
+
+/// Last Stage 1 Vision Gate metadata for the debug capture harness:
+/// the screen-type label, the normalized discard reason, the OCR
+/// character count, and whether useful-content OCR seeded whisper's
+/// initial prompt. Metadata only — never raw OCR text, scene prose,
+/// transcripts, or user content. [`process_capture`] overwrites the
+/// snapshot on every run that has an image; the harness resets before
+/// a run and reads after, so values describe the latest Stage 1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PipelineTelemetry {
+    pub screen_type: Option<String>,
+    pub discard_reason: Option<String>,
+    pub ocr_chars: Option<u32>,
+    pub ocr_seeded_whisper: bool,
+}
+
+static LAST_PIPELINE_RUN: Mutex<Option<PipelineTelemetry>> = Mutex::new(None);
+
+/// Store the latest Stage 1 gate metadata (debug harness only reads it).
+pub fn record_pipeline_telemetry(telemetry: PipelineTelemetry) {
+    if let Ok(mut slot) = LAST_PIPELINE_RUN.lock() {
+        *slot = Some(telemetry);
+    }
+}
+
+/// The latest recorded Stage 1 telemetry, or `None` when no image run
+/// happened since the last [`reset_pipeline_telemetry`].
+pub fn last_pipeline_telemetry() -> Option<PipelineTelemetry> {
+    LAST_PIPELINE_RUN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// Clear the snapshot so the next read cannot mistake stale metadata
+/// for a fresh Stage 1.
+pub fn reset_pipeline_telemetry() {
+    if let Ok(mut slot) = LAST_PIPELINE_RUN.lock() {
+        *slot = None;
+    }
+}
 
 const UNTITLED_LABEL: &str = "Quick capture";
 const NO_DUE_LABEL: &str = "No due date";
@@ -312,6 +354,23 @@ pub fn process_capture(
         .as_ref()
         .filter(|gate| gate.is_useful_content())
         .and_then(|gate| whisper_ocr_hint(&gate.ocr_text));
+    // Debug harness Stage 1 telemetry (metadata only — never raw OCR
+    // text, scene, or transcript): recorded before any short-circuit
+    // return so a discarded image still reports its gate verdict.
+    record_pipeline_telemetry(PipelineTelemetry {
+        screen_type: vision_gate
+            .as_ref()
+            .map(|gate| gate.screen_type.as_str().to_owned()),
+        discard_reason: vision_gate
+            .as_ref()
+            .and_then(|gate| gate.normalized_discard_reason()),
+        ocr_chars: vision_gate
+            .as_ref()
+            .map(|gate| gate.ocr_text.chars().count() as u32),
+        // Honest seeding: the OCR hint only reaches whisper when this
+        // capture actually carries audio to transcribe.
+        ocr_seeded_whisper: input.audio_path.is_some() && whisper_hint.is_some(),
+    });
     let transcript = input
         .audio_path
         .as_deref()
@@ -2353,6 +2412,39 @@ mod tests {
             "call the dentist tomorrow about moving my appointment"
         );
         assert!(!backend.user_texts[1].contains("12:30"));
+    }
+
+    /// Debug harness telemetry: a lockscreen gate run records the
+    /// Stage 1 verdict metadata (screen type, normalized discard
+    /// reason, OCR char count) and honestly reports whisper as not
+    /// seeded (no audio). The snapshot is process-global and other
+    /// pipeline tests call `process_capture` concurrently, so the run
+    /// re-arms until this test's own recording (unique OCR marker)
+    /// wins the read — bounded, and every attempt is a fake-backend
+    /// no-op.
+    #[test]
+    fn pipeline_telemetry_records_stage1_verdict() {
+        let gate = r#"{"screen_type":"lockscreen","discard_reason":null,"ocr_text":"QQZZXX7","scene":"A telemetry probe lockscreen."}"#;
+        for _ in 0..64 {
+            reset_pipeline_telemetry();
+            let mut inp = input("");
+            inp.image_path = Some("/tmp/shot.png".into());
+            let mut backend = FakeBackend::new(vec![Ok(gate.to_owned())]);
+            let out = process_capture(&inp, &mut backend, fixed_now());
+            assert!(out.ai_discarded_image);
+            if let Some(telemetry) = last_pipeline_telemetry()
+                && telemetry.ocr_chars == Some(7)
+            {
+                assert_eq!(telemetry.screen_type.as_deref(), Some("lockscreen"));
+                assert_eq!(
+                    telemetry.discard_reason.as_deref(),
+                    Some("Phone lockscreen")
+                );
+                assert!(!telemetry.ocr_seeded_whisper);
+                return;
+            }
+        }
+        panic!("telemetry snapshot never reflected this run under parallel tests");
     }
 
     #[test]

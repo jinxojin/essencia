@@ -46,7 +46,12 @@ impl BackendKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct BackendBench {
     pub backend: BackendKind,
+    /// Decode (token-generation) thread count.
     pub threads: u32,
+    /// Prefill/batch thread count (`0` never reported by the bench;
+    /// older persisted configs fall back to `threads` — see
+    /// [`BenchConfig::effective_threads_batch`]).
+    pub threads_batch: u32,
     /// GPU layers offloaded (`None` on CPU/NPU paths).
     pub gpu_layers: Option<i32>,
     pub load_ok: bool,
@@ -69,13 +74,31 @@ pub struct BackendBench {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BenchConfig {
     pub backend: BackendKind,
+    /// Decode (token-generation) thread count.
     pub threads: u32,
+    /// Prefill/batch thread count. `0` (absent in configs persisted
+    /// before split threading) means "use [`threads`]".
+    #[serde(default)]
+    pub threads_batch: u32,
     pub gpu_layers: Option<i32>,
     /// Model file this calibration belongs to (keyed by file name;
     /// re-run when the model file changes).
     pub model_file: String,
     /// Short human-readable summary of the winning measurement.
     pub summary: String,
+}
+
+impl BenchConfig {
+    /// Batch (prefill) thread count, falling back to the decode
+    /// thread count when unset (`0`) — older persisted configs keep
+    /// working unchanged.
+    pub fn effective_threads_batch(&self) -> u32 {
+        if self.threads_batch == 0 {
+            self.threads
+        } else {
+            self.threads_batch
+        }
+    }
 }
 
 /// Estimated wall time (seconds) for one extraction workload: a
@@ -120,19 +143,30 @@ pub fn choose_config(results: &[BackendBench], model_file: &str) -> Option<Bench
             best = Some((result, score));
         }
     }
-    best.map(|(winner, _)| BenchConfig {
-        backend: winner.backend,
-        threads: winner.threads,
-        gpu_layers: winner.gpu_layers,
-        model_file: model_file.to_owned(),
-        summary: format!(
-            "{} · {} thread(s) · prefill {:.0} tok/s · decode {:.0} tok/s · first token {} ms",
-            winner.backend.as_str(),
-            winner.threads,
-            winner.prefill_tok_s,
-            winner.decode_tok_s,
-            winner.time_to_first_token_ms,
-        ),
+    best.map(|(winner, _)| {
+        // Split-threading winners (decode != prefill) surface the
+        // pair explicitly; symmetric candidates keep the historical
+        // "{n} thread(s)" label so existing summaries stay stable.
+        let threads_label = if winner.threads_batch > 0 && winner.threads_batch != winner.threads {
+            format!("{}d/{}p thread(s)", winner.threads, winner.threads_batch)
+        } else {
+            format!("{} thread(s)", winner.threads)
+        };
+        BenchConfig {
+            backend: winner.backend,
+            threads: winner.threads,
+            threads_batch: winner.threads_batch,
+            gpu_layers: winner.gpu_layers,
+            model_file: model_file.to_owned(),
+            summary: format!(
+                "{} · {} · prefill {:.0} tok/s · decode {:.0} tok/s · first token {} ms",
+                winner.backend.as_str(),
+                threads_label,
+                winner.prefill_tok_s,
+                winner.decode_tok_s,
+                winner.time_to_first_token_ms,
+            ),
+        }
     })
 }
 
@@ -144,6 +178,7 @@ mod tests {
         BackendBench {
             backend,
             threads: 4,
+            threads_batch: 4,
             gpu_layers: (backend != BackendKind::Cpu).then_some(99),
             load_ok: true,
             prefill_tok_s: prefill,
@@ -237,5 +272,74 @@ mod tests {
         // so this asserts selection didn't crash — memory order is
         // internal to the tie-break (same backend label either way).
         assert!(cfg.summary.contains("gpu"));
+    }
+
+    #[test]
+    fn summary_keeps_plain_label_for_symmetric_and_split_for_mismatch() {
+        // Symmetric winner (4, 4): historical "{n} thread(s)" label.
+        let symmetric = BackendBench {
+            threads: 4,
+            threads_batch: 4,
+            ..bench(BackendKind::Cpu, 200.0, 35.0)
+        };
+        let cfg = choose_config(&[symmetric], "m.gguf").expect("cfg");
+        assert!(cfg.summary.contains("4 thread(s)"));
+        assert_eq!(cfg.threads_batch, 4);
+
+        // Split winner (2d/4p): explicit pair label + persisted pair.
+        let split = BackendBench {
+            threads: 2,
+            threads_batch: 4,
+            ..bench(BackendKind::Cpu, 200.0, 35.0)
+        };
+        let cfg = choose_config(&[split], "m.gguf").expect("cfg");
+        assert!(cfg.summary.contains("2d/4p thread(s)"));
+        assert_eq!((cfg.threads, cfg.threads_batch), (2, 4));
+    }
+
+    #[test]
+    fn split_candidate_wins_wall_time_over_symmetric_candidates() {
+        // Snapdragon 7s Gen 3 shape (2026-12-20): decode peaks at 2
+        // threads, prefill at 4. Estimated wall time:
+        //   2t:  1000/70 + 90/16  ≈ 19.9 s
+        //   4t:  1000/130 + 90/13 ≈ 14.6 s
+        //   2d/4p: 1000/125 + 90/16 ≈ 13.6 s  ← wins.
+        let two_t = BackendBench {
+            threads: 2,
+            threads_batch: 2,
+            ..bench(BackendKind::Cpu, 70.0, 16.0)
+        };
+        let four_t = BackendBench {
+            threads: 4,
+            threads_batch: 4,
+            ..bench(BackendKind::Cpu, 130.0, 13.0)
+        };
+        let split = BackendBench {
+            threads: 2,
+            threads_batch: 4,
+            ..bench(BackendKind::Cpu, 125.0, 16.0)
+        };
+        let cfg = choose_config(&[two_t, four_t, split], "m.gguf").expect("split wins");
+        assert_eq!((cfg.threads, cfg.threads_batch), (2, 4));
+        assert!(cfg.summary.contains("2d/4p thread(s)"));
+    }
+
+    #[test]
+    fn effective_threads_batch_falls_back_to_decode_threads() {
+        // Pre-split persisted configs carry threads_batch = 0.
+        let legacy = BenchConfig {
+            backend: BackendKind::Cpu,
+            threads: 4,
+            threads_batch: 0,
+            gpu_layers: Some(0),
+            model_file: "m.gguf".to_owned(),
+            summary: String::new(),
+        };
+        assert_eq!(legacy.effective_threads_batch(), 4);
+        let split = BenchConfig {
+            threads_batch: 4,
+            ..legacy
+        };
+        assert_eq!(split.effective_threads_batch(), 4);
     }
 }

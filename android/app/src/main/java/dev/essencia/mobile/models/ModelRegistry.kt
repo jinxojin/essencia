@@ -370,11 +370,18 @@ class ModelRegistry(context: Context) {
             editor.commit()
         }
 
-    /** Winning thread count for the active config (0 = unset/default). */
+    /** Winning decode thread count for the active config (0 = unset/default). */
     var benchThreads: Int
         get() = prefs.getInt(benchKey(KEY_BENCH_THREADS), 0)
         set(value) {
             prefs.edit().putInt(benchKey(KEY_BENCH_THREADS), value).commit()
+        }
+
+    /** Winning prefill/batch thread count (0 = unset; falls back to [benchThreads]). */
+    var benchThreadsBatch: Int
+        get() = prefs.getInt(benchKey(KEY_BENCH_THREADS_BATCH), 0)
+        set(value) {
+            prefs.edit().putInt(benchKey(KEY_BENCH_THREADS_BATCH), value).commit()
         }
 
     // -- One-time migration from loose overrides (ADR-0081) ----------------
@@ -416,6 +423,7 @@ class ModelRegistry(context: Context) {
         private const val KEY_BENCH_SUMMARY = "bench_summary"
         private const val KEY_BENCH_BACKEND = "bench_backend"
         private const val KEY_BENCH_THREADS = "bench_threads"
+        private const val KEY_BENCH_THREADS_BATCH = "bench_threads_batch"
         private const val KEY_PACK = "pack_id"
         private const val KEY_CUSTOMS = "customs"
         private const val KEY_PRESETS = "presets"
@@ -429,6 +437,15 @@ class ModelRegistry(context: Context) {
         const val MIGRATED_PRESET_NAME = "My models"
 
         fun customRef(fileName: String): String = "custom:$fileName"
+
+        /**
+         * Effective prefill/batch thread count for the FFI request:
+         * a stored [threadsBatch] of 0 (pre-split installs, never
+         * benched with the split candidate) falls back to the decode
+         * [threads] so the engine behaves exactly as before.
+         */
+        fun effectiveThreadsBatch(threads: Int, threadsBatch: Int): Int =
+            if (threadsBatch > 0) threadsBatch else threads
 
         /**
          * Pack id of a catalog ref, or null for unset/custom/unknown

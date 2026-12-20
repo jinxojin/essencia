@@ -541,6 +541,7 @@ class ModelsController(
             registry.benchSummary = null
             registry.benchBackend = null
             registry.benchThreads = 0
+            registry.benchThreadsBatch = 0
         }
         _state.update {
             it.copy(
@@ -876,6 +877,7 @@ class ModelsController(
                 registry.benchSummary = outcome.summary
                 registry.benchBackend = outcome.backend.ifEmpty { null }
                 registry.benchThreads = outcome.threads.toInt()
+                registry.benchThreadsBatch = outcome.threadsBatch.toInt()
                 outcome.summary +
                     outcome.candidates.takeIf { it.isNotEmpty() }?.let { "\n$it" }.orEmpty()
             } catch (e: CancellationException) {

@@ -286,6 +286,146 @@ class ModelsControllerTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun benchThreadsBatchFallsBackToDecodeThreadsWhenUnset() {
+        val filesDir = tempDir()
+        val context = FakeModelsContext(filesDir)
+        val registry = ModelRegistry(context)
+        // Pre-split install: only the decode count was persisted.
+        registry.benchThreads = 4
+        registry.benchThreadsBatch = 0
+        assertEquals(
+            "unset batch threads must resolve to the decode count",
+            4,
+            ModelRegistry.effectiveThreadsBatch(registry.benchThreads, registry.benchThreadsBatch),
+        )
+        // Split winner (2d/4p): both counts survive the prefs round-trip
+        // and resolve to themselves.
+        registry.benchThreads = 2
+        registry.benchThreadsBatch = 4
+        val reopened = ModelRegistry(context)
+        assertEquals(2, reopened.benchThreads)
+        assertEquals(4, reopened.benchThreadsBatch)
+        assertEquals(
+            4,
+            ModelRegistry.effectiveThreadsBatch(reopened.benchThreads, reopened.benchThreadsBatch),
+        )
+        filesDir.deleteRecursively()
+    }
+
+    @Test
+    fun engineCheckPersistsWinningThreadsBatch() {
+        runBlocking {
+            val filesDir = tempDir()
+            val customDir = File(filesDir, "models/custom").apply { mkdirs() }
+            File(customDir, "bench.gguf").writeBytes(byteArrayOf(1))
+            val context = FakeModelsContext(filesDir)
+            val registry = ModelRegistry(context)
+            registry.addCustom(
+                CustomModel(
+                    displayName = "Bench",
+                    fileName = "bench.gguf",
+                    kind = CustomModelKind.GGUF,
+                    sizeBytes = 1,
+                ),
+            )
+            registry.addPreset(
+                ModelPreset(
+                    id = "p1",
+                    name = "Bench cfg",
+                    textRef = "custom:bench.gguf",
+                    speechRef = null,
+                    visionRef = null,
+                ),
+            )
+            registry.activatePreset("p1")
+
+            val transport = RecordingBenchTransport(
+                BenchOutcomeFfi(
+                    backend = "cpu",
+                    threads = 2u,
+                    threadsBatch = 4u,
+                    summary = "cpu · 2d/4p thread(s)",
+                    candidates = "",
+                ),
+            )
+            val controller = ModelsController(
+                context = context,
+                scope = CoroutineScope(Job() + Dispatchers.Default),
+                transport = transport,
+                onActiveConfigChange = {},
+            )
+            controller.runEngineCheck()
+            // The bench runs on the IO dispatcher; wait for the persist.
+            awaitCondition { registry.benchThreadsBatch == 4 }
+            assertEquals(2, registry.benchThreads)
+            assertEquals(4, registry.benchThreadsBatch)
+            assertEquals("cpu · 2d/4p thread(s)", registry.benchSummary)
+            filesDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun chooseSlotTextChangeResetsBenchThreadsPair() {
+        val filesDir = tempDir()
+        val customDir = File(filesDir, "models/custom").apply { mkdirs() }
+        File(customDir, "bench.gguf").writeBytes(byteArrayOf(1))
+        File(customDir, "other.gguf").writeBytes(byteArrayOf(2))
+        val context = FakeModelsContext(filesDir)
+        val registry = ModelRegistry(context)
+        registry.addCustom(
+            CustomModel(
+                displayName = "Bench",
+                fileName = "bench.gguf",
+                kind = CustomModelKind.GGUF,
+                sizeBytes = 1,
+            ),
+        )
+        registry.addCustom(
+            CustomModel(
+                displayName = "Other",
+                fileName = "other.gguf",
+                kind = CustomModelKind.GGUF,
+                sizeBytes = 2,
+            ),
+        )
+        registry.addPreset(
+            ModelPreset(
+                id = "p1",
+                name = "Bench cfg",
+                textRef = "custom:bench.gguf",
+                speechRef = null,
+                visionRef = null,
+            ),
+        )
+        registry.activatePreset("p1")
+        registry.benchThreads = 2
+        registry.benchThreadsBatch = 4
+        // No transport: the reset assertions stay synchronous (no
+        // auto-bench would re-persist over them).
+        val controller = ModelsController(
+            context = context,
+            scope = CoroutineScope(Job() + Dispatchers.Default),
+            transport = null,
+            onActiveConfigChange = {},
+        )
+        controller.chooseSlot("p1", ModelTask.TEXT, "custom:other.gguf")
+        assertEquals(0, registry.benchThreads)
+        assertEquals(0, registry.benchThreadsBatch)
+        assertNull(registry.benchSummary)
+        assertNull(registry.benchBackend)
+        filesDir.deleteRecursively()
+    }
+
+    /** Polls [condition] until true or a 5 s deadline; fails on timeout. */
+    private fun awaitCondition(condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+        }
+        assertTrue("condition not met within deadline", condition())
+    }
 }
 
 /**
@@ -302,6 +442,12 @@ private class CancellingBenchTransport : TransportHandle(NoHandle) {
         runBlocking { release.await() }
         throw CancellationException("engine check cancelled mid-bench")
     }
+}
+
+/** Transport fake that answers the engine check with a fixed outcome. */
+private class RecordingBenchTransport(private val outcome: BenchOutcomeFfi) :
+    TransportHandle(NoHandle) {
+    override fun benchmarkTextModel(modelPath: String): BenchOutcomeFfi = outcome
 }
 
 /** JVM-safe Context: real temp filesDir, in-memory SharedPreferences. */

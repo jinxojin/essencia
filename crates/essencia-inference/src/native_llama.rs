@@ -15,12 +15,15 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::context::params::LlamaContextParams;
+use llama_cpp_2::context::session::{LlamaStateSeqFlags, SeqState};
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::mtmd::{MtmdBitmap, MtmdContext, MtmdContextParams, MtmdInputText};
 use llama_cpp_2::sampling::LlamaSampler;
+use llama_cpp_2::token::LlamaToken;
 
 use crate::bench::{BackendBench, BackendKind};
 use crate::extraction::InferenceError;
@@ -28,10 +31,15 @@ use crate::extraction::InferenceError;
 /// Runtime knobs for one generation. `gpu_layers = 0` is the CPU
 /// baseline this spike ships; the calibration bench (ADR-0008 §6)
 /// measures thread counts (and GPU layers when a Vulkan build exists).
+/// `threads` sizes token decode; `threads_batch` sizes prefill/vision
+/// batch work (`0` falls back to `threads` — see `effective_threads`).
 #[derive(Debug, Clone)]
 pub struct LlamaConfig {
     pub n_ctx: u32,
     pub threads: u32,
+    /// Prefill/batch (and vision encoder) thread count; `0` means
+    /// "use [`threads`]".
+    pub threads_batch: u32,
     pub gpu_layers: i32,
     pub max_tokens: u32,
 }
@@ -41,9 +49,26 @@ impl Default for LlamaConfig {
         Self {
             n_ctx: 4096,
             threads: 4,
+            threads_batch: 4,
             gpu_layers: 0,
             max_tokens: 1024,
         }
+    }
+}
+
+impl LlamaConfig {
+    /// Resolved (decode, batch) thread counts, both clamped to the
+    /// llama.cpp sane range. `threads_batch == 0` falls back to
+    /// `threads` so pre-split configs behave exactly as before.
+    pub fn effective_threads(&self) -> (i32, i32) {
+        let decode = i32::try_from(self.threads.clamp(1, 16)).unwrap_or(4);
+        let raw_batch = if self.threads_batch == 0 {
+            self.threads
+        } else {
+            self.threads_batch
+        };
+        let batch = i32::try_from(raw_batch.clamp(1, 16)).unwrap_or(decode);
+        (decode, batch)
     }
 }
 
@@ -209,15 +234,89 @@ struct CachedMtmdContext {
     ctx: MtmdContext,
 }
 
+/// One SYSTEM_PROMPT prefix snapshot: the ChatML system-block token prefix
+/// plus its full sequence state (KV cache AND recurrent/GatedDeltaNet state,
+/// captured with [`LlamaStateSeqFlags::empty()`]). `Arc<SeqState>` keeps a
+/// cache hit a refcount bump instead of copying megabytes of state per
+/// capture. Single-entry: RAM stays mutually exclusive with the resident
+/// model (ADR-0011), and [`unload_text_engine`] frees it atomically.
+struct CachedPrefixState {
+    model_key: String,
+    n_ctx: u32,
+    prefix_tokens: Vec<LlamaToken>,
+    state: Arc<SeqState>,
+}
+
 struct EngineCache {
     text: Option<CachedTextModel>,
     mtmd: Option<CachedMtmdContext>,
+    prefix: Option<CachedPrefixState>,
 }
 
 static ENGINE_CACHE: Mutex<EngineCache> = Mutex::new(EngineCache {
     text: None,
     mtmd: None,
+    prefix: None,
 });
+
+/// Smallest tokenized system block worth snapshotting. Tiny prompts (the
+/// `2 + 2` bench probe and similar) stay below this so they never evict the
+/// real SYSTEM_PROMPT snapshot.
+const MIN_PREFIX_CACHE_TOKENS: usize = 64;
+
+/// Last text-engine run stats for the debug capture harness: integers and
+/// one bool only — never prompts, replies, or any user text. Each successful
+/// [`generate_measured_with_options`] call overwrites the snapshot; the
+/// harness resets it before a run and reads it after, so the values always
+/// describe the most recent generation of this process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextRunTelemetry {
+    pub prefill_ms: u64,
+    pub decode_ms: u64,
+    pub prompt_tokens: usize,
+    pub generated_tokens: usize,
+    /// True when this run restored the SYSTEM_PROMPT prefix snapshot
+    /// (the `(Some(prefix), Some(state))` branch with a clean state load).
+    pub prefix_cache_hit: bool,
+}
+
+static LAST_TEXT_RUN: Mutex<Option<TextRunTelemetry>> = Mutex::new(None);
+
+/// Store the latest run stats (debug harness only reads them).
+pub fn record_text_run_telemetry(telemetry: TextRunTelemetry) {
+    if let Ok(mut slot) = LAST_TEXT_RUN.lock() {
+        *slot = Some(telemetry);
+    }
+}
+
+/// The latest recorded text-run stats, or `None` when no run happened
+/// since the last [`reset_text_run_telemetry`].
+pub fn last_text_run_telemetry() -> Option<TextRunTelemetry> {
+    LAST_TEXT_RUN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// Clear the snapshot so the next read cannot mistake stale stats for a
+/// fresh run.
+pub fn reset_text_run_telemetry() {
+    if let Ok(mut slot) = LAST_TEXT_RUN.lock() {
+        *slot = None;
+    }
+}
+
+/// Extract the cacheable ChatML system block: everything from the prompt
+/// start through the `<|im_end|>\n<|im_start|>user\n` marker that opens the
+/// user turn (inclusive). `None` when the prompt does not open with a system
+/// block or carries no user-turn marker.
+fn extract_chatml_system_prefix(prompt: &str) -> Option<&str> {
+    const SYSTEM_OPEN: &str = "<|im_start|>system\n";
+    const USER_TURN_OPEN: &str = "<|im_end|>\n<|im_start|>user\n";
+    let rest = prompt.strip_prefix(SYSTEM_OPEN)?;
+    let idx = rest.find(USER_TURN_OPEN)?;
+    Some(&prompt[..SYSTEM_OPEN.len() + idx + USER_TURN_OPEN.len()])
+}
 
 fn model_cache_key(model_path: &str, gpu_layers: i32) -> String {
     format!("{model_path}|gpu={gpu_layers}")
@@ -246,8 +345,10 @@ fn cached_model(
         return Ok(model);
     }
     let model = Arc::new(load_model(backend, model_path, params)?);
-    // Drop any cached vision projector before replacing its backing model.
+    // Drop any cached vision projector and prefix snapshot before replacing
+    // its backing model — the snapshot's state belongs to the old model.
     guard.mtmd = None;
+    guard.prefix = None;
     guard.text = Some(CachedTextModel {
         key,
         model: model.clone(),
@@ -315,14 +416,16 @@ pub fn warm_text_engine(model_path: &str, gpu_layers: i32) -> Result<(), Inferen
     Ok(())
 }
 
-/// Drops the resident text model and cached vision projector, freeing RAM
-/// (ADR-0011 unload). Always drops `mtmd` before `text`.
+/// Drops the resident text model, cached vision projector, and prefix
+/// snapshot, freeing RAM (ADR-0011 unload). Always drops `mtmd` before
+/// `text`.
 pub fn unload_text_engine() {
     let mut guard = ENGINE_CACHE
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     guard.mtmd = None;
     guard.text = None;
+    guard.prefix = None;
 }
 
 /// Generates completion text for a fully rendered `prompt`.
@@ -406,22 +509,53 @@ struct PrefillToken {
     is_last_token: bool,
 }
 
-fn prefill_batches(prompt_len: usize, n_batch: usize) -> Vec<Vec<PrefillToken>> {
+/// Plan chunked prefill batches for `prompt_tokens[start..end]` at absolute
+/// positions `start..end`; only the final token of the range gets
+/// `is_last_token` (logits). `start == end` yields no batches.
+fn prefill_batches_from(start: usize, end: usize, n_batch: usize) -> Vec<Vec<PrefillToken>> {
     let n_batch = n_batch.max(1);
     let mut batches = Vec::new();
-    let mut pos = 0usize;
-    while pos < prompt_len {
-        let end = pos.saturating_add(n_batch).min(prompt_len);
-        let batch = (pos..end)
+    let mut pos = start;
+    while pos < end {
+        let batch_end = pos.saturating_add(n_batch).min(end);
+        let batch = (pos..batch_end)
             .map(|token_pos| PrefillToken {
                 pos: token_pos,
-                is_last_token: token_pos + 1 == prompt_len,
+                is_last_token: token_pos + 1 == end,
             })
             .collect();
         batches.push(batch);
-        pos = end;
+        pos = batch_end;
     }
     batches
+}
+
+fn prefill_batches(prompt_len: usize, n_batch: usize) -> Vec<Vec<PrefillToken>> {
+    prefill_batches_from(0, prompt_len, n_batch)
+}
+
+/// Run planned prefill batches over `tokens` ([`PrefillToken::pos`] indexes
+/// into it). Used for both full prompts and suffix-only prefills after a
+/// prefix state restore.
+fn run_prefill_batches(
+    ctx: &mut LlamaContext<'_>,
+    tokens: &[LlamaToken],
+    batches: &[Vec<PrefillToken>],
+) -> Result<(), InferenceError> {
+    let batch_capacity = batches.iter().map(Vec::len).max().unwrap_or(1);
+    let mut batch = LlamaBatch::new(batch_capacity, 1);
+    for planned in batches {
+        batch.clear();
+        for entry in planned {
+            let token_pos = i32::try_from(entry.pos).unwrap_or(i32::MAX);
+            batch
+                .add(tokens[entry.pos], token_pos, &[0], entry.is_last_token)
+                .map_err(|err| unavailable(format!("llama.cpp batch failed: {err}")))?;
+        }
+        ctx.decode(&mut batch)
+            .map_err(|err| unavailable(format!("llama.cpp prefill failed: {err}")))?;
+    }
+    Ok(())
 }
 
 fn generate_measured_with_schema(
@@ -467,11 +601,11 @@ fn generate_measured_with_options(
     let model = cached_model(backend, model_path, &model_params, config.gpu_layers)?;
     let vocab = model.vocab();
 
-    let threads = i32::try_from(config.threads.clamp(1, 16)).unwrap_or(4);
+    let (decode, batch) = config.effective_threads();
     let ctx_params = LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(config.n_ctx.max(64)))
-        .with_n_threads(threads)
-        .with_n_threads_batch(threads);
+        .with_n_threads(decode)
+        .with_n_threads_batch(batch);
     let mut ctx = model
         .new_context(backend, ctx_params)
         .map_err(|err| unavailable(format!("llama.cpp context failed: {err}")))?;
@@ -497,24 +631,97 @@ fn generate_measured_with_options(
 
     let prefill_started = Instant::now();
     let n_batch = usize::try_from(ctx.n_batch()).unwrap_or(1).max(1);
-    let batches = prefill_batches(prompt_tokens.len(), n_batch);
-    let batch_capacity = batches.iter().map(Vec::len).max().unwrap_or(1);
-    let mut batch = LlamaBatch::new(batch_capacity, 1);
-    for planned in &batches {
-        batch.clear();
-        for entry in planned {
-            let token_pos = i32::try_from(entry.pos).unwrap_or(i32::MAX);
-            batch
-                .add(
-                    prompt_tokens[entry.pos],
-                    token_pos,
-                    &[0],
-                    entry.is_last_token,
-                )
-                .map_err(|err| unavailable(format!("llama.cpp batch failed: {err}")))?;
+
+    // ChatML system-prefix snapshot cache: every Stage 2 extraction prompt
+    // shares the same SYSTEM_PROMPT block, so after the first capture later
+    // captures restore the prefix state (KV cache + recurrent state via
+    // `LlamaStateSeqFlags::empty()`) and prefill only the user suffix.
+    // Fail-open: any capture/restore error falls back to full prefill. The
+    // ENGINE_CACHE lock is never held across a decode/state call.
+    let model_key = model_cache_key(model_path, config.gpu_layers);
+    let n_ctx = config.n_ctx.max(64);
+    let candidate_prefix: Option<Vec<LlamaToken>> =
+        extract_chatml_system_prefix(prompt).and_then(|prefix_text| {
+            let prefix_tokens = vocab.tokenize(prefix_text.as_bytes(), false, true);
+            (prefix_tokens.len() >= MIN_PREFIX_CACHE_TOKENS
+                && prompt_tokens.len() > prefix_tokens.len()
+                && prompt_tokens.starts_with(&prefix_tokens))
+            .then_some(prefix_tokens)
+        });
+    let cached_state = candidate_prefix.as_ref().and_then(|prefix_tokens| {
+        ENGINE_CACHE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .prefix
+            .as_ref()
+            .filter(|cached| {
+                cached.model_key == model_key
+                    && cached.n_ctx == n_ctx
+                    && cached.prefix_tokens == *prefix_tokens
+            })
+            .map(|cached| cached.state.clone())
+    });
+
+    let mut prefix_cache_hit = false;
+    match (candidate_prefix, cached_state) {
+        // Restore hit: load the snapshot and prefill only the suffix.
+        (Some(prefix_tokens), Some(state)) => {
+            match ctx.state_seq_set(&state, 0) {
+                Ok(()) => {
+                    let batches =
+                        prefill_batches_from(prefix_tokens.len(), prompt_tokens.len(), n_batch);
+                    run_prefill_batches(&mut ctx, &prompt_tokens, &batches)?;
+                    prefix_cache_hit = true;
+                }
+                Err(_) => {
+                    // Stale/incompatible snapshot (shape or n_ctx mismatch):
+                    // clear the partial KV state, drop the entry, and fall
+                    // through to full prefill below.
+                    ctx.clear_kv_cache();
+                    ENGINE_CACHE
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .prefix = None;
+                    run_prefill_batches(
+                        &mut ctx,
+                        &prompt_tokens,
+                        &prefill_batches(prompt_tokens.len(), n_batch),
+                    )?;
+                }
+            }
         }
-        ctx.decode(&mut batch)
-            .map_err(|err| unavailable(format!("llama.cpp prefill failed: {err}")))?;
+        // Miss: decode the prefix first so the snapshot can be captured
+        // (fail-open on capture error), then continue with the suffix —
+        // the same token stream as a full prefill, just batch-split.
+        (Some(prefix_tokens), None) => {
+            let prefix_len = prefix_tokens.len();
+            run_prefill_batches(
+                &mut ctx,
+                &prompt_tokens[..prefix_len],
+                &prefill_batches_from(0, prefix_len, n_batch),
+            )?;
+            if let Ok(state) = ctx.state_seq_get(0, LlamaStateSeqFlags::empty()) {
+                ENGINE_CACHE
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .prefix = Some(CachedPrefixState {
+                    model_key,
+                    n_ctx,
+                    prefix_tokens: prefix_tokens.clone(),
+                    state: Arc::new(state),
+                });
+            }
+            let suffix_batches = prefill_batches_from(prefix_len, prompt_tokens.len(), n_batch);
+            run_prefill_batches(&mut ctx, &prompt_tokens, &suffix_batches)?;
+        }
+        // No cacheable prefix (or a too-short prompt): plain full prefill.
+        (None, _) => {
+            run_prefill_batches(
+                &mut ctx,
+                &prompt_tokens,
+                &prefill_batches(prompt_tokens.len(), n_batch),
+            )?;
+        }
     }
     let prefill_ms = prefill_started.elapsed().as_millis() as u64;
 
@@ -525,7 +732,12 @@ fn generate_measured_with_options(
     let decode_started = Instant::now();
     let mut output: Vec<llama_cpp_2::token::LlamaToken> = Vec::new();
     let mut first_token_ms = prefill_ms;
-    for _ in 0..max_new {
+    // One reused batch across decode steps (no per-token FFI
+    // alloc/drop), and the final token never pays for a forward
+    // pass: ctx is dropped right after the loop, so decoding the
+    // last token would be pure waste.
+    let mut next = LlamaBatch::new(1, 1);
+    for step in 0..max_new {
         check_decode_deadline(options.deadline)?;
         // `LlamaSampler::sample` calls `llama_sampler_accept` internally; calling
         // `sampler.accept(token)` again double-feeds grammar samplers and aborts
@@ -545,11 +757,14 @@ fn generate_measured_with_options(
                 break;
             }
         }
+        if step + 1 >= max_new {
+            break;
+        }
         // Generation-step tokens continue at position prompt_len + i
         // (`add_sequence` always starts at 0, which llama.cpp rejects
         // once the KV cache is non-empty — spike finding).
         let pos = i32::try_from(prompt_tokens.len() + output.len() - 1).unwrap_or(i32::MAX);
-        let mut next = LlamaBatch::new(1, 1);
+        next.clear();
         next.add(token, pos, &[0], true)
             .map_err(|err| unavailable(format!("llama.cpp batch failed: {err}")))?;
         ctx.decode(&mut next)
@@ -559,6 +774,13 @@ fn generate_measured_with_options(
 
     let bytes = vocab.detokenize(&output, true, false);
     let text = String::from_utf8_lossy(&bytes).into_owned();
+    record_text_run_telemetry(TextRunTelemetry {
+        prefill_ms,
+        decode_ms,
+        prompt_tokens: prompt_tokens.len(),
+        generated_tokens: output.len(),
+        prefix_cache_hit,
+    });
     Ok(GenerationStats {
         text,
         prompt_tokens: prompt_tokens.len(),
@@ -570,10 +792,13 @@ fn generate_measured_with_options(
     })
 }
 
-/// Image token budget guard (mobile CPU ViT tuning): cap the long side at
-/// 896 px and total pixels at 896² to cut CPU patch count by ~2× while
-/// keeping receipts, event cards, and phone screenshots legible.
-pub const MAX_IMAGE_SIDE: u32 = 896;
+/// Image token budget guard (mobile CPU ViT tuning): cap total pixels at
+/// 896² so worst-case ViT compute and memory stay fixed, and allow a
+/// 1344 px long side so tall 20:9 phone screenshots scale by the pixel
+/// cap (~599×1339 for a 1080×2412 capture) instead of being crushed to
+/// 401×896 by the old side cap — nearly 1.5× sharper text within the
+/// exact same pixel budget.
+pub const MAX_IMAGE_SIDE: u32 = 1344;
 pub const MAX_IMAGE_PIXELS: u64 = 896 * 896;
 
 /// Bilinear downscale of packed RGB24 pixels to fit the vision budget.
@@ -724,17 +949,19 @@ pub fn generate_with_image_with_options(
     let model = cached_model(backend, model_path, &model_params, config.gpu_layers)?;
     let vocab = model.vocab();
 
-    let threads = i32::try_from(config.threads.clamp(1, 16)).unwrap_or(4);
+    let (decode, batch) = config.effective_threads();
     let ctx_params = LlamaContextParams::default()
         .with_n_ctx(NonZeroU32::new(config.n_ctx.max(64)))
-        .with_n_threads(threads)
-        .with_n_threads_batch(threads);
+        .with_n_threads(decode)
+        .with_n_threads_batch(batch);
     let mut ctx = model
         .new_context(backend, ctx_params)
         .map_err(|err| unavailable(format!("llama.cpp context failed: {err}")))?;
 
+    // ViT patch encoding is prefill-shaped work: keep it on the full
+    // batch thread count even when decode is calibrated lower.
     let (mtmd_key, mut mtmd_ctx) =
-        take_or_load_mtmd(&model_key, &model, mmproj_path, config.gpu_layers, threads)?;
+        take_or_load_mtmd(&model_key, &model, mmproj_path, config.gpu_layers, batch)?;
     if !mtmd_ctx.support_vision() {
         return Err(rejected(
             "this projector/model does not support vision input".to_owned(),
@@ -792,7 +1019,10 @@ pub fn generate_with_image_with_options(
         let mut json_tracker = options.stop_on_json_close.then(JsonObjectTracker::new);
         let mut piece_buf = Vec::with_capacity(16);
         let mut output: Vec<llama_cpp_2::token::LlamaToken> = Vec::new();
-        for _ in 0..max_new {
+        // Reused batch + no forward pass after the final token (ctx is
+        // dropped right after the loop) — same cleanup as the text path.
+        let mut next = LlamaBatch::new(1, 1);
+        for step in 0..max_new {
             check_decode_deadline(options.deadline)?;
             // `LlamaSampler::sample` calls `llama_sampler_accept` internally; calling
             // `sampler.accept(token)` again double-feeds grammar samplers and aborts
@@ -809,8 +1039,11 @@ pub fn generate_with_image_with_options(
                     break;
                 }
             }
+            if step + 1 >= max_new {
+                break;
+            }
             let pos = n_past + i32::try_from(output.len() - 1).unwrap_or(i32::MAX);
-            let mut next = LlamaBatch::new(1, 1);
+            next.clear();
             next.add(token, pos, &[0], true)
                 .map_err(|err| rejected(format!("llama.cpp batch failed: {err}")))?;
             ctx.decode(&mut next)
@@ -945,11 +1178,11 @@ fn run_candidate_bench(
     // Fresh params per context (LlamaContextParams is not Copy): the
     // warmup and timed passes each get their own clean context.
     let new_ctx_params = || {
-        let threads = i32::try_from(config.threads.clamp(1, 16)).unwrap_or(4);
+        let (decode, batch) = config.effective_threads();
         LlamaContextParams::default()
             .with_n_ctx(NonZeroU32::new(config.n_ctx.max(64)))
-            .with_n_threads(threads)
-            .with_n_threads_batch(threads)
+            .with_n_threads(decode)
+            .with_n_threads_batch(batch)
     };
     let mut sampler = build_sampler(&model, 0.0, None)?;
 
@@ -1047,19 +1280,80 @@ fn run_candidate_bench(
     })
 }
 
+/// Run one benchmark candidate end to end: correctness probe on the
+/// production generation path, speed from the dedicated
+/// [`run_candidate_bench`] pass. A candidate that fails to load,
+/// generate, or answer the probe is reported with `load_ok`/
+/// `correct_text` false — speed can never rescue wrong answers (the
+/// selection policy enforces that).
+fn bench_candidate(
+    model_path: &str,
+    kind: BackendKind,
+    threads: u32,
+    threads_batch: u32,
+    gpu_layers: i32,
+) -> BackendBench {
+    let config = LlamaConfig {
+        threads,
+        threads_batch,
+        gpu_layers,
+        max_tokens: 32,
+        ..LlamaConfig::default()
+    };
+    // Correctness probe: production path, strictly text.
+    let probe = crate::prompt::build_chat_prompt(
+        "You are a helpful assistant. Answer concisely.",
+        BENCH_PROMPT,
+        false,
+    );
+    let correct_text = match generate_measured(model_path, &probe, &config, 0.0) {
+        Ok(stats) => stats.text.contains(BENCH_EXPECTED),
+        Err(_) => false,
+    };
+    // Speed: dedicated warmup + forced-decode timed pass.
+    match run_candidate_bench(model_path, &config) {
+        Ok(timing) => BackendBench {
+            backend: kind,
+            threads,
+            threads_batch,
+            gpu_layers: (kind == BackendKind::Cpu).then_some(0).or(Some(gpu_layers)),
+            load_ok: true,
+            prefill_tok_s: timing.prefill_tok_s,
+            decode_tok_s: timing.decode_tok_s,
+            time_to_first_token_ms: timing.ttft_ms,
+            peak_rss_kib: peak_rss_kib(),
+            correct_text,
+            // Vision probe lands with the mtmd slice (slice 5).
+            correct_vision: None,
+        },
+        Err(_) => BackendBench {
+            backend: kind,
+            threads,
+            threads_batch,
+            gpu_layers: Some(gpu_layers),
+            load_ok: false,
+            prefill_tok_s: 0.0,
+            decode_tok_s: 0.0,
+            time_to_first_token_ms: 0,
+            peak_rss_kib: None,
+            correct_text: false,
+            correct_vision: None,
+        },
+    }
+}
+
 /// Calibration runner (ADR-0008 §6): measures each candidate config
 /// (CPU thread counts, plus a GPU-offload entry when this build has a
-/// GPU backend) and returns one [`BackendBench`] per candidate. The
-/// correctness probe ("What is 2 + 2?") runs strictly on the production
-/// generation path; speed timing comes from the dedicated
-/// [`run_candidate_bench`] pass and is never derived from the 1-token
-/// math probe. A candidate that fails to load, generate, or answer the
-/// probe is reported with `load_ok`/`correct_text` false — speed can
-/// never rescue wrong answers (the selection policy enforces that).
+/// GPU backend) and returns one [`BackendBench`] per candidate. After
+/// the symmetric CPU runs, the empirical split candidate is probed too
+/// (2026-12-20 Snapdragon 7s Gen 3): decode peaks at fewer threads
+/// than prefill, so when the best decode and prefill thread counts
+/// differ, one `(best_decode, best_prefill)` candidate is appended —
+/// [`crate::bench::choose_config`] then picks whatever wins wall time.
 pub fn benchmark_text_model(model_path: &str, thread_counts: &[u32]) -> Vec<BackendBench> {
-    let mut candidates: Vec<(BackendKind, u32, i32)> = thread_counts
+    let mut candidates: Vec<(BackendKind, u32, u32, i32)> = thread_counts
         .iter()
-        .map(|&threads| (BackendKind::Cpu, threads, 0))
+        .map(|&threads| (BackendKind::Cpu, threads, threads, 0))
         .collect();
     if supports_gpu_offload() {
         // GPU candidates at the largest CPU thread count (CPU-side
@@ -1069,58 +1363,46 @@ pub fn benchmark_text_model(model_path: &str, thread_counts: &[u32]) -> Vec<Back
         // kernels for every layer, partial keeps sensitive ops on
         // the dotprod CPU path. The correctness probe gates both.
         let threads = thread_counts.last().copied().unwrap_or(4);
-        candidates.push((BackendKind::Gpu, threads, 16));
-        candidates.push((BackendKind::Gpu, threads, 999));
+        candidates.push((BackendKind::Gpu, threads, threads, 16));
+        candidates.push((BackendKind::Gpu, threads, threads, 999));
     }
-    candidates
+    let mut results: Vec<BackendBench> = candidates
         .into_iter()
-        .map(|(kind, threads, gpu_layers)| {
-            let config = LlamaConfig {
-                threads,
-                gpu_layers,
-                max_tokens: 32,
-                ..LlamaConfig::default()
-            };
-            // Correctness probe: production path, strictly text.
-            let probe = crate::prompt::build_chat_prompt(
-                "You are a helpful assistant. Answer concisely.",
-                BENCH_PROMPT,
-                false,
-            );
-            let correct_text = match generate_measured(model_path, &probe, &config, 0.0) {
-                Ok(stats) => stats.text.contains(BENCH_EXPECTED),
-                Err(_) => false,
-            };
-            // Speed: dedicated warmup + forced-decode timed pass.
-            match run_candidate_bench(model_path, &config) {
-                Ok(timing) => BackendBench {
-                    backend: kind,
-                    threads,
-                    gpu_layers: (kind == BackendKind::Cpu).then_some(0).or(Some(gpu_layers)),
-                    load_ok: true,
-                    prefill_tok_s: timing.prefill_tok_s,
-                    decode_tok_s: timing.decode_tok_s,
-                    time_to_first_token_ms: timing.ttft_ms,
-                    peak_rss_kib: peak_rss_kib(),
-                    correct_text,
-                    // Vision probe lands with the mtmd slice (slice 5).
-                    correct_vision: None,
-                },
-                Err(_) => BackendBench {
-                    backend: kind,
-                    threads,
-                    gpu_layers: Some(gpu_layers),
-                    load_ok: false,
-                    prefill_tok_s: 0.0,
-                    decode_tok_s: 0.0,
-                    time_to_first_token_ms: 0,
-                    peak_rss_kib: None,
-                    correct_text: false,
-                    correct_vision: None,
-                },
-            }
+        .map(|(kind, threads, threads_batch, gpu_layers)| {
+            bench_candidate(model_path, kind, threads, threads_batch, gpu_layers)
         })
-        .collect()
+        .collect();
+
+    // Empirical split calibration: among the passing CPU runs, take
+    // the thread count that won decode and the one that won prefill.
+    // A mismatch means the device has a distinct split winner, so run
+    // exactly one extra candidate pairing them (decode threads for
+    // token generation, batch threads for prefill) and let the
+    // wall-time selection policy decide against the symmetric runs.
+    let passing_cpu: Vec<&BackendBench> = results
+        .iter()
+        .filter(|result| {
+            result.backend == BackendKind::Cpu && result.load_ok && result.correct_text
+        })
+        .collect();
+    let best_decode = passing_cpu
+        .iter()
+        .max_by(|a, b| a.decode_tok_s.total_cmp(&b.decode_tok_s));
+    let best_prefill = passing_cpu
+        .iter()
+        .max_by(|a, b| a.prefill_tok_s.total_cmp(&b.prefill_tok_s));
+    if let (Some(decode), Some(prefill)) = (best_decode, best_prefill)
+        && decode.threads != prefill.threads
+    {
+        results.push(bench_candidate(
+            model_path,
+            BackendKind::Cpu,
+            decode.threads,
+            prefill.threads,
+            0,
+        ));
+    }
+    results
 }
 
 /// Peak RSS (KiB) from /proc/self/status where available (Linux /
@@ -1139,6 +1421,18 @@ fn peak_rss_kib() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Serializes the synthetic-GGUF tests that share the process-wide
+    /// ENGINE_CACHE (resident model, projector, prefix snapshot) so parallel
+    /// cargo test threads cannot unload/reload each other's state
+    /// mid-assertion.
+    static ENGINE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_engine_test() -> std::sync::MutexGuard<'static, ()> {
+        ENGINE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 
     #[test]
     fn downscale_noop_within_budget() {
@@ -1227,17 +1521,46 @@ mod tests {
 
     #[test]
     fn downscale_respects_max_image_side_bound() {
-        // 2000x1500 through the shipped budget constants keeps the long
-        // side at exactly MAX_IMAGE_SIDE (896) and the pixel cap.
+        // 2000x1500 through the shipped budget constants is pixel-bound
+        // (the pixel cap is stricter than the 1344 side cap): both bounds
+        // must hold and the pixel budget must stay fully used.
         let (nx, ny) = (2000u32, 1500u32);
         let data = vec![90u8; (nx * ny * 3) as usize];
         let (out_x, out_y, out) =
             downscale_rgb_limit(nx, ny, &data, MAX_IMAGE_SIDE, MAX_IMAGE_PIXELS);
-        assert_eq!(out_x.max(out_y), MAX_IMAGE_SIDE);
-        assert_eq!(out_x, 896);
-        assert_eq!(out_y, 672);
+        assert!(out_x <= MAX_IMAGE_SIDE);
+        assert!(out_y <= MAX_IMAGE_SIDE);
         assert!(u64::from(out_x) * u64::from(out_y) <= MAX_IMAGE_PIXELS);
+        assert!(u64::from(out_x) * u64::from(out_y) >= MAX_IMAGE_PIXELS * 99 / 100);
         assert_eq!(out.len(), (out_x * out_y * 3) as usize);
+        // A wide-but-thin image (700k px, under the pixel cap) is
+        // side-bound instead: the long side lands exactly on MAX_IMAGE_SIDE.
+        let (nx, ny) = (1400u32, 500u32);
+        let data = vec![90u8; (nx * ny * 3) as usize];
+        let (out_x, out_y, _) =
+            downscale_rgb_limit(nx, ny, &data, MAX_IMAGE_SIDE, MAX_IMAGE_PIXELS);
+        assert_eq!(out_x, MAX_IMAGE_SIDE);
+        assert_eq!(out_y, 480);
+        assert!(u64::from(out_x) * u64::from(out_y) <= MAX_IMAGE_PIXELS);
+    }
+
+    #[test]
+    fn downscale_tall_phone_screenshot_keeps_pixel_budget() {
+        // 1080x2412 (20:9 Android screenshot): the pixel cap binds, not
+        // the side cap — width must no longer be crushed to ~401 px by
+        // MAX_IMAGE_SIDE = 896, and the budget must stay respected.
+        let (nx, ny) = (1080u32, 2412u32);
+        let data = vec![90u8; (nx * ny * 3) as usize];
+        let (out_x, out_y, _) =
+            downscale_rgb_limit(nx, ny, &data, MAX_IMAGE_SIDE, MAX_IMAGE_PIXELS);
+        assert!(out_x >= 580, "width crushed: {out_x}");
+        assert!(out_y <= MAX_IMAGE_SIDE);
+        assert!(u64::from(out_x) * u64::from(out_y) <= MAX_IMAGE_PIXELS);
+        assert!(
+            u64::from(out_x) * u64::from(out_y) >= MAX_IMAGE_PIXELS * 99 / 100,
+            "pixel budget underused: {}",
+            u64::from(out_x) * u64::from(out_y)
+        );
     }
 
     #[test]
@@ -1282,6 +1605,103 @@ mod tests {
         assert!(!tiny[0][0].is_last_token);
         assert!(!tiny[1][0].is_last_token);
         assert!(tiny[2][0].is_last_token);
+    }
+
+    #[test]
+    fn extract_chatml_system_prefix_matches_system_block_only() {
+        // Valid ChatML: everything up to and including the user-turn marker.
+        let prompt = "<|im_start|>system\nRULES<|im_end|>\n<|im_start|>user\nbuy milk<|im_end|>\n<|im_start|>assistant\n";
+        assert_eq!(
+            extract_chatml_system_prefix(prompt),
+            Some("<|im_start|>system\nRULES<|im_end|>\n<|im_start|>user\n")
+        );
+        // extra_instructions appended inside the system block stay cached.
+        let with_extra = "<|im_start|>system\nRULES\n\nAdditional user instructions:\nbe terse<|im_end|>\n<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n";
+        assert_eq!(
+            extract_chatml_system_prefix(with_extra),
+            Some(
+                "<|im_start|>system\nRULES\n\nAdditional user instructions:\nbe terse<|im_end|>\n<|im_start|>user\n"
+            )
+        );
+        // Missing user-turn marker: nothing cacheable.
+        assert_eq!(
+            extract_chatml_system_prefix("<|im_start|>system\nRULES<|im_end|>\n"),
+            None
+        );
+        // Not a system prompt at all (bench / raw prompts).
+        assert_eq!(extract_chatml_system_prefix("What is 2 + 2?"), None);
+        // Production builder round-trip: prefix is exactly the system block,
+        // and the remainder starts with the user turn.
+        let built = crate::prompt::build_chat_prompt(crate::prompt::SYSTEM_PROMPT, "task", false);
+        let prefix = extract_chatml_system_prefix(&built).expect("production prompt extracts");
+        assert!(prefix.starts_with("<|im_start|>system\n"));
+        assert!(prefix.ends_with("<|im_end|>\n<|im_start|>user\n"));
+        assert!(built[prefix.len()..].starts_with("task"));
+    }
+
+    #[test]
+    fn prefill_batches_from_offsets_and_last_token_math() {
+        // Suffix range 10..25 in chunks of 4: positions stay absolute and
+        // only the final token of the range carries logits.
+        let batches = prefill_batches_from(10, 25, 4);
+        let ranges: Vec<(usize, usize)> = batches
+            .iter()
+            .map(|batch| (batch[0].pos, batch[batch.len() - 1].pos + 1))
+            .collect();
+        assert_eq!(ranges, vec![(10, 14), (14, 18), (18, 22), (22, 25)]);
+        assert_eq!(
+            batches.iter().map(Vec::len).collect::<Vec<_>>(),
+            vec![4, 4, 4, 3]
+        );
+        let mut pos = 10usize;
+        for batch in &batches {
+            for entry in batch {
+                assert_eq!(entry.pos, pos);
+                assert_eq!(entry.is_last_token, pos == 24);
+                pos += 1;
+            }
+        }
+        // Empty range yields no batches; n_batch clamps like the full path.
+        assert!(prefill_batches_from(5, 5, 4).is_empty());
+        assert_eq!(prefill_batches_from(0, 3, 0).len(), 3);
+        // Wrapper parity with the explicit full-range call.
+        assert_eq!(
+            prefill_batches(5000, 2048),
+            prefill_batches_from(0, 5000, 2048)
+        );
+    }
+
+    #[test]
+    fn effective_threads_resolves_decode_batch_pairs_and_clamps() {
+        // Explicit split: decode 2, batch 4.
+        let split = LlamaConfig {
+            threads: 2,
+            threads_batch: 4,
+            ..LlamaConfig::default()
+        };
+        assert_eq!(split.effective_threads(), (2, 4));
+        // Pre-split config (threads_batch = 0) falls back to decode.
+        let legacy = LlamaConfig {
+            threads: 2,
+            threads_batch: 0,
+            ..LlamaConfig::default()
+        };
+        assert_eq!(legacy.effective_threads(), (2, 2));
+        // Clamp bounds: below 1 and above 16 are normalized.
+        let low = LlamaConfig {
+            threads: 0,
+            threads_batch: 0,
+            ..LlamaConfig::default()
+        };
+        assert_eq!(low.effective_threads(), (1, 1));
+        let high = LlamaConfig {
+            threads: 32,
+            threads_batch: 32,
+            ..LlamaConfig::default()
+        };
+        assert_eq!(high.effective_threads(), (16, 16));
+        // Default config is symmetric.
+        assert_eq!(LlamaConfig::default().effective_threads(), (4, 4));
     }
 
     fn write_test_gguf_string(buf: &mut Vec<u8>, s: &str) {
@@ -1436,6 +1856,7 @@ mod tests {
 
     #[test]
     fn grammar_and_chunked_prefill_work_on_synthetic_gguf() {
+        let _engine_guard = lock_engine_test();
         let model_path = std::env::temp_dir().join("essencia_synthetic_native_llama_test.gguf");
         write_synthetic_llama_gguf(&model_path);
         let path_str = model_path.to_str().expect("utf8 path");
@@ -1450,6 +1871,7 @@ mod tests {
             let config = LlamaConfig {
                 n_ctx: 4096,
                 threads: 2,
+                threads_batch: 0,
                 gpu_layers: 0,
                 max_tokens: 16,
             };
@@ -1473,6 +1895,7 @@ mod tests {
         let prefill_config = LlamaConfig {
             n_ctx: 4096,
             threads: 2,
+            threads_batch: 0,
             gpu_layers: 0,
             max_tokens: 4,
         };
@@ -1504,6 +1927,35 @@ mod tests {
             "expected Timeout, got {timeout_err:?}"
         );
 
+        // 4. Decode-loop boundary: max_new = 1 and max_new = N return
+        // exactly the capped token count — the final token never pays a
+        // wasted forward pass (ctx is dropped right after the loop) and
+        // the loop never decodes past max_new. The synthetic model's
+        // zero weights tie every logit, so greedy sampling always picks
+        // token 0 (`<unk>`, not EOG) and never stops early.
+        for max_tokens in [1usize, 4] {
+            let boundary_config = LlamaConfig {
+                n_ctx: 4096,
+                threads: 2,
+                threads_batch: 4,
+                gpu_layers: 0,
+                max_tokens: max_tokens as u32,
+            };
+            let stats = generate_measured_with_schema(
+                path_str,
+                "Call dentist tomorrow",
+                &boundary_config,
+                0.0,
+                None,
+            )
+            .expect("boundary generation must not panic");
+            assert_eq!(
+                stats.generated_tokens, max_tokens,
+                "expected exactly {max_tokens} tokens, got {}",
+                stats.generated_tokens
+            );
+        }
+
         unload_text_engine();
         {
             let guard = ENGINE_CACHE
@@ -1511,6 +1963,130 @@ mod tests {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             assert!(guard.text.is_none());
             assert!(guard.mtmd.is_none());
+            assert!(guard.prefix.is_none());
+        }
+        let _ = std::fs::remove_file(&model_path);
+    }
+
+    #[test]
+    fn prefix_snapshot_capture_restore_parity_on_synthetic_gguf() {
+        let _engine_guard = lock_engine_test();
+        let model_path = std::env::temp_dir().join("essencia_synthetic_prefix_cache_test.gguf");
+        write_synthetic_llama_gguf(&model_path);
+        let path_str = model_path.to_str().expect("utf8 path");
+        unload_text_engine();
+
+        let config = LlamaConfig {
+            n_ctx: 1024,
+            threads: 2,
+            threads_batch: 4,
+            gpu_layers: 0,
+            max_tokens: 8,
+        };
+        // A >= 64-token synthetic system block exercises the exact
+        // MIN_PREFIX_CACHE_TOKENS guard end-to-end (the byte-level
+        // tokenizer maps ~1 char to 1 token, so 216 chars clears the
+        // threshold comfortably while fitting the test context).
+        let system = "Extract structured JSON from a personal note. Never invent facts. ".repeat(3);
+        assert!(system.len() >= MIN_PREFIX_CACHE_TOKENS);
+        let prompt_a = crate::prompt::build_chat_prompt(&system, "call mom", false);
+        let prompt_b = crate::prompt::build_chat_prompt(&system, "buy milk", false);
+
+        // Call 1: cold cache -> split prefill + snapshot capture.
+        let stats_a = generate_measured_with_options(
+            path_str,
+            &prompt_a,
+            &config,
+            0.0,
+            DecodeOptions::default(),
+        )
+        .expect("first capture must not fail");
+        // Clone the entry out first: `cached_model` below locks ENGINE_CACHE
+        // too, and the mutex is not reentrant.
+        let (captured_state, captured_tokens, captured_key, captured_nctx) = {
+            let guard = ENGINE_CACHE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let cached = guard
+                .prefix
+                .as_ref()
+                .expect("call 1 must capture the prefix snapshot");
+            (
+                Arc::clone(&cached.state),
+                cached.prefix_tokens.clone(),
+                cached.model_key.clone(),
+                cached.n_ctx,
+            )
+        };
+        assert_eq!(captured_key, model_cache_key(path_str, 0));
+        assert_eq!(captured_nctx, config.n_ctx);
+        let expected_prefix = extract_chatml_system_prefix(&prompt_a).expect("chatml prefix");
+        let model = cached_model(
+            backend().expect("backend"),
+            path_str,
+            &LlamaModelParams::default(),
+            0,
+        )
+        .expect("cached model");
+        assert_eq!(
+            captured_tokens,
+            model
+                .vocab()
+                .tokenize(expected_prefix.as_bytes(), false, true)
+        );
+        assert!(captured_tokens.len() >= MIN_PREFIX_CACHE_TOKENS);
+
+        // Call 2: warm cache, different user turn -> restore hit, not
+        // recapture (a recapture would swap the Arc; a failed restore drops
+        // the entry entirely).
+        let stats_b = generate_measured_with_options(
+            path_str,
+            &prompt_b,
+            &config,
+            0.0,
+            DecodeOptions::default(),
+        )
+        .expect("restore hit must not fail");
+        {
+            let guard = ENGINE_CACHE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let cached = guard
+                .prefix
+                .as_ref()
+                .expect("restore must not drop the snapshot");
+            assert!(
+                Arc::ptr_eq(&cached.state, &captured_state),
+                "call 2 must restore the captured snapshot, not recapture"
+            );
+        }
+
+        // Uncached baseline: cold cache forces the full token-stream prefill.
+        unload_text_engine();
+        let baseline_b = generate_measured_with_options(
+            path_str,
+            &prompt_b,
+            &config,
+            0.0,
+            DecodeOptions::default(),
+        )
+        .expect("baseline must not fail");
+        assert_eq!(
+            stats_b.text, baseline_b.text,
+            "restore hit must match the uncached baseline byte-for-byte"
+        );
+        assert_eq!(stats_b.generated_tokens, baseline_b.generated_tokens);
+        assert_eq!(stats_a.prompt_tokens, stats_b.prompt_tokens);
+
+        // unload_text_engine frees the snapshot with the model (ADR-0011).
+        unload_text_engine();
+        {
+            let guard = ENGINE_CACHE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            assert!(guard.text.is_none());
+            assert!(guard.mtmd.is_none());
+            assert!(guard.prefix.is_none());
         }
         let _ = std::fs::remove_file(&model_path);
     }
@@ -1529,15 +2105,18 @@ mod tests {
     }
 
     #[test]
-    fn image_budget_clamps_to_896_long_side() {
-        assert_eq!(MAX_IMAGE_SIDE, 896);
+    fn image_budget_caps_pixels_and_1344_long_side() {
+        assert_eq!(MAX_IMAGE_SIDE, 1344);
         assert_eq!(MAX_IMAGE_PIXELS, 896 * 896);
         let (nx, ny) = (1920, 1080);
         let data = vec![0u8; (nx * ny * 3) as usize];
         let (out_x, out_y, _) =
             downscale_rgb_limit(nx, ny, &data, MAX_IMAGE_SIDE, MAX_IMAGE_PIXELS);
-        assert_eq!(out_x, 896);
-        assert_eq!(out_y, 504);
+        // Pixel-bound: under the 1344 side cap, budget fully used.
+        assert!(out_x < MAX_IMAGE_SIDE);
+        assert!(out_y < MAX_IMAGE_SIDE);
+        assert!(u64::from(out_x) * u64::from(out_y) <= MAX_IMAGE_PIXELS);
+        assert!(u64::from(out_x) * u64::from(out_y) >= MAX_IMAGE_PIXELS * 99 / 100);
     }
 
     #[test]

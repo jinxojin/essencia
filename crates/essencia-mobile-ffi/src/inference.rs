@@ -39,6 +39,84 @@ pub fn warm_engine_at_paths(text_model_path: String, speech_model_path: String) 
     warm_engine_paths(&text_model_path, &speech_model_path);
 }
 
+/// Debug capture harness telemetry snapshot (read-only): the last
+/// text-engine run stats plus the last Stage 1 Vision Gate metadata.
+/// Integers, bools, and short gate labels only — never prompts, OCR
+/// text, transcripts, or user content. A `None` field means that stage
+/// has not run since the last [`reset_debug_run_telemetry`]; the
+/// harness never fabricates values for stages it skipped.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct DebugRunTelemetryFfi {
+    pub prefill_ms: Option<u64>,
+    pub decode_ms: Option<u64>,
+    pub prompt_tokens: Option<u32>,
+    pub generated_tokens: Option<u32>,
+    pub prefix_cache_hit: Option<bool>,
+    pub screen_type: Option<String>,
+    pub discard_reason: Option<String>,
+    pub ocr_chars: Option<u32>,
+    pub ocr_seeded_whisper: Option<bool>,
+}
+
+/// Last text-run stats as plain FFI field values. The native engine
+/// is feature-gated, so the gated read is a statement-level cfg and
+/// the fallback below is the only expression in pure builds.
+struct TextRunFields {
+    prefill_ms: Option<u64>,
+    decode_ms: Option<u64>,
+    prompt_tokens: Option<u32>,
+    generated_tokens: Option<u32>,
+    prefix_cache_hit: Option<bool>,
+}
+
+fn last_text_run_fields() -> TextRunFields {
+    #[cfg(feature = "native")]
+    if let Some(t) = essencia_inference::native_llama::last_text_run_telemetry() {
+        return TextRunFields {
+            prefill_ms: Some(t.prefill_ms),
+            decode_ms: Some(t.decode_ms),
+            prompt_tokens: Some(t.prompt_tokens as u32),
+            generated_tokens: Some(t.generated_tokens as u32),
+            prefix_cache_hit: Some(t.prefix_cache_hit),
+        };
+    }
+    TextRunFields {
+        prefill_ms: None,
+        decode_ms: None,
+        prompt_tokens: None,
+        generated_tokens: None,
+        prefix_cache_hit: None,
+    }
+}
+
+/// Clear both debug telemetry snapshots (text-run stats and Stage 1
+/// gate metadata) so a harness run reads only its own numbers.
+#[uniffi::export]
+pub fn reset_debug_run_telemetry() {
+    #[cfg(feature = "native")]
+    essencia_inference::native_llama::reset_text_run_telemetry();
+    essencia_inference::pipeline::reset_pipeline_telemetry();
+}
+
+/// Read the latest debug telemetry snapshot. Never fails; missing
+/// stages report `None` honestly.
+#[uniffi::export]
+pub fn last_debug_run_telemetry() -> DebugRunTelemetryFfi {
+    let text = last_text_run_fields();
+    let pipeline = essencia_inference::pipeline::last_pipeline_telemetry();
+    DebugRunTelemetryFfi {
+        prefill_ms: text.prefill_ms,
+        decode_ms: text.decode_ms,
+        prompt_tokens: text.prompt_tokens,
+        generated_tokens: text.generated_tokens,
+        prefix_cache_hit: text.prefix_cache_hit,
+        screen_type: pipeline.as_ref().and_then(|p| p.screen_type.clone()),
+        discard_reason: pipeline.as_ref().and_then(|p| p.discard_reason.clone()),
+        ocr_chars: pipeline.as_ref().and_then(|p| p.ocr_chars),
+        ocr_seeded_whisper: pipeline.map(|p| p.ocr_seeded_whisper),
+    }
+}
+
 /// Combined on-device backend (ADR-0008 slices 3–4): text extraction
 /// runs the linked llama.cpp engine; speech transcription goes to
 /// the separate whisper facade library (dlopened below — two ggml
@@ -52,7 +130,11 @@ struct CombinedBackend {
     #[cfg(feature = "native")]
     vision_projector_path: String,
     speech_model_path: String,
+    /// Decode (token-generation) thread count.
     threads: u32,
+    /// Prefill/batch thread count (vision encoder + whisper); 0 =
+    /// fall back to `threads` at use sites.
+    threads_batch: u32,
     // Only read by the native text path (see vision field above).
     #[cfg(feature = "native")]
     n_ctx: u32,
@@ -74,6 +156,9 @@ impl essencia_inference::InferenceBackend for CombinedBackend {
             }
             if self.threads > 0 {
                 backend.threads = self.threads;
+            }
+            if self.threads_batch > 0 {
+                backend.threads_batch = self.threads_batch;
             }
             backend.n_ctx = essencia_inference::clamp_n_ctx(self.n_ctx);
             backend.max_tokens = essencia_inference::clamp_max_tokens(self.max_tokens);
@@ -100,10 +185,12 @@ impl essencia_inference::InferenceBackend for CombinedBackend {
                 "no speech model selected".to_owned(),
             ));
         }
+        // Whisper stays on full prefill cores: calibrating LLM decode
+        // down (e.g. 2 threads) must never throttle transcription.
         whisper_facade_transcribe(
             &self.speech_model_path,
             wav_path,
-            self.threads,
+            self.threads_batch.max(self.threads),
             initial_prompt,
         )
     }
@@ -112,6 +199,7 @@ impl essencia_inference::InferenceBackend for CombinedBackend {
 pub(crate) fn make_backend(
     text_model_path: &str,
     text_threads: u32,
+    text_threads_batch: u32,
     speech_model_path: &str,
     vision_projector_path: &str,
     n_ctx: u32,
@@ -125,6 +213,7 @@ pub(crate) fn make_backend(
         vision_projector_path: vision_projector_path.to_owned(),
         speech_model_path: speech_model_path.to_owned(),
         threads: text_threads,
+        threads_batch: text_threads_batch,
         #[cfg(feature = "native")]
         n_ctx,
         #[cfg(feature = "native")]
@@ -338,6 +427,24 @@ mod tests {
         assert_eq!(recorded.as_slice(), ["release"]);
     }
 
+    /// The debug telemetry getters must be honest: after a reset with
+    /// no run in between, every field reports `None` — the harness
+    /// never reads fabricated numbers for stages that did not run.
+    #[test]
+    fn debug_run_telemetry_reset_is_honest() {
+        reset_debug_run_telemetry();
+        let telemetry = last_debug_run_telemetry();
+        assert_eq!(telemetry.prefill_ms, None);
+        assert_eq!(telemetry.decode_ms, None);
+        assert_eq!(telemetry.prompt_tokens, None);
+        assert_eq!(telemetry.generated_tokens, None);
+        assert_eq!(telemetry.prefix_cache_hit, None);
+        assert_eq!(telemetry.screen_type, None);
+        assert_eq!(telemetry.discard_reason, None);
+        assert_eq!(telemetry.ocr_chars, None);
+        assert_eq!(telemetry.ocr_seeded_whisper, None);
+    }
+
     /// ADR-0033: the service-side warm entry point must be a safe
     /// no-op with no models selected (empty paths) or missing files —
     /// it runs on the gesture path and can never fail capture.
@@ -363,7 +470,7 @@ mod tests {
     fn whisper_facade_transcribes_speech() {
         let model = std::env::var("ESSENCIA_SPIKE_WHISPER").expect("set ESSENCIA_SPIKE_WHISPER");
         let wav = std::env::var("ESSENCIA_SPIKE_WAV").expect("set ESSENCIA_SPIKE_WAV");
-        let mut backend = make_backend("", 0, &model, "", 0, 0);
+        let mut backend = make_backend("", 0, 0, &model, "", 0, 0);
         let text = backend
             .transcribe(&wav, None)
             .expect("facade transcription");

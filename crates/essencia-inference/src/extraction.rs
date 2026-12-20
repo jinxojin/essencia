@@ -164,11 +164,53 @@ pub struct VisionGate {
 
 impl VisionGate {
     pub fn is_useful_content(&self) -> bool {
-        matches!(self.screen_type, ScreenType::UsefulContent)
+        matches!(self.screen_type, ScreenType::UsefulContent) || self.is_likely_false_discard()
     }
 
     pub fn keep_image(&self) -> bool {
         self.is_useful_content()
+    }
+
+    /// Deterministic sanity guard for the Stage 1 discard classes: small
+    /// models sometimes read real article/post text or a URL into
+    /// `ocr_text` (or describe real app/web content in `scene`) yet still
+    /// emit `lockscreen`/`homescreen` — trusting that label blindly
+    /// deletes a useful screenshot and drops its Whisper OCR seeding.
+    /// Rescue such gates; genuine lockscreen chrome (clock, date,
+    /// weather, a couple of notification lines) and homescreen app-icon
+    /// labels keep discarding normally.
+    pub fn is_likely_false_discard(&self) -> bool {
+        if !matches!(
+            self.screen_type,
+            ScreenType::Lockscreen | ScreenType::Homescreen
+        ) {
+            return false;
+        }
+        // 1. A URL marker in the OCR text is real content.
+        let ocr = self.ocr_text.to_ascii_lowercase();
+        if ["http://", "https://", "www.", "github.com/", "reddit.com/"]
+            .iter()
+            .any(|marker| ocr.contains(marker))
+        {
+            return true;
+        }
+        // 2. Substantial body prose beyond status-bar chrome.
+        if has_substantial_prose(&self.ocr_text) {
+            return true;
+        }
+        // 3. Scene explicitly names real app/web content, with no
+        //    lock/home-screen wording that would confirm the label.
+        let scene = self.scene.to_ascii_lowercase();
+        let confirms_label = ["lock screen", "lockscreen", "home screen", "homescreen"]
+            .iter()
+            .any(|wording| scene.contains(wording));
+        !confirms_label
+            && [
+                "reddit", "article", "post", "webpage", "browser", "chat", "email", "document",
+                "receipt", "code", "terminal",
+            ]
+            .iter()
+            .any(|marker| scene.contains(marker))
     }
 
     /// Deterministic Rust gate: useful_content keeps the image with no
@@ -234,6 +276,55 @@ fn combine_scene_ocr(scene: &str, ocr: &str) -> String {
         (true, false) => ocr.to_owned(),
         (false, false) => format!("{scene}\n{ocr}"),
     }
+}
+
+/// Substantial body prose: >= 160 trimmed characters across >= 4
+/// non-empty lines once pure time/date/battery status lines are excluded
+/// (lockscreen chrome must not pad the prose budget).
+fn has_substantial_prose(text: &str) -> bool {
+    let prose: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !is_status_line(line))
+        .collect();
+    let chars: usize = prose.iter().map(|line| line.chars().count()).sum();
+    prose.len() >= 4 && chars >= 160
+}
+
+/// Pure time/date/battery status chrome (e.g. "11:57", "Fri, Dec 20",
+/// "86%") — never prose. Deterministic char-class checks, no regex.
+fn is_status_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let digits: usize = trimmed.chars().filter(|c| c.is_ascii_digit()).count();
+    if digits == 0 {
+        return false;
+    }
+    // Pure clock: digits, colons, optional am/pm — "11:57", "9:05 pm".
+    let clock_like = digits >= 2
+        && trimmed.chars().all(|c| {
+            c.is_ascii_digit()
+                || c == ':'
+                || c == ' '
+                || matches!(c, 'a' | 'p' | 'm' | 'A' | 'P' | 'M' | '.')
+        });
+    if clock_like {
+        return true;
+    }
+    // Battery / charging chrome: "86%", "Battery 86%", "Charging".
+    if lower.contains('%') || lower.contains("batter") || lower == "charging" {
+        return true;
+    }
+    // Date-ish chrome: short, digit-bearing, month name or dash/slash
+    // separators — "Fri, Dec 20", "2026-12-20".
+    const MONTHS: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    trimmed.chars().count() <= 24
+        && trimmed.chars().filter(|c| c.is_alphabetic()).count() <= 12
+        && (MONTHS.iter().any(|month| lower.contains(month))
+            || lower.contains('-')
+            || lower.contains('/'))
 }
 
 /// Parse the model's reply: strips a stray `<think>...</think>` block
@@ -729,5 +820,82 @@ Sun"#;
             salvage_truncated_vision_gate(r#"{"screen_type":"lockscreen","extra":1,"scene":"s"#)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn false_discard_rescued_by_url_marker() {
+        // Small model read a real repo URL into ocr_text but still
+        // emitted lockscreen — the deterministic guard must keep it.
+        let gate = VisionGate {
+            screen_type: ScreenType::Lockscreen,
+            discard_reason: Some("Phone lockscreen".to_owned()),
+            ocr_text: "Repo: https://github.com/the-shop/mitnc".to_owned(),
+            scene: "A phone lock screen".to_owned(),
+        };
+        assert!(gate.is_likely_false_discard());
+        assert!(gate.keep_image());
+        assert!(gate.is_useful_content());
+        assert_eq!(gate.normalized_discard_reason(), None);
+    }
+
+    #[test]
+    fn false_discard_rescued_by_dense_prose() {
+        // 4+ lines of real post prose (>160 chars) with a neutral scene:
+        // the prose path alone must rescue a lockscreen mislabel.
+        let gate = VisionGate {
+            screen_type: ScreenType::Lockscreen,
+            discard_reason: None,
+            ocr_text: "MIT is a permissive license that allows\ncommercial use, modification, and distribution\nof the software with minimal restrictions.\nThe shop is open-sourcing its tooling."
+                .to_owned(),
+            scene: "A screenshot".to_owned(),
+        };
+        assert!(gate.is_likely_false_discard());
+        assert!(gate.keep_image());
+    }
+
+    #[test]
+    fn false_discard_rescued_by_scene_content() {
+        // Homescreen label but the scene names real app/web content and
+        // omits lock/home wording: rescued even with short ocr_text.
+        let gate = VisionGate {
+            screen_type: ScreenType::Homescreen,
+            discard_reason: None,
+            ocr_text: "MIT license".to_owned(),
+            scene: "A dark-mode Reddit post discussing an MIT license".to_owned(),
+        };
+        assert!(gate.is_likely_false_discard());
+        assert!(gate.keep_image());
+    }
+
+    #[test]
+    fn true_lockscreen_still_discarded() {
+        // Clock/date/battery chrome only: no prose, no URL, scene confirms
+        // the lockscreen label — must keep discarding.
+        let gate = VisionGate {
+            screen_type: ScreenType::Lockscreen,
+            discard_reason: Some("Phone lockscreen".to_owned()),
+            ocr_text: "11:57\nFri, Dec 20\n5G".to_owned(),
+            scene: "A phone lock screen showing 11:57 and Friday".to_owned(),
+        };
+        assert!(!gate.is_likely_false_discard());
+        assert!(!gate.keep_image());
+        assert_eq!(
+            gate.normalized_discard_reason().as_deref(),
+            Some("Phone lockscreen")
+        );
+    }
+
+    #[test]
+    fn true_homescreen_still_discarded() {
+        // App-icon labels only: fewer than 4 prose lines, scene confirms
+        // the homescreen label — must keep discarding.
+        let gate = VisionGate {
+            screen_type: ScreenType::Homescreen,
+            discard_reason: Some("Phone homescreen".to_owned()),
+            ocr_text: "Photos\nSettings\nChrome".to_owned(),
+            scene: "Android home screen with app icons".to_owned(),
+        };
+        assert!(!gate.is_likely_false_discard());
+        assert!(!gate.keep_image());
     }
 }

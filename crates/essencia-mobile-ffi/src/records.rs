@@ -35,8 +35,11 @@ pub struct PairRequestOutcomeFfi {
 pub struct BenchOutcomeFfi {
     /// `cpu` / `gpu` / `npu`, or empty when nothing passed.
     pub backend: String,
-    /// Winning thread count (0 when nothing passed).
+    /// Winning decode thread count (0 when nothing passed).
     pub threads: u32,
+    /// Winning prefill/batch thread count (0 = falls back to
+    /// `threads`; split winners carry both, e.g. 2d/4p).
+    pub threads_batch: u32,
     pub summary: String,
     /// Per-candidate diagnostics (2026-12-15): one line per bench
     /// candidate actually tried — backend, threads, GPU layers,
@@ -85,7 +88,11 @@ pub struct ProcessCaptureRequestFfi {
     pub capture_id: String,
     pub blob_dir: String,
     pub text_model_path: String,
+    /// Decode (token-generation) thread count; 0 = engine default.
     pub text_threads: u32,
+    /// Prefill/batch thread count (vision encoder + whisper); 0 =
+    /// fall back to `text_threads` (pre-split installs).
+    pub text_threads_batch: u32,
     pub speech_model_path: String,
     pub vision_projector_path: String,
     pub engine_config: EngineConfigFfi,
