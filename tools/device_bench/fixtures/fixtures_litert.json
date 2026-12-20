@@ -1,0 +1,65 @@
+{
+  "cases": [
+    {
+      "id": "reddit_dark_cold",
+      "image": "bench_reddit_dense.png",
+      "model": "gemma4-e2b-experimental",
+      "clear_cache": true,
+      "expect": {
+        "expect_discarded": false,
+        "expect_contains": ["Bramble"],
+        "expect_not_contains": ["the user", "Screenshot of"]
+      }
+    },
+    {
+      "id": "reddit_dark_warm",
+      "image": "bench_reddit_dense.png",
+      "model": "gemma4-e2b-experimental",
+      "clear_cache": false,
+      "expect": {
+        "expect_contains": ["Bramble"]
+      }
+    },
+    {
+      "id": "lockscreen_negative",
+      "image": "bench_lockscreen.png",
+      "model": "gemma4-e2b-experimental",
+      "expect": {
+        "expect_discarded": true,
+        "expect_not_contains": ["12:30", "rain"]
+      }
+    },
+    {
+      "id": "unrelated_note_a",
+      "text": "call the dentist tomorrow about moving my appointment",
+      "image": "bench_lockscreen.png",
+      "model": "gemma4-e2b-experimental",
+      "expect": {
+        "expect_discarded": true,
+        "expect_contains": ["dentist"],
+        "expect_not_contains": ["12:30", "rain"]
+      }
+    },
+    {
+      "id": "unrelated_note_b",
+      "text": "Water the plants tomorrow after lunch",
+      "model": "gemma4-e2b-experimental",
+      "expect": {
+        "expect_discarded": false,
+        "expect_contains": ["plants"],
+        "expect_not_contains": ["dentist", "the user"]
+      }
+    },
+    {
+      "id": "gemma4_cold_reload",
+      "text": "Water the plants tomorrow after lunch",
+      "model": "gemma4-e2b-experimental",
+      "force_stop_before": true,
+      "clear_cache": false,
+      "expect": {
+        "expect_discarded": false,
+        "expect_contains": ["plants"]
+      }
+    }
+  ]
+}

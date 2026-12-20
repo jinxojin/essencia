@@ -4,12 +4,14 @@
 Streams the fixture PNGs into the debug app's OWNED internal harness
 dir ``files/debug_harness/`` (created/read/written via ``run-as <pkg>``
 so the app UID never hits EACCES on shell-owned storage), broadcasts
-``dev.essencia.mobile.DEBUG_CAPTURE`` for every case in
-``fixtures.json`` (in file order — cold/warm pairs depend on it),
-polls each atomic ``results/<run_id>.json``, pulls it back with raw
-binary ``adb exec-out`` bytes into ``runs/<timestamp>/``, runs the
-assertions, and prints a compact Markdown scoreboard. Exits non-zero
-on any device, run, or assertion failure.
+``dev.essencia.mobile.DEBUG_CAPTURE`` for every case in the selected
+suite (``--suite llama`` -> ``fixtures.json`` (default), ``--suite
+litert`` -> ``fixtures_litert.json``; in file order — cold/warm pairs
+depend on it), polls each atomic ``results/<run_id>.json``, pulls it
+back with raw binary ``adb exec-out`` bytes into ``runs/<timestamp>/``,
+runs the assertions, and prints a compact Markdown scoreboard (with a
+prominent engine/model header). Exits non-zero on any device, run, or
+assertion failure.
 
 Requires only the Python 3 standard library and an ``adb`` binary on
 PATH. ``--self-test`` exercises the assertion engine offline (no
@@ -32,6 +34,9 @@ POLL_INTERVAL_S = 1.0
 DEFAULT_TIMEOUT_S = 180.0
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 RUNS_ROOT = Path(__file__).resolve().parent / "runs"
+# --suite -> committed fixtures file (single source of truth shared by
+# the runner and the offline self-test).
+SUITE_FIXTURE_FILES = {"llama": "fixtures.json", "litert": "fixtures_litert.json"}
 
 
 # ---------------------------------------------------------------------------
@@ -261,22 +266,43 @@ def check_case(case, result, results_by_id):
 # ---------------------------------------------------------------------------
 
 
+def _cell(value):
+    """Scoreboard cell: JSON null/None renders as an em dash, never the
+    string 'None' (LiteRT-LM rows carry null timings + 'n/a' source)."""
+    return "—" if value is None else value
+
+
+def summary_header(rows):
+    """Prominent engine/model line for the run summary: taken from the
+    first case result that carries one ('—' when no run reported yet)."""
+    first = next((row.get("result") for row in rows if row.get("result")), {})
+    engine = first.get("engine") or "—"
+    model = first.get("model") or "—"
+    return f"engine: {engine} | model: {model}"
+
+
+def resolve_fixtures_file(fixtures_dir, suite):
+    """Map a --suite name to its committed fixtures file."""
+    return Path(fixtures_dir) / SUITE_FIXTURE_FILES[suite]
+
+
 def scoreboard(rows):
     lines = [
-        "| case | ok | assertions | wall_ms | prefill_ms | decode_ms | prefix_hit |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| case | ok | assertions | wall_ms | prefill_ms | decode_ms | prefix_hit | prefix_src |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for row in rows:
         timings = row.get("result", {}).get("timings") or {}
         lines.append(
-            "| {id} | {ok} | {assertions} | {wall} | {prefill} | {decode} | {hit} |".format(
+            "| {id} | {ok} | {assertions} | {wall} | {prefill} | {decode} | {hit} | {src} |".format(
                 id=row["id"],
                 ok="✅" if row["ok"] else "❌",
                 assertions="pass" if row["ok"] else "; ".join(row["failures"]),
-                wall=row.get("result", {}).get("wall_ms", "—"),
-                prefill=timings.get("prefill_ms", "—"),
-                decode=timings.get("decode_ms", "—"),
-                hit=timings.get("prefix_cache_hit", "—"),
+                wall=_cell(row.get("result", {}).get("wall_ms")),
+                prefill=_cell(timings.get("prefill_ms")),
+                decode=_cell(timings.get("decode_ms")),
+                hit=_cell(timings.get("prefix_cache_hit")),
+                src=_cell(timings.get("prefix_cache_source")),
             )
         )
     return "\n".join(lines)
@@ -302,7 +328,12 @@ def self_test():
             "tasks": [{"title": "read migration guide", "due_label": "", "status": "upcoming"}],
         },
         "whisper": {"transcript": None, "audio": False},
-        "timings": {"prefill_ms": 300, "decode_ms": 900, "prefix_cache_hit": True},
+        "timings": {
+            "prefill_ms": 300,
+            "decode_ms": 900,
+            "prefix_cache_hit": True,
+            "prefix_cache_source": "ram",
+        },
     }
     cold = {"run_id": "t0", "timings": {"prefill_ms": 900}}
     ref = {"run_id": "t0ref", "ok": True, "stage2_output": {
@@ -316,6 +347,24 @@ def self_test():
         "tasks": [{"title": "water plants", "due_label": "", "status": "upcoming"}],
     }}
     results = {"t0": cold, "t0ref": ref}
+    # LiteRT-LM result shape: no llama.cpp timings at all — null prefix
+    # fields + "n/a" source (the runner must render these cleanly).
+    litert_result = {
+        "run_id": "t2",
+        "ok": True,
+        "engine": "litert-lm",
+        "model": "gemma-4-E2B-it.litertlm",
+        "wall_ms": 9000,
+        "stage2_output": {
+            "title": "Bramble 0.9",
+            "summary": "Arena regions cut latency.",
+            "tags": ["release"],
+            "ai_discarded_image": False,
+            "tasks": [],
+        },
+        "whisper": {"transcript": None, "audio": False},
+        "timings": {"prefix_cache_hit": None, "prefix_cache_source": "n/a"},
+    }
     checks = [
         ({"id": "a", "expect": {"expect_contains": ["bramble"],
                                 "expect_not_contains": ["the user"],
@@ -342,6 +391,12 @@ def self_test():
         ({"id": "n", "expect": {"expect_match_output_case": "t0ref"}},
          {**matched, "stage2_output": {**matched["stage2_output"], "title": "Other"}}, False),
         ({"id": "o", "expect": {"expect_match_output_case": "missing"}}, matched, False),
+        # LiteRT-LM shape: semantic assertions still fire on the shared
+        # report text; llama-only fields are simply absent.
+        ({"id": "p", "expect": {}}, litert_result, True),
+        ({"id": "q", "expect": {"expect_contains": ["bramble"]}}, litert_result, True),
+        ({"id": "r", "expect": {"expect_contains": ["nope"]}}, litert_result, False),
+        ({"id": "s", "expect": {"expect_prefix_cache_hit": False}}, litert_result, False),
     ]
     failures = 0
     for case, result, want_ok in checks:
@@ -352,6 +407,30 @@ def self_test():
             print(f"  self-test {case['id']}: {status} (got ok={ok}, want {want_ok}) {msgs}")
         else:
             print(f"  self-test {case['id']}: {status}")
+    # None/'n/a' rendering: a LiteRT-LM row must show em dashes for the
+    # null timings and the literal "n/a" source — never the string
+    # 'None' anywhere in the scoreboard.
+    board = scoreboard([
+        {"id": "litert-demo", "ok": True, "failures": [], "result": litert_result},
+    ])
+    if "None" in board or "| n/a |" not in board:
+        failures += 1
+        print(f"  self-test scoreboard: FAIL (None/'n/a' rendering)\n{board}")
+    else:
+        print("  self-test scoreboard: pass (None/'n/a' rendering)")
+    print(summary_header([
+        {"id": "litert-demo", "ok": True, "failures": [], "result": litert_result},
+    ]))
+    # --suite selection: both suites resolve to their committed fixtures
+    # files and carry cases.
+    for suite in ("llama", "litert"):
+        path = resolve_fixtures_file(FIXTURES_DIR, suite)
+        cases = json.loads(path.read_text()).get("cases") or []
+        if path.name != SUITE_FIXTURE_FILES[suite] or not cases:
+            failures += 1
+            print(f"  self-test suite {suite}: FAIL ({path})")
+        else:
+            print(f"  self-test suite {suite}: pass ({path.name}, {len(cases)} cases)")
     print(scoreboard([
         {"id": "demo", "ok": True, "failures": [], "result": good},
     ]))
@@ -374,7 +453,12 @@ def main(argv=None):
     parser.add_argument("--pkg", default=DEFAULT_PKG,
                         help=f"debug application id (default {DEFAULT_PKG})")
     parser.add_argument("--fixtures", default=str(FIXTURES_DIR),
-                        help="fixtures directory containing fixtures.json")
+                        help="fixtures directory containing the suite files "
+                             "(fixtures.json / fixtures_litert.json)")
+    parser.add_argument("--suite", choices=tuple(SUITE_FIXTURE_FILES), default="llama",
+                        help="fixture suite: llama (fixtures.json, default) or "
+                             "litert (fixtures_litert.json — LiteRT-LM engine, "
+                             "no llama.cpp prefix-cache assertions)")
     parser.add_argument("--serial", default=None,
                         help="adb serial (default: the only attached device)")
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S,
@@ -389,7 +473,7 @@ def main(argv=None):
         return self_test()
 
     fixtures_dir = Path(args.fixtures)
-    fixtures_file = fixtures_dir / "fixtures.json"
+    fixtures_file = resolve_fixtures_file(fixtures_dir, args.suite)
     if not fixtures_file.is_file():
         print(f"error: fixtures file not found: {fixtures_file}", file=sys.stderr)
         return 2
@@ -450,6 +534,7 @@ def main(argv=None):
         rows.append({"id": run_id, "ok": ok, "failures": failures, "result": result})
 
     print()
+    print(summary_header(rows))
     print(scoreboard(rows))
     print(f"\nresults pulled to {out_dir}")
     failed = [row for row in rows if not row["ok"]]

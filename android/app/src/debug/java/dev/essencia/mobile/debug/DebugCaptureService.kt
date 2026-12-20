@@ -10,10 +10,15 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import dev.essencia.mobile.home.CaptureProcessor
+import dev.essencia.mobile.home.LiteRtEngineDriver
 import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.models.InferenceEngine
+import dev.essencia.mobile.models.LiteRtImport
+import dev.essencia.mobile.models.LiteRtPreset
 import dev.essencia.mobile.models.ModelCatalog
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
+import dev.essencia.mobile.models.engineForModelFile
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
@@ -49,9 +54,15 @@ import uniffi.essencia_mobile.setPrefixCacheDir
  * and prefix-cache ordering is preserved.
  *
  * Each run goes through the REAL pipeline: the scaffold-owned
- * [CaptureProcessor.resolveSelection] plus
- * `TransportHandle.processAndApplyCapture` — zero duplicated extraction
- * logic. Results are written atomically under
+ * [CaptureProcessor.resolveSelection] plus the shared
+ * `TransportHandle.processAndApplyCapture` (llama.cpp, Stable) or
+ * `processAndApplyCaptureWithDriver` (LiteRT-LM, Experimental) — zero
+ * duplicated extraction logic. The engine is resolved through the
+ * single top-level [engineForModelFile] routing helper from the
+ * persisted engine config ([dev.essencia.mobile.models.EngineConfigStore])
+ * plus the optional `model` extra (catalog GGUF id, [LiteRtPreset.ID],
+ * or an installed `.litertlm` bundle name under `models/litert/`).
+ * Results are written atomically under
  * `<filesDir>/debug_harness/results/<run_id>.json` with real telemetry
  * from `lastDebugRunTelemetry()` (never fabricated values), then the
  * temporary capture and blob files are permanently deleted so sweeps
@@ -73,6 +84,12 @@ class DebugCaptureService : Service() {
 
     // Queued + in-flight run count; the last one to finish stops us.
     private val pending = AtomicInteger(0)
+
+    // Service-owned LiteRT-LM driver (experimental branch only): reused
+    // across runs while the active bundle path is unchanged; closed on
+    // clear_cache, engine switch, or onDestroy (RAM honesty).
+    private var liteRtDriver: LiteRtEngineDriver? = null
+    private var liteRtDriverModelPath: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -140,8 +157,10 @@ class DebugCaptureService : Service() {
 
     override fun onDestroy() {
         // Only reached when the queue has drained (or the system kills
-        // us); cancel any stragglers so nothing outlives the service.
+        // us); cancel any stragglers and release the experimental engine
+        // so nothing outlives the service.
         scope.cancel()
+        closeLiteRtDriver()
         super.onDestroy()
     }
 
@@ -185,15 +204,19 @@ class DebugCaptureService : Service() {
             )
             val selection = processor.resolveSelection()
 
-            // Optional model override: a ModelCatalog model id whose
-            // file is installed under filesDir/models/. Resolution
-            // mirrors ModelRegistry.resolvedModelPath's catalog branch
-            // (size-checked); an unknown or missing id is reported
-            // honestly and the active selection stays in force.
+            // Optional model override: a ModelCatalog GGUF id (file
+            // installed under filesDir/models/, size-checked — mirrors
+            // ModelRegistry.resolvedModelPath's catalog branch), the
+            // built-in LiteRtPreset.ID, or an installed `.litertlm`
+            // bundle name under models/litert/. An unknown or missing
+            // id is reported honestly and the active selection stays in
+            // force.
             var textModelPath = selection.textModelPath
             var speechModelPath = selection.speechModelPath
             var visionProjectorPath = selection.visionProjectorPath
             var overrideResolved = false
+            var overrideRoutingName: String? = null
+            var overrideLiteRtBundle: File? = null
             if (modelOverride != null) {
                 val catalog = ModelCatalog.modelById(modelOverride)
                 val file = catalog?.let {
@@ -208,12 +231,81 @@ class DebugCaptureService : Service() {
                         ModelTask.VISION -> visionProjectorPath = file.absolutePath
                     }
                     overrideResolved = true
+                    overrideRoutingName = catalog.fileName
+                } else {
+                    // LiteRT-LM override: the built-in Gemma 4 E2B id or
+                    // a strictly-named installed bundle (a non-matching
+                    // name never silently falls back to the built-in).
+                    val bundle = when {
+                        modelOverride == LiteRtPreset.ID ->
+                            LiteRtImport.activeModelFile(
+                                File(context.filesDir, "models"),
+                                LiteRtPreset.ID,
+                            )
+                        LiteRtImport.sanitizeActivePresetId(modelOverride) == modelOverride ->
+                            File(
+                                LiteRtPreset.storageDir(File(context.filesDir, "models")),
+                                modelOverride,
+                            ).takeIf { it.isFile }
+                        else -> null
+                    }
+                    if (bundle != null) {
+                        overrideLiteRtBundle = bundle
+                        overrideResolved = true
+                        overrideRoutingName = bundle.name
+                    }
                 }
+            }
+
+            // Engine routing — single source of truth: the top-level
+            // engineForModelFile(fileName) helper decides from the ACTIVE
+            // model file name (never a duplicated extension check). No
+            // override: the persisted engine config resolves its bundle
+            // (built-in preset id -> pinned file name, imported bundle ->
+            // its file name); the llama.cpp branch routes from the
+            // resolved text model's file name.
+            val modelsDir = File(context.filesDir, "models")
+            val routingFileName = when {
+                overrideRoutingName != null -> overrideRoutingName
+                selection.engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL ->
+                    if (selection.engineConfig.activeLiteRtPresetId == LiteRtPreset.ID) {
+                        LiteRtPreset.FILE_NAME
+                    } else {
+                        selection.engineConfig.activeLiteRtPresetId
+                    }
+                else -> File(selection.textModelPath).name
+            }
+            val engine = engineForModelFile(routingFileName)
+            // The ACTIVE bundle for the experimental branch (built-in
+            // when pinned-size exact, else the selected import); null is
+            // an honest missing-model state, never a silent downgrade.
+            val liteRtActiveFile = if (engine == InferenceEngine.LITERT_EXPERIMENTAL) {
+                overrideLiteRtBundle ?: LiteRtImport.activeModelFile(
+                    modelsDir,
+                    selection.engineConfig.activeLiteRtPresetId,
+                )
+            } else {
+                null
+            }
+            if (engine == InferenceEngine.LITERT_EXPERIMENTAL && liteRtActiveFile == null) {
+                // A missing bundle is an honest error for the sweep (the
+                // app offers a one-tap fallback in production, but the
+                // harness has nowhere to tap) — never a silent downgrade
+                // to llama.cpp or a fabricated result.
+                throw IllegalStateException(
+                    if (selection.engineConfig.activeLiteRtPresetId == LiteRtPreset.ID) {
+                        "Gemma 4 E2B (Experimental) is not downloaded — " +
+                            "download it in Settings > Local Models first"
+                    } else {
+                        "the selected LiteRT-LM model is missing — " +
+                            "install its .litertlm bundle under models/litert/"
+                    },
+                )
             }
 
             // Point the native engine at the app-owned disk tier before
             // the run (invisible + automatic; no capture-logic change).
-            setPrefixCacheDir(File(context.cacheDir, "prefix_cache").absolutePath)
+            setPrefixCacheDir(File(context.cacheDir, "prefix_cache").apply { mkdirs() }.absolutePath)
             if (clearCache) {
                 // Deterministic cold run: drop the resident engine and
                 // the prefix snapshot inside ENGINE_CACHE before the run.
@@ -222,6 +314,10 @@ class DebugCaptureService : Service() {
                 // wipe cacheDir/prefix_cache/*.bin too, so the cold case
                 // genuinely re-seeds the snapshot from scratch.
                 clearPrefixCache()
+                // Cold parity for the experimental branch too: the
+                // service-owned LiteRT-LM driver is dropped with its
+                // compiled session cache (next run re-initializes).
+                closeLiteRtDriver()
             }
 
             // Save the fixture as a temporary capture through the same
@@ -251,31 +347,51 @@ class DebugCaptureService : Service() {
             )
             captureId = capture.id
 
-            // Fresh telemetry, then the real pipeline run.
+            // Fresh telemetry before every run (stale llama.cpp values
+            // from an earlier case must never leak into a LiteRT-LM
+            // result), then the real pipeline run.
             resetDebugRunTelemetry()
-            val started = System.nanoTime()
-            val outcome = transport.processAndApplyCapture(
-                ProcessCaptureRequestFfi(
-                    captureId = capture.id,
-                    blobDir = blobDir,
-                    textModelPath = textModelPath,
-                    textThreads = selection.textThreads.toUInt(),
-                    textThreadsBatch = selection.textThreadsBatch.toUInt(),
-                    speechModelPath = speechModelPath,
-                    visionProjectorPath = visionProjectorPath,
-                    engineConfig = EngineConfigFfi(
-                        nCtx = selection.engineConfig.contextTokens.toUInt(),
-                        maxTokens = selection.engineConfig.maxTokens.toUInt(),
-                        temperature = selection.engineConfig.temperature,
-                        extraInstructions = selection.engineConfig.extraInstructions,
-                        enableReasoning = selection.engineConfig.enableReasoning &&
-                            selection.reasoningAllowed,
-                        autoDiscardScreenshots = selection.engineConfig.autoDiscardScreenshots,
-                    ),
+            val request = ProcessCaptureRequestFfi(
+                captureId = capture.id,
+                blobDir = blobDir,
+                textModelPath = textModelPath,
+                textThreads = selection.textThreads.toUInt(),
+                textThreadsBatch = selection.textThreadsBatch.toUInt(),
+                speechModelPath = speechModelPath,
+                visionProjectorPath = visionProjectorPath,
+                engineConfig = EngineConfigFfi(
+                    nCtx = selection.engineConfig.contextTokens.toUInt(),
+                    maxTokens = selection.engineConfig.maxTokens.toUInt(),
+                    temperature = selection.engineConfig.temperature,
+                    extraInstructions = selection.engineConfig.extraInstructions,
+                    enableReasoning = selection.engineConfig.enableReasoning &&
+                        selection.reasoningAllowed,
+                    autoDiscardScreenshots = selection.engineConfig.autoDiscardScreenshots,
                 ),
             )
+            val started = System.nanoTime()
+            val outcome = if (engine == InferenceEngine.LITERT_EXPERIMENTAL) {
+                // RAM honesty (mirrors CaptureProcessor): drop the
+                // resident llama.cpp engines before LiteRT-LM loads its
+                // bundle, then run the shared pipeline through the
+                // service-owned driver bridge.
+                runCatching { transport.unloadProcessingEngine() }
+                transport.processAndApplyCaptureWithDriver(
+                    request,
+                    liteRtDriverOrCreate(liteRtActiveFile!!),
+                )
+            } else {
+                // Stable path unchanged — but free the experimental
+                // engine's memory first if it was previously active.
+                closeLiteRtDriver()
+                transport.processAndApplyCapture(request)
+            }
             val wallMs = (System.nanoTime() - started) / 1_000_000
-            val telemetry = lastDebugRunTelemetry()
+            // Only the llama.cpp branch emits prefill/decode/prefix
+            // telemetry — a LiteRT-LM run never reads (or leaks) values
+            // from an earlier llama.cpp case.
+            val telemetry =
+                if (engine == InferenceEngine.LLAMA_STABLE) lastDebugRunTelemetry() else null
 
             // Read the updated capture + its tasks back for the report.
             val updated = core.getCapture(capture.id)
@@ -288,20 +404,30 @@ class DebugCaptureService : Service() {
                 outcome.discardedImageHash,
             )
 
-            val modelName = ModelRegistry(context).resolvedModelName(ModelTask.TEXT)
+            val engineLabel = if (engine == InferenceEngine.LITERT_EXPERIMENTAL) {
+                "litert-lm"
+            } else {
+                "llama.cpp"
+            }
+            val modelName = if (engine == InferenceEngine.LITERT_EXPERIMENTAL) {
+                liteRtActiveFile!!.name
+            } else {
+                ModelRegistry(context).resolvedModelName(ModelTask.TEXT) ?: textModelPath
+            }
             val result = JSONObject()
             result.put(EXTRA_RUN_ID, runId)
             result.put("ok", true)
             result.put("error", JSONObject.NULL)
-            result.put("model", modelName ?: textModelPath)
+            result.put("engine", engineLabel)
+            result.put("model", modelName)
             result.put("model_override", modelOverride ?: JSONObject.NULL)
             result.put("model_override_resolved", overrideResolved)
             result.put("wall_ms", wallMs)
             val stage1 = JSONObject()
-            stage1.putOpt("screen_type", telemetry.screenType)
-            stage1.putOpt("discard_reason", telemetry.discardReason)
-            stage1.putOpt("ocr_chars", telemetry.ocrChars?.toLong())
-            stage1.putOpt("ocr_seeded_whisper", telemetry.ocrSeededWhisper)
+            stage1.putOpt("screen_type", telemetry?.screenType)
+            stage1.putOpt("discard_reason", telemetry?.discardReason)
+            stage1.putOpt("ocr_chars", telemetry?.ocrChars?.toLong())
+            stage1.putOpt("ocr_seeded_whisper", telemetry?.ocrSeededWhisper)
             result.put("stage1_gate", stage1)
             val whisper = JSONObject()
             whisper.putOpt("transcript", updated?.transcript)
@@ -328,15 +454,23 @@ class DebugCaptureService : Service() {
             stage2.put("tasks", taskArray)
             result.put("stage2_output", stage2)
             val timings = JSONObject()
-            // ULong would fall through org.json's Object overload and
-            // serialize as a quoted string ("10653"); .toLong() keeps
-            // the scoreboard numbers real integers.
-            timings.putOpt("prefill_ms", telemetry.prefillMs?.toLong())
-            timings.putOpt("decode_ms", telemetry.decodeMs?.toLong())
-            timings.putOpt("prompt_tokens", telemetry.promptTokens?.toLong())
-            timings.putOpt("generated_tokens", telemetry.generatedTokens?.toLong())
-            timings.putOpt("prefix_cache_hit", telemetry.prefixCacheHit)
-            timings.putOpt("prefix_cache_source", telemetry.prefixCacheSource)
+            if (engine == InferenceEngine.LITERT_EXPERIMENTAL) {
+                // The LiteRT-LM bridge exposes no prefill/decode/prefix
+                // telemetry: honest NULLs + "n/a" (wall_ms above is the
+                // only real timing for this engine).
+                timings.put("prefix_cache_hit", JSONObject.NULL)
+                timings.put("prefix_cache_source", "n/a")
+            } else {
+                // ULong would fall through org.json's Object overload and
+                // serialize as a quoted string ("10653"); .toLong() keeps
+                // the scoreboard numbers real integers.
+                timings.putOpt("prefill_ms", telemetry?.prefillMs?.toLong())
+                timings.putOpt("decode_ms", telemetry?.decodeMs?.toLong())
+                timings.putOpt("prompt_tokens", telemetry?.promptTokens?.toLong())
+                timings.putOpt("generated_tokens", telemetry?.generatedTokens?.toLong())
+                timings.putOpt("prefix_cache_hit", telemetry?.prefixCacheHit)
+                timings.putOpt("prefix_cache_source", telemetry?.prefixCacheSource)
+            }
             result.put("timings", timings)
             writeResult(context, runId, result)
         } finally {
@@ -469,6 +603,38 @@ class DebugCaptureService : Service() {
 
     private fun JSONObject.putOpt(key: String, value: Boolean?) {
         put(key, value ?: JSONObject.NULL)
+    }
+
+    // -- Experimental LiteRT-LM driver lifecycle ------------------------
+
+    /** Lazy service-owned driver for [activeFile] (same lifecycle as
+      *  CaptureProcessor's): reused across runs while the active bundle
+      *  path is unchanged; a switched bundle closes the old engine
+      *  first. The compiled-cache dir is created eagerly under
+      *  cacheDir (Engine.initialize() writes cache files into it). */
+    private fun liteRtDriverOrCreate(activeFile: File): LiteRtEngineDriver {
+        val activePath = activeFile.absolutePath
+        liteRtDriver?.let { existing ->
+            if (!existing.isClosed) {
+                if (liteRtDriverModelPath == activePath) return existing
+                existing.close()
+            }
+        }
+        return LiteRtEngineDriver(
+            modelFile = activeFile,
+            cacheDir = File(applicationContext.cacheDir, "litert_cache").apply { mkdirs() },
+        ).also {
+            liteRtDriver = it
+            liteRtDriverModelPath = activePath
+        }
+    }
+
+    /** Terminal release of the experimental engine (clear_cache, engine
+      *  switch, onDestroy): idempotent, frees its model memory. */
+    private fun closeLiteRtDriver() {
+        liteRtDriver?.close()
+        liteRtDriver = null
+        liteRtDriverModelPath = null
     }
 
     companion object {
