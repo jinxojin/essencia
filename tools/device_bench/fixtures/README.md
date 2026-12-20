@@ -39,6 +39,22 @@ Order in `fixtures.json` matters:
 5. `unrelated_note_b` — pure text note (no image, no audio): the
    honest text-only path (`plants` present, no narrator meta-talk).
 
+## LiteRT-LM suite (`fixtures_litert.json`)
+
+`--suite litert` runs `fixtures_litert.json`: the same five core
+semantic cases (`reddit_dark_cold`, `reddit_dark_warm`,
+`lockscreen_negative`, `unrelated_note_a`, `unrelated_note_b`) against
+the experimental LiteRT-LM engine — every case pins
+`"model": "gemma4-e2b-experimental"` so the sweep is deterministic
+regardless of the persisted engine — plus `gemma4_cold_reload`
+(`force_stop_before: true`: kills the process, then cold-reloads the
+Gemma 4 E2B bundle). The llama.cpp-only `expect_prefix_cache_hit` /
+`expect_prefill_lt_case` assertions are deliberately absent (the
+LiteRT-LM bridge exposes no prefix telemetry; rows report
+`prefix_cache_hit: null` + `prefix_cache_source: "n/a"`). Requires the
+Gemma 4 E2B bundle to be downloaded (Settings > Local Models); a
+missing bundle is an honest error result.
+
 ## Audio honesty
 
 No `.wav` fixtures ship yet — nothing here fabricates audio or

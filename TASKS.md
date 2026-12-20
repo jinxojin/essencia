@@ -234,6 +234,23 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   `clearPrefixCache()` debug hook, `prefix_cache_source` telemetry
   (docs/AI_PROCESSING.md §"SYSTEM_PROMPT prefix cache"). Device
   verification (force-stop persistence pair) pending reconnect.
+ - [x] LiteRT-LM debug harness suite ✅ 2026-12-20:
+   `DebugCaptureService` routes through the single top-level
+   `engineForModelFile(fileName)` (persisted config or `model` extra:
+   catalog GGUF id / `gemma4-e2b-experimental` / installed `.litertlm`
+   name) and runs the experimental branch via a service-owned
+   `LiteRtEngineDriver` + `processAndApplyCaptureWithDriver`
+   (`cacheDir/litert_cache`, released on `clear_cache`/switch/`onDestroy`;
+   missing bundle = honest error JSON); result JSON gains `engine` +
+   `model` (LiteRT rows: null prefix timings, `"n/a"` source, reset
+   telemetry per case). Runner: `--suite {llama,litert}` with
+   `fixtures/fixtures_litert.json` (5 core semantic cases pinned to
+   Gemma 4 E2B + `force_stop_before` cold-reload case), engine/model
+   summary header, None-safe `prefix_src` column; lazy
+   `prefix_cache` dir creation (native `create_dir_all` + call-site
+   `mkdirs()`). Docs synced (device-bench README/fixtures README,
+   CHANGELOG, DEVICE_VERIFICATION, CONTRIBUTING, root README).
+   Live LiteRT sweep pending a connected device.
 
 ## M2 — Capture accessibles — ✅ done (ADR-0012; per-change physical checks continue, see docs/DEVICE_VERIFICATION.md)
 - [x] `AccessibilityService` (`canRequestFilterKeyEvents`, no window

@@ -16,15 +16,39 @@ pipeline. Everything here is strictly tooling: the receiver lives in
 - `android/app/src/debug/java/dev/essencia/mobile/debug/DebugCaptureService.kt`
   — foreground service (dataSync type) that runs each case strictly
   sequentially (FIFO mutex) through the real
-  `CaptureProcessor.resolveSelection` +
-  `TransportHandle.processAndApplyCapture` pipeline, writes an atomic
-  JSON result to app-owned `files/debug_harness/results/`, and cleans
-  up the temporary capture/blobs. `clear_cache` additionally calls
-  `clearPrefixCache()` (the only caller of the disk-tier debug reset).
-- `fixtures/fixtures.json` + PNGs — starter cases (see
+  `CaptureProcessor.resolveSelection` pipeline. Engine routing is the
+  single top-level `engineForModelFile(fileName)` helper (no duplicated
+  extension checks): llama.cpp cases run
+  `TransportHandle.processAndApplyCapture`; the experimental branch
+  routes `.litertlm` bundles through a service-owned
+  `LiteRtEngineDriver` + `processAndApplyCaptureWithDriver` (compiled
+  cache under `cacheDir/litert_cache`, released on `clear_cache`,
+  engine switch, and `onDestroy`). The optional `model` extra accepts
+  catalog GGUF ids, `gemma4-e2b-experimental`, or an installed
+  `.litertlm` bundle name under `models/litert/`; a missing bundle is
+  an honest error result, never a silent downgrade. Each result JSON
+  carries `engine` (`llama.cpp` / `litert-lm`), `model`, real
+  `wall_ms`, and — llama.cpp only — prefill/decode/prefix telemetry
+  (LiteRT rows report null timings + `"n/a"` prefix source;
+  `resetDebugRunTelemetry()` runs before every case so stale values
+  never leak). Results are written atomically to app-owned
+  `files/debug_harness/results/`, and temporary captures/blobs are
+  cleaned up. `clear_cache` additionally calls `clearPrefixCache()`
+  (the only caller of the disk-tier debug reset).
+- `fixtures/fixtures.json` + PNGs — llama.cpp starter cases (7: five
+  semantic cases plus the disk-prefix persistence pair; see
   `fixtures/README.md` for provenance and assertion semantics).
+  `fixtures/fixtures_litert.json` — the same five core semantic cases
+  for the experimental LiteRT-LM engine (Gemma 4 E2B via the `model`
+  override, no llama-only prefix assertions) plus a
+  `force_stop_before` cold-reload case.
 - `run_fixtures.py` — stdlib-only Python 3 driver: stream fixtures →
-  broadcast → poll → pull → assert → Markdown scoreboard. Fixtures and
+  broadcast → poll → pull → assert → Markdown scoreboard. `--suite
+  {llama,litert}` selects `fixtures.json` / `fixtures_litert.json`
+  (default `llama`). The summary prints a prominent `engine: … | model:
+  …` header; the scoreboard's `prefix_src` column shows the prefix tier
+  (`ram`/`disk`/`miss`, `n/a` for LiteRT) and null timings render as
+  em dashes, never `None`. Fixtures and
   results live under the app's **owned** internal storage
   (`files/debug_harness/{fixtures,results}`) and are transferred with
   `adb exec-in/exec-out` + `run-as <pkg>` in raw binary mode, so there
@@ -41,12 +65,13 @@ pipeline. Everything here is strictly tooling: the receiver lives in
 ```sh
 # Open the debug app once so the device identity exists, then:
 python3 tools/device_bench/run_fixtures.py            # default pkg dev.essencia.mobile.debug
+python3 tools/device_bench/run_fixtures.py --suite litert  # LiteRT-LM suite (fixtures_litert.json)
 python3 tools/device_bench/run_fixtures.py --self-test  # offline assertion check, no device
 python3 tools/device_bench/run_fixtures.py --help
 ```
 
 Results land in `runs/<timestamp>/<run_id>.json`; the runner exits
-non-zero when any case fails. Case order in `fixtures.json` is
+non-zero when any case fails. Case order in the suite file is
 meaningful (cold→warm prefix-cache pairs, including the
 `disk_prefix_cold` → force-stop → `disk_prefix_warm_after_kill`
 persistence pair), so the runner never reorders or parallelizes cases.
@@ -57,6 +82,11 @@ persistence pair), so the runner never reorders or parallelizes cases.
   `prefix_cache_source` (`ram`/`disk`/`miss`), stage-1 gate fields)
   comes from the real native_llama/pipeline hooks via
   `lastDebugRunTelemetry()`; stages that did not run report `null`.
+  Prefix-cache telemetry is llama.cpp-only: the harness creates
+  `cacheDir/prefix_cache` before every case and the native engine now
+  creates it lazily as well (defense in depth), while LiteRT-LM rows
+  report `prefix_cache_hit: null` / `prefix_cache_source: "n/a"` with
+  `wall_ms` as the only real timing.
 - No `.wav` fixtures ship yet — voice stages report honest nulls;
   the starter note cases use the `text` extra instead of fabricated
   audio.
