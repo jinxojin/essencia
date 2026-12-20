@@ -85,6 +85,12 @@ native runtimes land (ADR-0008 slice 1 spike).
 
 ## Mobile differences (deliberate)
 
+- The engine check calibrates **split decode/prefill threads** on
+  mobile (llama.cpp only): symmetric `[1,2,4]` runs, then one empirical
+  split candidate when best-decode and best-prefill counts disagree;
+  winners persist per config as `Nd/Mp` and feed every subsequent
+  generation (vision encoder + Whisper use `max(batch, decode)`).
+  Desktop has no local calibration (HTTP servers).
 - Synchronous native backend trait instead of HTTP servers; the
   ladder's `extended` flag maps to llama.cpp thinking-off/JSON-mode.
 - Discard is *reported* (`ai_discarded_image`); the bridge deletes

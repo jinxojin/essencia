@@ -139,6 +139,25 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   prefill 69 / decode 10 tok/s). CPU stays shipped; GPU features
   remain opt-in plumbing. Follow-up: panic-proof bench FFI.
   Parity study: `docs/AI_PROCESSING.md`. Slices in the ADR.
+- [x] Split decode/prefill threading ✅ 2026-12-20: engine check now
+  calibrates decode vs. prefill/batch threads independently
+  (`BenchConfig.threads_batch` + `effective_threads_batch()` fallback),
+  appends one empirical split candidate (best-decode × best-prefill)
+  when the symmetric CPU runs disagree, and labels split winners
+  `{d}d/{p}p thread(s)`; generation loops hoist `LlamaBatch` and skip
+  the wasted final forward pass; vision encoder + Whisper get the batch
+  count (`max(threads_batch, threads)`); calibration persists per-config
+  through the FFI (`BenchOutcomeFfi.threadsBatch`,
+  `ProcessCaptureRequestFfi.textThreadsBatch`). On-device calibration
+  check pending (no device attached).
+- [x] Lite vision resolution + Stage-1 discard guard ✅ 2026-12-20:
+  `MAX_IMAGE_SIDE` 896→1344 (pixel budget stays 896²) so tall 20:9
+  screenshots scale by the pixel cap (~599×1339) instead of being
+  crushed to 401×896 — ~1.5× sharper text, identical ViT compute;
+  deterministic `VisionGate::is_likely_false_discard()` rescue
+  (URL marker / dense prose / scene-named content overrides a
+  lockscreen/homescreen mislabel, desktop gate unchanged). On-device
+  regression check pending.
 - [x] Persistent identity: device secret + vault key AES-GCM-wrapped under
   Android Keystore key (`DeviceIdentityStore`), on-disk `essencia.db`;
   JVM-tested cipher round-trip/tamper/wrong-key.

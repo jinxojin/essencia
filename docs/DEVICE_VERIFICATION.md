@@ -12,6 +12,8 @@ preference. Record results in the table at the bottom; a row is
 the maintainer's eyeball/ear verdict, dated, against a build
 (SHA or release tag).
 
+> **Automated headless pipeline checks:** For repeatable on-device AI/pipeline regression sweeps (vision gate, `ocr_seeded_whisper`, `SYSTEM_PROMPT` prefix-cache hits, cross-capture leakage checks), use the debug-only `adb` harness in [`tools/device_bench/README.md`](../tools/device_bench/README.md) (`python3 tools/device_bench/run_fixtures.py`). The checklists below cover the physical-only checks that still require a human finger, ear, or hardware key press.
+
 ## Capture gestures & composer
 
 - [x] **Essential Key hold → speak → release submits** (hold-to-talk,
@@ -138,6 +140,11 @@ the maintainer's eyeball/ear verdict, dated, against a build
   only installed files for that task (vision shows the match hint);
   pick custom text + speech (+ projector), activate, and the engine
   check **auto-runs** for the new preset.
+- [ ] **Split-thread calibration (2026-12-20)**: run the engine check
+  on a catalog text model (e.g. Qwen3.5-0.8B Q6_K) — the candidate
+  diagnostics should include a `2d/4p`-style split candidate alongside
+  the symmetric `1t/2t/4t` runs, and the persisted summary should read
+  `cpu · Nd/Mp thread(s)` when the split wins.
 - [ ] **Migration**: with a legacy “Use for …” override set from the
   old build, upgrade → a “My models” preset is active with the same
   effective models; bench summary carried over.

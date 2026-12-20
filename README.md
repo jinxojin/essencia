@@ -8,8 +8,8 @@
 ## Highlights
 
 - **Fast capture anywhere:** Essential Key press patterns (single, double, triple, press-and-hold), volume-down shortcut, assistant action, Quick Settings tile, launcher shortcuts, share-sheet intake (`text/plain` & images), clipboard suggestions, and a **native system overlay composer** — screenshot/crop/voice over whatever is on screen, hosted in a `TYPE_ACCESSIBILITY_OVERLAY` window or the assistant's `TYPE_VOICE_INTERACTION` session with zero-copy in-memory bitmap handoff (ADR-0103; the standalone composer activity remains the fallback for tiles/widgets/share intents).
-- **On-device local AI (Prompt v8c + 2-stage vision gate):** Automatic foreground processing queue with atomic claim-before-inference, deterministic offline fallback when no model is installed, GGUF v2/v3 custom model import, and an on-device **Engine check** benchmark.
-  - **Lite** and **Standard** curated model packs (`Qwen 3.5` + fp16 vision projector + `Whisper` ggml).
+- **On-device local AI (Prompt v9c + 2-stage vision gate + dual engine):** Automatic foreground processing queue with atomic claim-before-inference, deterministic offline fallback when no model is installed, GGUF v2/v3 & `.litertlm` custom model import, an on-device **Engine check** benchmark that calibrates split decode/prefill thread counts per model config, and in-memory `SYSTEM_PROMPT` state-snapshot caching for `llama.cpp` (preserving KV cache and Qwen 3.5 recurrent state).
+  - **Lite** and **Standard** curated model packs (`Qwen 3.5` + fp16 vision projector + `Whisper` ggml), plus opt-in experimental **LiteRT-LM** (`Gemma 4 E2B` with MTP speculative decoding).
   - Reasoning is **off by default** on mobile (configurable under *Settings → Local AI → Engine configuration (Advanced)* for Standard/Custom; always disabled for Lite).
 - **Desktop-parity organization:** Four-tab swipeable shell (**For You**, **Library**, **Search**, **Settings**) with overdue/today/tomorrow/future task buckets, 30-minute opt-in task reminder alarms, FTS5 full-text search, collections, inline editing, Trash with 30-day retention & restore, and home-screen widgets.
 - **Encrypted Peer Sync (`ESSA2:`):** Direct device-to-device `iroh` QUIC sync with mDNS LAN discovery, QR pairing (`ESSA2:`, legacy `ESSA1:` still decodes), vault-conflict resolution (merge or wipe), BLAKE3 content-addressed media blobs, synced image/audio/relay preferences, foreground `SyncService` with cancelable notification, and opt-in periodic background Wi-Fi sync (`JobScheduler`, persisted across reboot). Real phone↔desktop LAN pairing + sync convergence verified 2026-12-13 (108 captures / 37 tasks on the maintainer network).
@@ -97,6 +97,16 @@ Android gates (regenerates UniFFI Kotlin bindings automatically):
 cd android
 ./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :app:verifyPaparazziDebug
 ```
+
+Automated headless device capture testing (debug builds only — absent from release builds):
+
+```sh
+# Open Essencia Dev once so device identity exists, then:
+python3 tools/device_bench/run_fixtures.py            # pushes fixtures, broadcasts DEBUG_CAPTURE, prints scoreboard
+python3 tools/device_bench/run_fixtures.py --self-test  # offline assertion check, no device required
+```
+
+See [`tools/device_bench/README.md`](tools/device_bench/README.md) for fixture format, telemetry fields, and assertions.
 
 Manual UniFFI binding generation (if inspecting generated Kotlin outside Gradle):
 

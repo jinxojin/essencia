@@ -4,9 +4,15 @@ All notable changes to Essencia Mobile are documented here. Entries match the an
 
 ## [Unreleased]
 
+### Features
+- Inference (native llama): split decode vs. prefill/batch thread calibration. The Engine check benchmarks symmetric thread counts, then appends one empirical split candidate (best-decode × best-prefill) when those disagree, and split winners persist per model config as `Nd/Mp thread(s)` (`BenchConfig.threads_batch` with a decode-count fallback for pre-split installs). Generation loops hoist `LlamaBatch` across steps and skip the wasted final forward pass; the vision encoder and Whisper run on the batch count. Calibration threads through the FFI (`BenchOutcomeFfi.threadsBatch`, `ProcessCaptureRequestFfi.textThreadsBatch`) into per-capture processing. On-device verification pending.
+- Inference (native llama): in-memory single-entry `SYSTEM_PROMPT` sequence-state snapshot caching (`state_seq_get` / `state_seq_set` with `LlamaStateSeqFlags::empty()` and `Arc<SeqState>`), preserving both KV cache and Qwen 3.5 recurrent GatedDeltaNet state across captures with fail-open fallback to full prefill and atomic cleanup on `unload_text_engine()`.
+- Vision (mobile Lite): raised `MAX_IMAGE_SIDE` from `896` to `1344` (keeping the `896²` total pixel budget constant) for sharper tall 20:9 screenshots, and added deterministic `VisionGate::is_likely_false_discard()` rescue (URL marker / dense prose / scene-named content) to reduce false discards on Lite.
+
 ### Documentation & Tooling
+- Automated headless `adb` capture harness (`tools/device_bench/`): debug-only `DebugCaptureReceiver` (`android/app/src/debug/`), minimal read-only UniFFI telemetry hooks (`prefill_ms`, `decode_ms`, `prefix_cache_hit`, Stage 1 verdict metadata), stdlib Python 3 runner with `--self-test` and Markdown scoreboard, and 5 starter cases. Absent from release builds.
 - Added `CONTRIBUTING.md`, `CHANGELOG.md`, `SECURITY.md`, `rust-toolchain.toml`, and `.github/` issue and PR templates.
-- Added a build-from-source Quickstart section to `README.md` and refreshed `android/README.md`.
+- Added a build-from-source Quickstart section to `README.md`, automated capture testing docs to `CONTRIBUTING.md` and `docs/DEVICE_VERIFICATION.md`, and refreshed `android/README.md`.
 
 ## [v0.3.1] — 2026-12-18
 
