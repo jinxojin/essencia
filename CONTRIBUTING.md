@@ -76,7 +76,7 @@ For hardware-only behaviors (Essential Key gestures, microphone, camera torch, L
 
 ### Automated On-Device Capture Testing (Debug Only)
 
-To test real on-device inference, Stage 1 vision-gate verdicts, Whisper seeding, and `SYSTEM_PROMPT` prefix-cache hits without manually tapping the phone, use the debug-only headless `adb` capture harness ([`tools/device_bench/README.md`](tools/device_bench/README.md)):
+To test real on-device inference, Stage 1 vision-gate verdicts, Whisper seeding, `SYSTEM_PROMPT` prefix-cache hits (RAM and the disk tier that survives `am force-stop`), and cross-capture leakage without manually tapping the phone, use the debug-only headless `adb` capture harness ([`tools/device_bench/README.md`](tools/device_bench/README.md)):
 
 ```sh
 # Install the debug build and open Essencia Dev once (initializes device identity):
@@ -84,7 +84,7 @@ python3 tools/device_bench/run_fixtures.py              # runs all cases in fixt
 python3 tools/device_bench/run_fixtures.py --self-test  # offline assertion self-test (no device required)
 ```
 
-The harness receiver (`DebugCaptureReceiver`) lives strictly under `android/app/src/debug/` and is never compiled into release builds. Each run invokes the real `CaptureProcessor.resolveSelection` + `TransportHandle.processAndApplyCapture` pipeline, writes atomic JSON results under `<externalFilesDir>/debug_harness/results/`, reads real telemetry via `lastDebugRunTelemetry()`, and deletes its temporary capture/blobs afterward so test sweeps do not clutter your Library.
+The harness entry point (`DebugCaptureReceiver`) and the foreground `DebugCaptureService` that runs each case strictly in order live strictly under `android/app/src/debug/` and are never compiled into release builds. Each run invokes the real `CaptureProcessor.resolveSelection` + `TransportHandle.processAndApplyCapture` pipeline, writes atomic JSON results under the app-owned `<filesDir>/debug_harness/results/` (transferred via `run-as`, raw binary), reads real telemetry via `lastDebugRunTelemetry()` (including `prefix_cache_source`: `ram`/`disk`/`miss`), and deletes its temporary capture/blobs afterward so test sweeps do not clutter your Library.
 
 ## Conventions & Architecture Guardrails
 

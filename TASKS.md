@@ -221,6 +221,19 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   to Stable on missing model / init failure. Mobile-only
   (DESIGN_SYNC "Inference engine selector" row). Device
   verification of the LiteRT path still pending.
+- [x] Settings > Local Models 4-card simplification ✅ 2026-12-21:
+  Stable llama.cpp / Experimental LiteRT-LM / Speech / Vision
+  cards with automatic engine routing; preset-card, model-pack,
+  and presets-section UI removed (`ModelsScreen` split into
+  `SettingsLocalAiPage` cards).
+- [x] Invisible disk tier for the `SYSTEM_PROMPT` prefix cache
+  ✅ 2026-12-21: RAM → `cacheDir/prefix_cache/<key>.bin` → cold
+  miss, safe llama-cpp-2 file APIs, deterministic schema/version-keyed
+  hash, atomic writes + 2-file pruning + fail-open corrupt cleanup,
+  RAM-only idle unload preserves the snapshot, separate
+  `clearPrefixCache()` debug hook, `prefix_cache_source` telemetry
+  (docs/AI_PROCESSING.md §"SYSTEM_PROMPT prefix cache"). Device
+  verification (force-stop persistence pair) pending reconnect.
 
 ## M2 — Capture accessibles — ✅ done (ADR-0012; per-change physical checks continue, see docs/DEVICE_VERIFICATION.md)
 - [x] `AccessibilityService` (`canRequestFilterKeyEvents`, no window

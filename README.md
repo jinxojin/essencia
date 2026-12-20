@@ -102,7 +102,7 @@ Automated headless device capture testing (debug builds only — absent from rel
 
 ```sh
 # Open Essencia Dev once so device identity exists, then:
-python3 tools/device_bench/run_fixtures.py            # pushes fixtures, broadcasts DEBUG_CAPTURE, prints scoreboard
+python3 tools/device_bench/run_fixtures.py            # streams fixtures via run-as, broadcasts DEBUG_CAPTURE, prints scoreboard
 python3 tools/device_bench/run_fixtures.py --self-test  # offline assertion check, no device required
 ```
 

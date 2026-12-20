@@ -54,6 +54,13 @@ capabilities — record unknowns as unknown and stop.
    the prior `v*` tag (grouped by Features, Fixes, Refactors, and CI/Docs)
    rather than a bare `"Release vX.Y.Z"` line. `.github/workflows/release.yml`
    surfaces this tag changelog in the published GitHub Release notes.
+7. **Auto-update GitHub docs for pushed commits (delegated).** Whenever
+   commits are pushed (or prepared for push), update all affected GitHub and
+   maintainer docs (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`,
+   `docs/DESIGN_SYNC.md`, `docs/DEVICE_VERIFICATION.md`, `TASKS.md`, and any
+   affected tool/subproject README) strictly from the actual diff. When an
+   orchestrator delegates work via `opencode-worker`, delegate the doc update
+   pass as well so repository documentation never drifts behind `origin/master`.
 
 ## Rules inherited from Essencia Desktop (adapted, not weakened)
 

@@ -12,7 +12,7 @@ preference. Record results in the table at the bottom; a row is
 the maintainer's eyeball/ear verdict, dated, against a build
 (SHA or release tag).
 
-> **Automated headless pipeline checks:** For repeatable on-device AI/pipeline regression sweeps (vision gate, `ocr_seeded_whisper`, `SYSTEM_PROMPT` prefix-cache hits, cross-capture leakage checks), use the debug-only `adb` harness in [`tools/device_bench/README.md`](../tools/device_bench/README.md) (`python3 tools/device_bench/run_fixtures.py`). The checklists below cover the physical-only checks that still require a human finger, ear, or hardware key press.
+> **Automated headless pipeline checks:** For repeatable on-device AI/pipeline regression sweeps (vision gate, `ocr_seeded_whisper`, `SYSTEM_PROMPT` prefix-cache hits — including the `disk_prefix_cold` → `am force-stop` → `disk_prefix_warm_after_kill` persistence pair, cross-capture leakage checks), use the debug-only `adb` harness in [`tools/device_bench/README.md`](../tools/device_bench/README.md) (`python3 tools/device_bench/run_fixtures.py`). The checklists below cover the physical-only checks that still require a human finger, ear, or hardware key press.
 
 ## Capture gestures & composer
 

@@ -99,3 +99,37 @@ native runtimes land (ADR-0008 slice 1 spike).
   `enrich_capture` (ADR-0005 dual stamp, this device as AI writer);
   title/body/tags/image_asset via the normal stamped save.
 - Screenshot captures also mirror summary into `image_caption`.
+
+## SYSTEM_PROMPT prefix cache (3 tiers, invisible)
+
+Every Stage 2 extraction prompt shares the same ChatML system block, so
+`native_llama.rs` caches the prefix's full sequence state (KV cache +
+Qwen 3.5 recurrent GatedDeltaNet state, `LlamaStateSeqFlags::empty()`)
+and prefills only the user suffix on a hit. Three tiers, all automatic —
+no UI toggle, no capture-logic change, fail-open at every step:
+
+1. **RAM** — single-entry `ENGINE_CACHE.prefix` snapshot (`Arc<SeqState>`,
+   refcount-bump restore). Dropped by `unload_text_engine()` (the 120 s
+   idle unload is RAM-only by design).
+2. **Disk** — `cacheDir/prefix_cache/<key>.bin`, written with the safe
+   llama-cpp-2 0.1.161 file APIs (`state_seq_save_file` → atomic
+   `<key>.bin.tmp` + rename; `state_seq_load_file` with strict
+   `loaded == prefix_tokens` verification). The key is a deterministic
+   dual-seed 64-bit FNV-1a (128-bit hex) over the schema tag
+   `PREFIX_DISK_SCHEMA_V1`, the pinned `llama-cpp-2` version tag, model
+   path + length + mtime, `gpu_layers`, `n_ctx`, and the exact prefix
+   token slice — any drift invalidates the snapshot by construction.
+   A hit promotes back to RAM; a corrupt/truncated/mismatched file is
+   deleted and falls through to Tier 3. Only the 2 most recent `.bin`
+   files survive pruning after each save.
+3. **Cold miss** — full prefix prefill, snapshot captured to both RAM and
+   disk, suffix prefill continues (same token stream as a full prefill).
+
+Debug reset: `clearPrefixCache()` (UniFFI) wipes both tiers — called only
+by the DEBUG_CAPTURE harness on `clear_cache`. The shell points the
+native engine at `File(context.cacheDir, "prefix_cache")` once per run
+(`setPrefixCacheDir`). Telemetry reports `prefix_cache_hit` plus
+`prefix_cache_source` (`"ram"` / `"disk"` / `"miss"`), surfaced in the
+device-bench JSON. Desktop has no equivalent (managed HTTP servers);
+this is a mobile-only performance mechanism (DESIGN_SYNC "Local AI
+delivery" row).
