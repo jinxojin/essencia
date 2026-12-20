@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug-only automated capture harness (tools/device_bench):
+     registers the DEBUG_CAPTURE receiver used by the stdlib Python
+     adb runner for headless fixture sweeps. Lives strictly in the
+     debug source set, so release manifests never carry it and the
+     release build has no such surface. exported=true is required
+     for `adb shell am broadcast`; the debug applicationId
+     (dev.essencia.mobile.debug) keeps this off any production
+     install. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name="dev.essencia.mobile.debug.DebugCaptureReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="dev.essencia.mobile.DEBUG_CAPTURE" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
