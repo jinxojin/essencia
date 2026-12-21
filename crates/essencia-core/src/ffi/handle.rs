@@ -813,6 +813,38 @@ impl CoreHandle {
             .collect())
     }
 
+    /// Live member counts for every active collection over the whole
+    /// workspace (Collections list rows; desktop live-count parity):
+    /// manual members ride the captures' own collection_ids, smart
+    /// members derive from the rule. One enumeration, both kinds —
+    /// never the shell's loaded pages.
+    pub fn collection_member_counts(&self) -> Result<Vec<CollectionCountFfi>, CoreError> {
+        let inner = self.lock()?;
+        let all = enumerate_active_captures(&inner.db)?;
+        let collections = inner.db.list_collections(1_000_000)?;
+        Ok(collections
+            .iter()
+            .map(|collection| {
+                let count = match collection.kind {
+                    CollectionKind::Smart => {
+                        let rule = collection.rule.as_deref().unwrap_or("");
+                        all.iter()
+                            .filter(|capture| smart_rule_matches_capture(rule, capture, &all))
+                            .count()
+                    }
+                    CollectionKind::Manual => all
+                        .iter()
+                        .filter(|capture| capture.collection_ids.contains(&collection.id))
+                        .count(),
+                };
+                CollectionCountFfi {
+                    collection_id: collection.id.to_string(),
+                    count: count as u32,
+                }
+            })
+            .collect())
+    }
+
     /// Tombstones a collection and logs the delete (ADR-0079).
     /// Member captures keep their stored ids; the collection simply
     /// stops listing, matching desktop delete semantics.
@@ -921,6 +953,54 @@ impl CoreHandle {
             .cloned()
             .collect();
         Ok(crate::backup::render_capture_markdown(capture, &linked))
+    }
+
+    /// One collection rendered as a single Markdown file (the Library
+    /// Collection Share sheet): members resolve workspace-wide —
+    /// manual membership from stored capture ids, smart membership
+    /// from the rule — trashed captures never appear, and tasks
+    /// linked to members join their capture's section. Text only;
+    /// unknown and tombstoned collection ids reject.
+    pub fn render_collection_markdown(&self, collection_id: String) -> Result<String, CoreError> {
+        let entity = EntityId::parse(collection_id)?;
+        let backup = self.load_workspace_backup()?;
+        let collection = backup
+            .collections
+            .iter()
+            .find(|collection| collection.id == entity)
+            .ok_or_else(|| failure("collection not found"))?;
+        // `list_captures` is active-only (deleted and trashed rows are
+        // filtered in SQL), so members never include trashed captures.
+        let members: Vec<Capture> = match collection.kind {
+            CollectionKind::Manual => backup
+                .captures
+                .iter()
+                .filter(|capture| capture.collection_ids.contains(&entity))
+                .cloned()
+                .collect(),
+            CollectionKind::Smart => {
+                let rule = collection.rule.as_deref().unwrap_or("");
+                backup
+                    .captures
+                    .iter()
+                    .filter(|capture| smart_rule_matches_capture(rule, capture, &backup.captures))
+                    .cloned()
+                    .collect()
+            }
+        };
+        let tasks: Vec<_> = backup
+            .tasks
+            .iter()
+            .filter(|task| {
+                task.capture_id
+                    .as_ref()
+                    .is_some_and(|id| members.iter().any(|member| member.id == *id))
+            })
+            .cloned()
+            .collect();
+        Ok(crate::backup::render_collection_markdown(
+            collection, &members, &tasks,
+        ))
     }
 
     /// Merges a `backup.json` snapshot into the workspace (ADR-0075):

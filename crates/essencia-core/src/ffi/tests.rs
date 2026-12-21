@@ -218,6 +218,114 @@ fn ffi_render_capture_markdown_matches_backup_file() {
     assert!(handle.render_capture_markdown("nope".to_string()).is_err());
 }
 
+#[test]
+fn ffi_render_collection_markdown_manual_excludes_trashed_and_links_tasks() {
+    let (handle, _device_id, _vault) = handle();
+    let collection = handle
+        .save_collection(CollectionFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            name: "Trip".into(),
+            kind: "manual".into(),
+            rule: None,
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+    let keep = handle
+        .save_note("Oslo plans".to_string(), "hotel booked".to_string(), None)
+        .unwrap();
+    let gone = handle
+        .save_note("Rome plans".to_string(), String::new(), None)
+        .unwrap();
+    handle
+        .set_capture_collections(keep.id.clone(), vec![collection.id.clone()])
+        .unwrap();
+    handle
+        .set_capture_collections(gone.id.clone(), vec![collection.id.clone()])
+        .unwrap();
+    handle.delete_capture(gone.id.clone()).unwrap();
+    handle
+        .save_task(TaskFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            title: "Buy tickets".to_string(),
+            due_at: None,
+            due_label: "No due date".to_string(),
+            status: "upcoming".to_string(),
+            capture_id: Some(keep.id.clone()),
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+
+    let markdown = handle
+        .render_collection_markdown(collection.id.clone())
+        .unwrap();
+    assert!(markdown.starts_with("# Trip\n\n1 item\n\n"), "{markdown}");
+    assert!(markdown.contains("Oslo plans"), "{markdown}");
+    // Trashed members never join the share.
+    assert!(!markdown.contains("Rome plans"), "{markdown}");
+    // Linked tasks join their capture's section; the "No due date"
+    // sentinel renders no due suffix.
+    assert!(markdown.contains("Buy tickets"), "{markdown}");
+    assert!(!markdown.contains("(due:"), "{markdown}");
+    // Unknown and tombstoned collections reject.
+    assert!(
+        handle
+            .render_collection_markdown("nope".to_string())
+            .is_err()
+    );
+    handle.delete_collection(collection.id.clone()).unwrap();
+    assert!(
+        handle
+            .render_collection_markdown(collection.id.clone())
+            .is_err()
+    );
+}
+
+#[test]
+fn ffi_render_collection_markdown_smart_rule_resolves_members() {
+    let (handle, _device_id, _vault) = handle();
+    let collection = handle
+        .save_collection(CollectionFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            name: "Voice".into(),
+            kind: "smart".into(),
+            rule: Some("voice".into()),
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+    let voice = handle
+        .save_voice_note(
+            "Spoken idea".into(),
+            "/data/audio/voice-2.wav".into(),
+            42_000,
+            String::new(),
+        )
+        .unwrap();
+    let typed = handle
+        .save_note("Written idea".to_string(), String::new(), None)
+        .unwrap();
+
+    let markdown = handle
+        .render_collection_markdown(collection.id.clone())
+        .unwrap();
+    assert!(
+        markdown.starts_with("# Voice\n\n1 item — smart: voice\n\n"),
+        "{markdown}"
+    );
+    assert!(markdown.contains("Spoken idea"), "{markdown}");
+    assert!(!markdown.contains("Written idea"), "{markdown}");
+    assert_eq!(voice.kind, "voice");
+    assert_eq!(typed.kind, "note");
+}
+
 fn handle() -> (Arc<CoreHandle>, String, String) {
     let device = generate_device_identity();
     let vault = generate_vault_key();
@@ -671,6 +779,65 @@ fn smart_collection_members_derive_over_workspace() {
     assert_eq!(members[0].capture_ids, vec![tagged.id.clone()]);
     assert_ne!(members[0].collection_id, manual.id);
     assert!(!members[0].capture_ids.contains(&untagged.id));
+}
+
+/// Collections live-count parity (desktop row counts): manual counts
+/// ride stored memberships, smart counts derive from the rule, both
+/// workspace-wide; trashing a member drops it from the count.
+#[test]
+fn collection_member_counts_live_over_workspace() {
+    let (handle, _device_id, _) = handle();
+    let manual = handle
+        .save_collection(CollectionFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            name: "Roadmap".into(),
+            kind: "manual".into(),
+            rule: None,
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+    let smart = handle
+        .save_collection(CollectionFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            name: "Design".into(),
+            kind: "smart".into(),
+            rule: Some("tag:Design".into()),
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+    let tagged = handle.save_note("tagged".into(), "b".into(), None).unwrap();
+    let mut tagged = tagged.clone();
+    tagged.tags = vec!["design".into()];
+    let tagged = handle.save_capture(tagged).unwrap();
+    let plain = handle.save_note("plain".into(), "b".into(), None).unwrap();
+    handle
+        .set_capture_collections(tagged.id.clone(), vec![manual.id.clone()])
+        .unwrap();
+    handle
+        .set_capture_collections(plain.id.clone(), vec![manual.id.clone()])
+        .unwrap();
+
+    let count_of = |collection_id: &str| {
+        handle
+            .collection_member_counts()
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.collection_id == collection_id)
+            .map(|entry| entry.count)
+    };
+    assert_eq!(count_of(&manual.id), Some(2));
+    assert_eq!(count_of(&smart.id), Some(1));
+
+    // Trashing a member excludes it from the live count.
+    handle.trash_capture(tagged.id.clone()).unwrap();
+    assert_eq!(count_of(&manual.id), Some(1));
+    assert_eq!(count_of(&smart.id), Some(0));
 }
 
 /// ADR-0086: inspector context resolves linked tasks and

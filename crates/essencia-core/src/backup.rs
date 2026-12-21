@@ -25,7 +25,7 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{Capture, CaptureLink, Collection, SpaceEvent, Task};
+use crate::domain::{Capture, CaptureLink, Collection, CollectionKind, SpaceEvent, Task};
 use crate::ids::EntityId;
 
 /// Snapshot format version written into `backup.json`.
@@ -410,6 +410,106 @@ pub fn render_tasks_markdown(tasks: &[Task]) -> String {
     out
 }
 
+/// ` (due: …)` suffix for a task line: blank and the pipeline's
+/// "No due date" sentinel (`NO_DUE_LABEL`, case-insensitive) render
+/// no suffix at all.
+fn task_due_suffix(due_label: &str) -> String {
+    let trimmed = due_label.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("no due date") {
+        String::new()
+    } else {
+        format!(" (due: {trimmed})")
+    }
+}
+
+/// One collection as a single Markdown file (the Library Collection
+/// Share sheet): heading, subtitle (the rule for smart collections),
+/// an empty-state note, then each member capture's title, meta line,
+/// summary, body, transcript, links, and its linked tasks. Text
+/// only — media blobs are never bundled. Membership resolution is
+/// the caller's job (stored ids for manual, the rule for smart).
+pub fn render_collection_markdown(
+    collection: &Collection,
+    members: &[Capture],
+    tasks: &[Task],
+) -> String {
+    let mut out = String::from("# ");
+    out.push_str(&collection.name);
+    out.push_str("\n\n");
+    let count = members.len();
+    let noun = if count == 1 { "item" } else { "items" };
+    let mut subtitle = format!("{count} {noun}");
+    let smart_rule = if collection.kind == CollectionKind::Smart {
+        collection
+            .rule
+            .as_deref()
+            .map(str::trim)
+            .filter(|rule| !rule.is_empty())
+    } else {
+        None
+    };
+    if let Some(rule) = smart_rule {
+        subtitle.push_str(&format!(" — smart: {rule}"));
+    }
+    let _ = writeln!(out, "{subtitle}");
+    let _ = writeln!(out);
+    if members.is_empty() {
+        let _ = writeln!(out, "_No members._");
+        return out;
+    }
+    for capture in members {
+        let _ = writeln!(out, "## {}", capture.title);
+        let _ = writeln!(out);
+        let mut meta = capture.kind.as_str().to_string();
+        if let Some(created_at) = &capture.created_at {
+            meta.push_str(&format!(" · {created_at}"));
+        }
+        let _ = writeln!(out, "{meta}");
+        let _ = writeln!(out);
+        if !capture.summary.is_empty() {
+            let _ = writeln!(out, "> {}", capture.summary);
+            let _ = writeln!(out);
+        }
+        if !capture.body.is_empty() {
+            let _ = writeln!(out, "{}", capture.body);
+            let _ = writeln!(out);
+        }
+        if let Some(transcript) = &capture.transcript {
+            let _ = writeln!(out, "### Transcript");
+            let _ = writeln!(out);
+            let _ = writeln!(out, "{transcript}");
+            let _ = writeln!(out);
+        }
+        if !capture.links.is_empty() {
+            let _ = writeln!(out, "### Links");
+            let _ = writeln!(out);
+            for link in &capture.links {
+                let _ = writeln!(out, "{}", link_line(link));
+            }
+            let _ = writeln!(out);
+        }
+        let linked: Vec<&Task> = tasks
+            .iter()
+            .filter(|task| task.capture_id.as_ref() == Some(&capture.id))
+            .collect();
+        if !linked.is_empty() {
+            let _ = writeln!(out, "### Tasks");
+            let _ = writeln!(out);
+            for task in linked {
+                let _ = writeln!(
+                    out,
+                    "- [{}] {}{}",
+                    task.status.as_str(),
+                    task.title,
+                    task_due_suffix(&task.due_label)
+                );
+            }
+            let _ = writeln!(out);
+        }
+    }
+    out
+}
+
 /// Markdown roll-up of every collection (manual or smart) with its
 /// members, resolved to capture titles where available. Membership is
 /// derived from the captures' `collection_ids` (the core stores
@@ -593,6 +693,76 @@ mod tests {
             md.contains(&format!("- Team lunch tomorrow ({})", capture.id)),
             "{md}"
         );
+    }
+
+    #[test]
+    fn collection_markdown_renders_heading_rule_sections_and_tasks() {
+        let mut capture = fixture_capture();
+        capture.created_at = Some("2026-12-20T12:30:00".to_string());
+        let task = fixture_task(Some(capture.id.clone()));
+        let collection = Collection {
+            id: EntityId::new(),
+            source_id: "local".to_string(),
+            name: "Food".to_string(),
+            kind: CollectionKind::Smart,
+            rule: Some("tag:food".to_string()),
+            stamp: stamp(),
+        };
+        let md = render_collection_markdown(&collection, std::slice::from_ref(&capture), &[task]);
+        assert!(
+            md.starts_with("# Food\n\n1 item — smart: tag:food\n\n"),
+            "{md}"
+        );
+        assert!(md.contains("## Team lunch tomorrow"), "{md}");
+        assert!(md.contains("voice · 2026-12-20T12:30:00"), "{md}");
+        assert!(md.contains("> Lunch with the team"), "{md}");
+        assert!(md.contains("### Transcript\n\nhello world"), "{md}");
+        assert!(
+            md.contains("- https://example.com/cafe — Kaiya Cafe (example.com)"),
+            "{md}"
+        );
+        assert!(
+            md.contains("- [upcoming] Book the table (due: tomorrow 12:30)"),
+            "{md}"
+        );
+    }
+
+    #[test]
+    fn collection_markdown_empty_state_and_no_due_sentinel() {
+        let collection = Collection {
+            id: EntityId::new(),
+            source_id: "local".to_string(),
+            name: "Empty".to_string(),
+            kind: CollectionKind::Manual,
+            rule: None,
+            stamp: stamp(),
+        };
+        let md = render_collection_markdown(&collection, &[], &[]);
+        assert!(md.starts_with("# Empty\n\n0 items\n\n"), "{md}");
+        assert!(md.contains("_No members._"), "{md}");
+
+        let mut capture = fixture_capture();
+        capture.summary = String::new();
+        capture.body = String::new();
+        capture.transcript = None;
+        capture.links = Vec::new();
+        let mut task = fixture_task(Some(capture.id.clone()));
+        task.due_label = "No due date".to_string();
+        let md = render_collection_markdown(
+            &collection,
+            std::slice::from_ref(&capture),
+            std::slice::from_ref(&task),
+        );
+        assert!(md.contains("- [upcoming] Book the table\n"), "{md}");
+        assert!(!md.contains("(due:"), "{md}");
+        // A blank label renders no suffix either.
+        task.due_label = "  ".to_string();
+        let md = render_collection_markdown(
+            &collection,
+            std::slice::from_ref(&capture),
+            std::slice::from_ref(&task),
+        );
+        assert!(!md.contains("(due:"), "{md}");
     }
 
     #[test]
