@@ -61,6 +61,26 @@ capabilities — record unknowns as unknown and stop.
    affected tool/subproject README) strictly from the actual diff. When an
    orchestrator delegates work via `opencode-worker`, delegate the doc update
    pass as well so repository documentation never drifts behind `origin/master`.
+8. **Zero-regression gate (worker and orchestrator).** Before finishing or
+   accepting ANY code change (whether authored directly or delegated), read the
+   **full** `git diff` of every modified production file — never rely on
+   summaries, partial diffs, or green tests alone — and actively audit for:
+   - **Invariant preservation:** comments, ADR rules, and existing guards
+     around touched lines (never remove/invert a guard without proving it is
+     obsolete).
+   - **Compose hot-path performance:** animated state (`Animatable.value`) and
+     animated insets (`WindowInsets.ime`) never read in composition phase across
+     heavy subtrees; synchronous frame-1 viewport/geometry seeding; stable
+     `.pointerInput` keys via `rememberUpdatedState`; never disabling focused
+     `TextField`s mid-exit; parallel `coroutineScope { launch { ... } }` exits
+     with zero trailing dead `delay()`s; `FastOutLinearInEasing` for off-screen
+     slide-outs.
+   - **Threading, lifecycle & races:** Compose `mutableStateOf` strictly on
+     main thread; blocking I/O/FFI off-main; concurrent teardown/timeout races
+     serialized; cancellation/save cleanup under `NonCancellable` or
+     process-scoped scopes when a UI exits mid-save.
+   - **Caller & behavior compatibility:** unchanged callers, error contracts,
+     defaults, and security boundaries remain intact.
 
 ## Rules inherited from Essencia Desktop (adapted, not weakened)
 

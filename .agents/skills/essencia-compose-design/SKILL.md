@@ -158,6 +158,35 @@ free, and never override a pinned choice:
   (active-voice CTAs, same verb through a flow, errors as
   direction) live in `essencia-mobile-ui` §1.12.
 
+## Frame-rate, state & gesture invariants (anti-regression)
+
+Before finishing or accepting any animated or interactive Compose change, audit
+the full `git diff` against these rules:
+
+- **Draw-phase animations only:** never read `Animatable.value` inside
+  composition-phase modifiers (e.g. `.background(color.copy(alpha = ...))` on a
+  parent `Box`). Isolate fading backdrops/layers on a dedicated sibling `Box`
+  using `Modifier.graphicsLayer { alpha = ... }`.
+- **Isolate animated insets:** never read `WindowInsets.ime.getBottom(density)`
+  at screen root when heavy siblings share the scope. Read it inside a small
+  dock-only wrapper (`DockInsetColumn` pattern) and freeze it once an exit
+  starts.
+- **Synchronous frame-1 geometry:** never seed viewport/bounds state to `0f`
+  and populate it later in `LaunchedEffect(Unit)`. Read
+  `WindowManager.currentWindowMetrics.bounds` synchronously inside
+  `remember(...)` (fallback to `LocalConfiguration` below API 30).
+- **Stable gesture keys:** never place transient visibility flags inside
+  `.pointerInput(...)` keys when `rememberUpdatedState(...)` can gate drag
+  callbacks without tearing down and rebuilding the gesture detector.
+- **Preserve IME focus during exits:** never set `enabled = false` on a focused
+  `TextField` during save/exit (it collapses the keyboard mid-animation). Ignore
+  `onValueChange` while exiting instead.
+- **No dead-wait exit delays:** run staggered layer animations concurrently in
+  `coroutineScope { launch { ... } }` so exit completes the instant the last
+  layer lands; use `FastOutLinearInEasing` for off-screen slide-outs.
+- **Main-thread Compose state:** never read or mutate `mutableStateOf` off the
+  main thread; hop only blocking I/O/FFI calls to `Dispatchers.IO`.
+
 ## Pre-completion mechanical grep check
 
 Before declaring any Compose UI task done, run this check from the repo root
