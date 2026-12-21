@@ -103,7 +103,8 @@ native runtimes land (ADR-0008 slice 1 spike).
 ## SYSTEM_PROMPT prefix cache (3 tiers, invisible)
 
 Every Stage 2 extraction prompt shares the same ChatML system block, so
-`native_llama.rs` caches the prefix's full sequence state (KV cache +
+`native_llama` (the `native_llama/` module: `cache`/`prefix_disk`) caches
+the prefix's full sequence state (KV cache +
 Qwen 3.5 recurrent GatedDeltaNet state, `LlamaStateSeqFlags::empty()`)
 and prefills only the user suffix on a hit. Three tiers, all automatic —
 no UI toggle, no capture-logic change, fail-open at every step:

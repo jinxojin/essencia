@@ -87,7 +87,7 @@ android/                       Kotlin + Jetpack Compose shell
     capture/                   Composer (overlay + activity hosts), OverlayComposeHost, AutoProcessQueue, VoiceRecorder, Share
     components/                Shared tokens, cards, TabSwipeContainer, Feedback
     essentialkey/              Accessibility gestures & system actions
-    home/                      For You, CaptureProcessor, reminders, inspector
+    home/                      For You, CaptureProcessor, LiteRtDriverHolder, clipboard capture, reminders
     library/                   Library grid, collections, Trash, VoiceMemoPlayer
     models/                    ModelCatalog, ModelDownloader, ModelsController, Import
     localapi/                  LocalApiService/Store/StateHolder (ADR-0105/0106)

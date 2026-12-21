@@ -153,3 +153,23 @@ Repo facts verified while writing this ADR:
   restored OFF, OpenCode connected. Widget dumpsys (no appwidgets
   service in this ROM) and desktop peer sync (Not paired) were
   honestly skipped — details in `docs/DEVICE_VERIFICATION.md`.
+- Pass 1 hardening (`1872c8b`, 2026-12-21) fixed three semantics/
+  validation gaps found while stabilizing: `collection_ids` patches
+  **replace wholesale** (every id validated + deduped into a fresh
+  list; `null`/`[]` clears) instead of appending to the stored list;
+  timestamp bounds parse via `chrono::NaiveDateTime::parse_from_str`
+  so impossible calendar dates (`2026-02-31`) and ISO-8601 leap
+  seconds (`:60`) are rejected; the title fallback uses the first
+  non-blank body line (leading newlines/whitespace stripped).
+  `LocalApiService` teardown is serialized (no double-close across
+  worker/`onTimeout`/`onDestroy` stop paths).
+- Re-verified live 2026-12-21 on Nothing Phone 3a (A059, Android 17)
+  over wireless ADB at `c0ffd62`: **9/9 executed checks** — default
+  READ-ONLY 8 tools + `scope_disabled` denials, `resolve_title`
+  leading-newline fallback, `collection_ids` replace/clear,
+  `2026-02-31` → 400, `due_at: null` clear, trash/restore, READ-ONLY
+  restored after cleanup, OpenCode MCP connected (same pass re-ran
+  llama.cpp 7/7 + LiteRT-LM 6/6 bench suites — Results log row for
+  `c0ffd62`). R8 keep coverage for the `uniffi.**` foreign-callback
+  classes audited and verified via `:app:minifyReleaseWithR8`
+  (`4e33a53`).

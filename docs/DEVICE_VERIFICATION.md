@@ -12,7 +12,7 @@ preference. Record results in the table at the bottom; a row is
 the maintainer's eyeball/ear verdict, dated, against a build
 (SHA or release tag).
 
-> **Automated headless pipeline checks:** For repeatable on-device AI/pipeline regression sweeps (vision gate, `ocr_seeded_whisper`, `SYSTEM_PROMPT` prefix-cache hits — including the `disk_prefix_cold` → `am force-stop` → `disk_prefix_warm_after_kill` persistence pair, cross-capture leakage checks), use the debug-only `adb` harness in [`tools/device_bench/README.md`](../tools/device_bench/README.md): `python3 tools/device_bench/run_fixtures.py` for the llama.cpp suite, `--suite litert` for the LiteRT-LM (Gemma 4 E2B) suite. Verified 2026-12-20 on Nothing Phone 3a (A059, Android 17): llama.cpp 7/7 (Stage 2 retry telemetry `stage2_attempts` honest, disk-tier persistence pair passes, PID continuity shows the only process change was the runner's own force-stop) and LiteRT-LM 6/6 pass plus the honest missing-bundle negative. The checklists below cover the physical-only checks that still require a human finger, ear, or hardware key press.
+> **Automated headless pipeline checks:** For repeatable on-device AI/pipeline regression sweeps (vision gate, `ocr_seeded_whisper`, `SYSTEM_PROMPT` prefix-cache hits — including the `disk_prefix_cold` → `am force-stop` → `disk_prefix_warm_after_kill` persistence pair, cross-capture leakage checks), use the debug-only `adb` harness in [`tools/device_bench/README.md`](../tools/device_bench/README.md): `python3 tools/device_bench/run_fixtures.py` for the llama.cpp suite, `--suite litert` for the LiteRT-LM (Gemma 4 E2B) suite. Verified 2026-12-21 on Nothing Phone 3a (A059, Android 17) at `c0ffd62`: llama.cpp suite 7/7 and LiteRT-LM suite 6/6, every Stage 2 case `stage2_attempts=1` (disk-tier persistence pair passes — see the Results log row for `c0ffd62`). The checklists below cover the physical-only checks that still require a human finger, ear, or hardware key press.
 
 ## Capture gestures & composer
 
@@ -201,8 +201,9 @@ The page is now exactly four cards — **Active model** (Lite `Qwen3.5-0.8B Q6_K
 
 The page is exactly two cards — **Local API server** (Run server toggle as
 a visible foreground service, default OFF; Reach: Loopback/ADB vs LAN;
-port) and **Access** (generate/copy bearer token, masked display; copyable
-MCP client snippet with a `<token>` placeholder — the real token is copied
+port) and **Access** (generate/copy bearer token, masked display;
+client-agnostic copyable MCP endpoint URL `http://<host>:<port>/mcp` with a
+`Authorization: Bearer <token>` header hint — the real token is copied
 separately).
 
 - [x] **Live REST + MCP over Tailscale (LAN reach)** *(2026-12-21)*: on
@@ -215,10 +216,11 @@ separately).
   all six tools listed (`list_captures`, `get_capture`, `list_tasks`,
   `search`, `get_blob`, `get_stats` — the stats tool is named `get_stats`,
   not `workspace_stats`) and a live `get_stats` call returned real vault
-  counts. **Follow-up:** OpenCode's tools/list zod codec requires
-  `ttlMs` and `cacheScope` on descriptors for protocol `2026-07-28`;
-  worked around client-side with `protocol: "legacy"` until the
-  annotations are added server-side.
+  counts. **Resolved (`b46fc5b`):** OpenCode's tools/list zod codec
+  requires `ttlMs` and `cacheScope` on descriptors for protocol
+  `2026-07-28`; both are now emitted at the top level of `server/discover`
+  and `tools/list` (`ttlMs: 300_000`, `cacheScope: "private"`), so OpenCode
+  v2.6.4 connects natively without `protocol: "legacy"`.
 - [ ] **Finger-pass rows**: token generate/copy round trip, masked token
   display, snippet host/port updates with Reach mode, server-stop
   behaviour on toggle-off, loopback-mode refusal from another device.
@@ -247,6 +249,16 @@ next `tools/list`.
   ROM exposes no `appwidgets` dumpsys service, so the observer→widget
   refresh leg could not be observed on-device; automated tests cover
   the debounced batch, the widget leg needs a device with the service.
+- [x] **Pass 1/2 fix re-verification** *(2026-12-21, `c0ffd62`)*: on
+  Nothing Phone 3a (A059, Android 17) over wireless ADB, **9/9 executed
+  checks passed** — default READ-ONLY advertises 8 tools with
+  `scope_disabled` denials; `resolve_title` falls back to the first
+  non-blank body line; `collection_ids` patches replace (and `null`/`[]`
+  clear) instead of appending; `2026-02-31` is rejected with `400`;
+  `update_task` `due_at: null` clears; trash/restore round-trips; all
+  scopes restored OFF after cleanup; OpenCode MCP stayed connected.
+  Same pass re-ran both bench suites (llama.cpp 7/7 + LiteRT-LM 6/6) —
+  see the Results log row for `c0ffd62`.
 - [ ] **Desktop peer sync of API-written rows** — *skipped* 2026-12-21:
   no desktop peer paired ("Not paired"), so scope-written captures/
   tasks could not be checked for sync convergence; mutations go
@@ -331,6 +343,7 @@ next `tools/list`.
 
 | Date | Build | Device | Rows passed | Notes |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | `c0ffd62` (Passes 1–3 on top of v0.5.0: `1872c8b` + `4e33a53` + `c0ffd62`; release-native arm64-v8a debug APK) | Nothing Phone 3a (A059, Android 17) | llama.cpp suite 7/7 (`tools/device_bench/runs/20261221-152931`) + LiteRT-LM suite 6/6 (`tools/device_bench/runs/20261221-153721`) + Local API v2 Pass 1/2 re-verification 9/9 | Pass 4 stabilization re-verification. llama.cpp: every Stage 2 case `stage2_attempts=1`; disk-prefix pair 21719 ms cold miss → 514 ms disk-tier hit after `am force-stop` (wall 28697→6407 ms). LiteRT-LM (Gemma 4 E2B): warm reuse via the shared `LiteRtDriverHolder` (cold 67.2 s → warm 44.3 s, cold-reload 24.0 s, all attempts=1). API checks: default READ-ONLY 8 tools + `scope_disabled` denials; `resolve_title` leading-newline fallback; `collection_ids` replace/clear; `2026-02-31` → 400; `update_task` `due_at: null` clear; trash/restore; READ-ONLY restored after cleanup; OpenCode MCP connected. UI smoke (Local Models + Search TASKS); logcat 0 app FATAL / 0 app ANR / 0 token leaks. |
 | 2026-12-21 | working tree on top of `db83f59` (ADR-0106 mutable scopes) | Nothing Phone 3a (A059, Android 17) | ADR-0106 wireless ADB smoke 12/12 executed checks | Default READ-ONLY 8 tools + `403`/`isError` `scope_disabled`; catalog 8→11→15→18→8 with scope toggles; write/update/delete/restore E2E incl. `due_at: null` clear + tags patch; TASK_REMINDER armed 2026-12-22 08:30 on create, cancelled on `delete_task`; cleanup + all scopes restored OFF; OpenCode connected. Widget dumpsys skipped (ROM has no appwidgets service); desktop peer sync skipped (Not paired). |
 | 2026-12-21 | debug build installed 2026-12-21 10:42:26 (contains `287bfa3` `extract_json_object` balanced-brace fix + ADR-0105) | Nothing Phone 3a (A059, Android 17) | llama.cpp suite 7/7 (`tools/device_bench/runs/20261221-114937`) + LiteRT-LM suite 6/6 (`tools/device_bench/runs/20261221-115333`) | Both automated sweeps re-run after the balanced-brace fix: zero wasted Attempt 2 retries — every Stage 2 case `stage2_attempts=1` (lockscreen negative short-circuits at 0, as designed). Before→after vs pre-fix `20261220-205040` (llama.cpp, attempts 2→1): `unrelated_note_b` 8082→2286 ms, `disk_prefix_cold` 20240→14855 ms, `disk_prefix_warm_after_kill` 9748→4129 ms with 304 ms disk-tier prefill vs 10924 ms cold miss. LiteRT-LM (Gemma 4 E2B): cold 54.5 s → warm 36.6 s, cold-reload 24.6 s, all attempts=1. |
 | 2026-12-21 | working tree on top of `6314488` (ADR-0105 Phases 1–3 + audit fixes) | Nothing Phone 3a (A059, Android 17) | Local API live checks 7/7 (REST + MCP) + OpenCode v2.6.4 six tools + live `get_stats` | LAN-reach bind over Tailscale; bearer token via `<token>` placeholder (never committed). OpenCode `2026-07-28` tools/list requires `ttlMs`/`cacheScope` — client pinned to `protocol: "legacy"` until added. Finger-pass UI rows pending. |

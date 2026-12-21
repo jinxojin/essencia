@@ -445,6 +445,25 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   `due_at: null` clear + tags patch, TASK_REMINDER arm/cancel, all
   scopes restored OFF, OpenCode connected); widget dumpsys (no
   appwidgets service in ROM) + desktop peer sync (Not paired) skipped.
+- [x] **Post-v0.5.0 stabilization + structural splits (Passes 1–4)** ✅
+  2026-12-21. Pass 1 (`1872c8b`): Local API v2 semantics/validation fixes
+  (`collection_ids` replace-not-append + clear, strict chrono timestamp
+  bounds rejecting `2026-02-31`/leap seconds, first-non-blank title
+  fallback), serialized `LocalApiService` teardown, Local API stop before
+  vault-adopt db wipe, STT driver threads on prefill cores, JNI panic
+  guard, serialized gesture pre-warm, engine-check benchmark-gate reset,
+  IO-dispatched models-dir usage label, queue drain off the main thread.
+  Pass 2 (`4e33a53`): `LiteRtDriverHolder` dedup (CaptureProcessor + debug
+  harness), `OpenableNames.openableDisplayName`, mcp/query boilerplate
+  helpers + `spawn_blocking` blob MIME, dead `LocalApiSettings.enabled`
+  removed, Local API page live `status.scopes` + LAN warning banner, R8
+  keep audit verified via `:app:minifyReleaseWithR8`. Pass 3 (`c0ffd62`):
+  `native_llama/{mod,cache,prefix_disk,vision,bench}.rs` split (28 tests
+  intact), `postprocess.rs` out of `pipeline.rs`, `ClipboardCaptureController.kt`,
+  `InspectorState.kt`. Pass 4 live wireless ADB on Nothing Phone 3a
+  (A059, Android 17) at `c0ffd62`: llama.cpp 7/7 (`runs/20261221-152931`)
+  + LiteRT-LM 6/6 (`runs/20261221-153721`) + Local API v2 re-verification
+  9/9 + UI smoke, 0 app FATAL/ANR/token leaks — `docs/DEVICE_VERIFICATION.md`.
 
 ## Release — v1.0 blockers
 

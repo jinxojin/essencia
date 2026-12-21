@@ -149,10 +149,13 @@ capabilities — record unknowns as unknown and stop.
 crates/
   essencia-core/             pure domain/HLC/crypto/sync (+store/ffi features)
   essencia-transport/        sealed-byte transport (iroh + LAN discovery)
-  essencia-inference/        prompt/pipeline/WAV (pure) + native llama/whisper
-                             behind native-llama/native-whisper features
-  essencia-local-api/        read-only local HTTP + MCP endpoint on hyper
-                             (zero new deps; REST /v1/* + MCP /mcp, ADR-0105)
+  essencia-inference/        prompt/pipeline/postprocess/WAV (pure) +
+                             native_llama/ module (mod/cache/prefix_disk/
+                             vision/bench) + native whisper behind
+                             native-llama/native-whisper features
+  essencia-local-api/        local HTTP + MCP endpoint on hyper (zero new
+                             deps; REST /v1/* + MCP /mcp, ADR-0105 read-only
+                             + ADR-0106 opt-in mutable scopes)
   essencia-mobile-ffi/       Android bridge cdylib (UniFFI TransportHandle
                              + LocalApiHandle; `native` feature links llama.cpp
                              text engine)
@@ -162,7 +165,11 @@ android/app/src/main/java/dev/essencia/mobile/
   MainActivity.kt            thin Compose host (activity, theme, intent
                              extraction); ScaffoldScreen.kt holds the
                              workspace-open + tab shell — keep screen
-                             composables in their packages below
+                             composables in their packages below;
+                             InspectorState.kt (inspector state/actions,
+                             split out of ScaffoldScreen) + WorkspaceSession.kt
+                             (vault adopt/close) + OpenableNames.kt (shared
+                             DISPLAY_NAME lookup) are the scaffold helpers
   theme/                     Tokens.kt (synced to desktop TOKENS.toml), EssenciaTheme.kt
   components/                Reusable Essencia Compose primitives (docs/COMPONENTS.md)
   capture/                   QuickSettings tile, share sheet, VoiceRecorder
@@ -174,7 +181,9 @@ android/app/src/main/java/dev/essencia/mobile/
                              as amended by ADR-0069/0070; no in-app capture,
                              no events surface) + ForYouData derivations +
                              scaffold-owned CaptureProcessor
-                             (intake/recorder/processing)
+                             (intake/recorder/processing), LiteRtDriverHolder
+                             (process-scoped experimental driver shared with
+                             the debug harness) + ClipboardCaptureController
   library/                   LibraryScreen (filter pills + 2-col masonry
                              DesktopCaptureCard) + CaptureInspectorSheet
   search/                    SearchScreen (result rows for the scaffold-owned
