@@ -492,14 +492,20 @@ internal fun CropImageArea(
                     // Drag is locked whenever the handles are
                     // hidden (entry unsettled, cancel reverse, or
                     // send exit) — ADR-0051 amendment, 2026-12-21.
-                    val canDragCrop = handlesVisible
+                    // Read through rememberUpdatedState so the
+                    // gesture sees the current value WITHOUT
+                    // handlesVisible riding the pointerInput key
+                    // (a key flip restarts the detector on every
+                    // hide/show transition — entry settle and the
+                    // send exit each paid a restart).
+                    val canDragCrop by rememberUpdatedState(handlesVisible)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                        // Keyed on handlesVisible so the gesture
-                        // restarts (and cancels any in-flight drag)
-                        // the moment the handles hide.
-                        .pointerInput(fit.width, fit.height, handlesVisible) {
+                        // Constant key (geometry only): in-flight
+                        // drags are ignored via the canDragCrop
+                        // guard the moment the handles hide.
+                        .pointerInput(fit.width, fit.height) {
                             detectDragGestures(
                                 onDragStart = { offset ->
                                     if (!canDragCrop) return@detectDragGestures

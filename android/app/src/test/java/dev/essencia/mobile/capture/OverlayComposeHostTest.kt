@@ -267,6 +267,22 @@ class OverlayComposeHostTest {
     }
 
     @Test
+    fun exitWindowClosesWhenTheLastParallelLayerLands() {
+        // Parallel exit (ADR-0051 amendment): the coroutineScope joins
+        // the layer jobs — the window closes exactly when the last one
+        // lands, never the old sequential delay(55)+delay(60)+
+        // delay(285) dead hang (400ms).
+        assertEquals(EXIT_TOTAL_DURATION_MS, exitWindowMs(noImageEntry = false))
+        // No later layer than the window: the exit can never wait past
+        // the image slide / backdrop fade landings.
+        assertTrue(exitWindowMs(noImageEntry = false) <= EXIT_IMAGE_DELAY_MS + EXIT_IMAGE_DURATION_MS)
+        assertTrue(exitWindowMs(noImageEntry = false) <= EXIT_BACKDROP_DELAY_MS + EXIT_BACKDROP_DURATION_MS)
+        // No-image entries have no image/backdrop layers: the dock
+        // alone closes the exit.
+        assertEquals(EXIT_DOCK_DURATION_MS, exitWindowMs(noImageEntry = true))
+    }
+
+    @Test
     fun cancelFinishRequiresBothLegsExceptForNoImageEntries() {
         assertFalse(shouldFinishCancel(dockReversed = false, imageReversed = false, noImageEntry = false))
         assertFalse(shouldFinishCancel(dockReversed = true, imageReversed = false, noImageEntry = false))
