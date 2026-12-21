@@ -31,6 +31,8 @@ Reading guidance:
   backup media folder (0096), homescreen widgets (0097), prompt writing
   style (0098), task reminders (0099), MPL uniffi review (0100), GPU spike
   (0101), power-button tap-to-talk (0102), native overlay composer (0103).
+- `0104`–`0105` — runtime & tooling: LiteRT-LM 0.21 bundle format (0104),
+  local read-only HTTP + MCP endpoint (0105).
 
 | ADR | Title | Status |
 | --- | --- | --- |
@@ -137,3 +139,5 @@ Reading guidance:
 | [0101](0101-gpu-backend-spike.md) | GPU backend spike — Vulkan crashes, OpenCL slower than CPU; CPU remains the shipped engine | accepted (2026-12-15) |
 | [0102](0102-power-button-tap-to-talk.md) | Power-button assistant is tap-to-talk; hold-to-talk governs the Essential Key only | accepted (2026-12-15) |
 | [0103](0103-native-overlay-composer.md) | Native system overlay composer for gesture/assistant capture (TYPE_ACCESSIBILITY_OVERLAY + TYPE_VOICE_INTERACTION; activity retained as fallback) | accepted (2026-12-18). Supersedes ADR-0039/0058 for hardware-key and assistant entry points |
+| [0104](0104-litert-lm-runtime-0.21-kotlin-2.4.md) | LiteRT-LM runtime 0.21.0 + Kotlin 2.4.21 — Gemma 4 E2B bundle needs the format-1.9 loader | accepted (2026-12-19) |
+| [0105](0105-local-api-mcp-endpoint.md) | Local read-only HTTP + MCP endpoint crate — zero-axum hyper 1.13.1 (zero new crates), `has_active_asset`/`trashed_at` blob gating | accepted (2026-12-21) |

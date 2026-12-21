@@ -862,6 +862,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "essencia-local-api"
+version = "1.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "bytes",
+ "essencia-core",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde",
+ "serde_json",
+ "subtle",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "essencia-mobile-ffi"
 version = "1.0.0"
 dependencies = [

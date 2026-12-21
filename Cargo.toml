@@ -5,6 +5,7 @@ members = [
     "crates/essencia-mobile-ffi",
     "crates/essencia-inference",
     "crates/essencia-whisper-ffi",
+    "crates/essencia-local-api",
 ]
 resolver = "2"
 

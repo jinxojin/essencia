@@ -1,0 +1,440 @@
+//! Read-side queries over the shared workspace (ADR-0105).
+//!
+//! [`LocalApiService`] owns the `Arc<Workspace>` + blob directory and
+//! exposes the six read operations both surfaces share. Every
+//! `Workspace::with` call runs inside [`tokio::task::spawn_blocking`]:
+//! the workspace lock is synchronous and must never be held across an
+//! `.await`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde::Serialize;
+
+use base64::Engine as _;
+use tokio::task;
+
+use essencia_core::domain::TaskStatus;
+use essencia_core::ids::EntityId;
+use essencia_core::workspace::Workspace;
+
+use crate::dto::{ApiError, BlobMetaDto, CaptureDetailDto, CaptureSummaryDto, StatsDto, TaskDto};
+use crate::mime;
+
+/// Default page size for `list_captures`.
+pub const DEFAULT_CAPTURE_LIMIT: usize = 20;
+/// Hard cap for `list_captures` page size.
+pub const MAX_CAPTURE_LIMIT: usize = 100;
+/// Default page size for `list_tasks`.
+pub const DEFAULT_TASK_LIMIT: usize = 50;
+/// Hard cap for `list_tasks` page size.
+pub const MAX_TASK_LIMIT: usize = 200;
+/// Default page size for `search`.
+pub const DEFAULT_SEARCH_LIMIT: usize = 20;
+/// Hard cap for `search` per scope.
+pub const MAX_SEARCH_LIMIT: usize = 50;
+
+/// Read-only queries against one workspace.
+pub struct LocalApiService {
+    workspace: Arc<Workspace>,
+    blob_dir: PathBuf,
+    /// Cap for MCP `get_blob` inline base64 payloads.
+    pub max_inline_blob_bytes: usize,
+}
+
+/// Parsed `GET /v1/captures` parameters.
+pub struct CapturesQuery<'a> {
+    pub limit: Option<usize>,
+    pub cursor: Option<&'a str>,
+    pub kind: Option<&'a str>,
+    pub tag: Option<&'a str>,
+    pub since: Option<&'a str>,
+}
+
+/// One page of captures with an exact continuation cursor.
+#[derive(Serialize)]
+pub struct CapturesPage {
+    pub items: Vec<CaptureSummaryDto>,
+    pub next_cursor: Option<String>,
+    pub has_more: bool,
+}
+
+/// Parsed `GET /v1/tasks` parameters.
+pub struct TasksQuery<'a> {
+    pub status: Option<&'a str>,
+    pub capture_id: Option<&'a str>,
+    pub limit: Option<usize>,
+}
+
+/// Parsed `GET /v1/search` parameters.
+pub struct SearchQuery<'a> {
+    pub q: Option<&'a str>,
+    pub scope: Option<&'a str>,
+    pub limit: Option<usize>,
+}
+
+/// Search results for the `all` scope.
+#[derive(Serialize)]
+pub struct SearchResult {
+    pub captures: Vec<CaptureSummaryDto>,
+    pub tasks: Vec<TaskDto>,
+}
+
+/// A served blob: sniffed MIME plus the exact stored bytes.
+pub struct Blob {
+    pub mime_type: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+impl LocalApiService {
+    pub fn new(workspace: Arc<Workspace>, blob_dir: PathBuf, max_inline_blob_bytes: usize) -> Self {
+        Self {
+            workspace,
+            blob_dir,
+            max_inline_blob_bytes,
+        }
+    }
+
+    /// Workspace counters for `GET /v1/stats`.
+    pub async fn stats(&self) -> Result<StatsDto, ApiError> {
+        let workspace = Arc::clone(&self.workspace);
+        task::spawn_blocking(move || {
+            workspace
+                .with(|db, _| {
+                    let captures_by_kind: std::collections::BTreeMap<String, u32> = db
+                        .capture_kind_counts()
+                        .map_err(|_| ApiError::Internal)?
+                        .into_iter()
+                        .collect();
+                    let tasks = db.list_tasks(usize::MAX).map_err(|_| ApiError::Internal)?;
+                    Ok(StatsDto {
+                        core_version: essencia_core::CORE_VERSION.to_string(),
+                        schema_version: db.schema_version().map_err(|_| ApiError::Internal)?,
+                        captures_total: captures_by_kind.values().map(|&n| n as usize).sum(),
+                        captures_by_kind,
+                        tasks_pending: tasks
+                            .iter()
+                            .filter(|t| t.status != TaskStatus::Completed)
+                            .count(),
+                        tasks_done: tasks
+                            .iter()
+                            .filter(|t| t.status == TaskStatus::Completed)
+                            .count(),
+                        collections_total: db
+                            .list_collections(usize::MAX)
+                            .map_err(|_| ApiError::Internal)?
+                            .len(),
+                        events_total: db
+                            .list_space_events(usize::MAX)
+                            .map_err(|_| ApiError::Internal)?
+                            .len(),
+                    })
+                })
+                .map_err(|_| ApiError::Internal)?
+        })
+        .await
+        .map_err(|_| ApiError::Internal)?
+    }
+
+    /// One page of active captures, newest first, with `kind`/`tag`/
+    /// `since` filters applied server-side. The cursor is the last
+    /// capture id of the previous page (resolved to its rowid inside
+    /// the query), so pages stay disjoint and complete even when a
+    /// head insert lands mid-walk. Filters that skip rows do not
+    /// consume page budget: the walk collects `limit + 1` matches, so
+    /// `has_more`/`next_cursor` are exact.
+    pub async fn list_captures(&self, query: CapturesQuery<'_>) -> Result<CapturesPage, ApiError> {
+        let limit = query
+            .limit
+            .unwrap_or(DEFAULT_CAPTURE_LIMIT)
+            .clamp(1, MAX_CAPTURE_LIMIT);
+        let cursor = query.cursor.and_then(|raw| EntityId::parse(raw).ok());
+        let kind = query.kind.map(str::to_string);
+        let tag = query.tag.map(|t| t.to_lowercase());
+        let since = query.since.map(str::to_string);
+        let workspace = Arc::clone(&self.workspace);
+        task::spawn_blocking(move || {
+            workspace
+                .with(|db, _| {
+                    let mut collected = Vec::new();
+                    let mut cursor_row = cursor;
+                    loop {
+                        let page = db
+                            .list_captures_page(limit + 1, cursor_row.as_ref())
+                            .map_err(|_| ApiError::Internal)?;
+                        if page.is_empty() {
+                            break;
+                        }
+                        let page_len = page.len();
+                        let mut overflow = false;
+                        for capture in page {
+                            // The cursor advances past every scanned row,
+                            // filtered or not, so the next page never re-walks.
+                            cursor_row = Some(capture.id.clone());
+                            if !matches_filters(
+                                &capture,
+                                kind.as_deref(),
+                                tag.as_deref(),
+                                since.as_deref(),
+                            ) {
+                                continue;
+                            }
+                            if collected.len() == limit {
+                                // One match beyond the page is the exact
+                                // "more rows follow" sentinel.
+                                collected.push(capture);
+                                overflow = true;
+                                break;
+                            }
+                            collected.push(capture);
+                        }
+                        if overflow || page_len < limit + 1 {
+                            break;
+                        }
+                    }
+                    let has_more = collected.len() > limit;
+                    if has_more {
+                        collected.truncate(limit);
+                    }
+                    let items = collected
+                        .iter()
+                        .map(CaptureSummaryDto::from_capture)
+                        .collect();
+                    Ok(CapturesPage {
+                        next_cursor: if has_more {
+                            collected.last().map(|c| c.id.to_string())
+                        } else {
+                            None
+                        },
+                        has_more,
+                        items,
+                    })
+                })
+                .map_err(|_| ApiError::Internal)?
+        })
+        .await
+        .map_err(|_| ApiError::Internal)?
+    }
+
+    /// One active capture with its extracted tasks. Trashed
+    /// (`trashed_at` set) and tombstoned (`stamp.deleted`) captures —
+    /// and unknown ids — are all `404`.
+    pub async fn get_capture(&self, id: &str) -> Result<CaptureDetailDto, ApiError> {
+        let entity = EntityId::parse(id).map_err(|_| ApiError::NotFound)?;
+        let workspace = Arc::clone(&self.workspace);
+        task::spawn_blocking(move || {
+            workspace
+                .with(|db, _| {
+                    let capture = db.capture(&entity).map_err(|_| ApiError::Internal)?;
+                    let Some(capture) = capture.filter(|c| c.trashed_at.is_none()) else {
+                        return Err(ApiError::NotFound);
+                    };
+                    let tasks = db
+                        .tasks_for_capture(&capture.id.to_string())
+                        .map_err(|_| ApiError::Internal)?;
+                    Ok(CaptureDetailDto::from_capture(&capture, tasks))
+                })
+                .map_err(|_| ApiError::Internal)?
+        })
+        .await
+        .map_err(|_| ApiError::Internal)?
+    }
+
+    /// Active tasks filtered by status (`pending` default, `done`,
+    /// `all`), optionally scoped to one capture, newest first.
+    pub async fn list_tasks(&self, query: TasksQuery<'_>) -> Result<Vec<TaskDto>, ApiError> {
+        let status = query.status.unwrap_or("pending").to_string();
+        let capture_id = query.capture_id.map(str::to_string);
+        let limit = query
+            .limit
+            .unwrap_or(DEFAULT_TASK_LIMIT)
+            .clamp(1, MAX_TASK_LIMIT);
+        let workspace = Arc::clone(&self.workspace);
+        task::spawn_blocking(move || {
+            workspace
+                .with(|db, _| {
+                    let tasks = db.list_tasks(usize::MAX).map_err(|_| ApiError::Internal)?;
+                    let capture_entity = match &capture_id {
+                        Some(raw) => Some(EntityId::parse(raw).map_err(|_| ApiError::NotFound)?),
+                        None => None,
+                    };
+                    let filtered = tasks
+                        .into_iter()
+                        .filter(|task| match status.as_str() {
+                            "all" => true,
+                            "done" => task.status == TaskStatus::Completed,
+                            "pending" => task.status != TaskStatus::Completed,
+                            _ => false,
+                        })
+                        .filter(|task| match (&capture_entity, &task.capture_id) {
+                            (Some(want), Some(have)) => want == have,
+                            _ => capture_entity.is_none(),
+                        })
+                        .take(limit)
+                        .map(|task| TaskDto::from_task(&task))
+                        .collect();
+                    Ok(filtered)
+                })
+                .map_err(|_| ApiError::Internal)?
+        })
+        .await
+        .map_err(|_| ApiError::Internal)?
+    }
+
+    /// FTS5 capture search plus task-token search. `q` is required;
+    /// `scope` selects `all` (default), `captures`, or `tasks`.
+    pub async fn search(&self, query: SearchQuery<'_>) -> Result<SearchResult, ApiError> {
+        let q = query
+            .q
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .ok_or(ApiError::BadRequest("blank_query"))?
+            .to_string();
+        let scope = query.scope.unwrap_or("all").to_string();
+        let limit = query
+            .limit
+            .unwrap_or(DEFAULT_SEARCH_LIMIT)
+            .clamp(1, MAX_SEARCH_LIMIT);
+        if !matches!(scope.as_str(), "all" | "captures" | "tasks") {
+            return Err(ApiError::BadRequest("bad_scope"));
+        }
+        let workspace = Arc::clone(&self.workspace);
+        task::spawn_blocking(move || {
+            workspace
+                .with(|db, _| {
+                    let mut captures = Vec::new();
+                    let mut tasks = Vec::new();
+                    if scope == "all" || scope == "captures" {
+                        captures = db
+                            .search(&q, limit)
+                            .map_err(|_| ApiError::Internal)?
+                            .iter()
+                            .map(CaptureSummaryDto::from_capture)
+                            .collect();
+                    }
+                    if scope == "all" || scope == "tasks" {
+                        tasks = db
+                            .search_tasks(&q, limit)
+                            .map_err(|_| ApiError::Internal)?
+                            .iter()
+                            .map(TaskDto::from_task)
+                            .collect();
+                    }
+                    Ok(SearchResult { captures, tasks })
+                })
+                .map_err(|_| ApiError::Internal)?
+        })
+        .await
+        .map_err(|_| ApiError::Internal)?
+    }
+
+    /// Resolve a content-addressed blob: canonical-hash gate, active
+    /// reference gate (`has_active_asset`), then the file read.
+    /// Missing files and trash-only references are `404`.
+    pub async fn resolve_blob(&self, hash: &str) -> Result<Blob, ApiError> {
+        if !mime::is_valid_blob_hash(hash) {
+            return Err(ApiError::BadRequest("bad_blob_hash"));
+        }
+        let workspace = Arc::clone(&self.workspace);
+        let owned_hash = hash.to_string();
+        let active = task::spawn_blocking(move || {
+            match workspace.with(|db, _| db.has_active_asset(&owned_hash)) {
+                Ok(result) => result.map_err(|_| ApiError::Internal),
+                Err(_) => Err(ApiError::Internal),
+            }
+        })
+        .await
+        .map_err(|_| ApiError::Internal)?
+        .map_err(|_| ApiError::Internal)?;
+        if !active {
+            return Err(ApiError::NotFound);
+        }
+        let path = self.blob_dir.join(hash);
+        let bytes = tokio::fs::read(&path).await.map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                ApiError::NotFound
+            } else {
+                ApiError::Internal
+            }
+        })?;
+        Ok(Blob {
+            mime_type: mime::sniff_mime(&bytes),
+            bytes,
+        })
+    }
+
+    /// Blob metadata (size + sniffed MIME) without streaming bytes —
+    /// the MCP `get_blob` metadata mode.
+    pub async fn blob_meta(&self, hash: &str) -> Result<BlobMetaDto, ApiError> {
+        let blob = self.resolve_blob(hash).await?;
+        Ok(BlobMetaDto {
+            hash: hash.to_string(),
+            mime_type: blob.mime_type.to_string(),
+            size_bytes: blob.bytes.len(),
+            rest_path: format!("/v1/blobs/{hash}"),
+        })
+    }
+
+    /// Inline base64 payload for MCP `get_blob`. Blobs above the
+    /// configured cap come back as [`InlineBlob::TooLarge`] carrying
+    /// the metadata; the caller renders that as `isError: true` with
+    /// the REST path as the fallback.
+    pub async fn blob_inline(&self, hash: &str) -> Result<InlineBlob, ApiError> {
+        let blob = self.resolve_blob(hash).await?;
+        let meta = BlobMetaDto {
+            hash: hash.to_string(),
+            mime_type: blob.mime_type.to_string(),
+            size_bytes: blob.bytes.len(),
+            rest_path: format!("/v1/blobs/{hash}"),
+        };
+        if blob.bytes.len() > self.max_inline_blob_bytes {
+            return Ok(InlineBlob::TooLarge { meta });
+        }
+        Ok(InlineBlob::Data {
+            base64: base64::engine::general_purpose::STANDARD.encode(&blob.bytes),
+            meta,
+        })
+    }
+}
+
+/// Outcome of an inline blob request.
+pub enum InlineBlob {
+    /// Base64 payload within the cap.
+    Data { base64: String, meta: BlobMetaDto },
+    /// Above the cap: serve via `rest_path` instead.
+    TooLarge { meta: BlobMetaDto },
+}
+
+/// Whether one capture passes the optional kind/tag/since filters.
+/// `tag` is compared case-insensitively against normalized tags;
+/// `since` is a floating-local `created_at >= since` text compare
+/// (both sides are `YYYY-MM-DDTHH:MM:SS`, so lexicographic order is
+/// chronological order).
+fn matches_filters(
+    capture: &essencia_core::domain::Capture,
+    kind: Option<&str>,
+    tag: Option<&str>,
+    since: Option<&str>,
+) -> bool {
+    if let Some(kind) = kind
+        && capture.kind.as_str() != kind
+    {
+        return false;
+    }
+    if let Some(tag) = tag {
+        let hit = capture
+            .tags
+            .iter()
+            .any(|existing| existing.to_lowercase() == tag);
+        if !hit {
+            return false;
+        }
+    }
+    if let Some(since) = since {
+        match &capture.created_at {
+            Some(created) if created.as_str() >= since => {}
+            _ => return false,
+        }
+    }
+    true
+}

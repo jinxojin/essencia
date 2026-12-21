@@ -500,6 +500,65 @@ impl Database {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Case-insensitive task search for the local read-only API
+    /// (ADR-0105): every whitespace token must match the task title
+    /// or its due label. `LIKE` wildcards in the query (`%`, `_`,
+    /// `\`) are escaped literally via `ESCAPE '\'`; tombstoned tasks
+    /// never match. Newest first, capped at `limit`; a blank query
+    /// matches nothing.
+    pub fn search_tasks(&self, query: &str, limit: usize) -> Result<Vec<Task>, StoreError> {
+        let tokens: Vec<String> = query
+            .split_whitespace()
+            .map(|token| {
+                format!(
+                    "%{}%",
+                    token
+                        .replace('\\', "\\\\")
+                        .replace('%', "\\%")
+                        .replace('_', "\\_")
+                )
+            })
+            .collect();
+        if tokens.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = String::from(
+            "SELECT task_id, source_id, title, due_label, status, capture_id, due_at, hlc, origin_device, deleted FROM tasks WHERE deleted = 0",
+        );
+        for (index, _) in tokens.iter().enumerate() {
+            sql.push_str(&format!(
+                " AND (LOWER(title) LIKE ?{slot} ESCAPE '\\' OR LOWER(COALESCE(due_label, '')) LIKE ?{slot} ESCAPE '\\')",
+                slot = index + 1
+            ));
+        }
+        sql.push_str(&format!(" ORDER BY rowid DESC LIMIT ?{}", tokens.len() + 1));
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut values: Vec<rusqlite::types::Value> = tokens
+            .iter()
+            .map(|token| rusqlite::types::Value::Text(token.clone()))
+            .collect();
+        values.push(rusqlite::types::Value::Integer(limit as i64));
+        let rows = stmt.query_map(rusqlite::params_from_iter(values.iter()), row_to_task)?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// True when any **active** capture (not tombstoned, not in the
+    /// trash) references `hash` as its image or audio blob — the
+    /// serving gate for `essencia-local-api` blobs (ADR-0105). The
+    /// refcount helpers above intentionally keep their older
+    /// `deleted = 0`-only semantics (blob-replacement GC depends on
+    /// them), so this check lives beside them, not inside them.
+    pub fn has_active_asset(&self, hash: &str) -> Result<bool, StoreError> {
+        let exists: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM captures
+             WHERE (image_asset = ?1 OR audio_asset = ?1)
+               AND deleted = 0 AND deleted_at IS NULL",
+            params![hash],
+            |row| row.get(0),
+        )?;
+        Ok(exists > 0)
+    }
+
     /// Most recently written active collections, newest first.
     pub fn list_collections(&self, limit: usize) -> Result<Vec<Collection>, StoreError> {
         let mut stmt = self.conn.prepare(
@@ -1515,6 +1574,100 @@ mod tests {
         assert_eq!(db.search("street", 10).unwrap().len(), 1);
         assert!(db.search("   ", 10).unwrap().is_empty());
         assert!(db.search("zzz", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_tasks_matches_tokens_case_insensitively_and_escapes_wildcards() {
+        let mut db = db();
+        let device = DeviceId::generate();
+        let task = |title: &str, due_label: &str, deleted: bool| Task {
+            id: EntityId::new(),
+            source_id: "local".to_string(),
+            title: title.to_string(),
+            due_at: None,
+            due_label: due_label.to_string(),
+            status: TaskStatus::Upcoming,
+            capture_id: None,
+            stamp: SyncStamp {
+                hlc: Hlc::new(100, 0),
+                device: device.clone(),
+                deleted,
+            },
+        };
+        db.upsert_task(&task("Buy Milk", "today", false)).unwrap();
+        db.upsert_task(&task("Fix the bug", "tomorrow", false))
+            .unwrap();
+        db.upsert_task(&task("Deep work session", "next week", false))
+            .unwrap();
+        db.upsert_task(&task("50% off shoes", "someday", false))
+            .unwrap();
+        db.upsert_task(&task("cat_dog toy", "today", false))
+            .unwrap();
+        db.upsert_task(&task("gone task", "today", true)).unwrap();
+
+        // Multi-token AND across title/due_label, case-insensitive.
+        let hits = db.search_tasks("buy milk", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Buy Milk");
+        assert_eq!(db.search_tasks("MILK", 10).unwrap().len(), 1);
+        // Due-label tokens match too ("tomorrow" appears only there).
+        assert_eq!(db.search_tasks("tomorrow", 10).unwrap().len(), 1);
+        assert_eq!(db.search_tasks("deep session", 10).unwrap().len(), 1);
+        // Blank query matches nothing.
+        assert!(db.search_tasks("   ", 10).unwrap().is_empty());
+        // Wildcards in the query stay literal: "%" matches only the
+        // task that really contains "50% off".
+        assert_eq!(db.search_tasks("50% off", 10).unwrap().len(), 1);
+        assert_eq!(db.search_tasks("%", 10).unwrap().len(), 1);
+        // "_" is literal, not a single-char wildcard.
+        assert_eq!(db.search_tasks("cat_dog", 10).unwrap().len(), 1);
+        // Tombstoned tasks never match.
+        assert!(db.search_tasks("gone", 10).unwrap().is_empty());
+        // Limit caps the result count.
+        assert_eq!(db.search_tasks("today", 1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn has_active_asset_gates_on_trash_and_tombstones() {
+        let mut db = db();
+        let device = DeviceId::generate();
+        let mut active = Capture::screenshot("shot", "aaaabbbb", stamp(&device));
+        active.image_asset =
+            Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string());
+        db.upsert_capture(&active).unwrap();
+        assert!(
+            db.has_active_asset(active.image_asset.as_ref().unwrap())
+                .unwrap()
+        );
+
+        // Trashed capture: hidden from the gate, but the old refcount
+        // helper still sees it (blob-replacement GC semantics unchanged).
+        let mut trashed = Capture::screenshot("old", "old", stamp(&device));
+        let trashed_hash =
+            "1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string();
+        trashed.image_asset = Some(trashed_hash.clone());
+        trashed.trashed_at = Some("2026-12-20T10:00:00".to_string());
+        db.upsert_capture(&trashed).unwrap();
+        assert!(!db.has_active_asset(&trashed_hash).unwrap());
+        assert_eq!(db.captures_with_image_asset(&trashed_hash).unwrap(), 1);
+
+        // Tombstoned capture: neither the gate nor the refcount sees it.
+        let mut tombstoned = Capture::note("dead", "dead", stamp(&device));
+        let tombstoned_hash =
+            "2123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string();
+        tombstoned.audio_asset = Some(tombstoned_hash.clone());
+        tombstoned.stamp.deleted = true;
+        db.upsert_capture(&tombstoned).unwrap();
+        assert!(!db.has_active_asset(&tombstoned_hash).unwrap());
+        assert_eq!(db.captures_with_audio_asset(&tombstoned_hash).unwrap(), 0);
+
+        // Unreferenced hash.
+        assert!(
+            !db.has_active_asset(
+                "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+            )
+            .unwrap()
+        );
     }
 
     #[test]

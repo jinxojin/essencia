@@ -1,0 +1,260 @@
+//! # essencia-local-api
+//!
+//! Read-only local HTTP + MCP endpoint over the shared workspace
+//! (ADR-0105). One loopback TCP listener serves two surfaces:
+//!
+//! - REST: `GET /v1/{health,stats,captures,captures/{id},tasks,search,blobs/{hash}}`
+//! - MCP Streamable HTTP: `POST /mcp` (JSON-RPC 2.0, protocol versions
+//!   `2026-07-28` + `2025-11-25` / `2025-03-26`)
+//!
+//! Zero axum: the HTTP/1.1 server, router, middleware, and query
+//! parser are built directly on already-locked `hyper` 1.13.1,
+//! `http` 1.6.0, `http-body-util` 0.1.5, `hyper-util` 0.1.22,
+//! `tokio` 1.54.1, `subtle` 2.6.1, and `base64` 0.22.1 — no new
+//! crates.io packages enter the graph.
+//!
+//! Security model (see `auth.rs`): every request needs a Bearer token
+//! (compared in constant time against a precomputed BLAKE3 digest),
+//! browser `Origin` headers are refused, responses carry
+//! `nosniff` + `no-store`, and request bodies are capped at 256 KiB.
+//! Everything the API serves is read-only; internal sync fields never
+//! leave the process (`dto.rs`).
+
+pub mod dto;
+pub mod mcp;
+pub mod query;
+
+mod auth;
+mod mime;
+mod rest;
+
+use std::future::Future;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use http::{Method, StatusCode, header};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::{Bytes, Incoming};
+use hyper::server::conn::http1;
+use hyper::service::Service;
+use hyper_util::rt::TokioIo;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio::task::{JoinError, JoinHandle};
+
+use crate::auth::BearerGuard;
+use crate::dto::ApiError;
+use crate::query::LocalApiService;
+use crate::rest::parse_query;
+
+/// Default cap for MCP `get_blob` inline base64 payloads (2 MiB).
+pub const DEFAULT_MAX_INLINE_BLOB_BYTES: usize = 2 * 1024 * 1024;
+
+/// Header carrying the MCP protocol version on `POST /mcp`.
+const MCP_PROTOCOL_HEADER: http::HeaderName = http::HeaderName::from_static("mcp-protocol-version");
+
+/// Server configuration. `bearer_token` must be at least
+/// [`auth::MIN_TOKEN_LEN`] characters (enforced at `start`).
+pub struct LocalApiConfig {
+    /// Loopback-first bind address (tests use port 0).
+    pub bind_addr: SocketAddr,
+    /// Shared secret for the Bearer scheme.
+    pub bearer_token: String,
+    /// Content-addressed blob directory (`<hash>` files).
+    pub blob_dir: PathBuf,
+    /// Cap for MCP `get_blob` inline base64 payloads.
+    pub max_inline_blob_bytes: usize,
+}
+
+impl LocalApiConfig {
+    /// Constructor with the default inline-blob cap.
+    pub fn new(
+        bind_addr: SocketAddr,
+        bearer_token: impl Into<String>,
+        blob_dir: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            bind_addr,
+            bearer_token: bearer_token.into(),
+            blob_dir: blob_dir.into(),
+            max_inline_blob_bytes: DEFAULT_MAX_INLINE_BLOB_BYTES,
+        }
+    }
+}
+
+/// Startup failures. Deliberately small: the token check and the
+/// bind are the only things that can fail before serving.
+#[derive(Debug, thiserror::Error)]
+pub enum LocalApiError {
+    /// Bearer token missing or shorter than 16 characters.
+    #[error("bearer token must be at least 16 characters")]
+    InvalidToken,
+    /// TCP bind failed.
+    #[error("failed to bind {addr}: {source}")]
+    Bind {
+        /// Requested bind address.
+        addr: SocketAddr,
+        /// Underlying OS error.
+        source: std::io::Error,
+    },
+    /// The accept-loop task failed or was cancelled.
+    #[error("server task failed: {0}")]
+    Join(#[from] JoinError),
+}
+
+/// One running local API server. `shutdown` closes the listener
+/// immediately (subsequent TCP connects fail) and joins the accept
+/// loop; in-flight connections finish naturally.
+pub struct LocalApiServer {
+    local_addr: SocketAddr,
+    shutdown_tx: Option<oneshot::Sender<()>>,
+    task: Option<JoinHandle<()>>,
+}
+
+impl LocalApiServer {
+    /// Bind and spawn the server. Returns once the listener is live;
+    /// `local_addr` reports the bound port (useful for port 0).
+    pub async fn start(
+        workspace: Arc<essencia_core::workspace::Workspace>,
+        config: LocalApiConfig,
+    ) -> Result<Self, LocalApiError> {
+        if config.bearer_token.chars().count() < auth::MIN_TOKEN_LEN {
+            return Err(LocalApiError::InvalidToken);
+        }
+        let listener = TcpListener::bind(config.bind_addr)
+            .await
+            .map_err(|source| LocalApiError::Bind {
+                addr: config.bind_addr,
+                source,
+            })?;
+        let local_addr = listener
+            .local_addr()
+            .map_err(|source| LocalApiError::Bind {
+                addr: config.bind_addr,
+                source,
+            })?;
+        let router = Router {
+            service: Arc::new(LocalApiService::new(
+                workspace,
+                config.blob_dir,
+                config.max_inline_blob_bytes,
+            )),
+            guard: BearerGuard::new(&config.bearer_token),
+        };
+        let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    accepted = listener.accept() => {
+                        let Ok((stream, _peer)) = accepted else {
+                            break;
+                        };
+                        let conn = http1::Builder::new()
+                            .serve_connection(TokioIo::new(stream), router.clone());
+                        tokio::spawn(async move {
+                            // Connection IO errors (client gone, malformed
+                            // request line) end the connection; nothing to log.
+                            let _ = conn.await;
+                        });
+                    }
+                    _ = &mut shutdown_rx => break,
+                }
+            }
+        });
+        Ok(Self {
+            local_addr,
+            shutdown_tx: Some(shutdown_tx),
+            task: Some(task),
+        })
+    }
+
+    /// The bound address (host + real port).
+    pub fn local_addr(&self) -> SocketAddr {
+        self.local_addr
+    }
+
+    /// Signal shutdown, close the listener, and join the accept loop.
+    pub async fn shutdown(mut self) -> Result<(), LocalApiError> {
+        if let Some(tx) = self.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+        if let Some(task) = self.task.take() {
+            task.await?;
+        }
+        Ok(())
+    }
+}
+
+/// Authenticated router: Origin guard -> Bearer check -> surface
+/// dispatch, with the 256 KiB body cap applied before any handler.
+#[derive(Clone)]
+struct Router {
+    service: Arc<LocalApiService>,
+    guard: BearerGuard,
+}
+
+impl Service<hyper::Request<Incoming>> for Router {
+    type Response = hyper::Response<Full<Bytes>>;
+    type Error = std::convert::Infallible;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
+
+    fn call(&self, req: hyper::Request<Incoming>) -> Self::Future {
+        let Router { service, guard } = self.clone();
+        Box::pin(async move {
+            // 1. DNS-rebinding guard: any browser Origin is refused.
+            if req.headers().contains_key(header::ORIGIN) {
+                return Ok(auth::forbidden_origin());
+            }
+            // 2. Constant-time Bearer check (no unauthenticated route).
+            if !guard.check(req.headers().get(header::AUTHORIZATION)) {
+                return Ok(auth::unauthorized());
+            }
+            let method = req.method().clone();
+            let path = req.uri().path().to_string();
+            let is_mcp = path == "/mcp";
+            // 3. Surface dispatch; method checks happen per surface.
+            if is_mcp {
+                let protocol = req
+                    .headers()
+                    .get(MCP_PROTOCOL_HEADER)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_string);
+                let body = match read_limited_body(req).await {
+                    Ok(body) => body,
+                    Err(response) => return Ok(response),
+                };
+                return Ok(mcp::handle(service, &method, protocol.as_deref(), body).await);
+            }
+            if path.starts_with("/v1/") {
+                if method != Method::GET {
+                    return Ok(auth::method_not_allowed("GET"));
+                }
+                let query = parse_query(req.uri().query().unwrap_or(""));
+                return Ok(rest::route(service, &method, &path, &query).await);
+            }
+            Ok(error_response(&ApiError::NotFound))
+        })
+    }
+}
+
+/// Read a request body under the 256 KiB cap; `Err` carries the
+/// `413` response for oversized bodies.
+async fn read_limited_body(
+    req: hyper::Request<Incoming>,
+) -> Result<Bytes, hyper::Response<Full<Bytes>>> {
+    let limited = Limited::new(req.into_body(), auth::MAX_BODY_BYTES);
+    match limited.collect().await {
+        Ok(collected) => Ok(collected.to_bytes()),
+        Err(_) => Err(auth::payload_too_large()),
+    }
+}
+
+/// Shared `{error, message}` JSON error for unrouted paths.
+fn error_response(err: &ApiError) -> hyper::Response<Full<Bytes>> {
+    auth::json_response(
+        StatusCode::from_u16(err.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        &err.json_body(),
+    )
+}
