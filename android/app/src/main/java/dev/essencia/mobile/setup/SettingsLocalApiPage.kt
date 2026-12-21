@@ -54,7 +54,7 @@ import uniffi.essencia_mobile.generateLocalApiToken
  * Settings > Local API (ADR-0105 phase 3): exactly two top-level cards —
  * **Server** (master toggle default OFF, Loopback/LAN bind pills, port
  * stepper, live status readout) and **Access** (masked 256-bit bearer
- * token with Reveal/Copy/Regenerate, copyable MCP endpoint snippet,
+ * token with Reveal/Copy/Regenerate, copyable MCP endpoint URL,
  * quiet Read-only badge). Start/stop goes through the foreground
  * [LocalApiService]; status arrives via [LocalApiStateHolder] — no
  * polling loop. Strictly read-only in v1: there is no write toggle
@@ -150,7 +150,7 @@ internal fun SettingsLocalApiPage() {
     }
 
     val busy = status.starting
-    val snippet = LocalApiRules.mcpSnippet(
+    val endpointUrl = LocalApiRules.mcpEndpointUrl(
         LocalApiRules.snippetHost(settings.bindMode),
         settings.port,
     )
@@ -334,7 +334,13 @@ internal fun SettingsLocalApiPage() {
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            SettingsMonoPanel(snippet)
+            SettingsMonoPanel(endpointUrl)
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            Text(
+                text = "Streamable HTTP · Header: Authorization: Bearer <token>",
+                color = EssenciaTheme.colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             if (settings.bindMode == LocalApiBindMode.LAN) {
                 Text(
@@ -346,10 +352,10 @@ internal fun SettingsLocalApiPage() {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             }
             EssenciaButton(
-                label = "Copy snippet",
+                label = "Copy URL",
                 modifier = Modifier.fillMaxWidth(),
                 variant = EssenciaButtonVariant.Ghost,
-                onClick = { clipboard.setText(AnnotatedString(snippet)) },
+                onClick = { clipboard.setText(AnnotatedString(endpointUrl)) },
             )
         }
     }

@@ -20,7 +20,7 @@ enum class LocalApiBindMode {
 /**
  * Pure, JVM-testable rules for the local API config and access surface
  * (ADR-0105 phases 2b/3): bind-address formatting, port validation,
- * token masking, and the copyable MCP endpoint snippet. The v1
+ * token masking, and the copyable MCP endpoint URL. The v1
  * contract is strictly read-only — no write endpoint or write toggle
  * exists anywhere ([READ_ONLY] documents it; the Rust surface simply
  * has no write routes).
@@ -67,12 +67,9 @@ object LocalApiRules {
     fun maskToken(token: String): String =
         if (token.length <= 4) "••••" else "••••••••${token.takeLast(4)}"
 
-    /** Copyable MCP client snippet (Streamable HTTP endpoint + bearer
-     *  header placeholder). The real token is copied separately via the
-     *  Access card's Copy action — the snippet never embeds it. */
-    fun mcpSnippet(host: String, port: Int): String =
-        "{\"mcpServers\":{\"essencia\":{\"url\":\"http://$host:$port/mcp\"," +
-            "\"headers\":{\"Authorization\":\"Bearer <token>\"}}}}"
+    /** Client-agnostic MCP Streamable HTTP endpoint URL. */
+    fun mcpEndpointUrl(host: String, port: Int): String =
+        "http://$host:$port/mcp"
 }
 
 /** One local API configuration snapshot (persisted, non-secret). */

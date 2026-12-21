@@ -3,6 +3,7 @@ package dev.essencia.mobile.setup
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings as AndroidSettings
 
 import androidx.compose.foundation.clickable
@@ -41,6 +42,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import dev.essencia.mobile.R
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
@@ -169,6 +171,37 @@ internal fun SettingsCapturePage(
                     )
                 },
             )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Text(
+                    "Installed outside Google Play? If Essencia is " +
+                        "greyed out as a restricted setting, open " +
+                        "App info below, enable Allow restricted " +
+                        "settings (in the ⋮ menu or at the bottom of " +
+                        "App info), then return to Accessibility " +
+                        "settings.",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.caption,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                EssenciaButton(
+                    label = "Open Essencia App info",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = {
+                        try {
+                            context.startActivity(
+                                Intent(
+                                    AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    "package:${context.packageName}".toUri(),
+                                ),
+                            )
+                        } catch (_: ActivityNotFoundException) {
+                            // No app-details surface on this build.
+                        }
+                    },
+                )
+            }
         }
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))

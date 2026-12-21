@@ -8,7 +8,7 @@ import org.junit.Test
 /**
  * Pure rules for the local API settings and access surface (ADR-0105
  * phase 2b): bind-mode formatting, port validation, token masking, and
- * the MCP endpoint snippet — plus the default-OFF / read-only contract.
+ * the MCP endpoint URL — plus the default-OFF / read-only contract.
  * The Keystore encryption itself is the shared, already-tested
  * VaultCipher; the store only wires it to a dedicated alias.
  */
@@ -55,18 +55,19 @@ class LocalApiStoreTest {
     }
 
     @Test
-    fun mcpSnippetCarriesEndpointAndBearerPlaceholder() {
-        val snippet = LocalApiRules.mcpSnippet("127.0.0.1", 8765)
-        assertTrue(snippet.contains("http://127.0.0.1:8765/mcp"))
-        assertTrue(snippet.contains("Authorization"))
-        assertTrue(snippet.contains("Bearer <token>"))
-        // The snippet never embeds a real secret.
-        assertFalse(snippet.contains("0123456789abcdef"))
-        val lan = LocalApiRules.mcpSnippet(
+    fun mcpEndpointUrlUsesLoopbackAndLanPlaceholder() {
+        assertEquals(
+            "http://127.0.0.1:8765/mcp",
+            LocalApiRules.mcpEndpointUrl("127.0.0.1", 8765),
+        )
+        val lan = LocalApiRules.mcpEndpointUrl(
             LocalApiRules.snippetHost(LocalApiBindMode.LAN),
             8765,
         )
-        assertTrue(lan.contains(LocalApiRules.LAN_HOST_PLACEHOLDER))
+        assertEquals(
+            "http://${LocalApiRules.LAN_HOST_PLACEHOLDER}:8765/mcp",
+            lan,
+        )
     }
 
     @Test
