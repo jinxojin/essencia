@@ -7,8 +7,9 @@ import java.io.File
 /**
  * Mechanical enforcement of the compose-design skill §0: no hardcoded hex,
  * shadows/elevation, gradients, blur, or stock Material color calls in
- * hand-written Kotlin under `dev/essencia/mobile/` (theme/Tokens.kt is the
- * only place hex literals may live; generated `uniffi/` is not scanned).
+ * hand-written Kotlin under `dev/essencia/mobile/` (theme/Tokens.kt and the
+ * generated theme/GeneratedTokens.kt are the only places hex literals may
+ * live; generated `uniffi/` is not scanned).
  */
 class DesignRulesTest {
 
@@ -25,6 +26,9 @@ class DesignRulesTest {
         "dynamicDarkColorScheme",
         "dynamicLightColorScheme",
     )
+
+    /** theme/Tokens.kt (mobile-only tokens) + generated theme/GeneratedTokens.kt. */
+    private val HEX_LITERALS_ALLOWED_FILES = setOf("Tokens.kt", "GeneratedTokens.kt")
 
     private fun locateSourcesDir(): File? {
         var dir: File? = File(System.getProperty("user.dir"))
@@ -46,7 +50,7 @@ class DesignRulesTest {
             ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
         val violations = mutableListOf<String>()
         root.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" && it.name != "Tokens.kt" }
+            .filter { it.isFile && it.extension == "kt" && it.name !in HEX_LITERALS_ALLOWED_FILES }
             .forEach { file ->
                 file.readLines().forEachIndexed { index, line ->
                     for (pattern in banned) {
