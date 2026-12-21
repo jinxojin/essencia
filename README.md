@@ -13,7 +13,7 @@
   - Reasoning is **off by default** on mobile (configurable under *Settings → Local Models → Engine check & diagnostics → Details* for custom models; always disabled for Lite).
 - **Desktop-parity organization:** Four-tab swipeable shell (**For You**, **Library**, **Search**, **Settings**) with overdue/today/tomorrow/future task buckets, 30-minute opt-in task reminder alarms, FTS5 full-text search, collections, inline editing, Trash with 30-day retention & restore, and home-screen widgets.
 - **Encrypted Peer Sync (`ESSA2:`):** Direct device-to-device `iroh` QUIC sync with mDNS LAN discovery, QR pairing (`ESSA2:`, legacy `ESSA1:` still decodes), vault-conflict resolution (merge or wipe), BLAKE3 content-addressed media blobs, synced image/audio/relay preferences, foreground `SyncService` with cancelable notification, and opt-in periodic background Wi-Fi sync (`JobScheduler`, persisted across reboot). Real phone↔desktop LAN pairing + sync convergence verified 2026-12-13 (108 captures / 37 tasks on the maintainer network).
-- **Local read-only API for agents (ADR-0105):** an opt-in, strictly read-only HTTP + MCP endpoint served on-device from the phone (`crates/essencia-local-api`, hyper, zero new dependencies) — REST `/v1/{health,stats,captures,tasks,search,blobs}` plus MCP Streamable HTTP `POST /mcp` with six read-only tools (`list_captures`, `get_capture`, `list_tasks`, `search`, `get_blob`, `get_stats`), bearer-token auth, and a copyable client snippet in Settings → Local API. Loopback-only or reachable on the LAN; live-verified with an MCP agent over Tailscale (see `docs/DEVICE_VERIFICATION.md`).
+- **Local read-only API for agents (ADR-0105):** an opt-in, strictly read-only HTTP + MCP endpoint served on-device from the phone (`crates/essencia-local-api`, hyper, zero new dependencies) — REST `/v1/{health,stats,captures,tasks,search,blobs}` plus MCP Streamable HTTP `POST /mcp` with six read-only tools (`list_captures`, `get_capture`, `list_tasks`, `search`, `get_blob`, `get_stats`), bearer-token auth, and a copyable MCP endpoint URL in Settings → Local API. Loopback-only or reachable on the LAN; live-verified with an MCP agent over Tailscale (see `docs/DEVICE_VERIFICATION.md`).
 - **Portable Backup & Self-Updater:** Export/import-merge folders containing Markdown notes, lossless `backup.json`, and optional `media/<hash>` sidecars; manual checksum-verified APK updates from GitHub Releases.
 
 ## On-Device Models (Settings → Local Models)
@@ -32,6 +32,36 @@ Custom `.gguf` LLMs, vision projectors, Whisper `.bin`, and LiteRT-LM `.litertlm
 ## Download & Install
 
 Signed APKs are published on [GitHub Releases](https://github.com/jinxojin/essencia/releases) from tag-driven builds (ADR-0077). See `docs/DEVICE_VERIFICATION.md` for hardware-only verification items.
+
+**Android 13+ sideloading note:** Android locks Accessibility (needed for Essential Key and volume shortcuts) on any APK installed outside Google Play. If Essencia is greyed out in Accessibility settings, open **Settings → Apps → Essencia** (or tap **Open Essencia App info** in *Settings → Capture*), enable **Allow restricted settings** (in the **⋮** menu or at the bottom of App info), then return to Accessibility settings. This is a one-time unlock that persists across updates.
+
+<details>
+<summary><strong>Connecting MCP clients to Local API (ADR-0105)</strong></summary>
+
+Copy the endpoint URL (`http://127.0.0.1:8765/mcp` for `adb forward tcp:8765 tcp:8765`, or your phone's LAN/Tailscale IP) and bearer token from **Settings → Local API**, then send `Authorization: Bearer <token>` over Streamable HTTP:
+
+- **OpenCode** (`opencode.json`):
+  ```json
+  { "mcp": { "servers": { "essencia": { "type": "remote", "url": "http://127.0.0.1:8765/mcp", "oauth": false, "headers": { "Authorization": "Bearer <token>" } } } } }
+  ```
+- **Hermes** (`~/.hermes/config.yaml`):
+  ```yaml
+  mcp_servers:
+    essencia:
+      url: "http://127.0.0.1:8765/mcp"
+      headers:
+        Authorization: "Bearer <token>"
+  ```
+- **Antigravity** (`mcp_config.json`):
+  ```json
+  { "mcpServers": { "essencia": { "serverUrl": "http://127.0.0.1:8765/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
+  ```
+- **Claude Code** (`.mcp.json`):
+  ```json
+  { "mcpServers": { "essencia": { "type": "http", "url": "http://127.0.0.1:8765/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
+  ```
+
+</details>
 
 ## Repository Layout
 

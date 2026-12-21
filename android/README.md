@@ -107,6 +107,11 @@ Notes for physical-device testing:
 - **Static shortcuts parity:** Static launcher shortcuts are mirrored in
   `app/src/debug/res/xml/shortcuts.xml` with `targetPackage="dev.essencia.mobile.debug"`
   (enforced by `ArchitectureRulesTest`).
+- **Restricted Settings on fresh dev installs (Android 13+):** Sideloaded APKs
+  require unlocking Restricted Settings once before Accessibility can be
+  enabled. Over ADB:
+  `adb shell appops set dev.essencia.mobile.debug ACCESS_RESTRICTED_SETTINGS allow`
+  (use `dev.essencia.mobile` for the release build).
 
 The build runs custom Rust tasks before each variant (bridge +
 whisper facade; wired in

@@ -252,6 +252,12 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   (earlier `reddit_dark_warm` disk hit diagnosed as an OS LMKD kill,
   not an in-app bug — see `tools/device_bench/runs/20261220-205040/
   DIAGNOSIS.md`). Verified live on-device in both sweeps.
+  2026-12-21 re-run after the `extract_json_object` balanced-brace
+  fix (`287bfa3`): llama.cpp 7/7 + LiteRT-LM 6/6, every Stage 2 case
+  `stage2_attempts=1` — wasted Attempt 2 retries eliminated
+  (`unrelated_note_b` 8082→2286 ms, `disk_prefix_cold` 20240→14855 ms,
+  `disk_prefix_warm_after_kill` 9748→4129 ms;
+  `runs/20261221-114937` + `runs/20261221-115333`).
  - [x] LiteRT-LM debug harness suite ✅ 2026-12-20:
    `DebugCaptureService` routes through the single top-level
    `engineForModelFile(fileName)` (persisted config or `model` extra:

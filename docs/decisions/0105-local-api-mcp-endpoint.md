@@ -50,8 +50,9 @@ Repo facts verified while writing this ADR:
    `MCP-Protocol-Version` header or
    `_meta["io.modelcontextprotocol/protocolVersion"]` (default
    `2026-07-28`); an explicit unsupported version is rejected with
-   JSON-RPC `-32602`. Non-POST `/mcp` → `405` + `Allow: POST`. Standard
-   codes: `-32700` / `-32600` / `-32601` / `-32602`.
+   JSON-RPC `-32022` (`UnsupportedProtocolVersionError`, with
+   `data.supportedVersions`). Non-POST `/mcp` → `405` + `Allow: POST`.
+   Standard codes: `-32700` / `-32600` / `-32601` / `-32602`.
 4. **Six read-only tools** — `list_captures`, `get_capture`,
    `list_tasks`, `search`, `get_blob`, `get_stats` — each annotated
    `readOnlyHint: true`, `destructiveHint: false`,
@@ -126,14 +127,18 @@ Phases 1–3 are implemented and live-verified:
   `LocalApiStateHolder`. `LocalApiStoreTest` 6/6.
 - **Phase 3** — Settings > Local API page (`SettingsLocalApiPage.kt`),
   exactly two cards: **Local API server** (run toggle, Loopback/ADB vs
-  LAN reach, port) and **Access** (generate/copy token, copyable MCP
-  client snippet — snippet carries a `<token>` placeholder, never the
-  real secret).
+  LAN reach, port) and **Access** (generate/copy token, copyable plain
+  MCP endpoint URL with Bearer header hint — never embedding the real
+  secret; client-specific config recipes live in `README.md`).
 - **Live verification** — 2026-12-21, Nothing Phone 3a over Tailscale
   (LAN reach mode): 7/7 REST+MCP checks passed; OpenCode v2.6.4
   connected, confirmed all six tools, and executed a live `get_stats`.
-  Real-client follow-up (protocol `2026-07-28`): OpenCode's tools/list
-  zod codec requires `ttlMs` and `cacheScope` on every tool descriptor;
-  worked around client-side with `protocol: "legacy"` until the
-  annotations are added server-side.
+  **Resolved (2026-12-21):** MCP `2026-07-28` cache metadata
+  (`ttlMs: 300_000`, `cacheScope: "private"`) is now emitted at the top
+  level of both `DiscoverResult` (`server/discover`) and
+  `ListToolsResult` (`tools/list`) per SEP-2549 so OpenCode connects
+  natively without `protocol: "legacy"`.
+- **Android 15+ FGS timeout (2026-12-21):** `LocalApiService` overrides
+  `onTimeout(startId, fgsType)` to stop cleanly with an honest error
+  state/notification instead of faulting at the 6-hour `dataSync` cap.
 - **Phase 4** (write endpoints) remains deferred to a future ADR.
