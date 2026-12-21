@@ -33,15 +33,16 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use http::{Method, StatusCode, header};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::server::conn::http1;
 use hyper::service::Service;
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot};
 use tokio::task::{JoinError, JoinHandle};
 
 use crate::auth::BearerGuard;
@@ -51,6 +52,15 @@ use crate::rest::parse_query;
 
 /// Default cap for MCP `get_blob` inline base64 payloads (2 MiB).
 pub const DEFAULT_MAX_INLINE_BLOB_BYTES: usize = 2 * 1024 * 1024;
+
+/// Hard cap on concurrently served connections (LAN/Tailscale
+/// hardening): excess connections wait for a permit instead of being
+/// accepted and queued unboundedly; shutdown wakes the waiter.
+const MAX_CONNECTIONS: usize = 32;
+
+/// Deadline for a client to transmit its full request headers
+/// (slowloris hardening). Requires the hyper timer, set below.
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Header carrying the MCP protocol version on `POST /mcp`.
 const MCP_PROTOCOL_HEADER: http::HeaderName = http::HeaderName::from_static("mcp-protocol-version");
@@ -144,6 +154,10 @@ impl LocalApiServer {
             guard: BearerGuard::new(&config.bearer_token),
         };
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
+        // Connection gate: at most `MAX_CONNECTIONS` connections are
+        // served at once. Waiters wake on shutdown, so `shutdown()`
+        // stays immediate even when permits are exhausted.
+        let semaphore = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         let task = tokio::spawn(async move {
             loop {
                 tokio::select! {
@@ -151,9 +165,22 @@ impl LocalApiServer {
                         let Ok((stream, _peer)) = accepted else {
                             break;
                         };
+                        // Wait for a connection permit, but never block
+                        // shutdown behind one. The permit is owned by the
+                        // connection task and released when it ends.
+                        let permit = tokio::select! {
+                            acquired = Arc::clone(&semaphore).acquire_owned() => acquired.ok(),
+                            _ = &mut shutdown_rx => None,
+                        };
+                        let Some(permit) = permit else {
+                            break;
+                        };
                         let conn = http1::Builder::new()
+                            .timer(TokioTimer::new())
+                            .header_read_timeout(HEADER_READ_TIMEOUT)
                             .serve_connection(TokioIo::new(stream), router.clone());
                         tokio::spawn(async move {
+                            let _permit = permit;
                             // Connection IO errors (client gone, malformed
                             // request line) end the connection; nothing to log.
                             let _ = conn.await;
@@ -216,6 +243,11 @@ impl Service<hyper::Request<Incoming>> for Router {
             let is_mcp = path == "/mcp";
             // 3. Surface dispatch; method checks happen per surface.
             if is_mcp {
+                // Method check BEFORE reading the body: GET/DELETE/etc.
+                // must not pull any bytes off the wire.
+                if method != Method::POST {
+                    return Ok(auth::method_not_allowed("POST"));
+                }
                 let protocol = req
                     .headers()
                     .get(MCP_PROTOCOL_HEADER)

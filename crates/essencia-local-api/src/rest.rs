@@ -122,10 +122,19 @@ pub async fn route(
     if path == "/v1/search" {
         return search(&service, query).await;
     }
+    // Nested extras (`/v1/blobs/a/b`, `/v1/captures/a/b`) are not
+    // routable shapes: 404, never a path-traversal probe into the
+    // blob dir or the id gate.
     if let Some(id) = path.strip_prefix("/v1/captures/") {
+        if id.contains('/') {
+            return error_response(&ApiError::NotFound);
+        }
         return get_capture(&service, id).await;
     }
     if let Some(hash) = path.strip_prefix("/v1/blobs/") {
+        if hash.contains('/') {
+            return error_response(&ApiError::NotFound);
+        }
         return blob(&service, hash).await;
     }
     error_response(&ApiError::NotFound)
@@ -219,7 +228,9 @@ async fn list_tasks(
         limit,
     };
     match service.list_tasks(parsed).await {
-        Ok(tasks) => match serde_json::to_string(&tasks) {
+        // Always a JSON object (`{ "items": [...] }`), never a bare
+        // array — the same envelope the MCP `list_tasks` tool serves.
+        Ok(tasks) => match serde_json::to_string(&serde_json::json!({ "items": tasks })) {
             Ok(body) => auth::json_response(StatusCode::OK, &body),
             Err(_) => error_response(&ApiError::Internal),
         },

@@ -159,13 +159,14 @@ pub fn accepted() -> hyper::Response<Full<Bytes>> {
     )
 }
 
-/// `405` with the mandatory `Allow` header.
+/// `405` with the mandatory `Allow` header; the JSON message names the
+/// allowed method dynamically so it never contradicts the header.
 pub fn method_not_allowed(allow: &str) -> hyper::Response<Full<Bytes>> {
     let mut response = json_response(
         StatusCode::METHOD_NOT_ALLOWED,
         &serde_json::json!({
             "error": "method_not_allowed",
-            "message": "this endpoint accepts POST only",
+            "message": format!("this endpoint accepts {allow} only"),
         })
         .to_string(),
     );

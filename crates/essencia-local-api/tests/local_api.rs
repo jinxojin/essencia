@@ -552,8 +552,9 @@ async fn tasks_filters_status_and_capture() {
     let server = start(Arc::clone(&ws), TempBlobDir::new().path()).await;
     let addr = server.local_addr();
 
+    // Tasks are always served as `{ "items": [...] }`, never a bare array.
     let pending = body_json(&get(addr, "/v1/tasks").await);
-    let titles: Vec<&str> = pending
+    let titles: Vec<&str> = pending["items"]
         .as_array()
         .unwrap()
         .iter()
@@ -562,11 +563,11 @@ async fn tasks_filters_status_and_capture() {
     assert_eq!(titles, vec!["p2", "p1"]);
 
     let done = body_json(&get(addr, "/v1/tasks?status=done").await);
-    assert_eq!(done.as_array().unwrap().len(), 1);
-    assert_eq!(done[0]["title"], "d1");
+    assert_eq!(done["items"].as_array().unwrap().len(), 1);
+    assert_eq!(done["items"][0]["title"], "d1");
 
     let all = body_json(&get(addr, "/v1/tasks?status=all").await);
-    assert_eq!(all.as_array().unwrap().len(), 3);
+    assert_eq!(all["items"].as_array().unwrap().len(), 3);
 
     let scoped = body_json(
         &get(
@@ -575,8 +576,8 @@ async fn tasks_filters_status_and_capture() {
         )
         .await,
     );
-    assert_eq!(scoped.as_array().unwrap().len(), 1);
-    assert_eq!(scoped[0]["title"], "p1");
+    assert_eq!(scoped["items"].as_array().unwrap().len(), 1);
+    assert_eq!(scoped["items"][0]["title"], "p1");
     server.shutdown().await.unwrap();
 }
 
@@ -673,16 +674,23 @@ async fn blob_hash_input_is_strictly_validated() {
     let upper = "A".repeat(64);
     let short = "a".repeat(63);
     let non_hex = "g".repeat(64);
+    // Malformed hashes (no path separators) hit the hash gate: 400.
     for bad in [
         upper.as_str(),
         short.as_str(),
         non_hex.as_str(),
-        "../../etc/passwd",
         "..%2F..%2Fetc%2Fpasswd",
     ] {
         let response = get(addr, &format!("/v1/blobs/{bad}")).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{bad}");
         assert_eq!(body_json(&response)["error"], "bad_request");
+    }
+    // Literal-slash traversal is refused by the nested-path guard
+    // (404) before the hash gate ever sees it.
+    for bad in ["../../etc/passwd", "a/../../etc/passwd"] {
+        let response = get(addr, &format!("/v1/blobs/{bad}")).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{bad}");
+        assert_eq!(body_json(&response)["error"], "not_found");
     }
     server.shutdown().await.unwrap();
 }
@@ -772,22 +780,28 @@ async fn mcp_2026_07_28_flow_covers_every_tool() {
     let discover = body_json(&discover);
     assert_eq!(discover["result"]["resultType"], "complete");
     assert_eq!(discover["result"]["protocolVersion"], "2026-07-28");
+    // 2026-07-28 schema: `supportedVersions` (not `supportedProtocolVersions`)
+    // and server info under the `_meta` key.
     assert_eq!(
-        discover["result"]["supportedProtocolVersions"],
+        discover["result"]["supportedVersions"],
         json!(["2026-07-28", "2025-11-25", "2025-03-26"])
     );
+    assert_eq!(
+        discover["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+        "essencia-local-api"
+    );
+    assert!(discover["result"]["serverInfo"].is_null());
 
-    // tools/list: six annotated read-only tools.
+    // tools/list: six annotated read-only tools + resultType.
     let list = mcp_post(
         addr,
         r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
         Some("2026-07-28"),
     )
     .await;
-    let tools = body_json(&list)["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .clone();
+    let list = body_json(&list);
+    assert_eq!(list["result"]["resultType"], "complete");
+    let tools = list["result"]["tools"].as_array().unwrap().clone();
     assert_eq!(tools.len(), 6);
     for tool in &tools {
         assert_eq!(tool["annotations"]["readOnlyHint"], true);
@@ -830,7 +844,7 @@ async fn mcp_2026_07_28_flow_covers_every_tool() {
         1
     );
 
-    // list_tasks
+    // list_tasks: structuredContent is always an object (`items`).
     let (_, response) = tool_call(
         addr,
         Some("2026-07-28"),
@@ -839,7 +853,7 @@ async fn mcp_2026_07_28_flow_covers_every_tool() {
     )
     .await;
     assert_eq!(
-        response["result"]["structuredContent"]
+        response["result"]["structuredContent"]["items"]
             .as_array()
             .unwrap()
             .len(),
@@ -971,7 +985,8 @@ async fn mcp_version_and_method_errors() {
     let server = start(ws, TempBlobDir::new().path()).await;
     let addr = server.local_addr();
 
-    // GET / DELETE /mcp -> 405 + Allow: POST.
+    // GET / DELETE /mcp -> 405 + Allow: POST, and the JSON message
+    // names the allowed method dynamically (never contradicts Allow).
     for method in [Method::GET, Method::DELETE] {
         let response = request(
             addr,
@@ -985,9 +1000,13 @@ async fn mcp_version_and_method_errors() {
         .await;
         assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(response.headers()[header::ALLOW], "POST");
+        assert_eq!(
+            body_json(&response)["message"],
+            "this endpoint accepts POST only"
+        );
     }
 
-    // Unsupported explicit version -> -32602.
+    // Unsupported explicit version -> -32022 with supportedVersions data.
     let bad_version = mcp_post(
         addr,
         r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
@@ -995,7 +1014,12 @@ async fn mcp_version_and_method_errors() {
     )
     .await;
     assert_eq!(bad_version.status(), StatusCode::OK);
-    assert_eq!(body_json(&bad_version)["error"]["code"], -32602);
+    let bad_version = body_json(&bad_version);
+    assert_eq!(bad_version["error"]["code"], -32022);
+    assert_eq!(
+        bad_version["error"]["data"]["supportedVersions"],
+        json!(["2026-07-28", "2025-11-25", "2025-03-26"])
+    );
 
     // Unknown method -> -32601.
     let unknown = mcp_post(
@@ -1039,7 +1063,7 @@ async fn mcp_meta_protocol_version_is_honored() {
         "2025-03-26"
     );
 
-    // Unsupported version in _meta -> -32602.
+    // Unsupported version in _meta -> -32022.
     let body = json!({
         "jsonrpc": "2.0",
         "id": 2,
@@ -1047,7 +1071,284 @@ async fn mcp_meta_protocol_version_is_honored() {
         "params": { "_meta": { "io.modelcontextprotocol/protocolVersion": "2020-01-01" } },
     });
     let response = mcp_post(addr, &body.to_string(), None).await;
-    assert_eq!(body_json(&response)["error"]["code"], -32602);
+    assert_eq!(body_json(&response)["error"]["code"], -32022);
+    server.shutdown().await.unwrap();
+}
+
+// ---------------------------------------------------------------------
+// Audit fixes: protocol interop + hardening edge cases
+// ---------------------------------------------------------------------
+
+#[tokio::test]
+async fn mcp_initialize_echoes_legacy_params_protocol_version() {
+    let ws = workspace();
+    let server = start(ws, TempBlobDir::new().path()).await;
+    let addr = server.local_addr();
+
+    // Legacy 2025-* client: no header, the version lives in params.
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": { "protocolVersion": "2025-11-25" },
+    });
+    let response = mcp_post(addr, &body.to_string(), None).await;
+    assert_eq!(
+        body_json(&response)["result"]["protocolVersion"],
+        "2025-11-25"
+    );
+
+    // Unsupported version in params with no explicit carrier -> the
+    // legacy baseline, never an unsupported guess.
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "initialize",
+        "params": { "protocolVersion": "1999-01-01" },
+    });
+    let response = mcp_post(addr, &body.to_string(), None).await;
+    assert_eq!(
+        body_json(&response)["result"]["protocolVersion"],
+        "2025-11-25"
+    );
+
+    // Nothing specified anywhere -> legacy baseline.
+    let body = json!({ "jsonrpc": "2.0", "id": 3, "method": "initialize" });
+    let response = mcp_post(addr, &body.to_string(), None).await;
+    assert_eq!(
+        body_json(&response)["result"]["protocolVersion"],
+        "2025-11-25"
+    );
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn mcp_header_and_meta_version_disagreement_is_400() {
+    let ws = workspace();
+    let server = start(ws, TempBlobDir::new().path()).await;
+    let addr = server.local_addr();
+
+    // Header + `_meta` both present but disagreeing -> HTTP 400, not a
+    // silent header win.
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "ping",
+        "params": { "_meta": { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } },
+    });
+    let response = mcp_post(addr, &body.to_string(), Some("2025-11-25")).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(body_json(&response)["error"], "protocol_version_mismatch");
+
+    // Both present and agreeing -> served normally.
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "initialize",
+        "params": { "_meta": { "io.modelcontextprotocol/protocolVersion": "2025-11-25" } },
+    });
+    let response = mcp_post(addr, &body.to_string(), Some("2025-11-25")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        body_json(&response)["result"]["protocolVersion"],
+        "2025-11-25"
+    );
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn mcp_tool_arguments_may_be_omitted_or_null() {
+    let ws = workspace();
+    let server = start(ws, TempBlobDir::new().path()).await;
+    let addr = server.local_addr();
+
+    // No `arguments` key at all.
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "get_stats" },
+    });
+    let response = mcp_post(addr, &body.to_string(), None).await;
+    assert_eq!(body_json(&response)["result"]["isError"], false);
+
+    // Explicit JSON `null` arguments.
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "tools/call",
+        "params": { "name": "get_stats", "arguments": null },
+    });
+    let response = mcp_post(addr, &body.to_string(), None).await;
+    assert_eq!(body_json(&response)["result"]["isError"], false);
+
+    // Non-object primitives/arrays stay a hard -32602.
+    for bad in [json!("nope"), json!([1, 2]), json!(5)] {
+        let body = json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": { "name": "get_stats", "arguments": bad },
+        });
+        let response = mcp_post(addr, &body.to_string(), None).await;
+        assert_eq!(body_json(&response)["error"]["code"], -32602);
+    }
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn mcp_rejects_wrong_typed_tool_arguments() {
+    let ws = workspace();
+    let server = start(ws, TempBlobDir::new().path()).await;
+    let addr = server.local_addr();
+
+    // Wrong-typed present values are a hard -32602, never a silent None.
+    let cases = [
+        ("list_captures", json!({"limit": "10"})),
+        ("list_captures", json!({"limit": -5})),
+        ("list_captures", json!({"cursor": 123})),
+        (
+            "get_blob",
+            json!({"hash": "a".repeat(64), "inline_base64": "true"}),
+        ),
+        ("search", json!({"q": 42})),
+    ];
+    for (name, arguments) in cases {
+        let (_, response) = tool_call(addr, None, name, arguments.clone()).await;
+        assert_eq!(response["error"]["code"], -32602, "{name} {arguments}");
+    }
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn mcp_requires_strict_jsonrpc_envelope() {
+    let ws = workspace();
+    let server = start(ws, TempBlobDir::new().path()).await;
+    let addr = server.local_addr();
+
+    // Empty object: no `jsonrpc`, no `method` -> -32600, never 202.
+    let response = mcp_post(addr, "{}", None).await;
+    assert_eq!(body_json(&response)["error"]["code"], -32600);
+
+    // Wrong `jsonrpc` version -> -32600.
+    let response = mcp_post(addr, r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#, None).await;
+    assert_eq!(body_json(&response)["error"]["code"], -32600);
+
+    // Request with an id but no string method -> -32600.
+    let response = mcp_post(addr, r#"{"jsonrpc":"2.0","id":7}"#, None).await;
+    assert_eq!(body_json(&response)["error"]["code"], -32600);
+
+    // A proper notification still gets 202 Accepted.
+    let response = mcp_post(
+        addr,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn captures_kind_filter_validated_on_both_surfaces() {
+    let ws = workspace();
+    save(&ws, &fixture("kind check", "b", CaptureKind::Note, None));
+    let server = start(Arc::clone(&ws), TempBlobDir::new().path()).await;
+    let addr = server.local_addr();
+
+    // REST: unknown kind -> 400, not a whole-DB scan returning [].
+    let bad = get(addr, "/v1/captures?kind=gif").await;
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(body_json(&bad)["error"], "bad_request");
+
+    // MCP: unknown kind -> -32602.
+    let (_, response) = tool_call(addr, None, "list_captures", json!({"kind": "gif"})).await;
+    assert_eq!(response["error"]["code"], -32602);
+
+    // A valid kind still filters correctly.
+    let ok = get(addr, "/v1/captures?kind=note").await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    assert_eq!(body_json(&ok)["items"].as_array().unwrap().len(), 1);
+    let (_, response) = tool_call(addr, None, "list_captures", json!({"kind": "note"})).await;
+    assert_eq!(
+        response["result"]["structuredContent"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn nested_extra_path_segments_are_404() {
+    let ws = workspace();
+    let blobs = TempBlobDir::new();
+    let bytes = png_blob();
+    let hash = essencia_core::crypto::content_hash(&bytes);
+    blobs.write(&hash, &bytes);
+    let capture = fixture("nested", "b", CaptureKind::Screenshot, Some(bytes));
+    assert_eq!(capture.image_asset.as_deref(), Some(hash.as_str()));
+    save(&ws, &capture);
+
+    let server = start(Arc::clone(&ws), blobs.path()).await;
+    let addr = server.local_addr();
+    for path in [
+        format!("/v1/blobs/{hash}/extra"),
+        "/v1/blobs/a/b".to_string(),
+        format!("/v1/captures/{}/extra", capture.id),
+        "/v1/captures/a/b".to_string(),
+    ] {
+        let response = get(addr, &path).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(body_json(&response)["error"], "not_found");
+    }
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn blob_meta_reports_oversized_blob_without_reading_it() {
+    let ws = workspace();
+    let blobs = TempBlobDir::new();
+    // 3 MiB payload: over the 2 MiB default inline cap, and far too
+    // big to load just to report metadata.
+    let mut big = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    big.resize(3 * 1024 * 1024, 0xAB);
+    let hash = essencia_core::crypto::content_hash(&big);
+    blobs.write(&hash, &big);
+    let capture = fixture("big", "b", CaptureKind::Screenshot, Some(big.clone()));
+    let png_hash = capture.image_asset.clone().unwrap();
+    assert_eq!(png_hash, hash);
+    save(&ws, &capture);
+
+    let server = start(Arc::clone(&ws), blobs.path()).await;
+    let addr = server.local_addr();
+
+    // Metadata mode: exact size + sniffed MIME, isError false, no read.
+    let (_, response) = tool_call(addr, None, "get_blob", json!({"hash": png_hash})).await;
+    assert_eq!(response["result"]["isError"], false);
+    let meta = &response["result"]["structuredContent"];
+    assert_eq!(meta["size_bytes"], 3 * 1024 * 1024);
+    assert_eq!(meta["mime_type"], "image/png");
+
+    // Inline mode over the cap: TooLarge without loading the bytes.
+    let (_, response) = tool_call(
+        addr,
+        None,
+        "get_blob",
+        json!({"hash": png_hash, "inline_base64": true}),
+    )
+    .await;
+    assert_eq!(response["result"]["isError"], true);
+    assert_eq!(
+        response["result"]["structuredContent"]["error"],
+        "blob_too_large"
+    );
+
+    // REST streaming still serves the exact bytes.
+    let streamed = get(addr, &format!("/v1/blobs/{png_hash}")).await;
+    assert_eq!(streamed.status(), StatusCode::OK);
+    assert_eq!(body_text(&streamed), big);
     server.shutdown().await.unwrap();
 }
 

@@ -14,7 +14,7 @@ use serde::Serialize;
 use base64::Engine as _;
 use tokio::task;
 
-use essencia_core::domain::TaskStatus;
+use essencia_core::domain::{CaptureKind, TaskStatus};
 use essencia_core::ids::EntityId;
 use essencia_core::workspace::Workspace;
 
@@ -149,9 +149,22 @@ impl LocalApiService {
             .unwrap_or(DEFAULT_CAPTURE_LIMIT)
             .clamp(1, MAX_CAPTURE_LIMIT);
         let cursor = query.cursor.and_then(|raw| EntityId::parse(raw).ok());
-        let kind = query.kind.map(str::to_string);
+        // Unknown kinds are rejected up front (400) instead of walking
+        // the whole DB and returning an empty page.
+        let kind = match query.kind {
+            Some(raw) => Some(
+                CaptureKind::parse(raw)
+                    .ok_or(ApiError::BadRequest("bad_kind"))?
+                    .as_str()
+                    .to_string(),
+            ),
+            None => None,
+        };
         let tag = query.tag.map(|t| t.to_lowercase());
         let since = query.since.map(str::to_string);
+        // Scan at least 64 rows per DB round-trip so heavily filtered
+        // pages do not degenerate into one-row-per-query walks.
+        let batch = (limit + 1).max(64);
         let workspace = Arc::clone(&self.workspace);
         task::spawn_blocking(move || {
             workspace
@@ -160,7 +173,7 @@ impl LocalApiService {
                     let mut cursor_row = cursor;
                     loop {
                         let page = db
-                            .list_captures_page(limit + 1, cursor_row.as_ref())
+                            .list_captures_page(batch, cursor_row.as_ref())
                             .map_err(|_| ApiError::Internal)?;
                         if page.is_empty() {
                             break;
@@ -241,7 +254,9 @@ impl LocalApiService {
     }
 
     /// Active tasks filtered by status (`pending` default, `done`,
-    /// `all`), optionally scoped to one capture, newest first.
+    /// `all`), optionally scoped to one capture, newest first. Callers
+    /// wrap the result as `{ "items": [...] }` so every surface serves
+    /// a JSON object, never a bare array.
     pub async fn list_tasks(&self, query: TasksQuery<'_>) -> Result<Vec<TaskDto>, ApiError> {
         let status = query.status.unwrap_or("pending").to_string();
         let capture_id = query.capture_id.map(str::to_string);
@@ -350,50 +365,100 @@ impl LocalApiService {
             return Err(ApiError::NotFound);
         }
         let path = self.blob_dir.join(hash);
-        let bytes = tokio::fs::read(&path).await.map_err(|err| {
-            if err.kind() == std::io::ErrorKind::NotFound {
-                ApiError::NotFound
-            } else {
-                ApiError::Internal
-            }
-        })?;
+        let bytes = tokio::fs::read(&path).await.map_err(blob_io_error)?;
         Ok(Blob {
             mime_type: mime::sniff_mime(&bytes),
             bytes,
         })
     }
 
-    /// Blob metadata (size + sniffed MIME) without streaming bytes —
-    /// the MCP `get_blob` metadata mode.
+    /// Blob metadata (size + sniffed MIME) without reading the file —
+    /// the MCP `get_blob` metadata mode: filesystem metadata plus a
+    /// 12-byte header sniff only, never the full bytes.
     pub async fn blob_meta(&self, hash: &str) -> Result<BlobMetaDto, ApiError> {
-        let blob = self.resolve_blob(hash).await?;
+        let stat = self.stat_blob(hash).await?;
         Ok(BlobMetaDto {
             hash: hash.to_string(),
-            mime_type: blob.mime_type.to_string(),
-            size_bytes: blob.bytes.len(),
+            mime_type: stat.mime_type.to_string(),
+            size_bytes: stat.size_bytes,
             rest_path: format!("/v1/blobs/{hash}"),
         })
     }
 
-    /// Inline base64 payload for MCP `get_blob`. Blobs above the
-    /// configured cap come back as [`InlineBlob::TooLarge`] carrying
-    /// the metadata; the caller renders that as `isError: true` with
-    /// the REST path as the fallback.
+    /// Inline base64 payload for MCP `get_blob`. The size gate runs on
+    /// filesystem metadata *before* any full read, so oversized blobs
+    /// never enter RAM; they come back as [`InlineBlob::TooLarge`]
+    /// carrying the metadata, which the caller renders as `isError:
+    /// true` with the REST path as the fallback.
     pub async fn blob_inline(&self, hash: &str) -> Result<InlineBlob, ApiError> {
-        let blob = self.resolve_blob(hash).await?;
+        let stat = self.stat_blob(hash).await?;
         let meta = BlobMetaDto {
             hash: hash.to_string(),
-            mime_type: blob.mime_type.to_string(),
-            size_bytes: blob.bytes.len(),
+            mime_type: stat.mime_type.to_string(),
+            size_bytes: stat.size_bytes,
             rest_path: format!("/v1/blobs/{hash}"),
         };
-        if blob.bytes.len() > self.max_inline_blob_bytes {
+        if stat.size_bytes > self.max_inline_blob_bytes {
             return Ok(InlineBlob::TooLarge { meta });
         }
+        let bytes = tokio::fs::read(self.blob_dir.join(hash))
+            .await
+            .map_err(blob_io_error)?;
         Ok(InlineBlob::Data {
-            base64: base64::engine::general_purpose::STANDARD.encode(&blob.bytes),
+            base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
             meta,
         })
+    }
+
+    /// Hash gate -> active-reference gate -> filesystem metadata +
+    /// 12-byte header sniff. Deliberately never reads the full file:
+    /// every documented MIME signature fits in 12 bytes, so the sniff
+    /// is exact without touching the payload.
+    async fn stat_blob(&self, hash: &str) -> Result<BlobStat, ApiError> {
+        if !mime::is_valid_blob_hash(hash) {
+            return Err(ApiError::BadRequest("bad_blob_hash"));
+        }
+        let workspace = Arc::clone(&self.workspace);
+        let owned_hash = hash.to_string();
+        let active = task::spawn_blocking(move || {
+            match workspace.with(|db, _| db.has_active_asset(&owned_hash)) {
+                Ok(result) => result.map_err(|_| ApiError::Internal),
+                Err(_) => Err(ApiError::Internal),
+            }
+        })
+        .await
+        .map_err(|_| ApiError::Internal)?
+        .map_err(|_| ApiError::Internal)?;
+        if !active {
+            return Err(ApiError::NotFound);
+        }
+        let path = self.blob_dir.join(hash);
+        let metadata = tokio::fs::metadata(&path).await.map_err(blob_io_error)?;
+        // Plain std read of at most 12 bytes: no tokio io-util needed,
+        // and the blocking window is bounded by the header size.
+        let mut header = [0u8; 12];
+        let mut file = std::fs::File::open(&path).map_err(blob_io_error)?;
+        let read = std::io::Read::read(&mut file, &mut header).map_err(blob_io_error)?;
+        Ok(BlobStat {
+            mime_type: mime::sniff_mime(&header[..read]),
+            size_bytes: usize::try_from(metadata.len()).unwrap_or(usize::MAX),
+        })
+    }
+}
+
+/// Size + sniffed MIME resolved without reading the payload bytes.
+struct BlobStat {
+    mime_type: &'static str,
+    size_bytes: usize,
+}
+
+/// File I/O failure mapping: missing file is `404`, everything else
+/// is the opaque `500`.
+fn blob_io_error(err: std::io::Error) -> ApiError {
+    if err.kind() == std::io::ErrorKind::NotFound {
+        ApiError::NotFound
+    } else {
+        ApiError::Internal
     }
 }
 
