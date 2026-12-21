@@ -99,10 +99,41 @@ Repo facts verified while writing this ADR:
 ## Consequences
 
 - **Positive:** scriptable read access and MCP agent integration with
-  zero dependency churn; small, fully TCP-tested attack surface (19
-  integration tests on `127.0.0.1:0`).
+  zero dependency churn; small, fully TCP-tested attack surface (27
+  integration tests on `127.0.0.1:0` after the 2026-12-21 audit pass,
+  up from 19 at acceptance).
 - **Negative:** hand-rolled routing and query parsing (bounded,
   covered by tests); blobs are fully buffered in v1 (no streaming);
   MCP sessions are stateless (no resume).
 - **Follow-ups (phases 2–4):** UniFFI `LocalApiHandle`, foreground
   `LocalApiService`, Settings > Local API UI, device verification.
+
+## Implementation status (2026-12-21)
+
+Phases 1–3 are implemented and live-verified:
+
+- **Phase 1** — `crates/essencia-local-api` (commit `6314488`) plus an
+  audit-hardening pass in the working tree: connection semaphore cap
+  (32 concurrent), 10 s header-read timeout (slowloris), MCP method
+  check before body read, nested-path (`/v1/blobs/a/b`) 404s, clamped
+  list/search limits, dynamic `405` Allow message. 27 integration
+  tests passing.
+- **Phase 2** — UniFFI `LocalApiHandle` +
+  `generate_local_api_token` (`crates/essencia-mobile-ffi/src/local_api.rs`);
+  Android `localapi/` package: `LocalApiService` (user-started
+  foreground service, default OFF, no background restart),
+  `LocalApiStore` (Keystore-wrapped token, masked display),
+  `LocalApiStateHolder`. `LocalApiStoreTest` 6/6.
+- **Phase 3** — Settings > Local API page (`SettingsLocalApiPage.kt`),
+  exactly two cards: **Local API server** (run toggle, Loopback/ADB vs
+  LAN reach, port) and **Access** (generate/copy token, copyable MCP
+  client snippet — snippet carries a `<token>` placeholder, never the
+  real secret).
+- **Live verification** — 2026-12-21, Nothing Phone 3a over Tailscale
+  (LAN reach mode): 7/7 REST+MCP checks passed; OpenCode v2.6.4
+  connected, confirmed all six tools, and executed a live `get_stats`.
+  Real-client follow-up (protocol `2026-07-28`): OpenCode's tools/list
+  zod codec requires `ttlMs` and `cacheScope` on every tool descriptor;
+  worked around client-side with `protocol: "legacy"` until the
+  annotations are added server-side.
+- **Phase 4** (write endpoints) remains deferred to a future ADR.

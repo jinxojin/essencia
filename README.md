@@ -13,6 +13,7 @@
   - Reasoning is **off by default** on mobile (configurable under *Settings → Local Models → Engine check & diagnostics → Details* for custom models; always disabled for Lite).
 - **Desktop-parity organization:** Four-tab swipeable shell (**For You**, **Library**, **Search**, **Settings**) with overdue/today/tomorrow/future task buckets, 30-minute opt-in task reminder alarms, FTS5 full-text search, collections, inline editing, Trash with 30-day retention & restore, and home-screen widgets.
 - **Encrypted Peer Sync (`ESSA2:`):** Direct device-to-device `iroh` QUIC sync with mDNS LAN discovery, QR pairing (`ESSA2:`, legacy `ESSA1:` still decodes), vault-conflict resolution (merge or wipe), BLAKE3 content-addressed media blobs, synced image/audio/relay preferences, foreground `SyncService` with cancelable notification, and opt-in periodic background Wi-Fi sync (`JobScheduler`, persisted across reboot). Real phone↔desktop LAN pairing + sync convergence verified 2026-12-13 (108 captures / 37 tasks on the maintainer network).
+- **Local read-only API for agents (ADR-0105):** an opt-in, strictly read-only HTTP + MCP endpoint served on-device from the phone (`crates/essencia-local-api`, hyper, zero new dependencies) — REST `/v1/{health,stats,captures,tasks,search,blobs}` plus MCP Streamable HTTP `POST /mcp` with six read-only tools (`list_captures`, `get_capture`, `list_tasks`, `search`, `get_blob`, `get_stats`), bearer-token auth, and a copyable client snippet in Settings → Local API. Loopback-only or reachable on the LAN; live-verified with an MCP agent over Tailscale (see `docs/DEVICE_VERIFICATION.md`).
 - **Portable Backup & Self-Updater:** Export/import-merge folders containing Markdown notes, lossless `backup.json`, and optional `media/<hash>` sidecars; manual checksum-verified APK updates from GitHub Releases.
 
 ## On-Device Models (Settings → Local Models)
@@ -48,7 +49,8 @@ crates/essencia-core/          Shared Rust core (UniFFI-exposed)
   migrations/                  0001..0007 shared with desktop, 0008 sync
 crates/essencia-transport/     Sealed-byte transports (iroh P2P, mDNS LAN, blobs)
 crates/essencia-inference/     On-device AI (llama.cpp + whisper.cpp, Prompt v8c)
-crates/essencia-mobile-ffi/    Android bridge cdylib (records, whisper_dlopen, inference, transport)
+crates/essencia-local-api/     Read-only local HTTP + MCP endpoint (hyper, ADR-0105)
+crates/essencia-mobile-ffi/    Android bridge cdylib (records, whisper_dlopen, inference, transport, LocalApiHandle)
 crates/essencia-whisper-ffi/   whisper.cpp facade cdylib (dlopened, ADR-0008)
 android/                       Kotlin + Jetpack Compose shell
   app/src/main/java/dev/essencia/mobile/
@@ -58,7 +60,8 @@ android/                       Kotlin + Jetpack Compose shell
     home/                      For You, CaptureProcessor, reminders, inspector
     library/                   Library grid, collections, Trash, VoiceMemoPlayer
     models/                    ModelCatalog, ModelDownloader, ModelsController, Import
-    setup/                     Drill-down Settings pages (Appearance/Local Models/Capture/Storage/Sync/About)
+    localapi/                  LocalApiService/Store/StateHolder (ADR-0105)
+    setup/                     Drill-down Settings pages (Appearance/Local Models/Capture/Storage/Sync/Local API/About)
     sync/                      AutoSync, SyncService, BackgroundSyncScheduler, QR pairing
     widget/                    Next Task & Capture Shortcuts widgets, app shortcuts
 docs/                          Principles, architecture, sync protocol, ADR index

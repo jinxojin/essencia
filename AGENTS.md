@@ -151,8 +151,11 @@ crates/
   essencia-transport/        sealed-byte transport (iroh + LAN discovery)
   essencia-inference/        prompt/pipeline/WAV (pure) + native llama/whisper
                              behind native-llama/native-whisper features
-  essencia-mobile-ffi/       Android bridge cdylib (UniFFI TransportHandle;
-                             `native` feature links llama.cpp text engine)
+  essencia-local-api/        read-only local HTTP + MCP endpoint on hyper
+                             (zero new deps; REST /v1/* + MCP /mcp, ADR-0105)
+  essencia-mobile-ffi/       Android bridge cdylib (UniFFI TransportHandle
+                             + LocalApiHandle; `native` feature links llama.cpp
+                             text engine)
   essencia-whisper-ffi/      whisper.cpp facade cdylib, dlopened by the
                              bridge (separate ggml copy — ADR-0008 slice 4)
 android/app/src/main/java/dev/essencia/mobile/
@@ -177,11 +180,13 @@ android/app/src/main/java/dev/essencia/mobile/
   search/                    SearchScreen (result rows for the scaffold-owned
                              query; the field itself is the bottom dock's
                              search-input mode, ADR-0016)
-  setup/                     SettingsScreen: grouped menu (Appearance / Local AI /
-                             Capture / Storage / Sync / About) with per-group
-                             drill-down detail pages, desktop settings anatomy
-                             (ADR-0014); Trash, Models and Pairing are
-                             sub-screens reached from here
+  setup/                     SettingsScreen: grouped menu (Appearance / Local
+                             Models / Capture / Storage / Sync / Local API /
+                             About) with per-group drill-down detail pages,
+                             desktop settings anatomy (ADR-0014); Trash, Models
+                             and Pairing are sub-screens reached from here
+  localapi/                  LocalApiService/Store/StateHolder — user-started
+                             foreground read-only HTTP + MCP server (ADR-0105)
   assistant/                 VoiceInteractionService trio (ADR-0012)
   trash/                     Trash screen (restore/purge)
   sync/                      foreground SyncService + state holder

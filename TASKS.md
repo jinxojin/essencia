@@ -405,6 +405,22 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   form / Open gap / Deliberate divergence / Desktop- or
   mobile-only, with a pre-feature decision checklist; keep its
   rows updated in the same commit as cross-platform features.
+- [x] **Local read-only HTTP + MCP endpoint (ADR-0105) Phases 1–3** ✅
+  2026-12-21: `crates/essencia-local-api` (hyper, zero new deps) — REST
+  `/v1/*` + MCP `POST /mcp` with six read-only tools (`list_captures`,
+  `get_capture`, `list_tasks`, `search`, `get_blob`, `get_stats`), core
+  `Database::search_tasks` + `Database::has_active_asset`, bearer-token
+  auth; audit hardening pass (connection cap, header-read timeout,
+  clamped limits, nested-path 404s) — 27 integration tests passing.
+  Phase 2: UniFFI `LocalApiHandle` + Android `localapi/` foreground
+  `LocalApiService` (default OFF) / `LocalApiStore` / `LocalApiStateHolder`
+  (`LocalApiStoreTest` 6/6). Phase 3: Settings > Local API two-card page
+  (`SettingsLocalApiPage.kt`). Live-verified 2026-12-21 on Nothing Phone
+  3a over Tailscale: 7/7 REST+MCP checks; OpenCode v2.6.4 confirmed all
+  six tools + live `get_stats`. Remaining: OpenCode `2026-07-28`
+  tools/list descriptors need `ttlMs`/`cacheScope` annotations (client
+  currently pinned to `protocol: "legacy"`); phase 4 (write endpoints)
+  needs a future ADR.
 
 ## Release — v1.0 blockers
 

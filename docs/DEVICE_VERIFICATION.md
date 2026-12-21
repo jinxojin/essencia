@@ -197,6 +197,32 @@ The page is now exactly four cards — **Active model** (Lite `Qwen3.5-0.8B Q6_K
   paired on the fresh DB. (Destructive — run only against a
   disposable/backup-backed workspace.)
 
+## Local API — Settings > Local API (ADR-0105)
+
+The page is exactly two cards — **Local API server** (Run server toggle as
+a visible foreground service, default OFF; Reach: Loopback/ADB vs LAN;
+port) and **Access** (generate/copy bearer token, masked display; copyable
+MCP client snippet with a `<token>` placeholder — the real token is copied
+separately).
+
+- [x] **Live REST + MCP over Tailscale (LAN reach)** *(2026-12-21)*: on
+  Nothing Phone 3a, the server bound LAN mode and all 7 REST+MCP checks
+  passed against `http://<phone-ip-or-tailscale-ip>:<port>` with
+  `Authorization: Bearer <token>` (health/stats/captures/tasks/search/
+  blob + `POST /mcp` initialize/tools/list/tools/call).
+- [x] **OpenCode v2.6.4 as MCP client** *(2026-12-21)*: connected via a
+  Streamable HTTP `mcpServers` entry pointing at `http://<phone-ip-or-tailscale-ip>:<port>/mcp`;
+  all six tools listed (`list_captures`, `get_capture`, `list_tasks`,
+  `search`, `get_blob`, `get_stats` — the stats tool is named `get_stats`,
+  not `workspace_stats`) and a live `get_stats` call returned real vault
+  counts. **Follow-up:** OpenCode's tools/list zod codec requires
+  `ttlMs` and `cacheScope` on descriptors for protocol `2026-07-28`;
+  worked around client-side with `protocol: "legacy"` until the
+  annotations are added server-side.
+- [ ] **Finger-pass rows**: token generate/copy round trip, masked token
+  display, snippet host/port updates with Reach mode, server-stop
+  behaviour on toggle-off, loopback-mode refusal from another device.
+
 ## Task reminders (ADR-0099)
 
 - [x] **Opt-in flow**: Settings → Capture → Task reminders on →
@@ -275,6 +301,7 @@ The page is now exactly four cards — **Active model** (Lite `Qwen3.5-0.8B Q6_K
 
 | Date | Build | Device | Rows passed | Notes |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | working tree on top of `6314488` (ADR-0105 Phases 1–3 + audit fixes) | Nothing Phone 3a (A059, Android 17) | Local API live checks 7/7 (REST + MCP) + OpenCode v2.6.4 six tools + live `get_stats` | LAN-reach bind over Tailscale; bearer token via `<token>` placeholder (never committed). OpenCode `2026-07-28` tools/list requires `ttlMs`/`cacheScope` — client pinned to `protocol: "legacy"` until added. Finger-pass UI rows pending. |
 | 2026-12-20 | `3c0a481` / `a5e1d68`+`b0748d2` (device-bench harness, release-native arm64 `.so` in `assembleDebug`) | Nothing Phone 3a (A059, Android 17) | llama.cpp suite 7/7 + LiteRT-LM suite 6/6 + honest missing-bundle negative | Headless `adb` sweeps (`tools/device_bench/runs/`). llama.cpp: `miss`/`ram`/`disk` prefix tiers all proven (cold 13008 ms prefill → warm RAM 2265 ms in one pid; post-force-stop disk restore 585 ms), `stage2_attempts` honest 0/1/2, pid 11429→14147 changed only on the runner's own `am force-stop`; earlier `reddit_dark_warm` disk hit diagnosed as OS LMKD pressure, not an in-app bug (`20261220-205040/DIAGNOSIS.md`). LiteRT-LM (Gemma 4 E2B `.litertlm`): warm reuse 54.7 s → 37.6 s, cold-reload 23.4 s, `stage1_gate` populated, LiteRT `timings` null/`"n/a"`, missing bundle → honest `ok=false` error (`20261220-202000/`). Settings > Local Models visual check deferred — screen locked during the runs. |
 | 2026-12-15 | `987c382` (dogfood `android-debug-2026-12-15-widget-dark-glyph-size`) | Nothing phone (A059, Android 17) | Homescreen widgets & shortcuts — all rows | Maintainer-verified on device across the ADR-0097 saga (`f469623`→`987c382`): theme flips, launch-task hygiene (trampoline affinity + `CLEAR_TASK` morph), adaptive dark shortcut icons at final glyph size. |
 | 2026-12-15 | `0.1.10`/`0.1.11` releases (10110/10111) + spike dev builds | Nothing phone (A059, Android 17) | Capture gestures (hold-to-talk, hold-off, text-never-arms, per-gesture presets, single-press freeing), meter (5x retest pending on 0.1.11 — user verdict good), capture page org, clipboard text/image/toggle, viewer pinch, voice player, orbit feel, crop drag, deep search, For You source, inspector parity, collections local, engine config, pack box, existence re-check, manage imported, create preset, rename/delete preset, reminders opt-in/T-30 fire/never-notifies, themes (Extra Dark, Light+system-dark), composer bars | Maintainer finger/ear pass. Notes: T-30 fired exactly at due−30 (task due 19:05, fired 18:35) after a power-hold reboot incident earlier (Android ~10s power-hold forced reboot → ADR-0102 tap-to-talk). Sensitive-clip sub-check unexercised (no password-manager clip handy). Deep paging/library-scroll deferred (needs >50 active captures; workspace ~9). Migration n/a on current installs. Vault merge still pending (post-reinstall re-pair). Delete-referenced-custom + picker-kind probe + manage redesign + entry-bar transparency: fixes built after 0.1.11, retest on next tag. No due-time editing exists in mobile UI (recorded gap). |
