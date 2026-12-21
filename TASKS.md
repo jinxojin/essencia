@@ -148,8 +148,11 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   the wasted final forward pass; vision encoder + Whisper get the batch
   count (`max(threads_batch, threads)`); calibration persists per-config
   through the FFI (`BenchOutcomeFfi.threadsBatch`,
-  `ProcessCaptureRequestFfi.textThreadsBatch`). On-device calibration
-  check pending (no device attached).
+  `ProcessCaptureRequestFfi.textThreadsBatch`). Device attached
+  2026-12-20: the full llama.cpp sweep (7/7, Nothing Phone 3a A059)
+  verified the pipeline end-to-end that day; the engine-check
+  split-candidate summary itself stays a manual finger check
+  (DEVICE_VERIFICATION).
 - [x] Lite vision resolution + Stage-1 discard guard ✅ 2026-12-20:
   `MAX_IMAGE_SIDE` 896→1344 (pixel budget stays 896²) so tall 20:9
   screenshots scale by the pixel cap (~599×1339) instead of being
@@ -157,7 +160,9 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   deterministic `VisionGate::is_likely_false_discard()` rescue
   (URL marker / dense prose / scene-named content overrides a
   lockscreen/homescreen mislabel, desktop gate unchanged). On-device
-  regression check pending.
+  2026-12-20: both sweeps exercised the Stage-1 gate (lockscreen
+  short-circuit `stage2_attempts=0`, LiteRT rows carry full
+  `stage1_gate`); tall-screenshot sharpness stays a manual check.
 - [x] Persistent identity: device secret + vault key AES-GCM-wrapped under
   Android Keystore key (`DeviceIdentityStore`), on-disk `essencia.db`;
   JVM-tested cipher round-trip/tamper/wrong-key.
@@ -219,8 +224,11 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   the UniFFI `ExternalLlmDriver` bridge (`LiteRtEngineDriver`,
   GPU→CPU fallback, whisper keeps audio); one-tap fallback back
   to Stable on missing model / init failure. Mobile-only
-  (DESIGN_SYNC "Inference engine selector" row). Device
-  verification of the LiteRT path still pending.
+  (DESIGN_SYNC "Inference engine selector" row). Device verified
+  ✅ 2026-12-20: LiteRT-LM sweep 6/6 pass on Nothing Phone 3a A059
+  (Gemma 4 E2B cold 54.7 s → warm 37.6 s → cold-reload 23.4 s) plus
+  the honest missing-bundle negative (`ok=false` error JSON) —
+  `tools/device_bench/runs/20261220-202000/`.
 - [x] Settings > Local Models 4-card simplification ✅ 2026-12-21:
   Stable llama.cpp / Experimental LiteRT-LM / Speech / Vision
   cards with automatic engine routing; preset-card, model-pack,
@@ -250,7 +258,7 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
    catalog GGUF id / `gemma4-e2b-experimental` / installed `.litertlm`
    name) and runs the experimental branch via a process-scoped
    `LiteRtEngineDriver` + `processAndApplyCaptureWithDriver`
-   (`cacheDir/litert_cache`, released on `clear_cache`/switch/`onDestroy`;
+   (`cacheDir/litert_cache`; process-scoped — released on `clear_cache`, engine/bundle switch, or process kill (`am force-stop`), never on `onDestroy`;
    missing bundle = honest error JSON); result JSON gains `engine` +
    `model` (LiteRT rows: null prefix timings, `"n/a"` source, reset
    telemetry per case). Runner: `--suite {llama,litert}` with

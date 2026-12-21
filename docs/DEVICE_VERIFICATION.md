@@ -106,37 +106,46 @@ the maintainer's eyeball/ear verdict, dated, against a build
   lands in Search prefilled, and Edit → Save persists title/body
   (blank title keeps the old title; Cancel discards).
 
-## Models & presets (ADR-0081/0082/0083/0084)
+## Models — Settings > Local Models (ADR-0081/0082/0083/0084; page renamed from "Local AI" 2026-12-21, internal name `SettingsLocalAiPage` unchanged)
 
-- [x] **Local AI density (ADR-0083)**: the whole Local AI page reads
+The page is now exactly four cards — **Active model** (Lite `Qwen3.5-0.8B Q6_K` on llama.cpp / Recommended `Gemma 4 E2B` `.litertlm` on LiteRT-LM / custom file tiers, engine derived from the selected file via `engineForModelFile`), **Speech recognition** (Whisper), **Engine check & diagnostics** (Run check + Details holding the processing switches and advanced engine configuration), and **Custom import & storage** (`.gguf`/`.litertlm`/`.bin`). The preset card, "Model packs" box, and presets section were removed in the 2026-12-21 simplification; items marked *(historical)* passed against the pre-simplification UI — re-verify on the current cards next finger pass.
+
+- [x] **Local Models density (ADR-0083)** *(historical — passed on the pre-simplification "Local AI" page)*: the page reads
   tighter — cards pad `md`, divider groups are `sm`+hairline+`sm`
   (switches, Active models, pack grid, imported files); nothing
   feels airy or clipped at largest font scale, chevrons/buttons
   keep 48dp targets.
-- [x] **Engine configuration (ADR-0084/0085)**: starts collapsed
+- [x] **Engine configuration (ADR-0084/0085)** *(historical pass —
+  the panel now lives in Engine check & diagnostics → Details)*: starts collapsed
   ("Advanced" header; "Customised" once any value changes); extra
   instructions visibly steer a processed capture (e.g. short
   titles); Context 16,384 on a very long note still completes;
   Reset to defaults restores Auto/0.1/empty and processing is
   unchanged.
 
-- [x] **Combined pack box (ADR-0082)**: one "Model packs" card —
+- [x] **Combined pack box (ADR-0082)** *(historical — the "Model packs"
+  box was removed in the 2026-12-21 Local Models simplification;
+  Lite/Recommended/custom tiers are flat rows now)*: one "Model packs" card —
   "Lite selected" greyed beside "Use Standard"; the single chevron
   expands both packs' models in two columns (Lite | Standard) as
   aligned grid rows — Download/Delete buttons line up across the
   columns, installed models show Delete only (no "Installed"
   label); "Use Standard" auto-expands and downloads sequentially
   (do not trigger the 2.1 GB live unless intended).
-- [x] **Existence re-check (ADR-0082)**: delete a pack model file
+- [x] **Existence re-check (ADR-0082)** *(historical — pack box removed
+  2026-12-21; re-verify the equivalent on the current tier rows)*: delete a pack model file
   outside the app (or via its Delete button), then run the engine
   check / collapse+expand the pack box — the cell flips to
   Download at the next check.
-- [x] **Manage imported files (ADR-0082)**: Custom models card shows
+- [x] **Manage imported files (ADR-0082)** *(historical — now the
+  "Custom import & storage" card)*: Custom models card shows
   "Manage imported files" + count collapsed; expanding lists each
   imported file (kind · size, used-by line, Delete); empty state
   shows only when expanded with zero files.
 
-- [x] **Create preset**: slots start empty; Change → picker lists
+- [x] **Create preset** *(historical — presets section removed
+  2026-12-21; custom files are picked from the Active model card
+  tiers now)*: slots start empty; Change → picker lists
   only installed files for that task (vision shows the match hint);
   pick custom text + speech (+ projector), activate, and the engine
   check **auto-runs** for the new preset.
@@ -146,12 +155,17 @@ the maintainer's eyeball/ear verdict, dated, against a build
   the symmetric `1t/2t/4t` runs, and the persisted summary should read
   `cpu · Nd/Mp thread(s)` when the split wins.
 - [ ] **Migration**: with a legacy “Use for …” override set from the
-  old build, upgrade → a “My models” preset is active with the same
-  effective models; bench summary carried over.
+  old build, upgrade → the previously active model stays active with
+  the same effective models; bench summary carried over. (Legacy
+  "My models" preset UI removed 2026-12-21 — re-verify against the
+  current tier rows on next upgrade test.)
 - [ ] **Delete referenced custom**: delete a file used by a preset →
   confirm lists the preset/slots; slots clear; Active models shows
   “None”, and a file deleted outside the app shows “(missing)”.
-- [x] **Rename/delete preset**: duplicate name rejected inline;
+  (Presets removed 2026-12-21 — re-verify the equivalent on the
+  Active model card's custom tier rows.)
+- [x] **Rename/delete preset** *(historical — presets section removed
+  2026-12-21)*: duplicate name rejected inline;
   deleting the active preset falls back to the last builtin pack.
 
 ## Pairing & sync (ADR-0007/0088)
@@ -261,5 +275,6 @@ the maintainer's eyeball/ear verdict, dated, against a build
 
 | Date | Build | Device | Rows passed | Notes |
 | --- | --- | --- | --- | --- |
+| 2026-12-20 | `3c0a481` / `a5e1d68`+`b0748d2` (device-bench harness, release-native arm64 `.so` in `assembleDebug`) | Nothing Phone 3a (A059, Android 17) | llama.cpp suite 7/7 + LiteRT-LM suite 6/6 + honest missing-bundle negative | Headless `adb` sweeps (`tools/device_bench/runs/`). llama.cpp: `miss`/`ram`/`disk` prefix tiers all proven (cold 13008 ms prefill → warm RAM 2265 ms in one pid; post-force-stop disk restore 585 ms), `stage2_attempts` honest 0/1/2, pid 11429→14147 changed only on the runner's own `am force-stop`; earlier `reddit_dark_warm` disk hit diagnosed as OS LMKD pressure, not an in-app bug (`20261220-205040/DIAGNOSIS.md`). LiteRT-LM (Gemma 4 E2B `.litertlm`): warm reuse 54.7 s → 37.6 s, cold-reload 23.4 s, `stage1_gate` populated, LiteRT `timings` null/`"n/a"`, missing bundle → honest `ok=false` error (`20261220-202000/`). Settings > Local Models visual check deferred — screen locked during the runs. |
 | 2026-12-15 | `987c382` (dogfood `android-debug-2026-12-15-widget-dark-glyph-size`) | Nothing phone (A059, Android 17) | Homescreen widgets & shortcuts — all rows | Maintainer-verified on device across the ADR-0097 saga (`f469623`→`987c382`): theme flips, launch-task hygiene (trampoline affinity + `CLEAR_TASK` morph), adaptive dark shortcut icons at final glyph size. |
 | 2026-12-15 | `0.1.10`/`0.1.11` releases (10110/10111) + spike dev builds | Nothing phone (A059, Android 17) | Capture gestures (hold-to-talk, hold-off, text-never-arms, per-gesture presets, single-press freeing), meter (5x retest pending on 0.1.11 — user verdict good), capture page org, clipboard text/image/toggle, viewer pinch, voice player, orbit feel, crop drag, deep search, For You source, inspector parity, collections local, engine config, pack box, existence re-check, manage imported, create preset, rename/delete preset, reminders opt-in/T-30 fire/never-notifies, themes (Extra Dark, Light+system-dark), composer bars | Maintainer finger/ear pass. Notes: T-30 fired exactly at due−30 (task due 19:05, fired 18:35) after a power-hold reboot incident earlier (Android ~10s power-hold forced reboot → ADR-0102 tap-to-talk). Sensitive-clip sub-check unexercised (no password-manager clip handy). Deep paging/library-scroll deferred (needs >50 active captures; workspace ~9). Migration n/a on current installs. Vault merge still pending (post-reinstall re-pair). Delete-referenced-custom + picker-kind probe + manage redesign + entry-bar transparency: fixes built after 0.1.11, retest on next tag. No due-time editing exists in mobile UI (recorded gap). |

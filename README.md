@@ -9,22 +9,22 @@
 
 - **Fast capture anywhere:** Essential Key press patterns (single, double, triple, press-and-hold), volume-down shortcut, assistant action, Quick Settings tile, launcher shortcuts, share-sheet intake (`text/plain` & images), clipboard suggestions, and a **native system overlay composer** — screenshot/crop/voice over whatever is on screen, hosted in a `TYPE_ACCESSIBILITY_OVERLAY` window or the assistant's `TYPE_VOICE_INTERACTION` session with zero-copy in-memory bitmap handoff (ADR-0103; the standalone composer activity remains the fallback for tiles/widgets/share intents).
 - **On-device local AI (Prompt v9c + 2-stage vision gate + dual engine):** Automatic foreground processing queue with atomic claim-before-inference, deterministic offline fallback when no model is installed, GGUF v2/v3 & `.litertlm` custom model import, an on-device **Engine check** benchmark that calibrates split decode/prefill thread counts per model config, and in-memory `SYSTEM_PROMPT` state-snapshot caching for `llama.cpp` (preserving KV cache and Qwen 3.5 recurrent state).
-  - **Lite** and **Standard** curated model packs (`Qwen 3.5` + fp16 vision projector + `Whisper` ggml), plus opt-in experimental **LiteRT-LM** (`Gemma 4 E2B` with MTP speculative decoding).
-  - Reasoning is **off by default** on mobile (configurable under *Settings → Local AI → Engine configuration (Advanced)* for Standard/Custom; always disabled for Lite).
+  - **Settings → Local Models** four cards: **Active model** tiers — **Lite** (`Qwen3.5-0.8B-Q6_K.gguf` + fp16 vision projector on `llama.cpp`) and **Recommended** (`Gemma 4 E2B` `.litertlm` on **LiteRT-LM**, GPU + MTP speculative decoding) plus any imported custom file — **Speech recognition** (Whisper), **Engine check & diagnostics**, and **Custom import & storage** (`.gguf`/`.litertlm`/`.bin`, engine routed automatically by extension). The **Standard** 2B pack definition remains in `ModelCatalog` for Desktop parity but is no longer a Settings card.
+  - Reasoning is **off by default** on mobile (configurable under *Settings → Local Models → Engine check & diagnostics → Details* for custom models; always disabled for Lite).
 - **Desktop-parity organization:** Four-tab swipeable shell (**For You**, **Library**, **Search**, **Settings**) with overdue/today/tomorrow/future task buckets, 30-minute opt-in task reminder alarms, FTS5 full-text search, collections, inline editing, Trash with 30-day retention & restore, and home-screen widgets.
 - **Encrypted Peer Sync (`ESSA2:`):** Direct device-to-device `iroh` QUIC sync with mDNS LAN discovery, QR pairing (`ESSA2:`, legacy `ESSA1:` still decodes), vault-conflict resolution (merge or wipe), BLAKE3 content-addressed media blobs, synced image/audio/relay preferences, foreground `SyncService` with cancelable notification, and opt-in periodic background Wi-Fi sync (`JobScheduler`, persisted across reboot). Real phone↔desktop LAN pairing + sync convergence verified 2026-12-13 (108 captures / 37 tasks on the maintainer network).
 - **Portable Backup & Self-Updater:** Export/import-merge folders containing Markdown notes, lossless `backup.json`, and optional `media/<hash>` sidecars; manual checksum-verified APK updates from GitHub Releases.
 
-## On-Device Model Packs
+## On-Device Models (Settings → Local Models)
 
-Downloaded on demand from *Settings → Local AI* (with HTTP `Range` resume and SHA-256 verification):
+Downloaded on demand from *Settings → Local Models* (with HTTP `Range` resume and SHA-256 verification):
 
-| Pack | Text / Vision LLM | Vision Projector | Speech-to-Text | Reasoning |
+| Tier / card | Text / Vision LLM | Vision Projector | Speech-to-Text | Reasoning |
 | :--- | :--- | :--- | :--- | :--- |
-| **Lite** | `Qwen3.5-0.8B-Q6_K.gguf` | `mmproj-Qwen3.5-0.8B-F16.gguf` | `ggml-base-q5_1.bin` | Always off |
-| **Standard** | `Qwen3.5-2B-Q4_K_M.gguf` | `mmproj-Qwen3.5-2B-F16.gguf` | `ggml-small-q5_1.bin` | Off by default (opt-in) |
+| **Lite** (`llama.cpp`) | `Qwen3.5-0.8B-Q6_K.gguf` | `mmproj-Qwen3.5-0.8B-F16.gguf` | `ggml-base-q5_1.bin` | Always off |
+| **Recommended** (`LiteRT-LM`, GPU + MTP) | `gemma-4-E2B-it.litertlm` (UI copy: best accuracy & OCR) | — | — | — |
 
-Custom `.gguf` LLMs, vision projectors, and Whisper `.bin` files can also be imported (GGUF v2/v3 headers probed).
+Custom `.gguf` LLMs, vision projectors, Whisper `.bin`, and LiteRT-LM `.litertlm` files can also be imported (GGUF v2/v3 headers probed) — the engine routes automatically by extension: `.gguf` → `llama.cpp`, `.litertlm` → `LiteRT-LM`. The **Standard** 2B pack (`Qwen3.5-2B-Q4_K_M.gguf` + `mmproj-Qwen3.5-2B-F16.gguf` + `ggml-small-q5_1.bin`) remains defined in `ModelCatalog` for Desktop parity but is not a Settings card.
 
 *(For comparison, **Essencia Desktop** shares Lite and Standard and upgrades Quality to `Qwen3.5-4B-Q4_K_M.gguf` + `mmproj-Qwen3.5-4B-F16.gguf` + `ggml-large-v3-turbo-q8_0.bin`.)*
 
@@ -58,7 +58,7 @@ android/                       Kotlin + Jetpack Compose shell
     home/                      For You, CaptureProcessor, reminders, inspector
     library/                   Library grid, collections, Trash, VoiceMemoPlayer
     models/                    ModelCatalog, ModelDownloader, ModelsController, Import
-    setup/                     Drill-down Settings pages (Appearance/Local AI/Capture/Storage/Sync/About)
+    setup/                     Drill-down Settings pages (Appearance/Local Models/Capture/Storage/Sync/About)
     sync/                      AutoSync, SyncService, BackgroundSyncScheduler, QR pairing
     widget/                    Next Task & Capture Shortcuts widgets, app shortcuts
 docs/                          Principles, architecture, sync protocol, ADR index
