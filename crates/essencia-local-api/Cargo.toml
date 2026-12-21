@@ -1,6 +1,6 @@
 [package]
 name = "essencia-local-api"
-description = "Read-only local HTTP + MCP endpoint over the shared workspace (ADR-0105): zero-axum hyper 1.13.1, no new crates.io deps"
+description = "Local HTTP + MCP endpoint over the shared workspace (ADR-0105 read-only, ADR-0106 opt-in mutable scopes): zero-axum hyper 1.13.1, no new crates.io deps"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,11 +11,15 @@ repository.workspace = true
 # Zero new crates.io packages: every dependency below is already
 # pinned in the workspace lockfile (ADR-0105). `bytes`, `http`,
 # `http-body-util`, `hyper`, `hyper-util`, and `subtle` enter via the
-# iroh transport graph at the exact locked versions.
+# iroh transport graph at the exact locked versions. `chrono` is the
+# workspace pin already locked via `essencia-core`'s `store` feature
+# (ADR-0106 uses it only for the floating-local default `created_at`,
+# the same clock `SyncEngine::trash_capture` stamps with).
 [dependencies]
 essencia-core = { path = "../essencia-core", default-features = false, features = ["store"] }
 base64.workspace = true
 bytes = "1.12"
+chrono.workspace = true
 http = "1.6"
 http-body-util = "0.1"
 hyper = { version = "1.13", features = ["client", "http1", "server"] }

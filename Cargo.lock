@@ -867,6 +867,7 @@ version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "chrono",
  "essencia-core",
  "http",
  "http-body-util",

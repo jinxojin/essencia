@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use essencia_core::domain::{Capture, CaptureLink, Task};
+use essencia_core::domain::{Capture, CaptureLink, Collection, Task};
 
 /// One capture as lists and search results expose it (no body, no
 /// transcript, no blob bytes — just pointers).
@@ -139,6 +139,62 @@ pub struct BlobMetaDto {
     pub rest_path: String,
 }
 
+/// One collection (ADR-0106 `list_collections`): id, name, kind, and
+/// the smart-collection rule expression when present.
+#[derive(Serialize)]
+pub struct CollectionDto {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub rule: Option<String>,
+}
+
+impl CollectionDto {
+    pub fn from_collection(collection: &Collection) -> Self {
+        Self {
+            id: collection.id.to_string(),
+            name: collection.name.clone(),
+            kind: collection.kind.as_str().to_string(),
+            rule: collection.rule.clone(),
+        }
+    }
+}
+
+/// One trashed capture (ADR-0106 `list_trashed_captures`): the summary
+/// fields plus the floating-local trash stamp.
+#[derive(Serialize)]
+pub struct TrashedCaptureDto {
+    #[serde(flatten)]
+    pub summary: CaptureSummaryDto,
+    pub trashed_at: Option<String>,
+}
+
+impl TrashedCaptureDto {
+    pub fn from_capture(capture: &Capture) -> Self {
+        Self {
+            summary: CaptureSummaryDto::from_capture(capture),
+            trashed_at: capture.trashed_at.clone(),
+        }
+    }
+}
+
+/// `DELETE /v1/captures/{id}` result: the capture is in Trash (soft
+/// delete, restorable) — never a hard tombstone.
+#[derive(Serialize)]
+pub struct TrashResultDto {
+    pub id: String,
+    pub trashed: bool,
+    pub trashed_at: Option<String>,
+}
+
+/// `DELETE /v1/tasks/{id}` / `DELETE /v1/collections/{id}` result:
+/// tombstoned via the sync engine, never hard-deleted.
+#[derive(Serialize)]
+pub struct DeletedDto {
+    pub id: String,
+    pub deleted: bool,
+}
+
 /// Machine-readable failure shared by both surfaces: rendered as
 /// `{"error": "<machine_code>", "message": "<human-safe text>"}`.
 /// Messages are static strings this crate controls — never internal
@@ -151,6 +207,10 @@ pub enum ApiError {
     /// Known id/hash with no active row or file behind it.
     #[error("not found")]
     NotFound,
+    /// The operation's opt-in scope (ADR-0106) is disabled; carries
+    /// the required scope name (`write`, `update`, or `delete`).
+    #[error("scope disabled: {0}")]
+    ScopeDisabled(&'static str),
     /// Anything else (storage/IO); deliberately opaque.
     #[error("internal error")]
     Internal,
@@ -162,6 +222,7 @@ impl ApiError {
         match self {
             Self::BadRequest(_) => 400,
             Self::NotFound => 404,
+            Self::ScopeDisabled(_) => 403,
             Self::Internal => 500,
         }
     }
@@ -171,7 +232,16 @@ impl ApiError {
         match self {
             Self::BadRequest(_) => "bad_request",
             Self::NotFound => "not_found",
+            Self::ScopeDisabled(_) => "scope_disabled",
             Self::Internal => "internal_error",
+        }
+    }
+
+    /// The scope an [`ApiError::ScopeDisabled`] demands, if any.
+    pub fn required_scope(&self) -> Option<&'static str> {
+        match self {
+            Self::ScopeDisabled(scope) => Some(scope),
+            _ => None,
         }
     }
 
@@ -181,16 +251,52 @@ impl ApiError {
             Self::BadRequest(detail) => match *detail {
                 "blank_query" => "query parameter 'q' must not be blank",
                 "bad_blob_hash" => "blob hash must be 64 lowercase hex characters",
+                "bad_json" => "request body must be a JSON object",
+                "title_required" => "a title or non-empty body is required",
+                "title_too_long" => "title must be at most 500 characters",
+                "body_too_large" => "body must be at most 64 KiB",
+                "bad_kind" => "kind must be one of note or web",
+                "too_many_tags" => "at most 32 tags are allowed",
+                "too_many_links" => "at most 32 links are allowed",
+                "bad_link" => "link url must be non-empty and at most 2048 characters",
+                "too_many_collections" => "at most 32 collection ids are allowed",
+                "bad_collection_id" => "collection ids must reference live collections",
+                "bad_created_at" => "created_at must be YYYY-MM-DDTHH:MM:SS",
+                "bad_due_at" => "due_at must be YYYY-MM-DDTHH:MM:SS",
+                "bad_capture_id" => "capture_id must be an entity id",
+                "unknown_capture" => "capture_id must reference an active capture",
+                "name_required" => "name must not be blank",
+                "name_too_long" => "name must be at most 120 characters",
+                "no_fields" => "at least one field is required",
+                "bad_status" => "status must be one of upcoming, pending, done, completed",
+                "cannot_delete_smart_collection" => "smart collections cannot be deleted",
                 _ => "bad request",
             },
             Self::NotFound => "resource not found",
+            Self::ScopeDisabled(scope) => match *scope {
+                "write" => "this endpoint requires the write scope to be enabled",
+                "update" => "this endpoint requires the update scope to be enabled",
+                "delete" => "this endpoint requires the delete scope to be enabled",
+                _ => "this endpoint requires an opt-in scope to be enabled",
+            },
             Self::Internal => "internal error",
         }
     }
 
-    /// The exact JSON body sent on the wire.
+    /// The exact JSON body sent on the wire. Scope errors carry the
+    /// extra `required_scope` field (both surfaces render it).
     pub fn json_body(&self) -> String {
-        serde_json::json!({ "error": self.code(), "message": self.message() }).to_string()
+        match self.required_scope() {
+            Some(scope) => serde_json::json!({
+                "error": self.code(),
+                "message": self.message(),
+                "required_scope": scope,
+            })
+            .to_string(),
+            None => {
+                serde_json::json!({ "error": self.code(), "message": self.message() }).to_string()
+            }
+        }
     }
 }
 
@@ -208,5 +314,22 @@ mod tests {
         );
         assert_eq!(ApiError::NotFound.status(), 404);
         assert_eq!(ApiError::Internal.status(), 500);
+        assert_eq!(ApiError::Internal.required_scope(), None);
+    }
+
+    #[test]
+    fn scope_errors_carry_the_required_scope() {
+        let err = ApiError::ScopeDisabled("write");
+        assert_eq!(err.status(), 403);
+        assert_eq!(err.code(), "scope_disabled");
+        assert_eq!(err.required_scope(), Some("write"));
+        assert_eq!(
+            err.json_body(),
+            r#"{"error":"scope_disabled","message":"this endpoint requires the write scope to be enabled","required_scope":"write"}"#
+        );
+        assert_eq!(
+            ApiError::ScopeDisabled("delete").message(),
+            "this endpoint requires the delete scope to be enabled"
+        );
     }
 }

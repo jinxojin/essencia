@@ -1,15 +1,21 @@
-//! MCP Streamable HTTP endpoint (ADR-0105): `POST /mcp` only.
+//! MCP Streamable HTTP endpoint (ADR-0105, extended by ADR-0106):
+//! `POST /mcp` only.
 //!
-//! One JSON-RPC 2.0 surface over the same read-only service as REST.
-//! Protocol versions `2026-07-28` (newest: `server/discover`,
-//! `resultType: "complete"`) and `2025-11-25` / `2025-03-26`
-//! (stateless `initialize`, no `Mcp-Session-Id`, notifications ->
-//! `202 Accepted` empty body, `ping` -> `{}`) are served. The version
-//! comes from the `MCP-Protocol-Version` header or the
-//! `io.modelcontextprotocol/protocolVersion` meta key; an explicit
-//! unsupported version is rejected with JSON-RPC `-32022`
-//! (UnsupportedProtocolVersionError), and a header/`_meta` disagreement
-//! is refused with HTTP `400`.
+//! One JSON-RPC 2.0 surface over the same service as REST. Protocol
+//! versions `2026-07-28` (newest: `server/discover`, `resultType:
+//! "complete"`) and `2025-11-25` / `2025-03-26` (stateless
+//! `initialize`, no `Mcp-Session-Id`, notifications -> `202 Accepted`
+//! empty body, `ping` -> `{}`) are served. The version comes from the
+//! `MCP-Protocol-Version` header or the `io.modelcontextprotocol/protocolVersion`
+//! meta key; an explicit unsupported version is rejected with JSON-RPC
+//! `-32022` (UnsupportedProtocolVersionError), and a header/`_meta`
+//! disagreement is refused with HTTP `400`.
+//!
+//! ADR-0106: `tools/list` advertises only the tools whose opt-in scope
+//! is enabled (the eight read tools by default); calling a known tool
+//! whose scope is off answers `isError: true` with
+//! `structuredContent.error = "scope_disabled"` — never `-32601`.
+//! `_meta[serverInfo]` carries the enabled scope names.
 
 use std::sync::Arc;
 
@@ -21,10 +27,12 @@ use serde_json::{Value, json};
 
 use crate::auth;
 use crate::dto::ApiError;
+use crate::mutate::{CreateCaptureInput, CreateTaskInput, UpdateCaptureInput, UpdateTaskInput};
 use crate::query::{
     CapturesQuery, InlineBlob, LocalApiService, MAX_CAPTURE_LIMIT, MAX_SEARCH_LIMIT,
     MAX_TASK_LIMIT, SearchQuery, TasksQuery,
 };
+use crate::scopes::Scope;
 
 /// Advertised protocol versions, newest first.
 pub const SUPPORTED_PROTOCOL_VERSIONS: [&str; 3] = ["2026-07-28", "2025-11-25", "2025-03-26"];
@@ -57,14 +65,53 @@ const INVALID_PARAMS: i64 = -32602;
 /// UnsupportedProtocolVersionError (2026-07-28 schema).
 const UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
 
-/// The six read-only tools, with MCP tool annotations.
-fn tool_definitions() -> Value {
-    let annotations = json!({
+/// Read-tool annotations (ADR-0105 shape, kept verbatim).
+fn read_annotations() -> Value {
+    json!({
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": false,
-    });
+    })
+}
+
+/// Write-tool annotations: no idempotency claim (a retry creates a
+/// second entity), nothing destructive.
+fn write_annotations() -> Value {
+    json!({
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+    })
+}
+
+/// Update-tool annotations: idempotent (re-patching is a no-op on an
+/// unchanged value), nothing destructive.
+fn update_annotations() -> Value {
+    json!({
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+    })
+}
+
+/// Delete-tool annotations: destructive by design, idempotent (a
+/// repeat delete reports the same tombstone stamp).
+fn delete_annotations() -> Value {
+    json!({
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+    })
+}
+
+/// The eight always-advertised read tools (the six v1 tools plus
+/// `list_collections` + `list_trashed_captures`, ADR-0106).
+fn read_tool_definitions() -> Value {
+    let annotations = read_annotations();
     json!([
         {
             "name": "list_captures",
@@ -137,7 +184,199 @@ fn tool_definitions() -> Value {
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": annotations
         },
+        {
+            "name": "list_collections",
+            "description": "Active collections (manual and smart), each with id, name, kind, and rule.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }
+            },
+            "annotations": annotations
+        },
+        {
+            "name": "list_trashed_captures",
+            "description": "Trashed captures (soft delete), most recently trashed first, with their trashed_at stamp.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }
+            },
+            "annotations": annotations
+        },
     ])
+}
+
+/// `write`-scope tools (ADR-0106): creation only, manual note/web
+/// captures, tasks, and collections.
+fn write_tool_definitions() -> Value {
+    let annotations = write_annotations();
+    json!([
+        {
+            "name": "create_capture",
+            "description": "Create a manual note or web capture (title or body required; kind note/web only).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string" },
+                    "body": { "type": "string" },
+                    "kind": { "type": "string", "enum": ["note", "web"] },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "links": { "type": "array", "items": { "type": "object", "properties": { "url": { "type": "string" }, "title": { "type": "string" }, "domain": { "type": "string" } } } },
+                    "collection_ids": { "type": "array", "items": { "type": "string" } },
+                    "created_at": { "type": "string", "description": "floating-local YYYY-MM-DDTHH:MM:SS; defaults to now" }
+                }
+            },
+            "annotations": annotations
+        },
+        {
+            "name": "create_task",
+            "description": "Create a task with title (required) and optional capture link, due label/time, status.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string" },
+                    "capture_id": { "type": "string" },
+                    "due_label": { "type": "string" },
+                    "due_at": { "type": "string", "description": "floating-local YYYY-MM-DDTHH:MM:SS" },
+                    "status": { "type": "string", "enum": ["upcoming", "pending", "done", "completed"] }
+                },
+                "required": ["title"]
+            },
+            "annotations": annotations
+        },
+        {
+            "name": "create_collection",
+            "description": "Create a manual collection with a name.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "name": { "type": "string" } },
+                "required": ["name"]
+            },
+            "annotations": annotations
+        },
+    ])
+}
+
+/// `update`-scope tools (ADR-0106).
+fn update_tool_definitions() -> Value {
+    let annotations = update_annotations();
+    json!([
+        {
+            "name": "update_capture",
+            "description": "Patch a capture: title/body/tags/links/collection_ids (omitted keys preserved, null clears where allowed). AI fields and blobs are never touched.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "title": { "type": "string" },
+                    "body": { "type": "string" },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "links": { "type": "array", "items": { "type": "object" } },
+                    "collection_ids": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["id"]
+            },
+            "annotations": annotations
+        },
+        {
+            "name": "update_task",
+            "description": "Patch a task: title/status/due_label/due_at (null clears due_label/due_at only).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "title": { "type": "string" },
+                    "status": { "type": "string", "enum": ["upcoming", "pending", "done", "completed"] },
+                    "due_label": { "type": "string" },
+                    "due_at": { "type": "string", "description": "floating-local YYYY-MM-DDTHH:MM:SS" }
+                },
+                "required": ["id"]
+            },
+            "annotations": annotations
+        },
+        {
+            "name": "rename_collection",
+            "description": "Rename a manual or smart collection.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "name": { "type": "string" }
+                },
+                "required": ["id", "name"]
+            },
+            "annotations": annotations
+        },
+        {
+            "name": "restore_capture",
+            "description": "Restore a trashed capture to the active library (idempotent when already active).",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "string" } },
+                "required": ["id"]
+            },
+            "annotations": annotations
+        },
+    ])
+}
+
+/// `delete`-scope tools (ADR-0106): soft delete only — captures go to
+/// Trash, tasks/collections are tombstoned through the sync engine.
+fn delete_tool_definitions() -> Value {
+    let annotations = delete_annotations();
+    json!([
+        {
+            "name": "trash_capture",
+            "description": "Move a capture to Trash (soft delete, restorable; idempotent when already trashed).",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "string" } },
+                "required": ["id"]
+            },
+            "annotations": annotations
+        },
+        {
+            "name": "delete_task",
+            "description": "Tombstone a task through the sync engine (never a hard delete).",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "string" } },
+                "required": ["id"]
+            },
+            "annotations": annotations
+        },
+        {
+            "name": "delete_collection",
+            "description": "Tombstone a manual collection (smart collections are refused: their membership is derived).",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "string" } },
+                "required": ["id"]
+            },
+            "annotations": annotations
+        },
+    ])
+}
+
+/// The tools advertised for one scope set: eight read tools always,
+/// then the mutation tools of every enabled scope (ADR-0106).
+fn tool_definitions(service: &LocalApiService) -> Value {
+    let mut tools = read_tool_definitions();
+    let mut extra = |value: Value| {
+        tools
+            .as_array_mut()
+            .expect("tool catalog is a JSON array")
+            .extend(value.as_array().expect("tool group is an array").clone());
+    };
+    if service.scopes.allows(Scope::Write) {
+        extra(write_tool_definitions());
+    }
+    if service.scopes.allows(Scope::Update) {
+        extra(update_tool_definitions());
+    }
+    if service.scopes.allows(Scope::Delete) {
+        extra(delete_tool_definitions());
+    }
+    tools
 }
 
 /// Handle one `POST /mcp` request. Non-POST methods are refused with
@@ -219,7 +458,7 @@ pub async fn handle(
                 "capabilities": { "tools": {} },
                 "ttlMs": CATALOG_CACHE_TTL_MS,
                 "cacheScope": CATALOG_CACHE_SCOPE,
-                "_meta": { SERVER_INFO_META_KEY: server_info() },
+                "_meta": { SERVER_INFO_META_KEY: server_info(&service.scopes) },
             }),
         ),
         "initialize" => {
@@ -242,7 +481,7 @@ pub async fn handle(
                 id,
                 json!({
                     "protocolVersion": echoed,
-                    "serverInfo": server_info(),
+                    "serverInfo": server_info(&service.scopes),
                     "capabilities": { "tools": {} },
                 }),
             )
@@ -252,7 +491,7 @@ pub async fn handle(
             id,
             json!({
                 "resultType": "complete",
-                "tools": tool_definitions(),
+                "tools": tool_definitions(&service),
                 "ttlMs": CATALOG_CACHE_TTL_MS,
                 "cacheScope": CATALOG_CACHE_SCOPE,
             }),
@@ -266,10 +505,13 @@ fn supported(version: &str) -> bool {
     SUPPORTED_PROTOCOL_VERSIONS.contains(&version)
 }
 
-fn server_info() -> Value {
+/// Server identity + enabled scope names (ADR-0106): clients see what
+/// the server will accept from `server/discover` and `initialize`.
+fn server_info(scopes: &crate::scopes::LocalApiScopes) -> Value {
     json!({
         "name": "essencia-local-api",
         "version": essencia_core::CORE_VERSION,
+        "scopes": scopes.enabled(),
     })
 }
 
@@ -334,6 +576,21 @@ async fn call_tool(
         "search" => search(service, id, &args).await,
         "get_blob" => get_blob(service, id, &args).await,
         "get_stats" => get_stats(service, id).await,
+        "list_collections" => list_collections_tool(service, id, &args).await,
+        "list_trashed_captures" => list_trashed_captures_tool(service, id, &args).await,
+        // Mutation tools (ADR-0106): the shared service methods enforce
+        // the scopes, so a disabled scope answers isError + scope_disabled
+        // here (never -32601 — the tool is known and callable).
+        "create_capture" => create_capture_tool(service, id, &args).await,
+        "create_task" => create_task_tool(service, id, &args).await,
+        "create_collection" => create_collection_tool(service, id, &args).await,
+        "update_capture" => update_capture_tool(service, id, &args).await,
+        "update_task" => update_task_tool(service, id, &args).await,
+        "rename_collection" => rename_collection_tool(service, id, &args).await,
+        "restore_capture" => restore_capture_tool(service, id, &args).await,
+        "trash_capture" => trash_capture_tool(service, id, &args).await,
+        "delete_task" => delete_task_tool(service, id, &args).await,
+        "delete_collection" => delete_collection_tool(service, id, &args).await,
         _ => rpc_error(id, INVALID_PARAMS, "invalid params"),
     }
 }
@@ -561,9 +818,247 @@ async fn get_stats(service: Arc<LocalApiService>, id: Value) -> Response<Full<By
     }
 }
 
-/// Map an [`ApiError`] onto an `isError: true` tool result.
+async fn list_collections_tool(
+    service: Arc<LocalApiService>,
+    id: Value,
+    args: &Value,
+) -> Response<Full<Bytes>> {
+    let limit = match arg_usize(args, "limit") {
+        Err(()) | Ok(Some(0)) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+        Ok(value) => value,
+    };
+    match service.list_collections(limit).await {
+        Ok(collections) => rpc_result(id, tool_result(&json!({ "items": collections }))),
+        Err(err) => tool_error_response(id, &err),
+    }
+}
+
+async fn list_trashed_captures_tool(
+    service: Arc<LocalApiService>,
+    id: Value,
+    args: &Value,
+) -> Response<Full<Bytes>> {
+    let limit = match arg_usize(args, "limit") {
+        Err(()) | Ok(Some(0)) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+        Ok(value) => value,
+    };
+    match service.list_trashed_captures(limit).await {
+        Ok(items) => rpc_result(id, tool_result(&json!({ "items": items }))),
+        Err(err) => tool_error_response(id, &err),
+    }
+}
+
+/// Typed-input tools: a structurally wrong `arguments` payload (e.g.
+/// `tags: "x"`) is a hard `-32602`, never a silent default.
+fn deserialize_args<T: serde::de::DeserializeOwned>(
+    id: &Value,
+    args: &Value,
+) -> Result<T, Response<Full<Bytes>>> {
+    serde_json::from_value(args.clone())
+        .map_err(|_| rpc_error(id.clone(), INVALID_PARAMS, "invalid params"))
+}
+
+async fn create_capture_tool(
+    service: Arc<LocalApiService>,
+    id: Value,
+    args: &Value,
+) -> Response<Full<Bytes>> {
+    let input: CreateCaptureInput = match deserialize_args(&id, args) {
+        Ok(input) => input,
+        Err(response) => return response,
+    };
+    match service.create_capture(input).await {
+        Ok(detail) => rpc_result(
+            id,
+            tool_result(&serde_json::to_value(&detail).unwrap_or(Value::Null)),
+        ),
+        Err(err) => tool_error_response(id, &err),
+    }
+}
+
+async fn create_task_tool(
+    service: Arc<LocalApiService>,
+    id: Value,
+    args: &Value,
+) -> Response<Full<Bytes>> {
+    let input: CreateTaskInput = match deserialize_args(&id, args) {
+        Ok(input) => input,
+        Err(response) => return response,
+    };
+    match service.create_task(input).await {
+        Ok(task) => rpc_result(
+            id,
+            tool_result(&serde_json::to_value(&task).unwrap_or(Value::Null)),
+        ),
+        Err(err) => tool_error_response(id, &err),
+    }
+}
+
+async fn create_collection_tool(
+    service: Arc<LocalApiService>,
+    id: Value,
+    args: &Value,
+) -> Response<Full<Bytes>> {
+    let name = match arg_str(args, "name") {
+        Ok(Some(name)) => name,
+        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    };
+    match service.create_collection(name).await {
+        Ok(collection) => rpc_result(
+            id,
+            tool_result(&serde_json::to_value(&collection).unwrap_or(Value::Null)),
+        ),
+        Err(err) => tool_error_response(id, &err),
+    }
+}
+
+async fn update_capture_tool(
+    service: Arc<LocalApiService>,
+    id: Value,
+    args: &Value,
+) -> Response<Full<Bytes>> {
+    let capture_id = match arg_str(args, "id") {
+        Ok(Some(capture_id)) => capture_id,
+        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    };
+    let input: UpdateCaptureInput = match deserialize_args(&id, args) {
+        Ok(input) => input,
+        Err(response) => return response,
+    };
+    match service.update_capture(capture_id, input).await {
+        Ok(detail) => rpc_result(
+            id,
+            tool_result(&serde_json::to_value(&detail).unwrap_or(Value::Null)),
+        ),
+        Err(err) => tool_error_response(id, &err),
+    }
+}
+
+async fn update_task_tool(
+    service: Arc<LocalApiService>,
+    id: Value,
+    args: &Value,
+) -> Response<Full<Bytes>> {
+    let task_id = match arg_str(args, "id") {
+        Ok(Some(task_id)) => task_id,
+        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    };
+    let input: UpdateTaskInput = match deserialize_args(&id, args) {
+        Ok(input) => input,
+        Err(response) => return response,
+    };
+    match service.update_task(task_id, input).await {
+        Ok(task) => rpc_result(
+            id,
+            tool_result(&serde_json::to_value(&task).unwrap_or(Value::Null)),
+        ),
+        Err(err) => tool_error_response(id, &err),
+    }
+}
+
+async fn rename_collection_tool(
+    service: Arc<LocalApiService>,
+    id: Value,
+    args: &Value,
+) -> Response<Full<Bytes>> {
+    let collection_id = match arg_str(args, "id") {
+        Ok(Some(collection_id)) => collection_id,
+        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    };
+    let name = match arg_str(args, "name") {
+        Ok(Some(name)) => name,
+        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    };
+    match service.rename_collection(collection_id, name).await {
+        Ok(collection) => rpc_result(
+            id,
+            tool_result(&serde_json::to_value(&collection).unwrap_or(Value::Null)),
+        ),
+        Err(err) => tool_error_response(id, &err),
+    }
+}
+
+async fn restore_capture_tool(
+    service: Arc<LocalApiService>,
+    id: Value,
+    args: &Value,
+) -> Response<Full<Bytes>> {
+    let capture_id = match arg_str(args, "id") {
+        Ok(Some(capture_id)) => capture_id,
+        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    };
+    match service.restore_capture(capture_id).await {
+        Ok(detail) => rpc_result(
+            id,
+            tool_result(&serde_json::to_value(&detail).unwrap_or(Value::Null)),
+        ),
+        Err(err) => tool_error_response(id, &err),
+    }
+}
+
+async fn trash_capture_tool(
+    service: Arc<LocalApiService>,
+    id: Value,
+    args: &Value,
+) -> Response<Full<Bytes>> {
+    let capture_id = match arg_str(args, "id") {
+        Ok(Some(capture_id)) => capture_id,
+        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    };
+    match service.trash_capture(capture_id).await {
+        Ok(result) => rpc_result(
+            id,
+            tool_result(&serde_json::to_value(&result).unwrap_or(Value::Null)),
+        ),
+        Err(err) => tool_error_response(id, &err),
+    }
+}
+
+async fn delete_task_tool(
+    service: Arc<LocalApiService>,
+    id: Value,
+    args: &Value,
+) -> Response<Full<Bytes>> {
+    let task_id = match arg_str(args, "id") {
+        Ok(Some(task_id)) => task_id,
+        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    };
+    match service.delete_task(task_id).await {
+        Ok(result) => rpc_result(
+            id,
+            tool_result(&serde_json::to_value(&result).unwrap_or(Value::Null)),
+        ),
+        Err(err) => tool_error_response(id, &err),
+    }
+}
+
+async fn delete_collection_tool(
+    service: Arc<LocalApiService>,
+    id: Value,
+    args: &Value,
+) -> Response<Full<Bytes>> {
+    let collection_id = match arg_str(args, "id") {
+        Ok(Some(collection_id)) => collection_id,
+        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    };
+    match service.delete_collection(collection_id).await {
+        Ok(result) => rpc_result(
+            id,
+            tool_result(&serde_json::to_value(&result).unwrap_or(Value::Null)),
+        ),
+        Err(err) => tool_error_response(id, &err),
+    }
+}
+
+/// Map an [`ApiError`] onto an `isError: true` tool result. Scope
+/// errors add `required_scope` (same field as the REST body).
 fn tool_error_response(id: Value, err: &ApiError) -> Response<Full<Bytes>> {
-    let structured = json!({ "error": err.code(), "message": err.message() });
+    let mut structured = json!({ "error": err.code(), "message": err.message() });
+    if let Some(scope) = err.required_scope()
+        && let Some(object) = structured.as_object_mut()
+    {
+        object.insert("required_scope".to_string(), json!(scope));
+    }
     let result = json!({
         "resultType": "complete",
         "content": [{ "type": "text", "text": err.message() }],

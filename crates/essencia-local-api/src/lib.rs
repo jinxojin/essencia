@@ -1,11 +1,15 @@
 //! # essencia-local-api
 //!
-//! Read-only local HTTP + MCP endpoint over the shared workspace
-//! (ADR-0105). One loopback TCP listener serves two surfaces:
+//! Local HTTP + MCP endpoint over the shared workspace (ADR-0105
+//! read-only, ADR-0106 opt-in mutable scopes). One loopback TCP
+//! listener serves two surfaces:
 //!
-//! - REST: `GET /v1/{health,stats,captures,captures/{id},tasks,search,blobs/{hash}}`
+//! - REST: `GET /v1/{health,stats,captures,captures/{id},tasks,collections,trash,search,blobs/{hash}}`
+//!   plus scope-gated `POST`/`PATCH`/`DELETE` mutations on the same
+//!   paths (ADR-0106)
 //! - MCP Streamable HTTP: `POST /mcp` (JSON-RPC 2.0, protocol versions
-//!   `2026-07-28` + `2025-11-25` / `2025-03-26`)
+//!   `2026-07-28` + `2025-11-25` / `2025-03-26`); `tools/list`
+//!   advertises only the tools whose scopes are enabled
 //!
 //! Zero axum: the HTTP/1.1 server, router, middleware, and query
 //! parser are built directly on already-locked `hyper` 1.13.1,
@@ -17,12 +21,16 @@
 //! (compared in constant time against a precomputed BLAKE3 digest),
 //! browser `Origin` headers are refused, responses carry
 //! `nosniff` + `no-store`, and request bodies are capped at 256 KiB.
-//! Everything the API serves is read-only; internal sync fields never
-//! leave the process (`dto.rs`).
+//! Reads are always on; the three mutable scopes (`write`, `update`,
+//! `delete`) are all default OFF (`scopes.rs`), so the default
+//! configuration is byte-for-byte the v1 read-only contract. Internal
+//! sync fields never leave the process (`dto.rs`).
 
 pub mod dto;
 pub mod mcp;
+pub mod mutate;
 pub mod query;
+pub mod scopes;
 
 mod auth;
 mod mime;
@@ -47,8 +55,10 @@ use tokio::task::{JoinError, JoinHandle};
 
 use crate::auth::BearerGuard;
 use crate::dto::ApiError;
+use crate::mutate::MutationObserver;
 use crate::query::LocalApiService;
 use crate::rest::parse_query;
+use crate::scopes::LocalApiScopes;
 
 /// Default cap for MCP `get_blob` inline base64 payloads (2 MiB).
 pub const DEFAULT_MAX_INLINE_BLOB_BYTES: usize = 2 * 1024 * 1024;
@@ -76,10 +86,17 @@ pub struct LocalApiConfig {
     pub blob_dir: PathBuf,
     /// Cap for MCP `get_blob` inline base64 payloads.
     pub max_inline_blob_bytes: usize,
+    /// Opt-in mutable scopes (ADR-0106); [`LocalApiScopes::default`]
+    /// is the v1 read-only contract.
+    pub scopes: LocalApiScopes,
+    /// Notified strictly after each committed mutation, once the
+    /// workspace lock is released (ADR-0106). `None` = no observer.
+    pub observer: Option<Arc<dyn MutationObserver>>,
 }
 
 impl LocalApiConfig {
-    /// Constructor with the default inline-blob cap.
+    /// Constructor with the default inline-blob cap and the v1
+    /// read-only scope set.
     pub fn new(
         bind_addr: SocketAddr,
         bearer_token: impl Into<String>,
@@ -90,7 +107,16 @@ impl LocalApiConfig {
             bearer_token: bearer_token.into(),
             blob_dir: blob_dir.into(),
             max_inline_blob_bytes: DEFAULT_MAX_INLINE_BLOB_BYTES,
+            scopes: LocalApiScopes::default(),
+            observer: None,
         }
+    }
+
+    /// Opt in one mutable scope (ADR-0106), for the shell's settings
+    /// wiring.
+    pub fn with_scope(mut self, scopes: LocalApiScopes) -> Self {
+        self.scopes = scopes;
+        self
     }
 }
 
@@ -150,6 +176,8 @@ impl LocalApiServer {
                 workspace,
                 config.blob_dir,
                 config.max_inline_blob_bytes,
+                config.scopes,
+                config.observer,
             )),
             guard: BearerGuard::new(&config.bearer_token),
         };
@@ -260,11 +288,19 @@ impl Service<hyper::Request<Incoming>> for Router {
                 return Ok(mcp::handle(service, &method, protocol.as_deref(), body).await);
             }
             if path.starts_with("/v1/") {
-                if method != Method::GET {
-                    return Ok(auth::method_not_allowed("GET"));
-                }
+                // REST surface: bodies are read (under the 256 KiB cap)
+                // for POST/PATCH only; GET/DELETE never pull bytes off
+                // the wire. Unknown methods/paths answer 405/404 inside
+                // `rest::route` with the matched path's own Allow list.
                 let query = parse_query(req.uri().query().unwrap_or(""));
-                return Ok(rest::route(service, &method, &path, &query).await);
+                let body = match method {
+                    Method::POST | Method::PATCH => match read_limited_body(req).await {
+                        Ok(body) => body,
+                        Err(response) => return Ok(response),
+                    },
+                    _ => Bytes::new(),
+                };
+                return Ok(rest::route(service, &method, &path, &query, body).await);
             }
             Ok(error_response(&ApiError::NotFound))
         })

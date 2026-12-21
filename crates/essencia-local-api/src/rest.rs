@@ -1,7 +1,13 @@
-//! REST surface: `GET /v1/...` handlers and the hand-rolled query
-//! parser (ADR-0105). Zero axum: routing, percent-decoded query
-//! parsing, and response helpers live here on `hyper` + `http` +
-//! `http-body-util` directly.
+//! REST surface: `GET/POST/PATCH/DELETE /v1/...` handlers and the
+//! hand-rolled query parser (ADR-0105, extended by ADR-0106). Zero
+//! axum: routing, percent-decoded query parsing, and response helpers
+//! live here on `hyper` + `http` + `http-body-util` directly.
+//!
+//! Scope enforcement (ADR-0106) lives in the shared mutation layer
+//! (`crate::mutate`): every mutation op checks its opt-in scope first
+//! and returns [`ApiError::ScopeDisabled`], rendered here as `403`
+//! with the extra `required_scope` field. Every path answers `405`
+//! with its own `Allow` list when the method does not fit the shape.
 
 use std::sync::Arc;
 
@@ -9,12 +15,14 @@ use http::{Method, StatusCode};
 use http_body_util::Full;
 use hyper::Response;
 use hyper::body::Bytes;
+use serde::Serialize;
 
 use crate::auth;
 use crate::dto::ApiError;
+use crate::mutate::{CreateCaptureInput, CreateTaskInput, UpdateCaptureInput, UpdateTaskInput};
 use crate::query::{
-    CapturesQuery, LocalApiService, MAX_CAPTURE_LIMIT, MAX_SEARCH_LIMIT, MAX_TASK_LIMIT,
-    SearchQuery, TasksQuery,
+    CapturesQuery, LocalApiService, MAX_CAPTURE_LIMIT, MAX_COLLECTION_LIMIT, MAX_SEARCH_LIMIT,
+    MAX_TASK_LIMIT, MAX_TRASH_LIMIT, SearchQuery, TasksQuery,
 };
 
 /// Parse a raw query string into decoded `(name, value)` pairs.
@@ -97,63 +105,156 @@ fn parse_limit(raw: &str, max: usize) -> Result<usize, ApiError> {
     Ok(parsed.clamp(1, max))
 }
 
-/// Dispatch one already-authenticated `GET /v1/...` request.
+/// `405` + the path's own `Allow` list when `method` does not fit the
+/// matched shape; `None` when the method is allowed.
+fn method_guard(method: &Method, allow: &[&str]) -> Option<Response<Full<Bytes>>> {
+    if allow.contains(&method.as_str()) {
+        None
+    } else {
+        Some(auth::method_not_allowed(&allow.join(", ")))
+    }
+}
+
+/// Dispatch one already-authenticated `/v1/...` request. The body is
+/// already read under the 256 KiB cap for POST/PATCH (empty bytes for
+/// GET/DELETE) by the router.
 pub async fn route(
     service: Arc<LocalApiService>,
     method: &Method,
     path: &str,
     query: &[(String, String)],
+    body: Bytes,
 ) -> Response<Full<Bytes>> {
-    if method != Method::GET {
-        return auth::method_not_allowed("GET");
-    }
     if path == "/v1/health" {
-        return health();
+        if let Some(response) = method_guard(method, &["GET"]) {
+            return response;
+        }
+        return health(&service);
     }
     if path == "/v1/stats" {
+        if let Some(response) = method_guard(method, &["GET"]) {
+            return response;
+        }
         return stats(&service).await;
     }
     if path == "/v1/captures" {
-        return list_captures(&service, query).await;
+        if let Some(response) = method_guard(method, &["GET", "POST"]) {
+            return response;
+        }
+        if *method == Method::GET {
+            return list_captures(&service, query).await;
+        }
+        return create_capture(&service, &body).await;
     }
     if path == "/v1/tasks" {
-        return list_tasks(&service, query).await;
+        if let Some(response) = method_guard(method, &["GET", "POST"]) {
+            return response;
+        }
+        if *method == Method::GET {
+            return list_tasks(&service, query).await;
+        }
+        return create_task(&service, &body).await;
+    }
+    if path == "/v1/collections" {
+        if let Some(response) = method_guard(method, &["GET", "POST"]) {
+            return response;
+        }
+        if *method == Method::GET {
+            return list_collections(&service, query).await;
+        }
+        return create_collection(&service, &body).await;
+    }
+    if path == "/v1/trash" {
+        if let Some(response) = method_guard(method, &["GET"]) {
+            return response;
+        }
+        return list_trashed(&service, query).await;
     }
     if path == "/v1/search" {
+        if let Some(response) = method_guard(method, &["GET"]) {
+            return response;
+        }
         return search(&service, query).await;
     }
     // Nested extras (`/v1/blobs/a/b`, `/v1/captures/a/b`) are not
     // routable shapes: 404, never a path-traversal probe into the
     // blob dir or the id gate.
-    if let Some(id) = path.strip_prefix("/v1/captures/") {
-        if id.contains('/') {
+    if let Some(rest) = path.strip_prefix("/v1/captures/") {
+        if let Some(id) = rest.strip_suffix("/restore") {
+            if id.contains('/') {
+                return error_response(&ApiError::NotFound);
+            }
+            if let Some(response) = method_guard(method, &["POST"]) {
+                return response;
+            }
+            return restore_capture(&service, id).await;
+        }
+        if rest.contains('/') {
             return error_response(&ApiError::NotFound);
         }
-        return get_capture(&service, id).await;
+        if let Some(response) = method_guard(method, &["GET", "PATCH", "DELETE"]) {
+            return response;
+        }
+        match *method {
+            Method::GET => return get_capture(&service, rest).await,
+            Method::PATCH => return update_capture(&service, rest, &body).await,
+            _ => return trash_capture(&service, rest).await,
+        }
+    }
+    if let Some(rest) = path.strip_prefix("/v1/tasks/") {
+        if rest.contains('/') {
+            return error_response(&ApiError::NotFound);
+        }
+        if let Some(response) = method_guard(method, &["PATCH", "DELETE"]) {
+            return response;
+        }
+        match *method {
+            Method::PATCH => return update_task(&service, rest, &body).await,
+            _ => return delete_task(&service, rest).await,
+        }
+    }
+    if let Some(rest) = path.strip_prefix("/v1/collections/") {
+        if rest.contains('/') {
+            return error_response(&ApiError::NotFound);
+        }
+        if let Some(response) = method_guard(method, &["PATCH", "DELETE"]) {
+            return response;
+        }
+        match *method {
+            Method::PATCH => return rename_collection(&service, rest, &body).await,
+            _ => return delete_collection(&service, rest).await,
+        }
     }
     if let Some(hash) = path.strip_prefix("/v1/blobs/") {
         if hash.contains('/') {
             return error_response(&ApiError::NotFound);
+        }
+        if let Some(response) = method_guard(method, &["GET"]) {
+            return response;
         }
         return blob(&service, hash).await;
     }
     error_response(&ApiError::NotFound)
 }
 
-/// Liveness: no workspace access, always `200 {"status":"ok"}`.
-fn health() -> Response<Full<Bytes>> {
+/// Liveness + scope summary: no workspace access, always `200`. The
+/// `read_only` flag and enabled `scopes` let clients see exactly what
+/// the server will accept before trying (ADR-0106).
+fn health(service: &Arc<LocalApiService>) -> Response<Full<Bytes>> {
     auth::json_response(
         StatusCode::OK,
-        &serde_json::json!({ "status": "ok" }).to_string(),
+        &serde_json::json!({
+            "status": "ok",
+            "read_only": service.scopes.read_only(),
+            "scopes": service.scopes.enabled(),
+        })
+        .to_string(),
     )
 }
 
 async fn stats(service: &Arc<LocalApiService>) -> Response<Full<Bytes>> {
     match service.stats().await {
-        Ok(stats) => match serde_json::to_string(&stats) {
-            Ok(body) => auth::json_response(StatusCode::OK, &body),
-            Err(_) => error_response(&ApiError::Internal),
-        },
+        Ok(stats) => json_value(StatusCode::OK, &stats),
         Err(err) => error_response(&err),
     }
 }
@@ -182,20 +283,14 @@ async fn list_captures(
         since: param(query, "since"),
     };
     match service.list_captures(parsed).await {
-        Ok(page) => match serde_json::to_string(&page) {
-            Ok(body) => auth::json_response(StatusCode::OK, &body),
-            Err(_) => error_response(&ApiError::Internal),
-        },
+        Ok(page) => json_value(StatusCode::OK, &page),
         Err(err) => error_response(&err),
     }
 }
 
 async fn get_capture(service: &Arc<LocalApiService>, id: &str) -> Response<Full<Bytes>> {
     match service.get_capture(id).await {
-        Ok(detail) => match serde_json::to_string(&detail) {
-            Ok(body) => auth::json_response(StatusCode::OK, &body),
-            Err(_) => error_response(&ApiError::Internal),
-        },
+        Ok(detail) => json_value(StatusCode::OK, &detail),
         Err(err) => error_response(&err),
     }
 }
@@ -230,10 +325,41 @@ async fn list_tasks(
     match service.list_tasks(parsed).await {
         // Always a JSON object (`{ "items": [...] }`), never a bare
         // array — the same envelope the MCP `list_tasks` tool serves.
-        Ok(tasks) => match serde_json::to_string(&serde_json::json!({ "items": tasks })) {
-            Ok(body) => auth::json_response(StatusCode::OK, &body),
-            Err(_) => error_response(&ApiError::Internal),
+        Ok(tasks) => json_value(StatusCode::OK, &serde_json::json!({ "items": tasks })),
+        Err(err) => error_response(&err),
+    }
+}
+
+async fn list_collections(
+    service: &Arc<LocalApiService>,
+    query: &[(String, String)],
+) -> Response<Full<Bytes>> {
+    let limit = match param(query, "limit") {
+        Some(raw) => match parse_limit(raw, MAX_COLLECTION_LIMIT) {
+            Ok(limit) => Some(limit),
+            Err(err) => return error_response(&err),
         },
+        None => None,
+    };
+    match service.list_collections(limit).await {
+        Ok(collections) => json_value(StatusCode::OK, &serde_json::json!({ "items": collections })),
+        Err(err) => error_response(&err),
+    }
+}
+
+async fn list_trashed(
+    service: &Arc<LocalApiService>,
+    query: &[(String, String)],
+) -> Response<Full<Bytes>> {
+    let limit = match param(query, "limit") {
+        Some(raw) => match parse_limit(raw, MAX_TRASH_LIMIT) {
+            Ok(limit) => Some(limit),
+            Err(err) => return error_response(&err),
+        },
+        None => None,
+    };
+    match service.list_trashed_captures(limit).await {
+        Ok(items) => json_value(StatusCode::OK, &serde_json::json!({ "items": items })),
         Err(err) => error_response(&err),
     }
 }
@@ -260,10 +386,7 @@ async fn search(
         limit,
     };
     match service.search(parsed).await {
-        Ok(result) => match serde_json::to_string(&result) {
-            Ok(body) => auth::json_response(StatusCode::OK, &body),
-            Err(_) => error_response(&ApiError::Internal),
-        },
+        Ok(result) => json_value(StatusCode::OK, &result),
         Err(err) => error_response(&err),
     }
 }
@@ -282,7 +405,149 @@ async fn blob(service: &Arc<LocalApiService>, hash: &str) -> Response<Full<Bytes
     }
 }
 
-/// Render an [`ApiError`] as the shared `{error, message}` JSON body.
+// ---------------------------------------------------------------------
+// Mutable handlers (ADR-0106). Scope enforcement happens inside the
+// service methods; `scope_disabled` renders as 403 + required_scope.
+// ---------------------------------------------------------------------
+
+/// Deserialize a POST/PATCH JSON body; malformed bodies are `400`.
+fn json_input<T: serde::de::DeserializeOwned>(body: &Bytes) -> Result<T, Response<Full<Bytes>>> {
+    serde_json::from_slice(body).map_err(|_| error_response(&ApiError::BadRequest("bad_json")))
+}
+
+async fn create_capture(service: &Arc<LocalApiService>, body: &Bytes) -> Response<Full<Bytes>> {
+    let input: CreateCaptureInput = match json_input(body) {
+        Ok(input) => input,
+        Err(response) => return response,
+    };
+    match service.create_capture(input).await {
+        Ok(detail) => json_value(StatusCode::CREATED, &detail),
+        Err(err) => error_response(&err),
+    }
+}
+
+async fn create_task(service: &Arc<LocalApiService>, body: &Bytes) -> Response<Full<Bytes>> {
+    let input: CreateTaskInput = match json_input(body) {
+        Ok(input) => input,
+        Err(response) => return response,
+    };
+    match service.create_task(input).await {
+        Ok(task) => json_value(StatusCode::CREATED, &task),
+        Err(err) => error_response(&err),
+    }
+}
+
+async fn create_collection(service: &Arc<LocalApiService>, body: &Bytes) -> Response<Full<Bytes>> {
+    #[derive(serde::Deserialize)]
+    struct Body {
+        #[serde(default)]
+        name: Option<String>,
+    }
+    let input: Body = match json_input(body) {
+        Ok(input) => input,
+        Err(response) => return response,
+    };
+    match service
+        .create_collection(input.name.as_deref().unwrap_or(""))
+        .await
+    {
+        Ok(collection) => json_value(StatusCode::CREATED, &collection),
+        Err(err) => error_response(&err),
+    }
+}
+
+async fn update_capture(
+    service: &Arc<LocalApiService>,
+    id: &str,
+    body: &Bytes,
+) -> Response<Full<Bytes>> {
+    let input: UpdateCaptureInput = match json_input(body) {
+        Ok(input) => input,
+        Err(response) => return response,
+    };
+    match service.update_capture(id, input).await {
+        Ok(detail) => json_value(StatusCode::OK, &detail),
+        Err(err) => error_response(&err),
+    }
+}
+
+async fn update_task(
+    service: &Arc<LocalApiService>,
+    id: &str,
+    body: &Bytes,
+) -> Response<Full<Bytes>> {
+    let input: UpdateTaskInput = match json_input(body) {
+        Ok(input) => input,
+        Err(response) => return response,
+    };
+    match service.update_task(id, input).await {
+        Ok(task) => json_value(StatusCode::OK, &task),
+        Err(err) => error_response(&err),
+    }
+}
+
+async fn rename_collection(
+    service: &Arc<LocalApiService>,
+    id: &str,
+    body: &Bytes,
+) -> Response<Full<Bytes>> {
+    #[derive(serde::Deserialize)]
+    struct Body {
+        #[serde(default)]
+        name: Option<String>,
+    }
+    let input: Body = match json_input(body) {
+        Ok(input) => input,
+        Err(response) => return response,
+    };
+    match service
+        .rename_collection(id, input.name.as_deref().unwrap_or(""))
+        .await
+    {
+        Ok(collection) => json_value(StatusCode::OK, &collection),
+        Err(err) => error_response(&err),
+    }
+}
+
+async fn restore_capture(service: &Arc<LocalApiService>, id: &str) -> Response<Full<Bytes>> {
+    match service.restore_capture(id).await {
+        Ok(detail) => json_value(StatusCode::OK, &detail),
+        Err(err) => error_response(&err),
+    }
+}
+
+async fn trash_capture(service: &Arc<LocalApiService>, id: &str) -> Response<Full<Bytes>> {
+    match service.trash_capture(id).await {
+        Ok(result) => json_value(StatusCode::OK, &result),
+        Err(err) => error_response(&err),
+    }
+}
+
+async fn delete_task(service: &Arc<LocalApiService>, id: &str) -> Response<Full<Bytes>> {
+    match service.delete_task(id).await {
+        Ok(result) => json_value(StatusCode::OK, &result),
+        Err(err) => error_response(&err),
+    }
+}
+
+async fn delete_collection(service: &Arc<LocalApiService>, id: &str) -> Response<Full<Bytes>> {
+    match service.delete_collection(id).await {
+        Ok(result) => json_value(StatusCode::OK, &result),
+        Err(err) => error_response(&err),
+    }
+}
+
+/// Serialize a DTO and answer with it; serialization failure is the
+/// opaque `500`.
+fn json_value(status: StatusCode, value: &impl Serialize) -> Response<Full<Bytes>> {
+    match serde_json::to_string(value) {
+        Ok(body) => auth::json_response(status, &body),
+        Err(_) => error_response(&ApiError::Internal),
+    }
+}
+
+/// Render an [`ApiError`] as the shared `{error, message}` JSON body
+/// (scope errors add `required_scope`).
 fn error_response(err: &ApiError) -> Response<Full<Bytes>> {
     auth::json_response(
         StatusCode::from_u16(err.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
@@ -312,5 +577,14 @@ mod tests {
             parse_query("q=100%"),
             vec![("q".to_string(), "100%".to_string())]
         );
+    }
+
+    #[test]
+    fn method_guard_matches_the_path_allow_list() {
+        assert!(method_guard(&Method::GET, &["GET", "POST"]).is_none());
+        assert!(method_guard(&Method::POST, &["GET", "POST"]).is_none());
+        let rejected = method_guard(&Method::DELETE, &["GET", "POST"]).expect("405 expected");
+        assert_eq!(rejected.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(rejected.headers()[http::header::ALLOW], "GET, POST");
     }
 }

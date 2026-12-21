@@ -21,7 +21,11 @@ use essencia_core::crypto::VaultKey;
 use essencia_core::domain::{Capture, CaptureKind, SyncStamp, Task, TaskStatus};
 use essencia_core::ids::{DeviceId, EntityId};
 use essencia_core::workspace::Workspace;
-use essencia_local_api::{LocalApiConfig, LocalApiError, LocalApiServer};
+use essencia_local_api::{
+    LocalApiConfig, LocalApiError, LocalApiServer,
+    mutate::{MutationKind, MutationObserver},
+    scopes::LocalApiScopes,
+};
 
 const TOKEN: &str = "test-token-1234567890";
 
@@ -116,7 +120,15 @@ fn wav_blob() -> Vec<u8> {
 
 /// Start a server over `ws` with the default token.
 async fn start(ws: Arc<Workspace>, blob_dir: PathBuf) -> LocalApiServer {
-    start_with(ws, blob_dir, TOKEN, 2 * 1024 * 1024).await
+    start_scoped(
+        ws,
+        blob_dir,
+        TOKEN,
+        2 * 1024 * 1024,
+        LocalApiScopes::default(),
+        None,
+    )
+    .await
 }
 
 async fn start_with(
@@ -125,13 +137,73 @@ async fn start_with(
     token: &str,
     max_inline: usize,
 ) -> LocalApiServer {
+    start_scoped(
+        ws,
+        blob_dir,
+        token,
+        max_inline,
+        LocalApiScopes::default(),
+        None,
+    )
+    .await
+}
+
+/// Full harness: scopes + observer explicit (ADR-0106 tests).
+async fn start_scoped(
+    ws: Arc<Workspace>,
+    blob_dir: PathBuf,
+    token: &str,
+    max_inline: usize,
+    scopes: LocalApiScopes,
+    observer: Option<Arc<dyn MutationObserver>>,
+) -> LocalApiServer {
     let config = LocalApiConfig {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
         bearer_token: token.to_string(),
         blob_dir,
         max_inline_blob_bytes: max_inline,
+        scopes,
+        observer,
     };
     LocalApiServer::start(ws, config).await.unwrap()
+}
+
+/// REST helper: one request with a JSON body on the given method.
+async fn json_request(
+    addr: SocketAddr,
+    method: Method,
+    path: &str,
+    body: Value,
+) -> hyper::Response<Full<Bytes>> {
+    request(
+        addr,
+        hyper::Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Full::new(Bytes::from(body.to_string())))
+            .unwrap(),
+    )
+    .await
+}
+
+/// REST helper: a bodyless request on the given method.
+async fn bare_request(
+    addr: SocketAddr,
+    method: Method,
+    path: &str,
+) -> hyper::Response<Full<Bytes>> {
+    request(
+        addr,
+        hyper::Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Full::new(Bytes::new()))
+            .unwrap(),
+    )
+    .await
 }
 
 /// One real HTTP/1.1 request over a fresh TCP connection.
@@ -794,7 +866,8 @@ async fn mcp_2026_07_28_flow_covers_every_tool() {
     assert_eq!(discover["result"]["cacheScope"], "private");
     assert!(discover["result"]["serverInfo"].is_null());
 
-    // tools/list: six annotated read-only tools + resultType + cache metadata.
+    // tools/list: eight annotated read-only tools (six v1 + ADR-0106
+    // list_collections/list_trashed_captures) + cache metadata.
     let list = mcp_post(
         addr,
         r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
@@ -806,7 +879,7 @@ async fn mcp_2026_07_28_flow_covers_every_tool() {
     assert_eq!(list["result"]["ttlMs"], 300_000);
     assert_eq!(list["result"]["cacheScope"], "private");
     let tools = list["result"]["tools"].as_array().unwrap().clone();
-    assert_eq!(tools.len(), 6);
+    assert_eq!(tools.len(), 8);
     for tool in &tools {
         assert_eq!(tool["annotations"]["readOnlyHint"], true);
         assert_eq!(tool["annotations"]["destructiveHint"], false);
@@ -1371,4 +1444,640 @@ async fn shutdown_closes_the_listener_immediately() {
     // After shutdown the port refuses new connections right away.
     let connect = TcpStream::connect(addr).await;
     assert!(connect.is_err(), "listener must be closed after shutdown");
+}
+
+// ---------------------------------------------------------------------
+// ADR-0106: opt-in mutable scopes
+// ---------------------------------------------------------------------
+
+/// Collection fixture for seeding (manual or smart).
+fn collection_fixture(
+    name: &str,
+    kind: essencia_core::domain::CollectionKind,
+    rule: Option<&str>,
+) -> essencia_core::domain::Collection {
+    essencia_core::domain::Collection {
+        id: EntityId::new(),
+        source_id: "local".to_string(),
+        name: name.to_string(),
+        kind,
+        rule: rule.map(str::to_string),
+        stamp: SyncStamp::legacy(),
+    }
+}
+
+fn save_collection(ws: &Arc<Workspace>, collection: &essencia_core::domain::Collection) {
+    ws.with(|db, _| db.upsert_collection(collection))
+        .expect("workspace lock")
+        .expect("upsert collection");
+}
+
+/// Observer that records every committed-mutation notification.
+#[derive(Default)]
+struct RecordingObserver {
+    kinds: std::sync::Mutex<Vec<MutationKind>>,
+}
+
+impl RecordingObserver {
+    fn snapshot(&self) -> Vec<MutationKind> {
+        self.kinds.lock().unwrap().clone()
+    }
+}
+
+impl MutationObserver for RecordingObserver {
+    fn on_mutation(&self, kind: MutationKind) {
+        self.kinds.lock().unwrap().push(kind);
+    }
+}
+
+/// All three mutable scopes on: the "full access" configuration.
+fn all_scopes() -> LocalApiScopes {
+    LocalApiScopes {
+        write: true,
+        update: true,
+        delete: true,
+    }
+}
+
+#[tokio::test]
+async fn default_config_is_read_only_on_both_surfaces() {
+    let ws = workspace();
+    let observer = Arc::new(RecordingObserver::default());
+    let server = start_scoped(
+        Arc::clone(&ws),
+        TempBlobDir::new().path(),
+        TOKEN,
+        2 * 1024 * 1024,
+        LocalApiScopes::default(),
+        Some(Arc::clone(&observer) as Arc<dyn MutationObserver>),
+    )
+    .await;
+    let addr = server.local_addr();
+
+    // Health reports the v1 contract: read_only + read-only scopes.
+    let health = body_json(&get(addr, "/v1/health").await);
+    assert_eq!(health["read_only"], true);
+    assert_eq!(health["scopes"], json!(["read"]));
+
+    // Every mutation route is 403 scope_disabled with required_scope.
+    let post = json_request(
+        addr,
+        Method::POST,
+        "/v1/captures",
+        json!({"title": "nope", "body": "b"}),
+    )
+    .await;
+    assert_eq!(post.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_json(&post)["error"], "scope_disabled");
+    assert_eq!(body_json(&post)["required_scope"], "write");
+
+    let patch = json_request(
+        addr,
+        Method::PATCH,
+        "/v1/tasks/01980000-0000-7000-8000-000000000000",
+        json!({"title": "nope"}),
+    )
+    .await;
+    assert_eq!(patch.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_json(&patch)["required_scope"], "update");
+
+    let delete = bare_request(
+        addr,
+        Method::DELETE,
+        "/v1/captures/01980000-0000-7000-8000-000000000000",
+    )
+    .await;
+    assert_eq!(delete.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_json(&delete)["required_scope"], "delete");
+
+    // MCP: known mutation tool with scope off is isError scope_disabled,
+    // never -32601; tools/list advertises only the eight read tools.
+    let (_, response) = tool_call(addr, None, "create_capture", json!({"title": "nope"})).await;
+    assert_eq!(response["result"]["isError"], true);
+    assert_eq!(
+        response["result"]["structuredContent"]["error"],
+        "scope_disabled"
+    );
+    assert_eq!(
+        response["result"]["structuredContent"]["required_scope"],
+        "write"
+    );
+    assert!(response["error"].is_null());
+
+    let list = mcp_post(
+        addr,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        None,
+    )
+    .await;
+    let tools = body_json(&list)["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(tools.len(), 8);
+
+    // Reads still work.
+    assert_eq!(get(addr, "/v1/stats").await.status(), StatusCode::OK);
+    assert_eq!(observer.snapshot().len(), 0);
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn scopes_are_isolated_per_operation() {
+    let ws = workspace();
+    let write_only = LocalApiScopes {
+        write: true,
+        update: false,
+        delete: false,
+    };
+    let server = start_scoped(
+        Arc::clone(&ws),
+        TempBlobDir::new().path(),
+        TOKEN,
+        2 * 1024 * 1024,
+        write_only,
+        None,
+    )
+    .await;
+    let addr = server.local_addr();
+
+    let health = body_json(&get(addr, "/v1/health").await);
+    assert_eq!(health["read_only"], false);
+    assert_eq!(health["scopes"], json!(["read", "write"]));
+
+    // Write works end to end.
+    let created = json_request(
+        addr,
+        Method::POST,
+        "/v1/captures",
+        json!({"title": "written", "body": "b"}),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let id = body_json(&created)["id"].as_str().unwrap().to_string();
+
+    // Update/delete stay denied with their own required_scope.
+    let patch = json_request(
+        addr,
+        Method::PATCH,
+        &format!("/v1/captures/{id}"),
+        json!({"title": "changed"}),
+    )
+    .await;
+    assert_eq!(patch.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_json(&patch)["required_scope"], "update");
+    let delete = bare_request(addr, Method::DELETE, &format!("/v1/captures/{id}")).await;
+    assert_eq!(delete.status(), StatusCode::FORBIDDEN);
+    assert_eq!(body_json(&delete)["required_scope"], "delete");
+
+    // tools/list: eight read + three write tools, in catalog order.
+    let list = mcp_post(
+        addr,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        None,
+    )
+    .await;
+    let tools = body_json(&list)["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(tools.len(), 11);
+    assert_eq!(tools[8]["name"], "create_capture");
+    assert_eq!(tools[9]["name"], "create_task");
+    assert_eq!(tools[10]["name"], "create_collection");
+    assert_eq!(tools[8]["annotations"]["readOnlyHint"], false);
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn rest_mutation_lifecycle_with_observer() {
+    let ws = workspace();
+    let observer = Arc::new(RecordingObserver::default());
+    let server = start_scoped(
+        Arc::clone(&ws),
+        TempBlobDir::new().path(),
+        TOKEN,
+        2 * 1024 * 1024,
+        all_scopes(),
+        Some(Arc::clone(&observer) as Arc<dyn MutationObserver>),
+    )
+    .await;
+    let addr = server.local_addr();
+
+    // create_capture: title + body + normalized tags + link.
+    let created = json_request(
+        addr,
+        Method::POST,
+        "/v1/captures",
+        json!({
+            "title": "  Hello World  ",
+            "body": "first line\nsecond",
+            "kind": "note",
+            "tags": [" Ideas ", "ideas", "  Rust "],
+            "links": [{"url": "https://Example.com/a", "title": "t"}],
+        }),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = body_json(&created);
+    let capture_id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(created["title"], "Hello World");
+    assert_eq!(created["kind"], "note");
+    assert_eq!(created["tags"], json!(["ideas", "rust"]));
+    assert_eq!(created["links"][0]["domain"], "Example.com");
+
+    // create_task linked to the capture.
+    let task_created = json_request(
+        addr,
+        Method::POST,
+        "/v1/tasks",
+        json!({"title": "follow up", "capture_id": capture_id, "status": "pending"}),
+    )
+    .await;
+    assert_eq!(task_created.status(), StatusCode::CREATED);
+    let task_id = body_json(&task_created)["id"].as_str().unwrap().to_string();
+
+    // create_collection.
+    let collection_created = json_request(
+        addr,
+        Method::POST,
+        "/v1/collections",
+        json!({"name": "Reading"}),
+    )
+    .await;
+    assert_eq!(collection_created.status(), StatusCode::CREATED);
+    let collection_id = body_json(&collection_created)["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(body_json(&collection_created)["kind"], "manual");
+
+    // update_capture: omitted body preserved, tags replaced.
+    let patched = json_request(
+        addr,
+        Method::PATCH,
+        &format!("/v1/captures/{capture_id}"),
+        json!({"title": "Renamed", "tags": ["only"]}),
+    )
+    .await;
+    assert_eq!(patched.status(), StatusCode::OK);
+    let patched = body_json(&patched);
+    assert_eq!(patched["title"], "Renamed");
+    assert_eq!(patched["body"], "first line\nsecond");
+    assert_eq!(patched["tags"], json!(["only"]));
+
+    // update_capture with explicit null clears tags.
+    let cleared = json_request(
+        addr,
+        Method::PATCH,
+        &format!("/v1/captures/{capture_id}"),
+        json!({"tags": null}),
+    )
+    .await;
+    assert_eq!(cleared.status(), StatusCode::OK);
+    assert_eq!(body_json(&cleared)["tags"], json!([]));
+    assert_eq!(body_json(&cleared)["title"], "Renamed");
+
+    // update_task: status flip + due_label clear.
+    let task_patched = json_request(
+        addr,
+        Method::PATCH,
+        &format!("/v1/tasks/{task_id}"),
+        json!({"status": "completed", "due_label": null}),
+    )
+    .await;
+    assert_eq!(task_patched.status(), StatusCode::OK);
+    assert_eq!(body_json(&task_patched)["status"], "completed");
+
+    // rename_collection.
+    let renamed = json_request(
+        addr,
+        Method::PATCH,
+        &format!("/v1/collections/{collection_id}"),
+        json!({"name": "Reading list"}),
+    )
+    .await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    assert_eq!(body_json(&renamed)["name"], "Reading list");
+
+    // trash_capture -> listed in trash, then restore.
+    let trashed = bare_request(addr, Method::DELETE, &format!("/v1/captures/{capture_id}")).await;
+    assert_eq!(trashed.status(), StatusCode::OK);
+    let trashed = body_json(&trashed);
+    assert_eq!(trashed["id"], capture_id);
+    assert_eq!(trashed["trashed"], true);
+    assert!(trashed["trashed_at"].as_str().is_some());
+    let trash_list = body_json(&get(addr, "/v1/trash").await);
+    let trash_items = trash_list["items"].as_array().unwrap();
+    assert_eq!(trash_items.len(), 1);
+    assert_eq!(trash_items[0]["id"], capture_id);
+    assert!(trash_items[0]["trashed_at"].is_string());
+    // Trashed captures vanish from the active list.
+    let active = body_json(&get(addr, "/v1/captures").await);
+    assert_eq!(active["items"].as_array().unwrap().len(), 0);
+
+    let restored = bare_request(
+        addr,
+        Method::POST,
+        &format!("/v1/captures/{capture_id}/restore"),
+    )
+    .await;
+    assert_eq!(restored.status(), StatusCode::OK);
+    assert_eq!(body_json(&restored)["id"], capture_id);
+    let active = body_json(&get(addr, "/v1/captures").await);
+    assert_eq!(active["items"].as_array().unwrap().len(), 1);
+
+    // delete_task + delete_collection.
+    let task_deleted = bare_request(addr, Method::DELETE, &format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(task_deleted.status(), StatusCode::OK);
+    assert_eq!(body_json(&task_deleted)["deleted"], true);
+    let collection_deleted = bare_request(
+        addr,
+        Method::DELETE,
+        &format!("/v1/collections/{collection_id}"),
+    )
+    .await;
+    assert_eq!(collection_deleted.status(), StatusCode::OK);
+    assert_eq!(body_json(&collection_deleted)["deleted"], true);
+
+    // One observer event per committed mutation, in order.
+    assert_eq!(
+        observer.snapshot(),
+        vec![
+            MutationKind::Capture,    // create_capture
+            MutationKind::Task,       // create_task
+            MutationKind::Collection, // create_collection
+            MutationKind::Capture,    // update_capture (title/tags)
+            MutationKind::Capture,    // update_capture (tags null)
+            MutationKind::Task,       // update_task
+            MutationKind::Collection, // rename_collection
+            MutationKind::Capture,    // trash_capture
+            MutationKind::Capture,    // restore_capture
+            MutationKind::Task,       // delete_task
+            MutationKind::Collection, // delete_collection
+        ]
+    );
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn observer_never_fires_on_rejected_or_idempotent_calls() {
+    let ws = workspace();
+    let observer = Arc::new(RecordingObserver::default());
+    let server = start_scoped(
+        Arc::clone(&ws),
+        TempBlobDir::new().path(),
+        TOKEN,
+        2 * 1024 * 1024,
+        all_scopes(),
+        Some(Arc::clone(&observer) as Arc<dyn MutationObserver>),
+    )
+    .await;
+    let addr = server.local_addr();
+
+    // Validation failures: no observer event.
+    let bad_kind = json_request(
+        addr,
+        Method::POST,
+        "/v1/captures",
+        json!({"title": "x", "kind": "voice"}),
+    )
+    .await;
+    assert_eq!(bad_kind.status(), StatusCode::BAD_REQUEST);
+    let no_title = json_request(
+        addr,
+        Method::POST,
+        "/v1/captures",
+        json!({"body": "   \nsecond"}),
+    )
+    .await;
+    assert_eq!(no_title.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(body_json(&no_title)["error"], "bad_request");
+    assert_eq!(observer.snapshot().len(), 0);
+
+    // Unknown ids: 404, no observer event.
+    let missing = bare_request(
+        addr,
+        Method::DELETE,
+        "/v1/captures/01980000-0000-7000-8000-000000000000",
+    )
+    .await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(observer.snapshot().len(), 0);
+
+    // Trash is committed once; the idempotent repeat adds no event.
+    let created = json_request(addr, Method::POST, "/v1/captures", json!({"title": "temp"})).await;
+    let id = body_json(&created)["id"].as_str().unwrap().to_string();
+    let first = bare_request(addr, Method::DELETE, &format!("/v1/captures/{id}")).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let stamp = body_json(&first)["trashed_at"].clone();
+    let second = bare_request(addr, Method::DELETE, &format!("/v1/captures/{id}")).await;
+    assert_eq!(second.status(), StatusCode::OK);
+    assert_eq!(body_json(&second)["trashed_at"], stamp);
+    assert_eq!(
+        observer.snapshot(),
+        vec![MutationKind::Capture, MutationKind::Capture]
+    );
+
+    // Restore of an already-active capture is idempotent: no event.
+    let restored = bare_request(addr, Method::POST, &format!("/v1/captures/{id}/restore")).await;
+    assert_eq!(restored.status(), StatusCode::OK);
+    let again = bare_request(addr, Method::POST, &format!("/v1/captures/{id}/restore")).await;
+    assert_eq!(again.status(), StatusCode::OK);
+    assert_eq!(observer.snapshot().len(), 3);
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn mutations_travel_through_the_sealed_sync_log() {
+    // Known vault key so the test can decrypt the sealed payloads the
+    // engine wrote: mutations must be indistinguishable from any other
+    // engine write (HLC-stamped, sealed, logged).
+    let vault = VaultKey::generate();
+    let ws = Workspace::new(
+        essencia_core::store::Database::open_in_memory().unwrap(),
+        DeviceId::generate(),
+        vault.clone(),
+    )
+    .unwrap();
+    let server = start_scoped(
+        Arc::clone(&ws),
+        TempBlobDir::new().path(),
+        TOKEN,
+        2 * 1024 * 1024,
+        all_scopes(),
+        None,
+    )
+    .await;
+    let addr = server.local_addr();
+
+    let created = json_request(
+        addr,
+        Method::POST,
+        "/v1/captures",
+        json!({"title": "sealed note", "body": "b"}),
+    )
+    .await;
+    let id = body_json(&created)["id"].as_str().unwrap().to_string();
+    let task_created = json_request(
+        addr,
+        Method::POST,
+        "/v1/tasks",
+        json!({"title": "sealed task"}),
+    )
+    .await;
+    let task_id = body_json(&task_created)["id"].as_str().unwrap().to_string();
+
+    // Every mutation logged exactly one Upsert event with an HLC above
+    // the legacy zero stamp, and the sealed payload decrypts to the
+    // committed entity.
+    let events = ws.with(|db, _| db.events_since(0, 50)).unwrap().unwrap();
+    let capture_event = events
+        .iter()
+        .find(|event| event.entity_id == id)
+        .expect("capture event logged");
+    assert_eq!(
+        capture_event.entity_kind,
+        essencia_core::sync::EntityKind::Capture
+    );
+    assert_eq!(capture_event.op, essencia_core::sync::Op::Upsert);
+    assert!(capture_event.hlc > essencia_core::hlc::Hlc::ZERO);
+    let decrypted: Capture = capture_event.open(&vault).unwrap();
+    assert_eq!(decrypted.title, "sealed note");
+    let task_event = events
+        .iter()
+        .find(|event| event.entity_id == task_id)
+        .expect("task event logged");
+    assert_eq!(
+        task_event.entity_kind,
+        essencia_core::sync::EntityKind::Task
+    );
+    let decrypted_task: Task = task_event.open(&vault).unwrap();
+    assert_eq!(decrypted_task.title, "sealed task");
+
+    // Task deletion logs a Delete tombstone event.
+    let deleted = bare_request(addr, Method::DELETE, &format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(deleted.status(), StatusCode::OK);
+    let events = ws.with(|db, _| db.events_since(0, 50)).unwrap().unwrap();
+    let tombstone = events
+        .iter()
+        .rev()
+        .find(|event| event.entity_id == task_id)
+        .expect("task tombstone logged");
+    assert_eq!(tombstone.op, essencia_core::sync::Op::Delete);
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn smart_collections_cannot_be_deleted() {
+    let ws = workspace();
+    let smart = collection_fixture(
+        "tag:ideas",
+        essencia_core::domain::CollectionKind::Smart,
+        Some("tag:ideas"),
+    );
+    let smart_id = smart.id.to_string();
+    save_collection(&ws, &smart);
+    let server = start_scoped(
+        Arc::clone(&ws),
+        TempBlobDir::new().path(),
+        TOKEN,
+        2 * 1024 * 1024,
+        all_scopes(),
+        None,
+    )
+    .await;
+    let addr = server.local_addr();
+
+    let deleted = bare_request(addr, Method::DELETE, &format!("/v1/collections/{smart_id}")).await;
+    assert_eq!(deleted.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body_json(&deleted)["message"],
+        "smart collections cannot be deleted"
+    );
+    // The collection is untouched and still listed.
+    let listed = body_json(&get(addr, "/v1/collections").await);
+    let items = listed["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["id"], smart_id);
+    assert_eq!(items[0]["kind"], "smart");
+    assert_eq!(items[0]["rule"], "tag:ideas");
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn mcp_mutation_tools_follow_the_same_scope_rules() {
+    let ws = workspace();
+    let server = start_scoped(
+        Arc::clone(&ws),
+        TempBlobDir::new().path(),
+        TOKEN,
+        2 * 1024 * 1024,
+        LocalApiScopes {
+            write: true,
+            update: false,
+            delete: false,
+        },
+        None,
+    )
+    .await;
+    let addr = server.local_addr();
+
+    // create_capture works over MCP.
+    let (_, created) = tool_call(
+        addr,
+        None,
+        "create_capture",
+        json!({"title": "mcp note", "tags": ["A", "a"]}),
+    )
+    .await;
+    assert_eq!(created["result"]["isError"], false);
+    assert_eq!(created["result"]["structuredContent"]["tags"], json!(["a"]));
+    let id = created["result"]["structuredContent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // update_capture is a known tool but its scope is off: isError
+    // scope_disabled, never a JSON-RPC error.
+    let (_, patched) = tool_call(
+        addr,
+        None,
+        "update_capture",
+        json!({"id": id, "title": "x"}),
+    )
+    .await;
+    assert_eq!(patched["result"]["isError"], true);
+    assert_eq!(
+        patched["result"]["structuredContent"]["error"],
+        "scope_disabled"
+    );
+    assert_eq!(
+        patched["result"]["structuredContent"]["required_scope"],
+        "update"
+    );
+
+    // list_collections / list_trashed_captures are always available.
+    let (_, collections) = tool_call(addr, None, "list_collections", json!({})).await;
+    assert_eq!(collections["result"]["isError"], false);
+    assert_eq!(
+        collections["result"]["structuredContent"]["items"],
+        json!([])
+    );
+    let (_, trashed) = tool_call(addr, None, "list_trashed_captures", json!({})).await;
+    assert_eq!(trashed["result"]["isError"], false);
+    assert_eq!(trashed["result"]["structuredContent"]["items"], json!([]));
+
+    // discover advertises the enabled scopes.
+    let discover = mcp_post(
+        addr,
+        r#"{"jsonrpc":"2.0","id":9,"method":"server/discover"}"#,
+        None,
+    )
+    .await;
+    assert_eq!(
+        body_json(&discover)["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["scopes"],
+        json!(["read", "write"])
+    );
+    server.shutdown().await.unwrap();
 }

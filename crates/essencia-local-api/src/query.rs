@@ -1,10 +1,13 @@
-//! Read-side queries over the shared workspace (ADR-0105).
+//! Read-side queries over the shared workspace (ADR-0105, extended by
+//! ADR-0106).
 //!
-//! [`LocalApiService`] owns the `Arc<Workspace>` + blob directory and
-//! exposes the six read operations both surfaces share. Every
-//! `Workspace::with` call runs inside [`tokio::task::spawn_blocking`]:
-//! the workspace lock is synchronous and must never be held across an
-//! `.await`.
+//! [`LocalApiService`] owns the `Arc<Workspace>` + blob directory +
+//! enabled scopes (ADR-0106) and exposes the read operations both
+//! surfaces share. Every `Workspace::with` call runs inside
+//! [`tokio::task::spawn_blocking`]: the workspace lock is synchronous
+//! and must never be held across an `.await`. Mutable operations live
+//! in [`crate::mutate`]; they fire the observer strictly **after** the
+//! workspace lock is released.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,8 +21,13 @@ use essencia_core::domain::{CaptureKind, TaskStatus};
 use essencia_core::ids::EntityId;
 use essencia_core::workspace::Workspace;
 
-use crate::dto::{ApiError, BlobMetaDto, CaptureDetailDto, CaptureSummaryDto, StatsDto, TaskDto};
+use crate::dto::{
+    ApiError, BlobMetaDto, CaptureDetailDto, CaptureSummaryDto, CollectionDto, StatsDto, TaskDto,
+    TrashedCaptureDto,
+};
 use crate::mime;
+use crate::mutate::MutationObserver;
+use crate::scopes::LocalApiScopes;
 
 /// Default page size for `list_captures`.
 pub const DEFAULT_CAPTURE_LIMIT: usize = 20;
@@ -33,13 +41,27 @@ pub const MAX_TASK_LIMIT: usize = 200;
 pub const DEFAULT_SEARCH_LIMIT: usize = 20;
 /// Hard cap for `search` per scope.
 pub const MAX_SEARCH_LIMIT: usize = 50;
+/// Default page size for `list_collections` (ADR-0106).
+pub const DEFAULT_COLLECTION_LIMIT: usize = 100;
+/// Hard cap for `list_collections` page size.
+pub const MAX_COLLECTION_LIMIT: usize = 100;
+/// Default page size for `list_trashed_captures` (ADR-0106).
+pub const DEFAULT_TRASH_LIMIT: usize = 50;
+/// Hard cap for `list_trashed_captures` page size.
+pub const MAX_TRASH_LIMIT: usize = 100;
 
-/// Read-only queries against one workspace.
+/// Read-only queries against one workspace, plus the ADR-0106 scope
+/// set and the optional committed-mutation observer.
 pub struct LocalApiService {
-    workspace: Arc<Workspace>,
-    blob_dir: PathBuf,
+    pub(crate) workspace: Arc<Workspace>,
+    pub(crate) blob_dir: PathBuf,
     /// Cap for MCP `get_blob` inline base64 payloads.
     pub max_inline_blob_bytes: usize,
+    /// Opt-in mutable scopes (ADR-0106); all off by default.
+    pub(crate) scopes: LocalApiScopes,
+    /// Notified strictly after each committed mutation, once the
+    /// workspace lock is released (never on validation errors).
+    pub(crate) observer: Option<Arc<dyn MutationObserver>>,
 }
 
 /// Parsed `GET /v1/captures` parameters.
@@ -87,11 +109,19 @@ pub struct Blob {
 }
 
 impl LocalApiService {
-    pub fn new(workspace: Arc<Workspace>, blob_dir: PathBuf, max_inline_blob_bytes: usize) -> Self {
+    pub fn new(
+        workspace: Arc<Workspace>,
+        blob_dir: PathBuf,
+        max_inline_blob_bytes: usize,
+        scopes: LocalApiScopes,
+        observer: Option<Arc<dyn MutationObserver>>,
+    ) -> Self {
         Self {
             workspace,
             blob_dir,
             max_inline_blob_bytes,
+            scopes,
+            observer,
         }
     }
 
@@ -289,6 +319,61 @@ impl LocalApiService {
                         .map(|task| TaskDto::from_task(&task))
                         .collect();
                     Ok(filtered)
+                })
+                .map_err(|_| ApiError::Internal)?
+        })
+        .await
+        .map_err(|_| ApiError::Internal)?
+    }
+
+    /// Active collections, newest first (ADR-0106 `list_collections`).
+    /// Callers wrap the result as `{ "items": [...] }` so every surface
+    /// serves a JSON object, never a bare array.
+    pub async fn list_collections(
+        &self,
+        limit: Option<usize>,
+    ) -> Result<Vec<CollectionDto>, ApiError> {
+        let limit = limit
+            .unwrap_or(DEFAULT_COLLECTION_LIMIT)
+            .clamp(1, MAX_COLLECTION_LIMIT);
+        let workspace = Arc::clone(&self.workspace);
+        task::spawn_blocking(move || {
+            workspace
+                .with(|db, _| {
+                    let collections = db.list_collections(limit).map_err(|_| ApiError::Internal)?;
+                    Ok(collections
+                        .iter()
+                        .map(CollectionDto::from_collection)
+                        .collect())
+                })
+                .map_err(|_| ApiError::Internal)?
+        })
+        .await
+        .map_err(|_| ApiError::Internal)?
+    }
+
+    /// Trashed captures (soft delete, `trashed_at` set), most recently
+    /// trashed first (ADR-0106 `list_trashed_captures`). Tombstoned
+    /// captures never appear. Callers wrap the result as
+    /// `{ "items": [...] }`.
+    pub async fn list_trashed_captures(
+        &self,
+        limit: Option<usize>,
+    ) -> Result<Vec<TrashedCaptureDto>, ApiError> {
+        let limit = limit
+            .unwrap_or(DEFAULT_TRASH_LIMIT)
+            .clamp(1, MAX_TRASH_LIMIT);
+        let workspace = Arc::clone(&self.workspace);
+        task::spawn_blocking(move || {
+            workspace
+                .with(|db, _| {
+                    let captures = db
+                        .list_trashed_captures(limit)
+                        .map_err(|_| ApiError::Internal)?;
+                    Ok(captures
+                        .iter()
+                        .map(TrashedCaptureDto::from_capture)
+                        .collect())
                 })
                 .map_err(|_| ApiError::Internal)?
         })
