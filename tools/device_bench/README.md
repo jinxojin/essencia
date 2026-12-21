@@ -27,10 +27,17 @@ pipeline. Everything here is strictly tooling: the receiver lives in
   kill). The optional `model` extra accepts
   catalog GGUF ids, `gemma4-e2b-experimental`, or an installed
   `.litertlm` bundle name under `models/litert/`; a missing bundle is
-  an honest error result, never a silent downgrade. Each result JSON
+  an honest error result, never a silent downgrade. Each case logs
+  its pid (`logcat -s DebugCaptureService`) at start and per engine,
+  so a "warm" case hitting the disk tier is distinguishable as an OS
+  (LMKD) kill/restart (pid changed) vs an in-app unload bug (pid
+  identical). Each result JSON
   carries `engine` (`llama.cpp` / `litert-lm`), `model`, real
-  `wall_ms`, the Stage 1 gate fields on BOTH engines, and —
-  llama.cpp only — prefill/decode/prefix telemetry
+  `wall_ms`, the Stage 1 gate fields on BOTH engines, honest
+  `stage2_attempts` on BOTH engines (0 short-circuit / 1 fast path /
+  2 grammar retry), and —
+  llama.cpp only — prefill/decode/prefix telemetry summed across
+  Stage 2 retries with Attempt 1's prefix tier preserved
   (LiteRT rows report null timings + `"n/a"` prefix source;
   `resetDebugRunTelemetry()` runs before every case so stale values
   never leak). Results are written atomically to app-owned
@@ -48,7 +55,8 @@ pipeline. Everything here is strictly tooling: the receiver lives in
   broadcast → poll → pull → assert → Markdown scoreboard. `--suite
   {llama,litert}` selects `fixtures.json` / `fixtures_litert.json`
   (default `llama`). The summary prints a prominent `engine: … | model:
-  …` header; the scoreboard's `prefix_src` column shows the prefix tier
+  …` header; the scoreboard's `attempts` column shows Stage 2 call
+  count (0/1/2, em dash when absent) and its `prefix_src` column shows the prefix tier
   (`ram`/`disk`/`miss`, `n/a` for LiteRT) and null timings render as
   em dashes, never `None`. Fixtures and
   results live under the app's **owned** internal storage
@@ -81,7 +89,8 @@ persistence pair), so the runner never reorders or parallelizes cases.
 ## Honesty notes
 
 - Telemetry (`prefill_ms`, `decode_ms`, `prefix_cache_hit`,
-  `prefix_cache_source` (`ram`/`disk`/`miss`), stage-1 gate fields)
+  `prefix_cache_source` (`ram`/`disk`/`miss`), `stage2_attempts`,
+  stage-1 gate fields)
   comes from the real native_llama/pipeline hooks via
   `lastDebugRunTelemetry()`; stages that did not run report `null`.
   Prefix-cache telemetry is llama.cpp-only: the harness creates

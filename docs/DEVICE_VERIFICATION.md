@@ -12,7 +12,7 @@ preference. Record results in the table at the bottom; a row is
 the maintainer's eyeball/ear verdict, dated, against a build
 (SHA or release tag).
 
-> **Automated headless pipeline checks:** For repeatable on-device AI/pipeline regression sweeps (vision gate, `ocr_seeded_whisper`, `SYSTEM_PROMPT` prefix-cache hits — including the `disk_prefix_cold` → `am force-stop` → `disk_prefix_warm_after_kill` persistence pair, cross-capture leakage checks), use the debug-only `adb` harness in [`tools/device_bench/README.md`](../tools/device_bench/README.md): `python3 tools/device_bench/run_fixtures.py` for the llama.cpp suite, `--suite litert` for the LiteRT-LM (Gemma 4 E2B) suite. The checklists below cover the physical-only checks that still require a human finger, ear, or hardware key press.
+> **Automated headless pipeline checks:** For repeatable on-device AI/pipeline regression sweeps (vision gate, `ocr_seeded_whisper`, `SYSTEM_PROMPT` prefix-cache hits — including the `disk_prefix_cold` → `am force-stop` → `disk_prefix_warm_after_kill` persistence pair, cross-capture leakage checks), use the debug-only `adb` harness in [`tools/device_bench/README.md`](../tools/device_bench/README.md): `python3 tools/device_bench/run_fixtures.py` for the llama.cpp suite, `--suite litert` for the LiteRT-LM (Gemma 4 E2B) suite. Verified 2026-12-20 on Nothing Phone 3a (A059, Android 17): llama.cpp 7/7 (Stage 2 retry telemetry `stage2_attempts` honest, disk-tier persistence pair passes, PID continuity shows the only process change was the runner's own force-stop) and LiteRT-LM 6/6 pass plus the honest missing-bundle negative. The checklists below cover the physical-only checks that still require a human finger, ear, or hardware key press.
 
 ## Capture gestures & composer
 

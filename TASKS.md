@@ -233,12 +233,22 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   RAM-only idle unload preserves the snapshot, separate
   `clearPrefixCache()` debug hook, `prefix_cache_source` telemetry
   (docs/AI_PROCESSING.md §"SYSTEM_PROMPT prefix cache"). Device
-  verification (force-stop persistence pair) pending reconnect.
+  verified 2026-12-20 (7/7 llama sweep: post-force-stop
+  `disk_prefix_warm_after_kill` restored from `disk` — 585 ms
+  prefill vs the 10855 ms cold miss).
+- [x] Stage 2 retry telemetry ✅ 2026-12-20: reset-scoped
+  `CAPTURE_TEXT_RUN` accumulator (summed prefill/decode, Attempt-1
+  prefix tier preserved), `PipelineTelemetry.stage2_attempts`
+  (0/1/2) exposed via `DebugRunTelemetryFfi`, `attempts` scoreboard
+  column, and PID continuity logging in `DebugCaptureService`
+  (earlier `reddit_dark_warm` disk hit diagnosed as an OS LMKD kill,
+  not an in-app bug — see `tools/device_bench/runs/20261220-205040/
+  DIAGNOSIS.md`). Verified live on-device in both sweeps.
  - [x] LiteRT-LM debug harness suite ✅ 2026-12-20:
    `DebugCaptureService` routes through the single top-level
    `engineForModelFile(fileName)` (persisted config or `model` extra:
    catalog GGUF id / `gemma4-e2b-experimental` / installed `.litertlm`
-   name) and runs the experimental branch via a service-owned
+   name) and runs the experimental branch via a process-scoped
    `LiteRtEngineDriver` + `processAndApplyCaptureWithDriver`
    (`cacheDir/litert_cache`, released on `clear_cache`/switch/`onDestroy`;
    missing bundle = honest error JSON); result JSON gains `engine` +
@@ -250,7 +260,9 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
    `prefix_cache` dir creation (native `create_dir_all` + call-site
    `mkdirs()`). Docs synced (device-bench README/fixtures README,
    CHANGELOG, DEVICE_VERIFICATION, CONTRIBUTING, root README).
-   Live LiteRT sweep pending a connected device.
+   Live LiteRT sweep ✅ 2026-12-20 (6/6 pass + honest
+   missing-override negative; Gemma 4 E2B cold 54.7 s → warm 37.6 s →
+   cold-reload 23.4 s).
 
 ## M2 — Capture accessibles — ✅ done (ADR-0012; per-change physical checks continue, see docs/DEVICE_VERIFICATION.md)
 - [x] `AccessibilityService` (`canRequestFilterKeyEvents`, no window
