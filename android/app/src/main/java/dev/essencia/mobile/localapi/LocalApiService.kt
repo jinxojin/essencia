@@ -154,12 +154,17 @@ class LocalApiService : Service() {
         )
     }
 
-    private fun stopServer() {
+    private fun stopServer(error: String? = null) {
+        val hadServer = handle != null || ownedCore != null
         runCatching { handle?.stop() }
         handle = null
         runCatching { ownedCore?.close() }
         ownedCore = null
-        LocalApiStateHolder.clear()
+        if (error != null) {
+            LocalApiStateHolder.set(LocalApiUiStatus(error = error))
+        } else if (hadServer || LocalApiStateHolder.status.value.error == null) {
+            LocalApiStateHolder.clear()
+        }
     }
 
     /**
@@ -230,6 +235,24 @@ class LocalApiService : Service() {
             )
         }
         return builder.build()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        // Android 15+ caps dataSync foreground services at 6 h / 24 h
+        // and faults the app unless the service stops promptly here.
+        // Omit super.onTimeout(...) to stay free of NewApi lint below API 35.
+        latestStartId.incrementAndGet()
+        stopServer(
+            error = "Stopped after Android's 6-hour background limit. Start again when needed.",
+        )
+        notifyNow(
+            buildNotification(
+                "Local API stopped (Android 6-hour limit)",
+                ongoing = false,
+            ),
+        )
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
     }
 
     override fun onDestroy() {

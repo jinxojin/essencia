@@ -790,9 +790,11 @@ async fn mcp_2026_07_28_flow_covers_every_tool() {
         discover["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
         "essencia-local-api"
     );
+    assert_eq!(discover["result"]["ttlMs"], 300_000);
+    assert_eq!(discover["result"]["cacheScope"], "private");
     assert!(discover["result"]["serverInfo"].is_null());
 
-    // tools/list: six annotated read-only tools + resultType.
+    // tools/list: six annotated read-only tools + resultType + cache metadata.
     let list = mcp_post(
         addr,
         r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
@@ -801,6 +803,8 @@ async fn mcp_2026_07_28_flow_covers_every_tool() {
     .await;
     let list = body_json(&list);
     assert_eq!(list["result"]["resultType"], "complete");
+    assert_eq!(list["result"]["ttlMs"], 300_000);
+    assert_eq!(list["result"]["cacheScope"], "private");
     let tools = list["result"]["tools"].as_array().unwrap().clone();
     assert_eq!(tools.len(), 6);
     for tool in &tools {

@@ -44,6 +44,11 @@ const SERVER_INFO_META_KEY: &str = "io.modelcontextprotocol/serverInfo";
 /// `params.protocolVersion` (legacy 2025-* clients).
 const LEGACY_PROTOCOL_FALLBACK: &str = "2025-11-25";
 
+/// Cache freshness hint (ms) for `server/discover` and `tools/list` (MCP 2026-07-28).
+const CATALOG_CACHE_TTL_MS: u64 = 300_000;
+/// Bearer-authenticated personal vault: never cache across authorization contexts.
+const CATALOG_CACHE_SCOPE: &str = "private";
+
 // JSON-RPC standard error codes.
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -212,6 +217,8 @@ pub async fn handle(
                 "protocolVersion": version,
                 "supportedVersions": SUPPORTED_PROTOCOL_VERSIONS,
                 "capabilities": { "tools": {} },
+                "ttlMs": CATALOG_CACHE_TTL_MS,
+                "cacheScope": CATALOG_CACHE_SCOPE,
                 "_meta": { SERVER_INFO_META_KEY: server_info() },
             }),
         ),
@@ -246,6 +253,8 @@ pub async fn handle(
             json!({
                 "resultType": "complete",
                 "tools": tool_definitions(),
+                "ttlMs": CATALOG_CACHE_TTL_MS,
+                "cacheScope": CATALOG_CACHE_SCOPE,
             }),
         ),
         "tools/call" => call_tool(service, id, &params).await,
