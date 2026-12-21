@@ -16,6 +16,8 @@
 - **Local API for agents (ADR-0105 + ADR-0106):** an opt-in HTTP + MCP endpoint served on-device from the phone (`crates/essencia-local-api`, hyper, zero new dependencies) — read-only by default (REST `/v1/{health,stats,captures,tasks,collections,trash,search,blobs}` + MCP Streamable HTTP `POST /mcp`, eight read tools), with three opt-in Permissions scopes in Settings → Local API (**write** / **update** / **delete**, all default OFF) that unlock create/patch/restore/trash/delete tools on both surfaces (up to 18) — bearer-token auth, structured `scope_disabled` denials, and a copyable MCP endpoint URL. Loopback-only or reachable on the LAN; live-verified with an MCP agent over Tailscale and a 12/12 wireless ADB scope smoke test (see `docs/DEVICE_VERIFICATION.md`).
 - **Portable Backup & Self-Updater:** Export/import-merge folders containing Markdown notes, lossless `backup.json`, and optional `media/<hash>` sidecars; manual checksum-verified APK updates from GitHub Releases.
 
+> **Vault-key lifecycle (ADR-0107):** the vault key lives only in Android Keystore-wrapped on-device storage; platform backup and device transfer are fully excluded. Unpairing does **not** revoke a device's key, and a reinstall recovers the key only by re-pairing with a paired device. The `backup.json` export is records-only — not key recovery. Encrypted recovery export + rotation UX are proposed in ADR-0107 and pending maintainer approval.
+
 ## On-Device Models (Settings → Local Models)
 
 Downloaded on demand from *Settings → Local Models* (with HTTP `Range` resume and SHA-256 verification):

@@ -14,8 +14,10 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   `EssenciaRadius` / `EssenciaTypeSizes` objects in `Tokens.kt`. The scaffold
   resolves the palette from the persisted Settings > Appearance choice
   (System by default, following `isSystemInDarkTheme()`).
-- **`Tokens.kt`** — Single Kotlin home for all hex values, verified by unit
-  test against desktop `../open-essential/design/TOKENS.toml`.
+- **`Tokens.kt`** — Public token API; canonical values delegated from the
+  generated `GeneratedTokens.kt` (`scripts/gen_tokens.py`), mobile-only
+  tokens live here; verified by unit test against desktop
+  `../open-essential/design/TOKENS.toml`.
 
 ## 2. Surfaces & layout (`components/Surfaces.kt`)
 

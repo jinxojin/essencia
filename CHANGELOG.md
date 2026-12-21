@@ -4,6 +4,18 @@ All notable changes to Essencia Mobile are documented here. Entries match the an
 
 ## [Unreleased]
 
+### Features
+- Collections parity + live counts (2026-12-21): Library Collections sub-tab shows the collection LIST first (no captures until one is picked), manual + smart toggles as pills (smart membership via core `smart_collection_members`), rename/delete by swiping list rows (snap-back + confirm sheets; `rename_collection` FFI stamped+logged like delete), live workspace-wide member counts on every row (new `collection_member_counts` FFI — manual = stored membership, smart = rule-derived, trashed excluded), complete member browsing (paging stops once loaded members match the workspace count), and per-kind empty-state guidance matching desktop wording.
+- Manual task due-date/time editing (inspector, desktop Quick Capture parity): `TaskDueSheet` (date + optional time pickers, live human label preview, Clear/Cancel/Set) writes the floating-local `YYYY-MM-DDTHH:MM:SS` stamp and a fresh `dueLabel` snapshot through core `saveTask` — identical semantics to Local API v2 `update_task`; reminders/widget/auto-sync refresh together.
+- Web-link intake (2026-12-21): a standalone http(s) URL in shared text, clipboard suggestion, or composer text saves as `kind='web'` with `links[]` (USER group, ADR-0005); detection is conservative (first non-blank line exactly the URL, host required, non-web schemes rejected), title derives offline from the domain — no network fetch, AI enrichment refines it later.
+- Compose token generation (2026-12-21): `scripts/gen_tokens.py` (Python stdlib only) generates `theme/GeneratedTokens.kt` from desktop `design/TOKENS.toml`; `Tokens.kt` delegates every canonical value and keeps the four mobile-only tokens; `TokensParityTest` unchanged.
+- Vault-key lifecycle documented (ADR-0107): v1 storage + explicit revocation/recovery limits (§6) recorded; Settings → Sync states honestly that unpairing does not revoke a device's vault key and a reinstall only recovers it by re-pairing. v2 encrypted recovery export + rotation UX stay parked pending maintainer sign-off.
+- Shared-core Markdown Collection Share (2026-12-21 patch): `backup::render_collection_markdown` + `CoreHandle::render_collection_markdown` render one collection (manual stored membership or smart rule, trashed excluded, linked tasks joined, "No due date" sentinel omitted, text-only — never media blobs) as a single Markdown file; Library shows a compact Share pill beside the picked collection opening `CollectionShareSheet` (Markdown preview, inline `ACTION_SEND` ≤ 64 KiB, `cache/share/` FileProvider `.md` above it, SAF Save).
+
+### Bug Fixes
+- Library paging stall (2026-12-21 patch): a page that adds no filter matches (sparse collection/kind filter) left the visible index unchanged, so the scroll-driven loader never re-fired — the LaunchedEffect now keys on the load lifecycle (`notes.size`, `hasMoreNotes`, `loadingMoreNotes`, `showTrash`) and the trigger moved to `shouldLoadMoreOnVisible`, so continuation re-evaluates immediately after every page.
+- TaskDueSheet due state (2026-12-21 patch): the time picker seeds 09:00 for missing/all-day dues instead of 00:00, and the CHANGE/SET label + Clear gating use `taskHasAnyDue` — a structured stamp or a real free-text label (blank and the case-insensitive "No due date" sentinel excluded) — so tasks with only an AI free-text due can be changed and cleared.
+
 ## [v0.5.1] — 2026-12-21
 
 ### Bug Fixes

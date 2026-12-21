@@ -28,9 +28,18 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   confirmed via the Phase A core adoption (§M4); capture relations
   sync-vs-derive still awaits a desktop ADR (D2); `audio_asset` core
   field landed (domain + store, desktop Phase B3 blob store);
-  vault-key recovery UX (§6), MPL-2.0 `uniffi` license review
-  (ADR-0100, closed 2026-12-15; §10),
-  and Compose token generation from desktop `TOKENS.toml` remain open.
+  vault-key lifecycle: v1 storage + explicit revocation/recovery limits
+  documented (ADR-0107, 2026-12-21; §6) — v2 encrypted recovery export
+  + rotation UX remain open pending maintainer sign-off on the envelope
+  format; MPL-2.0 `uniffi` license review (ADR-0100, closed 2026-12-15;
+  §10).
+- [x] Compose token generation from desktop `TOKENS.toml` — done
+  (2026-12-21): `scripts/gen_tokens.py` (Python stdlib only; `--input` /
+  `--output` / `--check` flags) generates `theme/GeneratedTokens.kt` from
+  the desktop file; `Tokens.kt` delegates all canonical values and keeps
+  the four mobile-only tokens (`highlightFill`/`highlightInk`/
+  `greyStrong`/`widgetSurface`); `TokensParityTest` still verifies the
+  delegated values against `TOKENS.toml`.
 - [ ] `essencia-node` spec + dependency ADR (storage, retention, token
   provisioning) — separate from client work.
 
@@ -165,7 +174,8 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   `stage1_gate`); tall-screenshot sharpness stays a manual check.
 - [x] Persistent identity: device secret + vault key AES-GCM-wrapped under
   Android Keystore key (`DeviceIdentityStore`), on-disk `essencia.db`;
-  JVM-tested cipher round-trip/tamper/wrong-key.
+  JVM-tested cipher round-trip/tamper/wrong-key. Lifecycle + v1 limits
+  documented in ADR-0107 (recovery export/rotation UX stays open).
 - [x] Privacy hardening (scaffold): `allowBackup=false`,
   `fullBackupContent` + `dataExtractionRules` exclude everything, no
   analytics SDKs. (Re-verify once real DB/keys exist in M1 proper.)
@@ -180,7 +190,12 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [x] Collections UI ✅ 2026-12-12 (ADR-0079): Library filter pills,
   create/manage sheet (delete with confirm), inspector membership
   pills; smart collections listed only (derivation stays desktop-side).
-  Capture paging ✅ same day (ADR-0076).
+  Capture paging ✅ same day (ADR-0076). Parity review ✅ 2026-12-21:
+  workspace-wide live row counts (`collection_member_counts` FFI,
+  manual = stored membership / smart = derived, trashed excluded),
+  complete member browsing (paging stops when loaded members match
+  the workspace count), per-kind empty-state guidance matching
+  desktop copy; collection Share deferred (DESIGN_SYNC).
 - [x] Named model presets ✅ 2026-12-12 (ADR-0081): create/rename/delete
   presets with empty-seeded text/speech/vision slots picked from
   installed customs/catalog models; single active-config pointer

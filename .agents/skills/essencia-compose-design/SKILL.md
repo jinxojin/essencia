@@ -161,11 +161,11 @@ free, and never override a pinned choice:
 ## Pre-completion mechanical grep check
 
 Before declaring any Compose UI task done, run this check from the repo root
-and confirm **0 violations** outside `theme/Tokens.kt`:
+and confirm **0 violations** outside `theme/Tokens.kt` / `theme/GeneratedTokens.kt`:
 
 ```sh
-# 1. No hardcoded hex colors outside theme/Tokens.kt
-grep -rn "Color(0x" android/app/src/main/java/dev/essencia/mobile/ --exclude=Tokens.kt
+# 1. No hardcoded hex colors outside theme/Tokens.kt / theme/GeneratedTokens.kt
+grep -rn "Color(0x" android/app/src/main/java/dev/essencia/mobile/ --exclude=Tokens.kt --exclude=GeneratedTokens.kt
 
 # 2. No banned elevation, shadow, gradient, blur, or dynamic Material3 color calls
 grep -rnE "(\.shadow\(|shadowElevation|tonalElevation|Brush\.(linear|radial|sweep)Gradient|\.blur\(|dynamic(Dark|Light)ColorScheme|MaterialTheme\.colorScheme)" android/app/src/main/java/dev/essencia/mobile/
