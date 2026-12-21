@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -396,11 +398,23 @@ internal fun DueTaskRow(
                     .size(24.dp)
                     .clip(RoundedCornerShape(EssenciaRadius.small))
                     .background(
-                        if (completed) colors.highlightFill else colors.surface,
+                        if (completed) colors.highlightFill else colors.surfaceRaised,
                         RoundedCornerShape(EssenciaRadius.small),
                     )
                     .border(1.dp, colors.dividerStrong, RoundedCornerShape(EssenciaRadius.small)),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                if (completed) {
+                    Icon(
+                        painter = painterResource(
+                            dev.essencia.mobile.R.drawable.ic_check,
+                        ),
+                        contentDescription = null,
+                        tint = colors.highlightInk,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
         Column(
             modifier = Modifier
@@ -410,7 +424,7 @@ internal fun DueTaskRow(
         ) {
             Text(
                 text = task.title.ifBlank { "(untitled task)" },
-                color = if (completed) colors.textSecondary else colors.textPrimary,
+                color = if (completed) colors.textMuted else colors.textPrimary,
                 fontSize = EssenciaTypeSizes.body,
                 textDecoration = if (completed) TextDecoration.LineThrough else TextDecoration.None,
                 maxLines = 1,

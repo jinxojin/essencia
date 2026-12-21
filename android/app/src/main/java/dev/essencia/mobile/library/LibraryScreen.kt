@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,9 +82,18 @@ fun LibraryScreen(
     // the whole workspace) so the Collections sub-tab can filter
     // smart collections too; manual membership rides collectionIds.
     smartMembers: Map<String, Set<String>> = emptyMap(),
+    // Live member counts per collection over the whole workspace
+    // (core `collectionMemberCounts`) — row readouts and the
+    // browse-complete check below, never loaded-page counts.
+    collectionCounts: Map<String, Int> = emptyMap(),
     onCreateCollection: (String) -> Unit = {},
     onRenameCollection: (CollectionFfi, String) -> Unit = { _, _ -> },
     onDeleteCollection: (CollectionFfi) -> Unit = {},
+    // Share one collection as Markdown (2026-12-21): the Share pill in
+    // the collections pill row opens CollectionShareSheet; the scaffold
+    // supplies the core-rendered Markdown (the IO hop lives in the
+    // sheet's preview producer, mirroring the capture share sheet).
+    onShareCollectionMarkdown: (CollectionFfi) -> String? = { null },
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -106,6 +116,8 @@ fun LibraryScreen(
     var pendingDeleteCollection by remember { mutableStateOf<CollectionFfi?>(null) }
     var pendingRenameCollection by remember { mutableStateOf<CollectionFfi?>(null) }
     var renameName by remember { mutableStateOf("") }
+    // The collection whose Markdown share sheet is open (2026-12-21).
+    var shareCollection by remember { mutableStateOf<CollectionFfi?>(null) }
     // Pill counts are workspace totals from the store (ADR-0076),
     // not counts of the pages loaded so far; fall back to the
     // loaded subset only before the first count load lands.
@@ -119,15 +131,35 @@ fun LibraryScreen(
                 note.collectionIds.contains(collectionId) ||
                 smartMembers[collectionId]?.contains(note.id) == true)
     }
+    // Browse completeness (2026-12-21 parity review): once the
+    // picked collection's workspace-wide member count is known and
+    // matched, stop paging — older members no longer hide behind
+    // endless loading, and the workspace is not drained once every
+    // member is on screen.
+    val membersComplete = collectionMembersComplete(
+        collectionId = collectionId,
+        expectedCount = collectionId?.let { collectionCounts[it] },
+        loadedMatches = filtered.size,
+    )
 
     // Infinite scroll (ADR-0076): fetch the next page when the
     // last visible card nears the end of the loaded filtered list.
+    // The keys cover every state that can un-stick paging (2026-12-21
+    // sparse-filter fix): a page that adds no filter matches leaves
+    // the visible index unchanged, so the scroll flow alone never
+    // re-fires — keying on the load lifecycle flags restarts this
+    // effect and snapshotFlow re-emits its current value immediately.
     val gridState = rememberLazyStaggeredGridState()
-    LaunchedEffect(gridState, filtered.size) {
+    LaunchedEffect(
+        gridState, filtered.size, notes.size, showTrash, membersComplete,
+        processor.hasMoreNotes, processor.loadingMoreNotes,
+    ) {
         snapshotFlow {
-            gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
         }.collect { last ->
-            if (!showTrash && filtered.isNotEmpty() && last >= filtered.size - 6) {
+            if (shouldLoadMoreOnVisible(last, filtered.size, showTrash, membersComplete) &&
+                processor.hasMoreNotes && !processor.loadingMoreNotes
+            ) {
                 processor.loadMoreNotes()
             }
         }
@@ -141,8 +173,13 @@ fun LibraryScreen(
     )
     // A filter matching nothing loaded yet may still match older
     // pages: keep loading until it matches or the workspace ends.
-    LaunchedEffect(filter, collectionId, showTrash, notes.size, processor.hasMoreNotes, processor.loadingMoreNotes) {
-        if (!showTrash && filtered.isEmpty() && processor.hasMoreNotes && !processor.loadingMoreNotes) {
+    LaunchedEffect(
+        filter, collectionId, showTrash, notes.size, membersComplete,
+        processor.hasMoreNotes, processor.loadingMoreNotes,
+    ) {
+        if (!showTrash && !membersComplete && filtered.isEmpty() &&
+            processor.hasMoreNotes && !processor.loadingMoreNotes
+        ) {
             processor.loadMoreNotes()
         }
     }
@@ -221,10 +258,11 @@ fun LibraryScreen(
             // Collections sub-tab row (ADR-0079, moved 2026-12-14):
             // ALL collections as toggle pills — manual filter by
             // stored membership, smart by derived memberships
-            // (smartMembers) — name only (member counts would
-            // describe loaded pages, not the workspace), plus the
-            // create/manage pill. Shown only while the Collections
-            // sub-tab is active; hidden in Trash view.
+            // (smartMembers) — name only (compact picker; live member
+            // counts live on the list rows from the workspace-wide
+            // collectionCounts), plus the create/manage pill. Shown
+            // only while the Collections sub-tab is active; hidden in
+            // Trash view.
             if (showCollections && !showTrash) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Row(
@@ -241,6 +279,18 @@ fun LibraryScreen(
                             },
                             compact = true,
                         )
+                    }
+                    // Share pill (2026-12-21): only while a collection
+                    // is picked — opens its Markdown share sheet.
+                    collectionId?.let { pickedId ->
+                        collections.firstOrNull { it.id == pickedId }?.let { picked ->
+                            EssenciaPill(
+                                label = "Share",
+                                selected = false,
+                                onClick = { shareCollection = picked },
+                                compact = true,
+                            )
+                        }
                     }
                     EssenciaPill(
                         label = "New collection",
@@ -378,6 +428,22 @@ fun LibraryScreen(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f),
                                         )
+                                        // Live member count (desktop row
+                                        // parity): workspace-wide from
+                                        // core, tabular mono; hidden
+                                        // only before the first count
+                                        // load lands.
+                                        collectionCounts[collection.id]?.let { count ->
+                                            Text(
+                                                text = "$count",
+                                                color = colors.textSecondary,
+                                                fontSize = EssenciaTypeSizes.caption,
+                                                fontFamily = FontFamily.Monospace,
+                                                style = TextStyle(
+                                                    fontFeatureSettings = "tnum",
+                                                ),
+                                            )
+                                        }
                                         if (collection.kind == "smart") {
                                             Text(
                                                 text = "auto",
@@ -403,6 +469,7 @@ fun LibraryScreen(
                 }
             }
         } else if (filtered.isEmpty()) {
+            val pickedCollection = collections.firstOrNull { it.id == collectionId }
             EssenciaEmptyState(
                 title = when {
                     showTrash -> "Trash is empty"
@@ -410,14 +477,22 @@ fun LibraryScreen(
                     filter == null -> "No captures yet"
                     else -> "No captures of this kind"
                 },
-                body = if (showTrash) {
-                    "Trashed notes are kept for 30 days in " +
+                // Per-kind guidance (desktop parity): smart members
+                // arrive via the rule, manual members via the
+                // capture inspector's collection pills.
+                body = when {
+                    showTrash -> "Trashed notes are kept for 30 days in " +
                         "Settings → Storage → Trash."
-                } else {
-                    "Switch the filter or capture something new."
+                    pickedCollection?.kind == "smart" ->
+                        "Captures matching the rule appear here automatically."
+                    collectionId != null ->
+                        "Toggle membership from a capture's inspector."
+                    else -> "Switch the filter or capture something new."
                 },
             )
-            if (!showTrash && processor.hasMoreNotes && notes.isNotEmpty()) {
+            if (!showTrash && !membersComplete &&
+                processor.hasMoreNotes && notes.isNotEmpty()
+            ) {
                 EssenciaButton(
                     // Constant label (essencia-design-eng): busy = disabled.
                     modifier = Modifier.fillMaxWidth(),
@@ -603,4 +678,45 @@ fun LibraryScreen(
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         }
     }
+
+    // Collection Markdown share (2026-12-21): preview + share/save
+    // for the picked collection; text only, never media blobs.
+    shareCollection?.let { collection ->
+        CollectionShareSheet(
+            collection = collection,
+            markdown = { onShareCollectionMarkdown(collection) },
+            onDismiss = { shareCollection = null },
+        )
+    }
 }
+
+/**
+ * Collection-browse completeness (2026-12-21 parity review): the
+ * loaded pages hold every member of the picked collection once its
+ * workspace-wide member count is known and matched — paging stops
+ * there instead of draining the workspace. An unknown count (first
+ * load not landed) stays incomplete so filtering never settles on
+ * the first loaded page only.
+ */
+internal fun collectionMembersComplete(
+    collectionId: String?,
+    expectedCount: Int?,
+    loadedMatches: Int,
+): Boolean = collectionId != null &&
+    expectedCount != null &&
+    loadedMatches >= expectedCount
+
+/**
+ * Infinite-scroll trigger over the filtered grid (2026-12-21 stall
+ * fix): fire when the last visible card is within the 6-item tail
+ * window of the loaded filtered list. Never in Trash, never once the
+ * picked collection is complete, and never on an empty list (the
+ * empty-state loader owns that case) or with nothing visible yet.
+ */
+internal fun shouldLoadMoreOnVisible(
+    lastVisibleIndex: Int?,
+    filteredCount: Int,
+    showTrash: Boolean,
+    membersComplete: Boolean,
+): Boolean = !showTrash && !membersComplete && filteredCount > 0 &&
+    lastVisibleIndex != null && lastVisibleIndex >= filteredCount - 6

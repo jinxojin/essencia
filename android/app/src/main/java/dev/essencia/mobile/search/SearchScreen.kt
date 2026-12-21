@@ -32,6 +32,7 @@ import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.home.DueTaskRow
 import dev.essencia.mobile.library.captureCardMetaDate
+import dev.essencia.mobile.library.capturePreview
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -182,8 +183,10 @@ private fun SearchResultList(
     val localNow = remember(now) { LocalDateTime.ofInstant(now, ZoneId.systemDefault()) }
     LazyColumn(
         modifier = modifier,
-        // Bottom clearance for the floating dock overlay (ADR-0015).
+        // Bottom clearance for the floating dock overlay (ADR-0015);
+        // sm top so the first header/card breathes below the dock input.
         contentPadding = PaddingValues(
+            top = EssenciaSpacing.sm,
             bottom = EssenciaSpacing.xxxl + EssenciaSpacing.xl,
         ),
     ) {
@@ -247,10 +250,11 @@ private fun SearchResultList(
                             modifier = Modifier.padding(top = EssenciaSpacing.xs),
                         )
                     }
-                    val preview = note.summary.ifBlank { note.body }
-                    // One-line hug-content preview (ADR-0034/0036): shown
-                    // only when present, truncated to a single line so
-                    // every row is exactly title + one preview line.
+                    val preview = capturePreview(note)
+                    // One-line hug-content preview (ADR-0034/0036): the
+                    // Library card's shared capturePreview (suppressed
+                    // when it merely repeats the title), truncated to a
+                    // single line so every row is title + one preview.
                     if (preview.isNotBlank()) {
                         Text(
                             text = preview,

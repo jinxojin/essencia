@@ -68,6 +68,8 @@ import dev.essencia.mobile.home.rememberCaptureProcessor
 import dev.essencia.mobile.library.CaptureInspectorSheet
 import dev.essencia.mobile.library.LibraryScreen
 import dev.essencia.mobile.library.resolvePlayableAudio
+import dev.essencia.mobile.library.taskWithClearedDue
+import dev.essencia.mobile.library.taskWithManualDue
 import dev.essencia.mobile.pairing.PairingScreen
 import dev.essencia.mobile.search.SearchScreen
 import dev.essencia.mobile.setup.SettingsScreen
@@ -78,6 +80,7 @@ import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import dev.essencia.mobile.trash.TrashScreen
 import java.io.File
+import java.time.LocalDateTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -220,7 +223,12 @@ internal fun EssenciaScaffoldScreen(
         getNotes = { session.notes },
         setNotes = { session.notes = it },
         onTrashed = {
-            scope.launch { session.refreshDerived() }
+            scope.launch {
+                session.refreshDerived()
+                // Trash/restore changes live membership, so the
+                // Collections row counts move with it.
+                session.loadCollectionCounts()
+            }
         },
         sharedTextState = sharedTextState,
         captureModeState = captureModeState,
@@ -527,6 +535,7 @@ internal fun EssenciaScaffoldScreen(
                         onOpenNote = { inspectorId = it.id },
                         collections = session.collections,
                         smartMembers = session.smartCollectionMembers,
+                        collectionCounts = session.collectionCounts,
                         onCreateCollection = { name ->
                             session.createCollection(name, processor)
                         },
@@ -535,6 +544,17 @@ internal fun EssenciaScaffoldScreen(
                         },
                         onDeleteCollection = { collection ->
                             session.deleteCollection(collection, processor)
+                        },
+                        // Collection Markdown share (2026-12-21): the
+                        // sheet's preview producer hops to Dispatchers.IO
+                        // around this core render, mirroring the capture
+                        // share sheet's `shareMarkdown` wiring.
+                        onShareCollectionMarkdown = { collection ->
+                            handle?.let { current ->
+                                runCatching {
+                                    current.renderCollectionMarkdown(collection.id)
+                                }.getOrNull()
+                            }
                         },
                     )
                 }
@@ -620,7 +640,6 @@ internal fun EssenciaScaffoldScreen(
                         onLiteRtFallbackToStable = {
                             processor.fallbackToStableEngine()
                         },
-                        liteRtFallbackNotice = processor.engineFallbackNotice,
                     )
                 }
             }
@@ -696,7 +715,11 @@ internal fun EssenciaScaffoldScreen(
                     } else {
                         ids.add(collection.id)
                     }
-                    processor.setCaptureCollections(inspectorNote, ids)
+                    // Toggle changes live membership — refresh the
+                    // Collections row counts once the write lands.
+                    processor.setCaptureCollections(inspectorNote, ids) {
+                        session.loadCollectionCounts()
+                    }
                 },
                 tasks = inspectorState.inspectorContext?.tasks ?: emptyList(),
                 smartCollections = session.collections.filter { it.kind == "smart" },
@@ -712,6 +735,22 @@ internal fun EssenciaScaffoldScreen(
                 },
                 onDeleteTask = { task ->
                     session.deleteTask(task, processor) {
+                        inspectorState.reloadInspectorContext(inspectorNote.id)
+                    }
+                },
+                onSetTaskDue = { task, date, time ->
+                    session.saveTask(
+                        taskWithManualDue(task, date, time, LocalDateTime.now()),
+                        processor,
+                    ) {
+                        inspectorState.reloadInspectorContext(inspectorNote.id)
+                    }
+                },
+                onClearTaskDue = { task ->
+                    session.saveTask(
+                        taskWithClearedDue(task),
+                        processor,
+                    ) {
                         inspectorState.reloadInspectorContext(inspectorNote.id)
                     }
                 },

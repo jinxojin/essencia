@@ -721,12 +721,12 @@ internal fun ComposerContent(
                                         if (!hasImage) {
                                             // No-screenshot text entry
                                             // (widget, ADR-0097): the
-                                            // typed text IS the capture.
-                                            val saved = core.saveNote(
-                                                title = sharedTextTitle(text),
-                                                body = sharedTextBody(text),
-                                                createdAt = null,
-                                            )
+                                            // typed text IS the capture —
+                                            // a standalone http(s) URL
+                                            // saves as kind='web' with
+                                            // links[], other text saves
+                                            // as a note (shared intake).
+                                            val saved = saveSharedTextCapture(core, text)
                                             newCaptureId = saved.id
                                         } else {
                                             val saved = core.saveImageCapture(

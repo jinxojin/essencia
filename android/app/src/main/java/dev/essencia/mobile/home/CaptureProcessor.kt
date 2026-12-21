@@ -28,8 +28,7 @@ import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.ClipboardSuggestion
 import dev.essencia.mobile.capture.EngineAlwaysOn
 import dev.essencia.mobile.capture.VoiceRecorder
-import dev.essencia.mobile.capture.sharedTextBody
-import dev.essencia.mobile.capture.sharedTextTitle
+import dev.essencia.mobile.capture.saveSharedTextCapture
 import dev.essencia.mobile.models.EngineConfig
 import dev.essencia.mobile.models.EngineConfigStore
 import dev.essencia.mobile.models.InferenceEngine
@@ -398,8 +397,15 @@ class CaptureProcessor(
         }
     }
 
-    /** Replace a capture's collection memberships (ADR-0079). */
-    fun setCaptureCollections(note: CaptureFfi, collectionIds: List<String>) {
+    /** Replace a capture's collection memberships (ADR-0079).
+     *  [onDone] runs after the write lands — collection row counts
+     *  derive from membership, so callers refresh them here (same
+     *  callback pattern as the session task mutations). */
+    fun setCaptureCollections(
+        note: CaptureFfi,
+        collectionIds: List<String>,
+        onDone: (suspend () -> Unit)? = null,
+    ) {
         val current = getHandle() ?: return
         scope.launch {
             try {
@@ -407,6 +413,7 @@ class CaptureProcessor(
                     current.setCaptureCollections(note.id, collectionIds)
                 }
                 refreshNotes()
+                onDone?.invoke()
                 noteWritten()
             } catch (e: CancellationException) {
                 throw e
@@ -910,23 +917,25 @@ fun rememberCaptureProcessor(
     }
 
     // Share-sheet capture (M1): once the workspace is open, turn any
-    // pending ACTION_SEND text into a note (capture never waits).
+    // pending ACTION_SEND text into a capture — a standalone http(s)
+    // URL saves as kind='web' with links[], other text saves as a
+    // note (capture never waits).
     LaunchedEffect(handle, sharedTextState.value) {
         val text = sharedTextState.value ?: return@LaunchedEffect
         val current = handle ?: return@LaunchedEffect
         try {
             val saved = withContext(Dispatchers.IO) {
-                current.saveNote(
-                    title = sharedTextTitle(text),
-                    body = sharedTextBody(text),
-                    createdAt = null,
-                )
+                saveSharedTextCapture(current, text)
             }
             sharedTextState.value = null
             processor.refreshNotes()
             AutoSync.schedule(context)
             processor.maybeAutoProcess(saved.id)
-            processor.notice = "Shared text saved as a note."
+            processor.notice = if (saved.kind == "web") {
+                "Shared link saved."
+            } else {
+                "Shared text saved as a note."
+            }
         } catch (e: CancellationException) {
             // Effect relaunched (state write above cancels this job);
             // cancellation is not an intake failure.

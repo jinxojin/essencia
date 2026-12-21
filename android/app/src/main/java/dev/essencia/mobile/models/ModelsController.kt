@@ -657,6 +657,7 @@ class ModelsController(
     fun deleteLitertBuiltin() {
         scope.launch {
             withContext(ioDispatcher) { LiteRtPreset.modelFile(modelsDir).delete() }
+            setMessage("Deleted ${LiteRtPreset.LABEL}.")
             refreshInstalledModels()
         }
     }

@@ -98,11 +98,10 @@ internal fun SettingsLocalAiPage(
     onWarmEngine: () -> Unit,
     transport: uniffi.essencia_mobile.TransportHandle?,
     // Experimental engine (2026-12-19): scaffold-owned LiteRT-LM
-    // probe + one-tap switch back to Stable + the live capture
-    // fallback notice (Engine check & diagnostics card).
+    // probe + one-tap switch back to Stable (the live capture
+    // fallback notice renders scaffold-wide, never duplicated here).
     onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit = {},
     onLiteRtFallbackToStable: () -> Unit = {},
-    liteRtFallbackNotice: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -160,7 +159,6 @@ internal fun SettingsLocalAiPage(
             onWarmEngine = onWarmEngine,
             onProbeLiteRtEngine = onProbeLiteRtEngine,
             onLiteRtFallbackToStable = onLiteRtFallbackToStable,
-            liteRtFallbackNotice = liteRtFallbackNotice,
             activeConfigTick = activeConfigTick,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -191,10 +189,11 @@ internal fun SettingsLocalAiPage(
 // Card 1 — Active model (tier picker)
 // ---------------------------------------------------------------------
 
-/** One selectable tier/file row: name + mono meta + description left,
- *  a single primary action right (Use / Download), or — when the row
- *  is the active one and removable — a quiet trailing muted delete
- *  icon button instead of a loud destructive pill. While its download
+/** One selectable tier/file row: name + mono meta + description left.
+ *  Inactive + installed rows carry a Use action plus a quiet trailing
+ *  muted delete icon; the active installed row keeps only its calm
+ *  checkmark + delete icon (never a loud destructive pill); a row
+ *  that is not downloaded shows Download instead. While its download
  *  runs, the action becomes an honest progress readout + Cancel. */
 @Composable
 private fun TierRow(
@@ -208,6 +207,7 @@ private fun TierRow(
     onAction: () -> Unit,
     onDelete: (() -> Unit)? = null,
     deleteDescription: String = "Delete",
+    showAction: Boolean = true,
 ) {
     val colors = EssenciaTheme.colors
     Row(
@@ -279,8 +279,13 @@ private fun TierRow(
                     modifier = Modifier.size(EssenciaSpacing.lg),
                 )
             }
-        } else {
-            Spacer(modifier = Modifier.width(EssenciaSpacing.md))
+        }
+        if (showAction || onDelete == null) {
+            Spacer(
+                modifier = Modifier.width(
+                    if (onDelete != null) EssenciaSpacing.sm else EssenciaSpacing.md,
+                ),
+            )
             EssenciaButton(
                 label = actionLabel,
                 variant = actionVariant,
@@ -388,12 +393,13 @@ private fun ActiveModelCard(
                         controller.usePack(litePack)
                     }
                 },
-                onDelete = if (liteActive && liteMissing.isEmpty()) {
+                onDelete = if (liteMissing.isEmpty()) {
                     { controller.deletePackTierFiles("lite") }
                 } else {
                     null
                 },
                 deleteDescription = "Delete Lite",
+                showAction = !liteActive,
             )
         }
 
@@ -425,12 +431,13 @@ private fun ActiveModelCard(
                         controller.useRecommendedTier()
                     }
                 },
-                onDelete = if (recommendedActive && state.litertBuiltinInstalled) {
+                onDelete = if (state.litertBuiltinInstalled) {
                     { controller.deleteLitertBuiltin() }
                 } else {
                     null
                 },
                 deleteDescription = "Delete Gemma 4 E2B",
+                showAction = !recommendedActive,
             )
         }
 
@@ -461,26 +468,23 @@ private fun ActiveModelCard(
                     actionEnabled = state.downloadingId == null &&
                         !state.litertDownloading,
                     onAction = { controller.useCustomTextFile(fileName) },
-                    onDelete = if (active) {
-                        {
-                            if (isLitert) {
-                                controller.removeLitertImport(fileName)
-                            } else {
-                                state.customs.firstOrNull { it.fileName == fileName }
-                                    ?.let(controller::requestDeleteCustom)
-                            }
+                    onDelete = {
+                        if (isLitert) {
+                            controller.removeLitertImport(fileName)
+                        } else {
+                            state.customs.firstOrNull { it.fileName == fileName }
+                                ?.let(controller::requestDeleteCustom)
                         }
-                    } else {
-                        null
                     },
                     deleteDescription = "Delete $displayName",
+                    showAction = !active,
                 )
             }
         }
 
         // Live experimental-engine fallback (scaffold state) renders
-        // in the Engine check & diagnostics card — single source,
-        // never duplicated here.
+        // scaffold-wide where the failure surfaced — single source,
+        // never duplicated in the model cards.
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         Text(
             "Models route automatically: .gguf runs on llama.cpp, " +
@@ -547,9 +551,11 @@ private fun SpeechRecognitionCard(
         // No separate "active" header row: each Whisper model appears
         // exactly once below, the checkmark marking the selection.
         whisperOptions.forEachIndexed { index, option ->
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaDivider()
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            if (index > 0) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                EssenciaDivider()
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            }
             val active = state.activeSpeechRef == option.ref
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -652,7 +658,6 @@ private fun EngineCheckCard(
     onWarmEngine: () -> Unit,
     onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit,
     onLiteRtFallbackToStable: () -> Unit,
-    liteRtFallbackNotice: String?,
     activeConfigTick: Int,
 ) {
     val colors = EssenciaTheme.colors
@@ -748,22 +753,6 @@ private fun EngineCheckCard(
                 )
             }
             null -> Unit
-        }
-
-        // Live capture-fallback notice (scaffold state) — never silent.
-        if (liteRtFallbackNotice != null) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaBanner(
-                message = liteRtFallbackNotice,
-                tone = EssenciaBannerTone.Error,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaButton(
-                label = "Use llama.cpp (Stable)",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Secondary,
-                onClick = onLiteRtFallbackToStable,
-            )
         }
 
         // Expandable Details (collapsed by default): raw probe details +

@@ -79,6 +79,11 @@ internal class WorkspaceSession(
         private set
     var smartCollectionMembers by mutableStateOf<Map<String, Set<String>>>(emptyMap())
         private set
+    // Live member counts per collection (whole workspace, core
+    // collectionMemberCounts) — Collections list rows, never loaded
+    // pages (2026-12-21 parity review).
+    var collectionCounts by mutableStateOf<Map<String, Int>>(emptyMap())
+        private set
     var tasks by mutableStateOf<List<TaskFfi>>(emptyList())
         private set
     var trashedCaptureIds by mutableStateOf<Set<String>>(emptySet())
@@ -248,6 +253,17 @@ internal class WorkspaceSession(
         smartCollectionMembers = withContext(Dispatchers.IO) {
             current.smartCollectionMembers()
         }.associate { it.collectionId to it.captureIds.toSet() }
+        loadCollectionCounts()
+    }
+
+    /** Live member counts only — for membership changes that leave
+     *  the collection list itself untouched (inspector toggles,
+     *  trash/restore), so rows stay honest without a full reload. */
+    suspend fun loadCollectionCounts() {
+        val current = handle ?: return
+        collectionCounts = withContext(Dispatchers.IO) {
+            current.collectionMemberCounts()
+        }.associate { it.collectionId to it.count.toInt() }
     }
 
     fun createCollection(name: String, processor: CaptureProcessor) {
@@ -395,6 +411,34 @@ internal class WorkspaceSession(
                 throw e
             } catch (e: Exception) {
                 processor.error = e.message ?: "could not delete task"
+            }
+        }
+    }
+
+    /** Persist an already-built task record edit (manual due-date/time,
+     *  inspector parity): core `saveTask` stamps + sync-logs it, then the
+     *  task list, derived state (widget + reminders), and a debounced
+     *  silent auto-sync all refresh together. [onUpdated] reloads the
+     *  inspector parity context so the sheet reflects the new due. */
+    fun saveTask(
+        updated: TaskFfi,
+        processor: CaptureProcessor,
+        onUpdated: suspend (TaskFfi) -> Unit = {},
+    ) {
+        val current = handle ?: return
+        scope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) {
+                    current.saveTask(updated)
+                }
+                tasks = tasks.map { if (it.id == saved.id) saved else it }
+                onUpdated(saved)
+                AutoSync.schedule(context)
+                refreshDerived()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                processor.error = e.message ?: "could not update task"
             }
         }
     }

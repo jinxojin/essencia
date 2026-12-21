@@ -51,6 +51,7 @@ import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.home.taskDueLabel
+import dev.essencia.mobile.home.taskIsOverdue
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -59,7 +60,9 @@ import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CollectionFfi
 import uniffi.essencia_core.TaskFfi
 import java.io.File
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 
 /**
  * Capture inspector sheet (desktop `inspector.rs`, mobile form):
@@ -139,6 +142,12 @@ fun CaptureInspectorSheet(
     smartMembershipIds: Set<String> = emptySet(),
     onToggleTask: (TaskFfi) -> Unit = {},
     onDeleteTask: (TaskFfi) -> Unit = {},
+    // Manual due-date/time editing (desktop Quick Capture parity):
+    // null hides the per-task due affordance (e.g. the trash-mode
+    // inspector). Set writes a floating-local stamp + label snapshot
+    // through CoreHandle.saveTask; clear nulls both.
+    onSetTaskDue: ((TaskFfi, LocalDate, LocalTime?) -> Unit)? = null,
+    onClearTaskDue: ((TaskFfi) -> Unit)? = null,
     onOpenCapture: (String) -> Unit = {},
     onSaveEdit: ((String, String) -> Unit)? = null,
     onTagClick: ((String) -> Unit)? = null,
@@ -160,6 +169,8 @@ fun CaptureInspectorSheet(
     val trashed = note.trashedAt != null
     var showDeleteForeverConfirm by remember(note.id) { mutableStateOf(false) }
     var showShare by remember(note.id) { mutableStateOf(false) }
+    // Linked task whose due-date/time editor sheet is open (null = closed).
+    var dueEditTask by remember(note.id) { mutableStateOf<TaskFfi?>(null) }
 
     EssenciaModalSheet(onDismiss = onClose) {
         // No inner padding: EssenciaModalSheet already insets content
@@ -360,8 +371,12 @@ fun CaptureInspectorSheet(
             // × tombstones the task (ADR-0086).
             if (tasks.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                // One snapshot per block: the due labels and overdue
+                // tint all derive from the same instant.
+                val now = remember(note.id, tasks) { LocalDateTime.now() }
                 tasks.forEach { task ->
                     val completed = task.status == "completed"
+                    val overdue = !completed && taskIsOverdue(task, now)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -416,15 +431,48 @@ fun CaptureInspectorSheet(
                                     TextDecoration.None
                                 },
                             )
-                            Text(
-                                text = taskDueLabel(task, LocalDateTime.now()),
-                                color = colors.textSecondary,
-                                fontSize = EssenciaTypeSizes.caption,
-                                fontFamily = FontFamily.Monospace,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .then(
+                                        if (onSetTaskDue != null) {
+                                            Modifier
+                                                .semantics {
+                                                    contentDescription =
+                                                        "Edit due date for ${task.title}"
+                                                }
+                                                .clickable { dueEditTask = task }
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .padding(vertical = EssenciaSpacing.xs),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(
+                                    EssenciaSpacing.xs,
+                                ),
+                            ) {
+                                if (onSetTaskDue != null) {
+                                    Icon(
+                                        painter = painterResource(
+                                            dev.essencia.mobile.R.drawable.ic_calendar,
+                                        ),
+                                        contentDescription = null,
+                                        tint = if (overdue) colors.error else colors.textMuted,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                                Text(
+                                    text = taskDueLabel(task, now),
+                                    color = if (overdue) colors.error else colors.textSecondary,
+                                    fontSize = EssenciaTypeSizes.caption,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         Box(
                             modifier = Modifier
@@ -687,6 +735,21 @@ fun CaptureInspectorSheet(
                 imageFile = imageFile,
                 markdown = { shareMarkdown?.invoke() },
                 onDismiss = { showShare = false },
+            )
+        }
+        val dueTarget = dueEditTask
+        if (dueTarget != null) {
+            TaskDueSheet(
+                task = dueTarget,
+                onDismiss = { dueEditTask = null },
+                onSave = { date, time ->
+                    onSetTaskDue?.invoke(dueTarget, date, time)
+                    dueEditTask = null
+                },
+                onClear = {
+                    onClearTaskDue?.invoke(dueTarget)
+                    dueEditTask = null
+                },
             )
         }
         if (showImageViewer) {

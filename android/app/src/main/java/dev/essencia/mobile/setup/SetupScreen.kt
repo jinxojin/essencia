@@ -107,12 +107,11 @@ fun SettingsScreen(
     // owns probe/clear since the processor hosts intake there.
     onClipboardSuggestChange: (Boolean) -> Unit = {},
     // Experimental engine (2026-12-19): scaffold-owned LiteRT-LM
-    // probe + one-tap switch back to Stable + the live capture
-    // fallback notice, threaded to the Local Models page's
-    // Recommended tier (Engine check & Diagnostics probe).
+    // probe + one-tap switch back to Stable, threaded to the Local
+    // Models page's Recommended tier (Engine check & Diagnostics
+    // probe). The fallback notice renders scaffold-wide.
     onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit = {},
     onLiteRtFallbackToStable: () -> Unit = {},
-    liteRtFallbackNotice: String? = null,
 ) {
     val context = LocalContext.current
     var peers by remember { mutableStateOf<List<PairedDeviceFfi>>(emptyList()) }
@@ -351,7 +350,6 @@ fun SettingsScreen(
                         transport = transport,
                         onProbeLiteRtEngine = onProbeLiteRtEngine,
                         onLiteRtFallbackToStable = onLiteRtFallbackToStable,
-                        liteRtFallbackNotice = liteRtFallbackNotice,
                     )
                     SetupPage.Capture -> SettingsCapturePage(
                         accessibilityOn = accessibilityOn,

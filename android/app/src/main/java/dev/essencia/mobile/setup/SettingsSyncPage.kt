@@ -179,6 +179,11 @@ internal fun SettingsSyncPage(
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Paired devices")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        SettingsCardDescription(
+            "Unpairing does not revoke a device's vault key — it keeps " +
+                "its copy. After a reinstall, this phone's key returns " +
+                "only by re-pairing with a paired device.",
+        )
         if (peers.isEmpty()) {
             SettingsCardDescription(
                 "No paired devices yet. Pair this phone with " +

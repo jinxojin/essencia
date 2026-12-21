@@ -9,8 +9,7 @@ import dev.essencia.mobile.capture.ClipboardKind
 import dev.essencia.mobile.capture.ClipboardReader
 import dev.essencia.mobile.capture.ClipboardSuggestion
 import dev.essencia.mobile.capture.clipboardSuggestionKey
-import dev.essencia.mobile.capture.sharedTextBody
-import dev.essencia.mobile.capture.sharedTextTitle
+import dev.essencia.mobile.capture.saveSharedTextCapture
 import dev.essencia.mobile.capture.withHandledKey
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.openableDisplayName
@@ -116,13 +115,15 @@ internal class ClipboardCaptureController(
     }
 
     /**
-     * Capture the showing suggestion: text saves as a note through
-     * the same intake as share-sheet text (title derived from the
-     * first line; body is the *full* clipboard text re-read at tap
-     * time, falling back to the probe-capped preview), an image
-     * streams into the blob store like a shared image. Saving
-     * marks the content handled; a failed save restores the
-     * suggestion so nothing is silently lost.
+     * Capture the showing suggestion: text goes through the same
+     * shared intake as share-sheet text (a standalone http(s) URL
+     * saves as kind='web' with links[]; other text saves as a note
+     * with the title derived from the first line; body is the *full*
+     * clipboard text re-read at tap time, falling back to the
+     * probe-capped preview), an image streams into the blob store
+     * like a shared image. Saving marks the content handled; a
+     * failed save restores the suggestion so nothing is silently
+     * lost.
      */
     fun captureClipboardSuggestion() {
         val captured = suggestion ?: return
@@ -136,10 +137,10 @@ internal class ClipboardCaptureController(
                         ClipboardKind.TEXT -> {
                             val full = ClipboardReader.readFullText(context)
                                 ?: captured.text.orEmpty()
-                            current.saveNote(
-                                title = sharedTextTitle(full, fallback = "Clipboard note"),
-                                body = sharedTextBody(full),
-                                createdAt = null,
+                            saveSharedTextCapture(
+                                current,
+                                full,
+                                noteTitleFallback = "Clipboard note",
                             )
                         }
                         ClipboardKind.IMAGE -> {

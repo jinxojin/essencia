@@ -286,7 +286,7 @@ private fun SearchDockInput(
         EssenciaTextField(
             value = query,
             onValueChange = onQueryChange,
-            placeholder = "Search title, summary, tags…",
+            placeholder = "Search captures & tasks…",
             singleLine = true,
             // Blend into the dock: same fill as the tab bar surface and
             // borderless — no focus-ring outline around the search input;
@@ -305,7 +305,7 @@ private fun SearchDockInput(
                 .heightIn(max = 56.dp)
                 .focusRequester(focusRequester)
                 .focusProperties { this.canFocus = canFocus }
-                .semantics { contentDescription = "Search captures" },
+                .semantics { contentDescription = "Search captures and tasks" },
         )
         // The 48.dp slot is always reserved (icon + tap only while the
         // query is non-empty) so the weighted field never resizes — and

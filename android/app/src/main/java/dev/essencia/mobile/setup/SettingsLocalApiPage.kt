@@ -30,12 +30,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
+import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
+import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaPillRow
 import dev.essencia.mobile.components.EssenciaStatusChip
@@ -70,6 +72,9 @@ internal fun SettingsLocalApiPage() {
     var settings by remember { mutableStateOf(store.loadSettings()) }
     var token by remember { mutableStateOf(store.loadToken()) }
     var revealed by remember { mutableStateOf(false) }
+    // Regenerate is destructive for existing clients (old tokens stop
+    // working): confirm in a sheet first, never on a bare tap.
+    var pendingRegenerate by remember { mutableStateOf(false) }
 
     // The service generates + persists the bearer token on first
     // start; reload it once the server is up so the Access card
@@ -323,15 +328,19 @@ internal fun SettingsLocalApiPage() {
                     label = "Copy",
                     modifier = Modifier.weight(1f),
                     variant = EssenciaButtonVariant.Secondary,
-                    onClick = { clipboard.setText(AnnotatedString(currentToken)) },
-                )
-                EssenciaButton(
-                    label = "Regenerate",
-                    modifier = Modifier.weight(1f),
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = ::regenerateToken,
+                    onClick = {
+                        clipboard.setText(AnnotatedString(currentToken))
+                        AppToasts.notify(context, "Token copied")
+                    },
                 )
             }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaButton(
+                label = "Regenerate",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Ghost,
+                onClick = { pendingRegenerate = true },
+            )
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             EssenciaDivider()
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
@@ -363,7 +372,10 @@ internal fun SettingsLocalApiPage() {
                 label = "Copy URL",
                 modifier = Modifier.fillMaxWidth(),
                 variant = EssenciaButtonVariant.Ghost,
-                onClick = { clipboard.setText(AnnotatedString(endpointUrl)) },
+                onClick = {
+                    clipboard.setText(AnnotatedString(endpointUrl))
+                    AppToasts.notify(context, "Endpoint URL copied")
+                },
             )
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
@@ -415,6 +427,9 @@ internal fun SettingsLocalApiPage() {
                 updateSettings { it.copy(writeEnabled = checked) }
             },
         )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Update",
             description = "Let clients patch captures and tasks, rename collections, and restore from Trash.",
@@ -424,6 +439,9 @@ internal fun SettingsLocalApiPage() {
                 updateSettings { it.copy(updateEnabled = checked) }
             },
         )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Delete",
             description = "Let clients move captures to Trash and tombstone tasks and collections.",
@@ -433,5 +451,47 @@ internal fun SettingsLocalApiPage() {
                 updateSettings { it.copy(deleteEnabled = checked) }
             },
         )
+    }
+
+    if (pendingRegenerate) {
+        EssenciaModalSheet(onDismiss = { pendingRegenerate = false }) {
+            Text(
+                "Regenerate token?",
+                color = EssenciaTheme.colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                "Every client using the current token loses access " +
+                    "until you update it. A running server restarts " +
+                    "with the new token.",
+                color = EssenciaTheme.colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaDivider()
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+            ) {
+                EssenciaButton(
+                    modifier = Modifier.weight(1f),
+                    label = "Cancel",
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = { pendingRegenerate = false },
+                )
+                EssenciaButton(
+                    modifier = Modifier.weight(1f),
+                    label = "Regenerate",
+                    variant = EssenciaButtonVariant.Destructive,
+                    onClick = {
+                        pendingRegenerate = false
+                        regenerateToken()
+                    },
+                )
+            }
+        }
     }
 }

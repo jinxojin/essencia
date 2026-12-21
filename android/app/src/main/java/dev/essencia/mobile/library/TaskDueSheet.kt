@@ -1,0 +1,227 @@
+package dev.essencia.mobile.library
+
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.R
+import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaModalSheet
+import dev.essencia.mobile.components.EssenciaSectionLabel
+import dev.essencia.mobile.components.EssenciaSwitch
+import dev.essencia.mobile.home.taskDueDateTime
+import dev.essencia.mobile.home.taskDueLabel
+import dev.essencia.mobile.theme.EssenciaSpacing
+import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.EssenciaTypeSizes
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import uniffi.essencia_core.TaskFfi
+
+private val sheetDateFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ENGLISH)
+private val sheetClockFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
+
+/**
+ * Manual due-date/time editor for a linked task (inspector parity with
+ * desktop Quick Capture's due field). A flat [EssenciaModalSheet]: a
+ * tappable date row (platform [DatePickerDialog]), an "Add time" switch
+ * that reveals a tappable time row ([TimePickerDialog]), a live human
+ * preview of the resulting due label, and Clear / Cancel / Set actions
+ * (Set is the sheet's single Primary; Clear only when the task has a
+ * real due — [taskHasAnyDue]). Dates seed from the task's current
+ * structured `dueAt`; the time preserves a stored non-midnight value
+ * and otherwise seeds 09:00 ([initialTaskDueTime]); picking writes
+ * through [onSave] / [onClear].
+ */
+@Composable
+fun TaskDueSheet(
+    task: TaskFfi,
+    onDismiss: () -> Unit,
+    onSave: (LocalDate, LocalTime?) -> Unit,
+    onClear: () -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = EssenciaTheme.colors
+    val existing = taskDueDateTime(task)
+    // Any due — structured stamp or real free-text label — decides
+    // CHANGE vs SET and whether Clear shows (2026-12-21 patch).
+    val hasAnyDue = taskHasAnyDue(task)
+    var date by remember(task.id) {
+        mutableStateOf(existing?.toLocalDate() ?: LocalDate.now())
+    }
+    var hasTime by remember(task.id) {
+        mutableStateOf(
+            existing != null && existing.toLocalTime() != LocalTime.MIDNIGHT,
+        )
+    }
+    var time by remember(task.id) {
+        mutableStateOf(initialTaskDueTime(existing))
+    }
+    val previewDue = formatTaskDueAt(date, if (hasTime) time else null)
+    val previewLabel =
+        taskDueLabel(task.copy(dueAt = previewDue), LocalDateTime.now())
+
+    EssenciaModalSheet(onDismiss = onDismiss) {
+        EssenciaSectionLabel(
+            if (hasAnyDue) "CHANGE DUE DATE" else "SET DUE DATE",
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        DuePickerRow(
+            label = "Date",
+            value = date.format(sheetDateFormatter),
+            contentDescription = "Pick due date",
+        ) {
+            DatePickerDialog(
+                context,
+                DatePickerDialog.OnDateSetListener { _, year, month, day ->
+                    date = LocalDate.of(year, month + 1, day)
+                },
+                date.year,
+                date.monthValue - 1,
+                date.dayOfMonth,
+            ).show()
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Add time",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            EssenciaSwitch(
+                checked = hasTime,
+                onCheckedChange = { hasTime = it },
+                contentDescription = "Add a specific time to the due date",
+            )
+        }
+        if (hasTime) {
+            DuePickerRow(
+                label = "Time",
+                value = time.format(sheetClockFormatter),
+                contentDescription = "Pick due time",
+            ) {
+                TimePickerDialog(
+                    context,
+                    TimePickerDialog.OnTimeSetListener { _, hour, minute ->
+                        time = LocalTime.of(hour, minute)
+                    },
+                    time.hour,
+                    time.minute,
+                    true,
+                ).show()
+            }
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        Text(
+            text = previewLabel,
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.caption,
+            fontFamily = FontFamily.Monospace,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+        ) {
+            if (hasAnyDue) {
+                EssenciaButton(
+                    label = "Clear",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = onClear,
+                )
+            }
+            EssenciaButton(
+                label = "Cancel",
+                modifier = Modifier.weight(1f),
+                variant = EssenciaButtonVariant.Ghost,
+                onClick = onDismiss,
+            )
+            EssenciaButton(
+                label = "Set",
+                modifier = Modifier.weight(1f),
+                variant = EssenciaButtonVariant.Primary,
+                onClick = { onSave(date, if (hasTime) time else null) },
+            )
+        }
+    }
+}
+
+/** Tappable label/value row that opens a platform date or time picker;
+ *  a 48.dp target with a trailing chevron affordance. */
+@Composable
+private fun DuePickerRow(
+    label: String,
+    value: String,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .semantics { this.contentDescription = contentDescription }
+            .clickable(onClick = onClick)
+            .padding(vertical = EssenciaSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = colors.textPrimary,
+            fontSize = EssenciaTypeSizes.body,
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        Text(
+            text = value,
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.body,
+            fontFamily = FontFamily.Monospace,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
+        Icon(
+            painter = painterResource(R.drawable.ic_chevron_right),
+            contentDescription = null,
+            tint = colors.textMuted,
+            modifier = Modifier
+                .padding(start = EssenciaSpacing.xs)
+                .size(16.dp),
+        )
+    }
+}

@@ -20,10 +20,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -664,97 +662,103 @@ fun PairingScreen(
 
     pending?.let { candidate ->
         // Both sides hold data under different vaults: the user
-        // chooses merge (keep everything) or erase (ADR-0090).
+        // chooses merge (keep everything) or erase (ADR-0090). The
+        // fingerprint gate lives in a bottom sheet (2026-12-21 audit):
+        // scrollable body, one equal-weight action row at the bottom.
         val blocked = pendingAdoptsVault && pendingHasLocalData
-        AlertDialog(
-            onDismissRequest = {
+        EssenciaModalSheet(
+            onDismiss = {
                 pending = null
                 pendingEraseArmed = false
             },
-            containerColor = colors.surface,
-            title = {
+        ) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     "Pair with ${candidate.label}?",
                     color = colors.textPrimary,
                     fontSize = EssenciaTypeSizes.body,
                     fontWeight = FontWeight.SemiBold,
                 )
-            },
-            text = {
-                Column {
-                    EssenciaFingerprintBadge(fingerprint = candidate.fingerprint)
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                EssenciaFingerprintBadge(fingerprint = candidate.fingerprint)
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Text(
+                    "DEVICE ${candidate.deviceId}",
+                    fontSize = EssenciaTypeSizes.caption,
+                    color = colors.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                )
+                Text(
+                    candidate.nodeId?.let { "NODE ${it.take(12)}…" } ?: "MAILBOX ONLY (no direct node id)",
+                    fontSize = EssenciaTypeSizes.caption,
+                    color = colors.textSecondary,
+                    fontFamily = FontFamily.Monospace,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Text(
+                    when {
+                        blocked && pendingEraseArmed ->
+                            "Erase this phone's local workspace and adopt " +
+                                "${candidate.label}'s vault? Captures and tasks " +
+                                "that exist only on this phone will be lost. " +
+                                "This cannot be undone."
+                        blocked ->
+                            "Both devices hold data under different vaults. " +
+                                "Merge keeps this phone's captures and tasks: " +
+                                "its sync history is re-sealed under " +
+                                "${candidate.label}'s vault, then sync " +
+                                "combines both histories. Erase instead " +
+                                "wipes this phone and adopts that vault."
+                        pendingAdoptsVault ->
+                            "This phone is empty, so pairing will adopt this device's vault " +
+                                "and reopen the workspace under it."
+                        else ->
+                            "Same vault. Pairing records this device for sync; nothing else changes."
+                    },
+                    fontSize = EssenciaTypeSizes.small,
+                    color = if (blocked && pendingEraseArmed) {
+                        colors.error
+                    } else {
+                        colors.textSecondary
+                    },
+                )
+                if (blocked && !pendingEraseArmed) {
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    Text(
-                        "DEVICE ${candidate.deviceId}",
-                        fontSize = EssenciaTypeSizes.caption,
-                        color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    Text(
-                        candidate.nodeId?.let { "NODE ${it.take(12)}…" } ?: "MAILBOX ONLY (no direct node id)",
-                        fontSize = EssenciaTypeSizes.caption,
-                        color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    Text(
-                        when {
-                            blocked && pendingEraseArmed ->
-                                "Erase this phone's local workspace and adopt " +
-                                    "${candidate.label}'s vault? Captures and tasks " +
-                                    "that exist only on this phone will be lost. " +
-                                    "This cannot be undone."
-                            blocked ->
-                                "Both devices hold data under different vaults. " +
-                                    "Merge keeps this phone's captures and tasks: " +
-                                    "its sync history is re-sealed under " +
-                                    "${candidate.label}'s vault, then sync " +
-                                    "combines both histories. Erase instead " +
-                                    "wipes this phone and adopts that vault."
-                            pendingAdoptsVault ->
-                                "This phone is empty, so pairing will adopt this device's vault " +
-                                    "and reopen the workspace under it."
-                            else ->
-                                "Same vault. Pairing records this device for sync; nothing else changes."
-                        },
-                        fontSize = EssenciaTypeSizes.small,
-                        color = if (blocked && pendingEraseArmed) {
-                            colors.error
-                        } else {
-                            colors.textSecondary
-                        },
-                    )
-                    if (blocked && !pendingEraseArmed) {
-                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                        EssenciaButton(
-                            modifier = Modifier.fillMaxWidth(),
-                            label = "Erase this phone instead",
-                            variant = EssenciaButtonVariant.Secondary,
-                            onClick = { pendingEraseArmed = true },
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    Text(
-                        "Only confirm if the fingerprint matches the other device's screen.",
-                        fontSize = EssenciaTypeSizes.small,
-                        color = colors.textSecondary,
+                    EssenciaButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        label = "Erase this phone instead",
+                        variant = EssenciaButtonVariant.Secondary,
+                        onClick = { pendingEraseArmed = true },
                     )
                 }
-            },
-            dismissButton = {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Text(
+                    "Only confirm if the fingerprint matches the other device's screen.",
+                    fontSize = EssenciaTypeSizes.small,
+                    color = colors.textSecondary,
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            // Root button-pair rule: equal-weight actions, md apart —
+            // Cancel Ghost beside the one forward action (Pair / Merge
+            // & pair Execute, or Erase & pair Destructive once armed).
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+            ) {
                 EssenciaButton(
                     label = "Cancel",
+                    modifier = Modifier.weight(1f),
                     variant = EssenciaButtonVariant.Ghost,
                     onClick = {
                         pending = null
                         pendingEraseArmed = false
                     },
                 )
-            },
-            confirmButton = {
                 when {
                     blocked && pendingEraseArmed -> EssenciaButton(
                         label = "Erase & pair",
+                        modifier = Modifier.weight(1f),
                         variant = EssenciaButtonVariant.Destructive,
                         onClick = {
                             val toPair = candidate
@@ -769,6 +773,7 @@ fun PairingScreen(
                     )
                     blocked -> EssenciaButton(
                         label = "Merge & pair",
+                        modifier = Modifier.weight(1f),
                         variant = EssenciaButtonVariant.Execute,
                         onClick = {
                             val toPair = candidate
@@ -803,49 +808,49 @@ fun PairingScreen(
                         },
                     )
                     else -> EssenciaButton(
-                    label = "Pair",
-                    variant = EssenciaButtonVariant.Execute,
-                    onClick = {
-                        val toPair = candidate
-                        val adopt = pendingAdoptsVault
-                        pending = null
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    core.upsertPairedDevice(
-                                        toPair.deviceId,
-                                        toPair.label,
-                                        toPair.publicKeyBase64,
-                                        toPair.nodeId,
-                                        toPair.serverUrl,
-                                    )
+                        label = "Pair",
+                        modifier = Modifier.weight(1f),
+                        variant = EssenciaButtonVariant.Execute,
+                        onClick = {
+                            val toPair = candidate
+                            val adopt = pendingAdoptsVault
+                            pending = null
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) {
+                                        core.upsertPairedDevice(
+                                            toPair.deviceId,
+                                            toPair.label,
+                                            toPair.publicKeyBase64,
+                                            toPair.nodeId,
+                                            toPair.serverUrl,
+                                        )
+                                    }
+                                    if (adopt) {
+                                        // Owner reopens the workspace under
+                                        // the new vault; LaunchedEffect(core)
+                                        // reloads peers/QR with the new
+                                        // handle and sends the pair request
+                                        // sealed under the adopted vault.
+                                        pendingPairRequest = toPair
+                                        onVaultAdopted(toPair.vaultKeyBase64)
+                                        message = "Paired with ${toPair.label} (vault adopted)."
+                                        messageIsError = false
+                                    } else {
+                                        reloadPeers()
+                                        requestPairAndSync(toPair)
+                                    }
+                                } catch (e: Exception) {
+                                    message = e.message ?: "pairing failed"
+                                    messageIsError = true
                                 }
-                                if (adopt) {
-                                    // Owner reopens the workspace under
-                                    // the new vault; LaunchedEffect(core)
-                                    // reloads peers/QR with the new
-                                    // handle and sends the pair request
-                                    // sealed under the adopted vault.
-                                    pendingPairRequest = toPair
-                                    onVaultAdopted(toPair.vaultKeyBase64)
-                                    message = "Paired with ${toPair.label} (vault adopted)."
-                                    messageIsError = false
-                                } else {
-                                    reloadPeers()
-                                    requestPairAndSync(toPair)
-                                }
-                            } catch (e: Exception) {
-                                message = e.message ?: "pairing failed"
-                                messageIsError = true
                             }
-                        }
-                    },
+                        },
                     )
                 }
-            },
-        )
-    }
-}
+            }
+        }
+    }}
 
 private const val QR_SIZE_PX = 720
 
