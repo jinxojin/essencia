@@ -41,6 +41,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.R
+import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -132,6 +133,9 @@ internal fun ComposerSendButton(
 
 @Composable
 internal fun VoiceComposer(
+    // Screenshot presence (ADR-0051 amendment, 2026-12-21): picks
+    // the mic-denied copy — screenshot wording vs. generic.
+    hasImage: Boolean = false,
     // Hold-to-talk session (ADR-0065); 0 = classic tap-send.
     // Non-zero only for a voice entry begun while its key was
     // still held — the key-lift submits via [submitRecording].
@@ -239,12 +243,25 @@ internal fun VoiceComposer(
         }
     }
 
+    // Main-thread start failure (ADR-0051 amendment, 2026-12-21):
+    // the recorder could not start — honest toast, then fall back to
+    // text mode where send still works.
+    fun handleStartFailed() {
+        AppToasts.notify(context, "Recording could not start.")
+        onSwitchToText()
+    }
+
     val hasRegistryOwner = LocalActivityResultRegistryOwner.current != null
     val requestMicPermission = rememberMicPermissionRequester(
         hasRegistryOwner = hasRegistryOwner,
     ) { granted ->
         if (granted) {
-            startRecording(context, recorder, ::handleStarted)
+            startRecording(
+                context,
+                recorder,
+                ::handleStarted,
+                onFailed = ::handleStartFailed,
+            )
         } else {
             denied = true
         }
@@ -257,7 +274,12 @@ internal fun VoiceComposer(
         ) == PackageManager.PERMISSION_GRANTED
         when (resolveMicPermissionAction(granted, requestMicPermission != null)) {
             MicPermissionAction.START_RECORDING ->
-                startRecording(context, recorder, ::handleStarted)
+                startRecording(
+                    context,
+                    recorder,
+                    ::handleStarted,
+                    onFailed = ::handleStartFailed,
+                )
             MicPermissionAction.REQUEST_IN_PLACE ->
                 requestMicPermission?.invoke()
             MicPermissionAction.DENY_WITHOUT_LAUNCHER ->
@@ -312,7 +334,7 @@ internal fun VoiceComposer(
             )
             Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
             Text(
-                "Microphone permission denied — this screenshot cannot take voice input.",
+                micDeniedMessage(hasImage, canRequestInPlace = hasRegistryOwner),
                 color = colors.essentialYellowInk,
                 fontSize = EssenciaTypeSizes.small,
                 modifier = Modifier.weight(1f),
@@ -385,6 +407,24 @@ internal fun resolveMicPermissionAction(
 }
 
 /**
+ * Mic-denied copy (ADR-0051 amendment, 2026-12-21): honest about
+ * what the user can still do. [canRequestInPlace] distinguishes hosts
+ * that can re-ask in place (Activity registry owner) from overlay /
+ * session hosts that cannot; [hasImage] swaps the screenshot-specific
+ * wording. Pure — unit-tested.
+ */
+internal fun micDeniedMessage(hasImage: Boolean, canRequestInPlace: Boolean): String = when {
+    canRequestInPlace && hasImage ->
+        "Microphone permission denied — allow it in system settings, or switch to text for this screenshot."
+    canRequestInPlace ->
+        "Microphone permission denied — allow it in system settings, or switch to text."
+    hasImage ->
+        "Microphone permission denied — this screenshot cannot take voice input."
+    else ->
+        "Microphone permission denied — voice input is unavailable here."
+}
+
+/**
  * Only attaches an ActivityResult permission launcher when hosted inside an
  * owner that provides [LocalActivityResultRegistryOwner]. Overlay and
  * VoiceInteractionSession composer hosts lack that owner, so calling
@@ -407,6 +447,7 @@ internal fun startRecording(
     context: Context,
     recorder: VoiceRecorder,
     onStarted: (File) -> Unit,
+    onFailed: () -> Unit = {},
 ) {
     // VoiceRecorder.start blocks on AudioRecord init; callers are
     // composition/permission callbacks — keep it off the main path
@@ -417,8 +458,10 @@ internal fun startRecording(
         val dir = File(context.applicationContext.filesDir, "audio").apply { mkdirs() }
         val file = File(dir, "voice-${System.currentTimeMillis()}.wav")
         val started = runCatching { recorder.start(file) }.getOrDefault(false)
-        if (started) {
-            Handler(Looper.getMainLooper()).post { onStarted(file) }
+        // Both outcomes post to the main thread (ADR-0051 amendment,
+        // 2026-12-21): the failure path toasts and switches to text.
+        Handler(Looper.getMainLooper()).post {
+            if (started) onStarted(file) else onFailed()
         }
     }.start()
 }

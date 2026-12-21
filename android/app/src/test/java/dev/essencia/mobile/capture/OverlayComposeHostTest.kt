@@ -242,11 +242,73 @@ class OverlayComposeHostTest {
     }
 
     @Test
-    fun cropHandlesAppearOnlyAfterEntrySettlesAndHideOnCancel() {
-        assertFalse(resolveCropHandlesVisible(entrySettled = false, reverseShrink = false))
-        assertFalse(resolveCropHandlesVisible(entrySettled = false, reverseShrink = true))
-        assertFalse(resolveCropHandlesVisible(entrySettled = true, reverseShrink = true))
-        assertTrue(resolveCropHandlesVisible(entrySettled = true, reverseShrink = false))
+    fun cropHandlesAppearOnlyAfterEntrySettlesAndHideOnCancelOrExit() {
+        assertFalse(resolveCropHandlesVisible(entrySettled = false, reverseShrink = false, exiting = false))
+        assertFalse(resolveCropHandlesVisible(entrySettled = false, reverseShrink = true, exiting = false))
+        assertFalse(resolveCropHandlesVisible(entrySettled = true, reverseShrink = true, exiting = false))
+        // Send-exit hides the handles for the whole exit window
+        // (ADR-0051 amendment, 2026-12-21) even after settle.
+        assertFalse(resolveCropHandlesVisible(entrySettled = true, reverseShrink = false, exiting = true))
+        assertTrue(resolveCropHandlesVisible(entrySettled = true, reverseShrink = false, exiting = false))
+    }
+
+    @Test
+    fun exitChoreographyLayersStayOrderedWithinTheWindow() {
+        // Dock (layer 1) finishes inside the total window…
+        assertTrue(EXIT_DOCK_DURATION_MS in 1..EXIT_TOTAL_DURATION_MS)
+        // …the image slide and the backdrop fade each end exactly at
+        // the window close…
+        assertEquals(EXIT_TOTAL_DURATION_MS, EXIT_IMAGE_DELAY_MS + EXIT_IMAGE_DURATION_MS)
+        assertEquals(EXIT_TOTAL_DURATION_MS, EXIT_BACKDROP_DELAY_MS + EXIT_BACKDROP_DURATION_MS)
+        // …and the backdrop starts no earlier than the image slide.
+        assertTrue(EXIT_BACKDROP_DELAY_MS >= EXIT_IMAGE_DELAY_MS)
+        assertTrue(EXIT_BACKDROP_DELAY_MS < EXIT_TOTAL_DURATION_MS)
+        assertTrue(EXIT_IMAGE_DELAY_MS > 0)
+    }
+
+    @Test
+    fun cancelFinishRequiresBothLegsExceptForNoImageEntries() {
+        assertFalse(shouldFinishCancel(dockReversed = false, imageReversed = false, noImageEntry = false))
+        assertFalse(shouldFinishCancel(dockReversed = true, imageReversed = false, noImageEntry = false))
+        assertFalse(shouldFinishCancel(dockReversed = false, imageReversed = true, noImageEntry = false))
+        assertTrue(shouldFinishCancel(dockReversed = true, imageReversed = true, noImageEntry = false))
+        // No-image entries have no image leg to land — the dock leg
+        // alone finishes the cancel (the old gate hung there).
+        assertTrue(shouldFinishCancel(dockReversed = true, imageReversed = false, noImageEntry = true))
+        assertFalse(shouldFinishCancel(dockReversed = false, imageReversed = true, noImageEntry = true))
+    }
+
+    @Test
+    fun composerBottomInsetRespectsNavigationBarOnlyForOverlayHosts() {
+        // Activity host (respects nothing): IME inset alone.
+        assertEquals(120f, composerBottomInsetPx(120f, 48f, respectNavigationBarInset = false), 0.001f)
+        // Keyboard up: the IME inset already spans the nav area — no
+        // stacking even for overlay hosts.
+        assertEquals(120f, composerBottomInsetPx(120f, 48f, respectNavigationBarInset = true), 0.001f)
+        // Keyboard down: overlay hosts clear the live nav bar…
+        assertEquals(48f, composerBottomInsetPx(0f, 48f, respectNavigationBarInset = true), 0.001f)
+        // …the Activity host keeps IME-only clearance.
+        assertEquals(0f, composerBottomInsetPx(0f, 48f, respectNavigationBarInset = false), 0.001f)
+    }
+
+    @Test
+    fun micDeniedCopyAdaptsToImagePresenceAndReaskAvailability() {
+        assertEquals(
+            "Microphone permission denied — allow it in system settings, or switch to text for this screenshot.",
+            micDeniedMessage(hasImage = true, canRequestInPlace = true),
+        )
+        assertEquals(
+            "Microphone permission denied — allow it in system settings, or switch to text.",
+            micDeniedMessage(hasImage = false, canRequestInPlace = true),
+        )
+        assertEquals(
+            "Microphone permission denied — this screenshot cannot take voice input.",
+            micDeniedMessage(hasImage = true, canRequestInPlace = false),
+        )
+        assertEquals(
+            "Microphone permission denied — voice input is unavailable here.",
+            micDeniedMessage(hasImage = false, canRequestInPlace = false),
+        )
     }
 
     @Test

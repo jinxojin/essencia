@@ -3,6 +3,7 @@ package dev.essencia.mobile.capture
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.view.WindowManager
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -21,10 +22,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.setValue
@@ -40,18 +44,24 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.R
+import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaTextField
@@ -62,6 +72,7 @@ import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -81,6 +92,104 @@ internal val ENTRY_SPRING = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = Spring.StiffnessMediumLow,
 )
+
+/**
+ * Sequential send-exit choreography (ADR-0051 amendment,
+ * 2026-12-21): three layers leave in sequence — the dock glides out
+ * first (0–200ms), the shrunk screenshot follows (55–285ms), and the
+ * stationary black backdrop fades underneath (115–285ms). The host
+ * finishes when the window closes at 285ms. Pure constants so the
+ * ordering invariants are unit-testable.
+ */
+internal const val EXIT_DOCK_DURATION_MS = 200
+internal const val EXIT_IMAGE_DELAY_MS = 55
+internal const val EXIT_IMAGE_DURATION_MS = 230
+internal const val EXIT_BACKDROP_DELAY_MS = 115
+internal const val EXIT_BACKDROP_DURATION_MS = 170
+internal const val EXIT_TOTAL_DURATION_MS = 285
+
+/**
+ * Cancel-finish gate (ADR-0051 amendment, 2026-12-21): both reverse
+ * legs must land — except on no-image entries, where the image leg
+ * never runs (no CropImageArea to reverse) and the dock leg alone
+ * finishes the cancel; the old gate hung there until the 1200ms
+ * fallback timeout.
+ */
+internal fun shouldFinishCancel(
+    dockReversed: Boolean,
+    imageReversed: Boolean,
+    noImageEntry: Boolean,
+): Boolean = if (noImageEntry) dockReversed else dockReversed && imageReversed
+
+/**
+ * Composer bottom clearance (ADR-0051 amendment, 2026-12-21): the IME
+ * inset plus the navigation-bar inset only for overlay hosts
+ * ([respectNavigationBarInset]) — their windows draw beside the live
+ * nav bar, while the Activity host hides it (ADR-0058) and keeps
+ * IME-only clearance. Max-of keeps the two from stacking while the
+ * keyboard is up (the IME inset already spans the nav area).
+ */
+internal fun composerBottomInsetPx(
+    imeBottomPx: Float,
+    navBottomPx: Float,
+    respectNavigationBarInset: Boolean,
+): Float = maxOf(imeBottomPx, if (respectNavigationBarInset) navBottomPx else 0f)
+
+/**
+ * Text-send save path (ADR-0051 amendment, 2026-12-21): the save and
+ * its temp-file cleanup run under [NonCancellable], so a Back/cancel
+ * landing mid-save cannot strand the busy guard or leak the cropped
+ * temp JPEG. Returns the saved capture id, or null on any failure.
+ */
+internal suspend fun submitTextCapture(
+    context: Context,
+    imageFile: File?,
+    inMemoryBitmap: Bitmap?,
+    crop: NormRect,
+    hasImage: Boolean,
+    text: String,
+    sourceTitle: String,
+): String? = withContext(NonCancellable) {
+    val resolvedImage = resolveSendImageFile(
+        context, imageFile, inMemoryBitmap, crop,
+    )
+    var newCaptureId: String? = null
+    val ok = runCatching {
+        withCore(context) { core ->
+            if (!hasImage) {
+                // No-screenshot text entry (widget, ADR-0097): the
+                // typed text IS the capture — a standalone http(s) URL
+                // saves as kind='web' with links[], other text saves
+                // as a note (shared intake).
+                newCaptureId = saveSharedTextCapture(core, text).id
+            } else {
+                val saved = core.saveImageCapture(
+                    resolvedImage?.first?.absolutePath
+                        ?: error(
+                            "screenshot text entry without an image file",
+                        ),
+                    sourceTitle,
+                    File(
+                        context.filesDir,
+                        "blobs",
+                    ).absolutePath,
+                )
+                newCaptureId = saved.id
+                if (text.isNotBlank()) {
+                    core.setCaptureText(
+                        saved.id,
+                        sharedTextTitle(text),
+                        sharedTextBody(text),
+                    )
+                }
+            }
+        }
+    }.getOrDefault(false)
+    if (resolvedImage?.second == true) {
+        resolvedImage.first.delete()
+    }
+    if (ok) newCaptureId else null
+}
 
 
 /**
@@ -226,6 +335,10 @@ internal fun ComposerContent(
     inMemoryBitmap: Bitmap? = null,
     showCloseButton: Boolean = false,
     outlineOrigin: OutlineOrigin = OutlineOrigin.DEFAULT,
+    // Overlay hosts draw beside the live navigation bar and must
+    // clear it; the Activity host hides the bar (ADR-0058) and keeps
+    // the IME-only clearance (ADR-0059). Default false.
+    respectNavigationBarInset: Boolean = false,
     onRecorderReady: (VoiceRecorder) -> Unit,
     onFinish: () -> Unit,
     onRegisterCancel: ((() -> Unit)?) -> Unit,
@@ -281,16 +394,20 @@ internal fun ComposerContent(
         }
     }
 
-    // Bottom clearance: IME only (ADR-0059). The navigation
-    // bar is hidden for the presentation (ADR-0058) and its
-    // inset animates to zero during entry — deriving layout
-    // from it resized the crop container mid-shrink (visible
-    // jank). With the bar hidden the settled nav inset is 0
-    // anyway; the dock is invisible until the shrink midpoint,
-    // by which the hide has landed.
+    // Bottom clearance (ADR-0059 + ADR-0051 amendment, 2026-12-21):
+    // the IME inset, plus the navigation-bar inset only for overlay
+    // hosts (their windows draw beside the live nav bar). The Activity
+    // host hides the bar (ADR-0058) and derives nothing from it —
+    // the inset animates to zero during entry and feeding it into
+    // layout resized the crop container mid-shrink (visible jank).
     val density = LocalDensity.current
     val bottomInset = with(density) {
-        WindowInsets.ime.getBottom(density).toDp()
+        composerBottomInsetPx(
+            imeBottomPx = WindowInsets.ime.getBottom(density).toFloat(),
+            navBottomPx =
+                WindowInsets.navigationBars.getBottom(density).toFloat(),
+            respectNavigationBarInset = respectNavigationBarInset,
+        ).toDp()
     }
     val sheetSource = remember { MutableInteractionSource() }
 
@@ -315,13 +432,45 @@ internal fun ComposerContent(
         dockEntryReady = true
     }
     var exiting by remember { mutableStateOf(false) }
-    val exitAnim = remember { Animatable(0f) }
+    // Three-layer sequential exit (ADR-0051 amendment, 2026-12-21):
+    // dock glides out 0–200ms, shrunk image slides right 55–285ms,
+    // stationary black backdrop fades 115–285ms; finish at 285ms.
+    val exitDockAnim = remember { Animatable(0f) }
+    val exitImageAnim = remember { Animatable(0f) }
+    val exitBackdropAnim = remember { Animatable(0f) }
+    // Frozen bottom inset (ADR-0051 amendment, 2026-12-21): the
+    // dock's bottom clearance freezes at its exit-start value, so
+    // the IME's hide animation cannot slide the dock mid-exit.
+    var frozenExitInsetDp by remember { mutableStateOf<Dp?>(null) }
     LaunchedEffect(exiting) {
         if (exiting) {
-            exitAnim.animateTo(
-                1f,
-                tween(300, easing = FastOutSlowInEasing),
-            )
+            if (frozenExitInsetDp == null) {
+                frozenExitInsetDp = bottomInset
+            }
+            launch {
+                exitDockAnim.animateTo(
+                    1f,
+                    tween(EXIT_DOCK_DURATION_MS, easing = FastOutSlowInEasing),
+                )
+            }
+            delay(EXIT_IMAGE_DELAY_MS.toLong())
+            launch {
+                exitImageAnim.animateTo(
+                    1f,
+                    tween(EXIT_IMAGE_DURATION_MS, easing = FastOutSlowInEasing),
+                )
+            }
+            delay((EXIT_BACKDROP_DELAY_MS - EXIT_IMAGE_DELAY_MS).toLong())
+            launch {
+                exitBackdropAnim.animateTo(
+                    1f,
+                    tween(
+                        EXIT_BACKDROP_DURATION_MS,
+                        easing = FastOutSlowInEasing,
+                    ),
+                )
+            }
+            delay(EXIT_TOTAL_DURATION_MS.toLong())
             onFinish()
         }
     }
@@ -395,7 +544,12 @@ internal fun ComposerContent(
         }
     }
     LaunchedEffect(dockReversed, imageReversed) {
-        if (dockReversed && imageReversed) finishCancelOnce()
+        // No-image cancels finish on the dock leg alone — the image
+        // leg never runs there (the old gate hung until the 1200ms
+        // fallback; ADR-0051 amendment, 2026-12-21).
+        if (shouldFinishCancel(dockReversed, imageReversed, noImageEntry)) {
+            finishCancelOnce()
+        }
     }
     LaunchedEffect(cancelling) {
         if (cancelling) {
@@ -403,8 +557,20 @@ internal fun ComposerContent(
             finishCancelOnce()
         }
     }
-    val screenWPx = with(density) {
-        LocalConfiguration.current.screenWidthDp.dp.toPx()
+    // Real full-display viewport (ADR-0051 amendment, 2026-12-21):
+    // seeded from the window's current metrics (API 30+; minSdk 31)
+    // and max-latched on size change, so the adjustResize keyboard
+    // shrink can never shorten the exit translation or the crop
+    // area's screen geometry.
+    var viewportWPx by remember { mutableStateOf(0f) }
+    var viewportHPx by remember { mutableStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val metrics = context.getSystemService(WindowManager::class.java)
+            ?.currentWindowMetrics
+        if (metrics != null) {
+            viewportWPx = metrics.bounds.width().toFloat()
+            viewportHPx = metrics.bounds.height().toFloat()
+        }
     }
     // Fixed crop-area height (ADR-0063): full screen height
     // minus the dock's at-rest reserve (56dp row + xs inner
@@ -432,17 +598,42 @@ internal fun ComposerContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                translationX = exitAnim.value * screenWPx
-                alpha = 1f - exitAnim.value * 0.4f
-            }
+            // Stationary backdrop (layer 3, ADR-0051 amendment,
+            // 2026-12-21): the black surround only fades — it never
+            // translates.
             .background(
                 if (noImageEntry) {
                     Color.Transparent
                 } else {
-                    EssenciaTokens.ExtraDark.background
+                    EssenciaTokens.ExtraDark.background.copy(
+                        alpha = 1f - exitBackdropAnim.value,
+                    )
                 },
-            ),
+            )
+            // Tap-outside dismiss on no-image entries (ADR-0051
+            // amendment, 2026-12-21): with nothing to save, a tap on
+            // the transparent surround is Back. The dock consumes its
+            // own taps first, so this only fires outside the sheet.
+            .then(
+                if (noImageEntry) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        enabled = !busy && !exiting && !cancelling,
+                    ) { triggerCancel() }
+                } else {
+                    Modifier
+                },
+            )
+            .onSizeChanged { size ->
+                // Max-latch: the keyboard-open resize only shrinks
+                // this; the full-display value wins for the exit
+                // translation and the crop geometry.
+                val w = size.width.toFloat()
+                val h = size.height.toFloat()
+                if (w > viewportWPx) viewportWPx = w
+                if (h > viewportHPx) viewportHPx = h
+            },
     ) {
         if (!noImageEntry) {
         CropImageArea(
@@ -451,6 +642,9 @@ internal fun ComposerContent(
             crop = crop,
             onCropChange = { crop = it },
             reverseShrink = cancelling,
+            exiting = exiting,
+            viewportWidthPx = viewportWPx,
+            viewportHeightPx = viewportHPx,
             onShrinkReversed = { imageReversed = true },
             onShrinkMidway = { dockEntryReady = true },
             onEntryReady = { revealEntryOnce() },
@@ -458,6 +652,12 @@ internal fun ComposerContent(
             outlineOrigin = outlineOrigin,
             modifier = Modifier
                 .align(Alignment.TopStart)
+                // Shrunk-image exit (layer 2, ADR-0051 amendment,
+                // 2026-12-21): the fitted screenshot slides right
+                // after the dock, before the backdrop fades.
+                .graphicsLayer {
+                    translationX = exitImageAnim.value * viewportWPx
+                }
                 .fillMaxWidth()
                 .height(cropHeightDp),
         )
@@ -502,9 +702,15 @@ internal fun ComposerContent(
                     val dockProgress = dockAnim.value
                     translationY =
                         (1f - dockProgress) * EssenciaSpacing.xxl.toPx()
-                    alpha = dockProgress
+                    // Dock exit (layer 1, ADR-0051 amendment,
+                    // 2026-12-21): glides right + fades in the first
+                    // 200ms of the send-exit window.
+                    translationX = exitDockAnim.value * viewportWPx
+                    alpha = dockProgress * (1f - exitDockAnim.value)
                 }
-                .padding(bottom = bottomInset)
+                // Frozen at the exit-start value (ADR-0051 amendment,
+                // 2026-12-21) so the IME hide cannot slide the dock.
+                .padding(bottom = frozenExitInsetDp ?: bottomInset)
                 // Floating dock margins (ADR-0046), mirroring the
                 // search dock: detached from the screen edges by
                 // token margins — md sides, sm below the sheet
@@ -561,6 +767,7 @@ internal fun ComposerContent(
 
             if (composerMode == CaptureComposerActivity.MODE_VOICE) {
                 VoiceComposer(
+                    hasImage = hasImage,
                     // Hold-to-talk (ADR-0065) arms ONLY a voice
                     // entry: a text entry switched to voice in-sheet
                     // (mic toggle) always submits by tap-send, even
@@ -654,6 +861,53 @@ internal fun ComposerContent(
                 // the left, the field filling the middle, the
                 // yellow send icon on the right. No header, no
                 // Cancel — tap outside or Back dismisses.
+                // IME Send/Done and the send icon land in one
+                // path (ADR-0051 amendment, 2026-12-21).
+                val focusRequester = remember { FocusRequester() }
+                LaunchedEffect(noImageEntry, composerMode) {
+                    // No-image text entries open with the keyboard
+                    // up (widget quick capture, ADR-0097): nothing
+                    // else in the window is focusable.
+                    if (
+                        noImageEntry &&
+                        composerMode == CaptureComposerActivity.MODE_TEXT
+                    ) {
+                        focusRequester.requestFocus()
+                    }
+                }
+                fun submitTextDraft() {
+                    if (busy || exiting || cancelling) return
+                    busy = true
+                    scope.launch {
+                        if (!hasImage && text.isBlank()) {
+                            // No-screenshot entry with nothing
+                            // typed (widget, ADR-0097): there
+                            // is no screenshot to save either,
+                            // so send just dismisses.
+                            exiting = true
+                            return@launch
+                        }
+                        val doneId = submitTextCapture(
+                            context, imageFile, inMemoryBitmap, crop,
+                            hasImage, text, sourceTitle,
+                        )
+                        if (doneId != null) {
+                            enqueueAutoProcessIfEnabled(
+                                isEnabled = { AutoProcessQueue.isEnabled(context) },
+                                enqueue = { AutoProcessQueue.enqueue(context, doneId) },
+                            )
+                            AutoSync.schedule(context)
+                            exiting = true
+                        } else {
+                            // Honest failure feedback (ADR-0051
+                            // amendment, 2026-12-21): the save
+                            // failed — say so and keep the composer
+                            // open with the draft intact.
+                            busy = false
+                            AppToasts.notify(context, "Capture could not be saved.")
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -661,7 +915,7 @@ internal fun ComposerContent(
                     ComposerModeToggle(
                         iconRes = R.drawable.ic_microphone,
                         description = "Voice input",
-                        enabled = !busy && !cancelling,
+                        enabled = !busy && !cancelling && !exiting,
                         tint = colors.essentialYellowInk,
                         onClick = { composerMode = CaptureComposerActivity.MODE_VOICE },
                     )
@@ -682,6 +936,17 @@ internal fun ComposerContent(
                         unfocusedBorderColor = colors.essentialYellow,
                         textColor = colors.essentialYellowInk,
                         placeholderColor = colors.essentialYellowInk,
+                        // Locked while a save is in flight or the
+                        // exit/cancel choreography runs
+                        // (ADR-0051 amendment, 2026-12-21).
+                        enabled = !busy && !exiting && !cancelling,
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = ImeAction.Send,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onSend = { submitTextDraft() },
+                            onDone = { submitTextDraft() },
+                        ),
                         // Single line (ADR-0042): the narrower field
                         // would otherwise wrap the placeholder to
                         // two lines when empty, growing the sheet
@@ -691,82 +956,22 @@ internal fun ComposerContent(
                         // (ADR-0047): uncapped, the placeholder's
                         // line height measures ~60dp, making the
                         // text dock taller than voice/search.
+                        // focusRequester: no-image text entries
+                        // auto-open with the keyboard (ADR-0051
+                        // amendment, 2026-12-21) — the M3 field
+                        // takes the requester via its modifier.
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(max = 56.dp),
+                            .heightIn(max = 56.dp)
+                            .focusRequester(focusRequester),
                     )
                     Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
                     ComposerSendButton(
                         // Empty text is submittable (ADR-0052): a
                         // blank send saves the (possibly cropped)
                         // screenshot capture with no text attached.
-                        enabled = !busy && !cancelling,
-                        onClick = {
-                            busy = true
-                            scope.launch {
-                                if (!hasImage && text.isBlank()) {
-                                    // No-screenshot entry with nothing
-                                    // typed (widget, ADR-0097): there
-                                    // is no screenshot to save either,
-                                    // so send just dismisses.
-                                    exiting = true
-                                    return@launch
-                                }
-                                val resolvedImage = resolveSendImageFile(
-                                    context, imageFile, inMemoryBitmap, crop,
-                                )
-                                var newCaptureId: String? = null
-                                val ok = runCatching {
-                                    withCore(context) { core ->
-                                        if (!hasImage) {
-                                            // No-screenshot text entry
-                                            // (widget, ADR-0097): the
-                                            // typed text IS the capture —
-                                            // a standalone http(s) URL
-                                            // saves as kind='web' with
-                                            // links[], other text saves
-                                            // as a note (shared intake).
-                                            val saved = saveSharedTextCapture(core, text)
-                                            newCaptureId = saved.id
-                                        } else {
-                                            val saved = core.saveImageCapture(
-                                                resolvedImage?.first?.absolutePath
-                                                    ?: error(
-                                                        "screenshot text entry without an image file",
-                                                    ),
-                                                sourceTitle,
-                                                File(
-                                                    context.filesDir,
-                                                    "blobs",
-                                                ).absolutePath,
-                                            )
-                                            newCaptureId = saved.id
-                                            if (text.isNotBlank()) {
-                                                core.setCaptureText(
-                                                    saved.id,
-                                                    sharedTextTitle(text),
-                                                    sharedTextBody(text),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }.getOrDefault(false)
-                                if (resolvedImage?.second == true) {
-                                    resolvedImage.first.delete()
-                                }
-                                val doneId = newCaptureId
-                                if (ok && doneId != null) {
-                                    enqueueAutoProcessIfEnabled(
-                                        isEnabled = { AutoProcessQueue.isEnabled(context) },
-                                        enqueue = { AutoProcessQueue.enqueue(context, doneId) },
-                                    )
-                                    AutoSync.schedule(context)
-                                    exiting = true
-                                } else {
-                                    busy = false
-                                }
-                            }
-                        },
+                        enabled = !busy && !cancelling && !exiting,
+                        onClick = { submitTextDraft() },
                     )
                 }
                 // No equaliser (ADR-0047): both modes are a single

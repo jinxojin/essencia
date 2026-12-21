@@ -113,6 +113,8 @@ class EssenciaAssistSession(
                         inMemoryBitmap = screenshotBitmap,
                         showCloseButton = showCloseButton,
                         outlineOrigin = resolveOutlineOrigin(PushToTalkSource.POWER_BUTTON),
+                        // Session window draws beside the live nav bar.
+                        respectNavigationBarInset = true,
                         onRecorderReady = { activeRecorder = it },
                         onFinish = { finish() },
                         onRegisterCancel = { cancelHandler = it },
@@ -203,12 +205,11 @@ class EssenciaAssistSession(
                     return@post
                 }
                 mainHandler.removeCallbacks(screenshotFallback)
-                val previous = screenshotBitmap
+                // No recycle of the previous bitmap (ADR-0051
+                // amendment, 2026-12-21): it may still be composed
+                // or mid-save on Dispatchers.IO — GC reclaims it.
                 screenshotBitmap = copied
                 screenshotResolved = true
-                if (previous != null && previous !== copied && !previous.isRecycled) {
-                    previous.recycle()
-                }
             }
         }.start()
     }
@@ -262,15 +263,15 @@ class EssenciaAssistSession(
     }
 
     private fun resetCaptureState() {
-        val previous = screenshotBitmap
+        // No recycle of the previous bitmap (ADR-0051 amendment,
+        // 2026-12-21): it may still be composed or mid-save on
+        // Dispatchers.IO — recycling it crashed the send path. GC
+        // reclaims it.
         screenshotBitmap = null
         screenshotResolved = false
         showCloseButton = false
         composerMode = null
         cancelHandler = null
-        if (previous != null && !previous.isRecycled) {
-            previous.recycle()
-        }
     }
 
     private fun stopActiveRecorder() {

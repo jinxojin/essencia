@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -342,6 +344,12 @@ fun EssenciaTextField(
     // placeholder. Null keeps the token defaults.
     textColor: Color? = null,
     placeholderColor: Color? = null,
+    // IME wiring (ADR-0051 amendment, 2026-12-21): defaulted so
+    // every existing caller is untouched; the composer passes the
+    // Send action. Auto-focus rides on Modifier.focusRequester at
+    // the call site — the M3 field exposes no focusRequester param.
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
     val colors = EssenciaTheme.colors
     OutlinedTextField(
@@ -350,6 +358,8 @@ fun EssenciaTextField(
         modifier = modifier.heightIn(min = 48.dp),
         enabled = enabled,
         singleLine = singleLine,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
         shape = RoundedCornerShape(EssenciaRadius.small),
         // Single-line fields ellipsize the placeholder instead of wrapping
         // it: wrapping would grow the field (and any dock/bar hosting it)
@@ -390,6 +400,12 @@ fun EssenciaTextField(
             cursorColor = textColor ?: colors.textPrimary,
             focusedTextColor = textColor ?: colors.textPrimary,
             unfocusedTextColor = textColor ?: colors.textPrimary,
+            // Explicit disabled ink (ADR-0051 amendment, 2026-12-21):
+            // the Material default fades to muted grey, which reads as
+            // broken on filled containers (composer yellow bar keeps
+            // dark ink while busy). Mirror the enabled ink colors.
+            disabledTextColor = textColor ?: colors.textPrimary,
+            disabledPlaceholderColor = placeholderColor ?: colors.textSecondary,
             focusedLabelColor = colors.textSecondary,
             unfocusedLabelColor = colors.textSecondary,
             selectionColors = TextSelectionColors(

@@ -632,9 +632,10 @@ class EssentialKeyService : AccessibilityService() {
                     if (abandoned != null) {
                         Thread { runCatching { abandoned.stop() } }.start()
                     }
-                    if (!bitmap.isRecycled) {
-                        bitmap.recycle()
-                    }
+                    // No bitmap.recycle() here (ADR-0051 amendment,
+                    // 2026-12-21): the bitmap may still be composed
+                    // or mid-save on Dispatchers.IO — recycling it
+                    // crashed the send path. GC reclaims it.
                 },
             ) { registerCancel, onWindowAlpha, finish ->
                 ComposerContent(
@@ -646,6 +647,8 @@ class EssentialKeyService : AccessibilityService() {
                     inMemoryBitmap = bitmap,
                     showCloseButton = isLocked,
                     outlineOrigin = outlineOrigin,
+                    // Overlay window draws beside the live nav bar.
+                    respectNavigationBarInset = true,
                     onRecorderReady = { activeRecorder = it },
                     onFinish = finish,
                     onRegisterCancel = registerCancel,

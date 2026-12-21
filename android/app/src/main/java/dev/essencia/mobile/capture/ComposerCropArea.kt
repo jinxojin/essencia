@@ -69,6 +69,15 @@ internal fun CropImageArea(
     onCropChange: (NormRect) -> Unit,
     modifier: Modifier = Modifier,
     reverseShrink: Boolean = false,
+    // Send-exit state (ADR-0051 amendment, 2026-12-21): hides the
+    // crop handles and locks dragging for the whole exit window.
+    exiting: Boolean = false,
+    // Real full-display viewport px (ADR-0051 amendment,
+    // 2026-12-21): caller-provided window metrics win over the
+    // configuration screen size, which the adjustResize keyboard
+    // shrinks; zero falls back to the configuration value.
+    viewportWidthPx: Float = 0f,
+    viewportHeightPx: Float = 0f,
     onShrinkReversed: () -> Unit = {},
     onShrinkMidway: () -> Unit = {},
     onEntryReady: () -> Unit = {},
@@ -125,7 +134,30 @@ internal fun CropImageArea(
                 val handlesAlpha = remember { Animatable(0f) }
                 var shrinkPrimed by remember { mutableStateOf(false) }
                 var entrySettled by remember { mutableStateOf(false) }
-                val handlesVisible = resolveCropHandlesVisible(entrySettled, reverseShrink)
+                // Handles hide on cancel reverse AND on the send exit
+                // (ADR-0051 amendment, 2026-12-21) — see
+                // [resolveCropHandlesVisible].
+                val handlesVisible = resolveCropHandlesVisible(
+                    entrySettled,
+                    reverseShrink,
+                    exiting,
+                )
+                // Real viewport px (ADR-0051 amendment, 2026-12-21):
+                // declared once, ABOVE startScale and the alignment
+                // correction, so one source feeds both the shrink
+                // scale and the align math. Caller-provided window
+                // metrics win; the configuration size (which the
+                // adjustResize keyboard shrinks) is the fallback.
+                val screenWPxLocal = if (viewportWidthPx > 0f) {
+                    viewportWidthPx
+                } else {
+                    with(density) { configuration.screenWidthDp.dp.toPx() }
+                }
+                val screenHPxLocal = if (viewportHeightPx > 0f) {
+                    viewportHeightPx
+                } else {
+                    with(density) { configuration.screenHeightDp.dp.toPx() }
+                }
                 LaunchedEffect(handlesVisible) {
                     if (handlesVisible) {
                         handlesAlpha.animateTo(
@@ -145,12 +177,8 @@ internal fun CropImageArea(
                 val upperMeasure = remember { PathMeasure() }
                 val lowerMeasure = remember { PathMeasure() }
                 val startScale = maxOf(
-                    with(density) {
-                        configuration.screenWidthDp.dp.toPx()
-                    } / fit.width,
-                    with(density) {
-                        configuration.screenHeightDp.dp.toPx()
-                    } / fit.height,
+                    screenWPxLocal / fit.width,
+                    screenHPxLocal / fit.height,
                 ).coerceAtLeast(1f)
                 // One effect owns the scale in both directions
                 // (ADR-0055): keying on reverseShrink cancels an
@@ -239,12 +267,8 @@ internal fun CropImageArea(
                 // scale maps the expanded fit rect exactly onto
                 // the full screen rect, making entry start and
                 // cancel end pixel-aligned with the live screen.
-                val screenWPxLocal = with(density) {
-                    configuration.screenWidthDp.dp.toPx()
-                }
-                val screenHPxLocal = with(density) {
-                    configuration.screenHeightDp.dp.toPx()
-                }
+                // (screenWPxLocal/screenHPxLocal are declared once,
+                // above startScale.)
                 val padStartPx = with(density) {
                     cropPadStart.toPx()
                 }
@@ -465,12 +489,20 @@ internal fun CropImageArea(
                     // overlay so the 38dp display-radius clip
                     // doesn't swallow them, ADR-0060), drawn in
                     // one pass in the draw phase for zero drag lag.
+                    // Drag is locked whenever the handles are
+                    // hidden (entry unsettled, cancel reverse, or
+                    // send exit) — ADR-0051 amendment, 2026-12-21.
+                    val canDragCrop = handlesVisible
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                        .pointerInput(fit.width, fit.height) {
+                        // Keyed on handlesVisible so the gesture
+                        // restarts (and cancels any in-flight drag)
+                        // the moment the handles hide.
+                        .pointerInput(fit.width, fit.height, handlesVisible) {
                             detectDragGestures(
                                 onDragStart = { offset ->
+                                    if (!canDragCrop) return@detectDragGestures
                                     val c = dragCrop ?: latestCrop
                                     val corners = listOf(
                                         CropCorner.TOP_LEFT to Offset(
@@ -518,6 +550,7 @@ internal fun CropImageArea(
                                     }
                                 },
                                 onDrag = { change, dragAmount ->
+                                    if (!canDragCrop) return@detectDragGestures
                                     change.consume()
                                     val c = dragCrop ?: latestCrop
                                     val fw = fit.width
@@ -624,10 +657,14 @@ internal fun CropImageArea(
     }
 }
 
+/** Crop handles appear only once the entry shrink settles, and hide
+ *  during the cancel reverse and the whole send exit (ADR-0051
+ *  amendment, 2026-12-21) — the same gate also locks crop dragging. */
 internal fun resolveCropHandlesVisible(
     entrySettled: Boolean,
     reverseShrink: Boolean,
-): Boolean = entrySettled && !reverseShrink
+    exiting: Boolean,
+): Boolean = entrySettled && !reverseShrink && !exiting
 
 /**
  * Display corner radius for the screenshot window and every crop outline
