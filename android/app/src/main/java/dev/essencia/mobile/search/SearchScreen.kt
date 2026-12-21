@@ -27,13 +27,18 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaSectionLabel
+import dev.essencia.mobile.home.DueTaskRow
 import dev.essencia.mobile.library.captureCardMetaDate
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import java.time.LocalDateTime
+import java.time.ZoneId
 import uniffi.essencia_core.CaptureFfi
+import uniffi.essencia_core.TaskFfi
 
 /** Search matches across title, body, summary, transcript, and tags. */
 fun captureMatchesQuery(note: CaptureFfi, query: String): Boolean {
@@ -66,9 +71,12 @@ fun SearchScreen(
     // merged ahead of the in-memory loaded-page filter, which also
     // covers transcript/tags the FTS index does not carry (ADR-0076).
     onSearchFts: suspend (String) -> List<CaptureFfi> = { emptyList() },
+    trashedCaptureIds: Set<String> = emptySet(),
+    taskRefreshKey: Any? = Unit,
+    onSearchTasks: suspend (String) -> List<TaskFfi> = { emptyList() },
+    onToggleTask: (TaskFfi) -> Unit = {},
+    onOpenCaptureId: (String) -> Unit = {},
 ) {
-    val colors = EssenciaTheme.colors
-
     var ftsResults by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
     LaunchedEffect(query) {
         if (query.isBlank()) {
@@ -82,6 +90,25 @@ fun SearchScreen(
                 ftsResults = emptyList()
             }
         }
+    }
+
+    var taskResults by remember { mutableStateOf<List<TaskFfi>>(emptyList()) }
+    LaunchedEffect(query, taskRefreshKey) {
+        if (query.isBlank()) {
+            taskResults = emptyList()
+        } else {
+            try {
+                taskResults = onSearchTasks(query.trim())
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                taskResults = emptyList()
+            }
+        }
+    }
+
+    val visibleTasks = remember(taskResults, trashedCaptureIds) {
+        taskResults.filter { it.captureId == null || it.captureId !in trashedCaptureIds }
     }
 
     val results = remember(query, notes, ftsResults) {
@@ -109,13 +136,13 @@ fun SearchScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     EssenciaEmptyState(
-                        title = "Search captures",
-                        body = "Type in the search bar to find notes by " +
-                            "title, summary, transcript or tag.",
+                        title = "Search captures & tasks",
+                        body = "Type in the search bar to find notes, " +
+                            "transcripts, tags, or tasks.",
                     )
                 }
             }
-            results.isEmpty() -> {
+            results.isEmpty() && visibleTasks.isEmpty() -> {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
@@ -127,9 +154,15 @@ fun SearchScreen(
                 }
             }
             else -> {
-                EssenciaSectionLabel("RESULTS")
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                SearchResultList(results, onOpenNote, now, Modifier.weight(1f))
+                SearchResultList(
+                    visibleTasks = visibleTasks,
+                    results = results,
+                    onOpenNote = onOpenNote,
+                    onToggleTask = onToggleTask,
+                    onOpenCaptureId = onOpenCaptureId,
+                    now = now,
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
     }
@@ -137,64 +170,99 @@ fun SearchScreen(
 
 @Composable
 private fun SearchResultList(
+    visibleTasks: List<TaskFfi>,
     results: List<CaptureFfi>,
     onOpenNote: (CaptureFfi) -> Unit,
+    onToggleTask: (TaskFfi) -> Unit,
+    onOpenCaptureId: (String) -> Unit,
     now: java.time.Instant,
     modifier: Modifier = Modifier,
 ) {
     val colors = EssenciaTheme.colors
+    val localNow = remember(now) { LocalDateTime.ofInstant(now, ZoneId.systemDefault()) }
     LazyColumn(
         modifier = modifier,
         // Bottom clearance for the floating dock overlay (ADR-0015).
         contentPadding = PaddingValues(
-            bottom = dev.essencia.mobile.theme.EssenciaSpacing.xxxl +
-                dev.essencia.mobile.theme.EssenciaSpacing.xl,
+            bottom = EssenciaSpacing.xxxl + EssenciaSpacing.xl,
         ),
     ) {
-        items(results, key = { it.id }) { note ->
-            EssenciaCard(modifier = Modifier.clickable { onOpenNote(note) }) {
-                // Same title+stamp anatomy as the Library card (ADR-0030):
-                // body SemiBold title in textPrimary, timestamp mono at
-                // the title's right — one capture-title treatment per app.
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                ) {
-                    Text(
-                        text = note.title.ifBlank { "(untitled)" },
-                        color = colors.textPrimary,
-                        fontSize = EssenciaTypeSizes.body,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = captureCardMetaDate(note.createdAt, note.hlc, now),
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.caption,
-                        fontFamily = FontFamily.Monospace,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = EssenciaSpacing.xs),
-                    )
-                }
-                val preview = note.summary.ifBlank { note.body }
-                // One-line hug-content preview (ADR-0034/0036): shown
-                // only when present, truncated to a single line so
-                // every row is exactly title + one preview line.
-                if (preview.isNotBlank()) {
-                    Text(
-                        text = preview,
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.small,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+        if (visibleTasks.isNotEmpty()) {
+            item(key = "tasks_header") {
+                EssenciaSectionLabel("TASKS")
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            }
+            item(key = "tasks_card") {
+                EssenciaCard {
+                    visibleTasks.forEachIndexed { index, task ->
+                        if (index > 0) {
+                            EssenciaDivider()
+                        }
+                        DueTaskRow(
+                            task = task,
+                            now = localNow,
+                            onToggle = { onToggleTask(task) },
+                            onOpen = { task.captureId?.let(onOpenCaptureId) },
+                        )
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            if (results.isNotEmpty()) {
+                item(key = "tasks_captures_spacer") {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                }
+            }
+        }
+        if (results.isNotEmpty()) {
+            item(key = "captures_header") {
+                EssenciaSectionLabel("CAPTURES")
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            }
+            items(results, key = { it.id }) { note ->
+                EssenciaCard(modifier = Modifier.clickable { onOpenNote(note) }) {
+                    // Same title+stamp anatomy as the Library card (ADR-0030):
+                    // body SemiBold title in textPrimary, timestamp mono at
+                    // the title's right — one capture-title treatment per app.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                    ) {
+                        Text(
+                            text = note.title.ifBlank { "(untitled)" },
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.body,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = captureCardMetaDate(note.createdAt, note.hlc, now),
+                            color = colors.textSecondary,
+                            fontSize = EssenciaTypeSizes.caption,
+                            fontFamily = FontFamily.Monospace,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            modifier = Modifier.padding(top = EssenciaSpacing.xs),
+                        )
+                    }
+                    val preview = note.summary.ifBlank { note.body }
+                    // One-line hug-content preview (ADR-0034/0036): shown
+                    // only when present, truncated to a single line so
+                    // every row is exactly title + one preview line.
+                    if (preview.isNotBlank()) {
+                        Text(
+                            text = preview,
+                            color = colors.textSecondary,
+                            fontSize = EssenciaTypeSizes.small,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            }
         }
     }
 }

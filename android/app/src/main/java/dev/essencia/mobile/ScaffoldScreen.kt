@@ -565,6 +565,17 @@ internal fun EssenciaScaffoldScreen(
                                 }
                             }
                         },
+                        trashedCaptureIds = session.trashedCaptureIds,
+                        taskRefreshKey = session.tasks,
+                        onSearchTasks = { q ->
+                            handle?.let { current ->
+                                withContext(Dispatchers.IO) {
+                                    current.searchTasks(q, 100u)
+                                }
+                            } ?: emptyList()
+                        },
+                        onToggleTask = { session.toggleTask(it, processor) },
+                        onOpenCaptureId = { inspectorId = it },
                     )
                 }
                 EssenciaDestination.Settings -> {

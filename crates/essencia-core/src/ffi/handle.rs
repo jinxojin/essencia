@@ -593,6 +593,17 @@ impl CoreHandle {
             .collect())
     }
 
+    /// Case-insensitive multi-token search over active tasks (`title` / `due_label`).
+    pub fn search_tasks(&self, query: String, limit: u32) -> Result<Vec<TaskFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .search_tasks(&query, clamp_limit(limit))?
+            .iter()
+            .map(TaskFfi::from)
+            .collect())
+    }
+
     /// Stamps, writes, and logs a task.
     pub fn save_task(&self, task: TaskFfi) -> Result<TaskFfi, CoreError> {
         let mut task = task.into_task()?;

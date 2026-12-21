@@ -806,3 +806,50 @@ fn captures_created_after_collection_creation_stay_unmembered() {
     );
     let _ = collection;
 }
+
+#[test]
+fn ffi_search_tasks_matches_title_due_label_and_excludes_deleted() {
+    let (handle, _, _) = handle();
+    let buy = handle
+        .save_task(TaskFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            title: "Buy almond milk".into(),
+            due_at: None,
+            due_label: "Friday evening".into(),
+            status: "upcoming".into(),
+            capture_id: None,
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+    let gone = handle
+        .save_task(TaskFfi {
+            id: String::new(),
+            source_id: "local".into(),
+            title: "Buy deleted milk".into(),
+            due_at: None,
+            due_label: "Friday".into(),
+            status: "upcoming".into(),
+            capture_id: None,
+            hlc: String::new(),
+            origin_device: String::new(),
+            deleted: false,
+        })
+        .unwrap();
+    handle.delete_task(gone.id).unwrap();
+
+    // Title match (case-insensitive multi-token).
+    let by_title = handle.search_tasks("MILK buy".into(), 10).unwrap();
+    assert_eq!(by_title.len(), 1);
+    assert_eq!(by_title[0].id, buy.id);
+
+    // Due-label match.
+    let by_due = handle.search_tasks("friday".into(), 10).unwrap();
+    assert_eq!(by_due.len(), 1);
+    assert_eq!(by_due[0].id, buy.id);
+
+    // Blank query returns empty.
+    assert!(handle.search_tasks("   ".into(), 10).unwrap().is_empty());
+}

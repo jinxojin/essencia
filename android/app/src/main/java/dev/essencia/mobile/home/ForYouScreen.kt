@@ -367,7 +367,7 @@ private fun PendingTasksHero(pending: List<TaskFfi>, overdue: Int) {
  * muted otherwise, mirroring the desktop checklist.
  */
 @Composable
-private fun DueTaskRow(
+internal fun DueTaskRow(
     task: TaskFfi,
     now: LocalDateTime,
     onToggle: () -> Unit,
