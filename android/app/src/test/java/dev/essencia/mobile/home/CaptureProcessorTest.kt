@@ -3,6 +3,8 @@ package dev.essencia.mobile.home
 import dev.essencia.mobile.capture.AutoProcessQueue
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,7 +13,8 @@ import org.junit.Assert.fail
 import org.junit.Test
 import uniffi.essencia_core.CaptureFfi
 
-/** JVM tests for [drainQueueNext] crash-loop and queue-draining semantics. */
+/** JVM tests for [drainQueueNext]/[drainQueueNextAsync] crash-loop and
+ *  queue-draining semantics, plus the non-overlapping drain guard. */
 class CaptureProcessorTest {
 
     private class MemoryStorage : AutoProcessQueue.QueueStorage {
@@ -265,6 +268,90 @@ class CaptureProcessorTest {
         assertEquals(null, processingId)
         assertFalse(cancelFlag.get())
         assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
+    }
+
+    // -- Async drain path (production): IO-hopped claim + guard --------
+
+    @Test
+    fun asyncDrainClaimsHeadBeforeProcessAndChainsViaDoneCallback() = runBlocking {
+        val storage = MemoryStorage()
+        AutoProcessQueue.enqueueVia(storage, "cap-1")
+        AutoProcessQueue.enqueueVia(storage, "cap-2")
+        val notes = mapOf(
+            "cap-1" to fakeCapture("cap-1"),
+            "cap-2" to fakeCapture("cap-2"),
+        )
+
+        val processed = mutableListOf<String>()
+        val queueSizeAtProcessStart = mutableListOf<Int>()
+        drainQueueNextAsync(
+            storage = storage,
+            canDrain = { true },
+            findNote = { notes[it] },
+            startProcess = { note, onDone ->
+                // Claim-before-process: the head is already out of the
+                // queue when its process starts (1 remaining, then 0).
+                queueSizeAtProcessStart += AutoProcessQueue.pendingVia(storage).size
+                processed += note.id
+                onDone()
+            },
+        )
+
+        assertEquals(listOf("cap-1", "cap-2"), processed)
+        assertEquals(listOf(1, 0), queueSizeAtProcessStart)
+        assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
+    }
+
+    @Test
+    fun asyncDrainResolvesStaleMissViaSuspendFallback() = runBlocking {
+        val storage = MemoryStorage()
+        AutoProcessQueue.enqueueVia(storage, "stale-cap")
+        // In-memory snapshot is empty (refreshNotes() has not landed yet),
+        // but the authoritative store already knows the capture.
+        val staleSnapshot = emptyMap<String, CaptureFfi>()
+        val store = mapOf("stale-cap" to fakeCapture("stale-cap"))
+
+        val processed = mutableListOf<String>()
+        drainQueueNextAsync(
+            storage = storage,
+            canDrain = { true },
+            findNote = { staleSnapshot[it] },
+            fallbackFind = { id -> store[id] },
+            startProcess = { note, onDone ->
+                processed += note.id
+                onDone()
+            },
+        )
+
+        assertEquals(listOf("stale-cap"), processed)
+        assertTrue(AutoProcessQueue.pendingVia(storage).isEmpty())
+    }
+
+    @Test
+    fun nonOverlappingGuardSkipsDrainWhileIterationRuns() = runBlocking {
+        val guard = AtomicBoolean(false)
+        val events = mutableListOf<String>()
+        val firstStarted = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+
+        val first = launch {
+            runExclusive(guard) {
+                firstStarted.complete(Unit)
+                releaseFirst.await()
+                events += "first"
+            }
+        }
+        firstStarted.await()
+        // A drain request while the iteration holds the guard is skipped
+        // outright — the running iteration re-drains on its own completion.
+        runExclusive(guard) { events += "skipped" }
+        assertTrue(events.isEmpty())
+        releaseFirst.complete(Unit)
+        first.join()
+        // After release the guard is free again: the next request runs.
+        runExclusive(guard) { events += "third" }
+        assertEquals(listOf("first", "third"), events)
+        assertFalse(guard.get())
     }
 
     // -- Trash sequence: the Library Trash pill regression -----------

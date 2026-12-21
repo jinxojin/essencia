@@ -79,6 +79,12 @@ class LocalApiService : Service() {
     // takes, so concurrent paths never stop/close the same handle twice.
     private val teardownLock = Any()
 
+    // Set synchronously in [onTimeout] before stopSelf: the timeout error
+    // is published right there, the blocking teardown runs on a dedicated
+    // worker, and onDestroy preserves the error instead of clearing it.
+    @Volatile
+    private var timedOut = false
+
     /**
      * The FFI observer (ADR-0106): one notification per committed
      * mutation, already debounced Rust-side to post-lock events. This
@@ -245,7 +251,9 @@ class LocalApiService : Service() {
         )
     }
 
-    private fun stopServer(error: String? = null) {
+    // [preserveError] keeps a status error already published by the
+    // timeout path: teardown never clears the 6-hour-limit message.
+    private fun stopServer(error: String? = null, preserveError: Boolean = false) {
         // Take the teardown targets exactly once: whichever stop path
         // grabs a target owns its stop/close, so the worker dispatch,
         // onTimeout, and onDestroy can race without double-closing.
@@ -268,7 +276,7 @@ class LocalApiService : Service() {
         }
         if (error != null) {
             LocalApiStateHolder.set(LocalApiUiStatus(error = error))
-        } else if (hadServer || LocalApiStateHolder.status.value.error == null) {
+        } else if (!preserveError && (hadServer || LocalApiStateHolder.status.value.error == null)) {
             LocalApiStateHolder.clear()
         }
     }
@@ -364,18 +372,21 @@ class LocalApiService : Service() {
         // and faults the app unless the service stops promptly here.
         // Omit super.onTimeout(...) to stay free of NewApi lint below API 35.
         latestStartId.incrementAndGet()
-        // The blocking FFI stop / owned-core close must not run on the
-        // main thread: dispatch them to the worker (the take-once swap
-        // in stopServer makes the concurrent onDestroy path harmless).
-        try {
-            executor.execute {
-                stopServer(
-                    error = "Stopped after Android's 6-hour background limit. Start again when needed.",
-                )
-            }
-        } catch (e: RejectedExecutionException) {
-            // Worker already shut down (onDestroy race): its own
-            // stopServer owns the teardown.
+        // Publish the timeout error synchronously, before stopSelf: the
+        // immediate onDestroy teardown must preserve this message instead
+        // of clearing it (stopServer's preserveError = timedOut).
+        timedOut = true
+        LocalApiStateHolder.set(LocalApiUiStatus(error = TIMEOUT_ERROR))
+        // The blocking FFI stop / owned-core close must never run on the
+        // main thread: a dedicated daemon thread, so the executor
+        // shutdownNow() in onDestroy cannot drop the teardown (the
+        // take-once swap in stopServer keeps any concurrent path harmless).
+        Thread(
+            { stopServer(preserveError = true) },
+            "essencia-api-timeout-teardown",
+        ).apply {
+            isDaemon = true
+            start()
         }
         // Prompt foreground shutdown on this thread: the service must
         // leave the foreground state immediately.
@@ -390,9 +401,14 @@ class LocalApiService : Service() {
     }
 
     override fun onDestroy() {
-        // The shutdown join is bounded (oneshot signal + accept-loop
-        // exit); in-flight connections finish naturally in the runtime.
-        stopServer()
+        // When onTimeout fired it owns the teardown on its dedicated
+        // worker: don't block the main thread with a second teardown and
+        // never clear the published timeout error. The shutdown join is
+        // bounded (oneshot signal + accept-loop exit); in-flight
+        // connections finish naturally in the runtime.
+        if (!timedOut) {
+            stopServer()
+        }
         executor.shutdownNow()
         refreshExecutor.shutdownNow()
         super.onDestroy()
@@ -404,6 +420,12 @@ class LocalApiService : Service() {
         private const val CHANNEL_ID = "local_api"
         private const val NOTIFICATION_ID = 42
         private const val BLOB_DIR_NAME = "blobs"
+
+        /** Android 15+ 6-hour dataSync cap message: published
+         *  synchronously in [onTimeout] so the immediate onDestroy
+         *  teardown preserves it instead of clearing it. */
+        private const val TIMEOUT_ERROR =
+            "Stopped after Android's 6-hour background limit. Start again when needed."
 
         /** ADR-0106 mutation debounce window: a burst of writes drains
          *  as one refresh batch after this quiet period. */

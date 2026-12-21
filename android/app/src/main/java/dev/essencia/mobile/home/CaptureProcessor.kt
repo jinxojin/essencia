@@ -679,21 +679,26 @@ class CaptureProcessor(
         }
     }
 
-    /** Serializes queue-drain iterations off the main thread: queue
-      *  claims and the fallback store lookup are blocking reads that
-      *  must never run on the caller's (main) thread, and the single
-      *  worker keeps iterations from overlapping. */
-    private val drainExecutor = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "essencia-queue-drain").apply { isDaemon = true }
-    }
+    /** Non-overlapping guard for queue drains (2026-12-21): a drain
+      *  request that arrives while an iteration is running is skipped —
+      *  the running iteration's processNote completion re-drains, so no
+      *  queued capture is stranded and two claim loops never overlap. */
+    private val drainGuard = AtomicBoolean(false)
 
-    /** Drain the persistent auto-process queue while foreground. */
+    /** Drain the persistent auto-process queue while foreground.
+      *  Runs on the scaffold (main) scope: the readiness gate, the
+      *  in-memory note lookup, and [processNote] all touch Compose state
+      *  that must only be read/mutated on the main thread. The blocking
+      *  store reads (queue claim + stale-snapshot fallback lookup) hop to
+      *  [Dispatchers.IO] inside the iteration. */
     fun drainQueue() {
-        drainExecutor.execute { drainQueueIteration() }
+        scope.launch {
+            runExclusive(drainGuard) { drainQueueIterationOnMain() }
+        }
     }
 
-    private fun drainQueueIteration() {
-        drainQueueNext(
+    private suspend fun drainQueueIterationOnMain() {
+        drainQueueNextAsync(
             storage = AutoProcessQueue.storageFor(context),
             canDrain = {
                 processingNoteId == null &&
@@ -706,17 +711,20 @@ class CaptureProcessor(
             // Stale-snapshot fallback (back-to-back capture race): a capture
             // claimed while an earlier inference was mid-flight can be absent
             // from the in-memory list until the next refreshNotes() lands.
-            // One authoritative by-id fetch on the drain worker decides
-            // missing-vs-stale before the capture is dropped from the queue;
-            // errors degrade to a skip exactly like a genuine miss.
+            // One authoritative by-id fetch (IO hop) decides missing-vs-stale
+            // before the capture is dropped from the queue; errors degrade to
+            // a skip exactly like a genuine miss.
             fallbackFind = { id ->
-                val current = getHandle() ?: return@drainQueueNext null
-                runCatching { current.getCapture(id) }.getOrNull()
+                val current = getHandle()
+                if (current == null) {
+                    null
+                } else {
+                    withContext(Dispatchers.IO) { runCatching { current.getCapture(id) }.getOrNull() }
+                }
             },
-            // Chain the next iteration through the same worker: this
-            // callback fires from processNote's completion on the
-            // scaffold (main) scope, and the next iteration's store
-            // reads are blocking.
+            // Chain the next iteration through the scaffold scope: this
+            // callback fires from processNote's completion on main, and
+            // drainQueue re-acquires the guard there.
             startProcess = { note, _ -> processNote(note) { drainQueue() } },
         )
     }
@@ -1045,24 +1053,16 @@ fun rememberCaptureProcessor(
 }
 
 /**
- * Pure drain coordinator shared between [CaptureProcessor.drainQueue] and JVM
- * unit tests: verifies readiness before atomically claiming the queue head so
- * a native abort/OOM mid-inference never leaves the capture stuck at head.
- * [findNote] only sees the in-memory list, which can lag a claim when a
- * capture is enqueued while an earlier inference is still running; [fallbackFind]
- * (an authoritative store lookup) resolves such stale misses, and only its own
- * miss means the capture is genuinely missing/deleted and is skipped.
+ * Pure synchronous drain coordinator exercised by JVM unit tests: verifies
+ * readiness before atomically claiming the queue head so a native abort/OOM
+ * mid-inference never leaves the capture stuck at head. [findNote] only sees
+ * the in-memory list, which can lag a claim when a capture is enqueued while
+ * an earlier inference is still running; [fallbackFind] (an authoritative
+ * store lookup) resolves such stale misses, and only its own miss means the
+ * capture is genuinely missing/deleted and is skipped. The production drain
+ * path is [drainQueueNextAsync], which hops the blocking store reads to
+ * [Dispatchers.IO] so Compose state stays on the caller's (main) thread.
  */
-internal fun finishActiveProcessing(
-    currentProcessingId: String?,
-    finishedId: String,
-    cancelFlag: AtomicBoolean,
-): Boolean {
-    if (currentProcessingId != finishedId) return false
-    cancelFlag.set(false)
-    return true
-}
-
 internal fun drainQueueNext(
     storage: AutoProcessQueue.QueueStorage,
     canDrain: () -> Boolean,
@@ -1076,6 +1076,61 @@ internal fun drainQueueNext(
         startProcess(note) { drainQueueNext(storage, canDrain, findNote, fallbackFind, startProcess) }
         return
     }
+}
+
+/**
+ * Async drain loop used by [CaptureProcessor.drainQueue]: same semantics as
+ * [drainQueueNext] (claim before process, one process per iteration, the
+ * [startProcess] done callback chains the next iteration), but the blocking
+ * queue claim hops to [Dispatchers.IO] and [fallbackFind] is a suspend hook
+ * (the production fallback hops its blocking store read the same way), so
+ * the readiness gate and the in-memory note lookup — Compose state — stay on
+ * the caller's (main) thread.
+ */
+internal suspend fun drainQueueNextAsync(
+    storage: AutoProcessQueue.QueueStorage,
+    canDrain: () -> Boolean,
+    findNote: (String) -> CaptureFfi?,
+    fallbackFind: (suspend (String) -> CaptureFfi?)? = null,
+    startProcess: suspend (CaptureFfi, suspend () -> Unit) -> Unit,
+) {
+    while (canDrain()) {
+        val nextId = withContext(Dispatchers.IO) { AutoProcessQueue.claimNextVia(storage) } ?: return
+        val note = findNote(nextId) ?: fallbackFind?.invoke(nextId) ?: continue
+        startProcess(note) { drainQueueNextAsync(storage, canDrain, findNote, fallbackFind, startProcess) }
+        return
+    }
+}
+
+/**
+ * Non-overlapping drain guard shared between [CaptureProcessor.drainQueue]
+ * and JVM unit tests: a request arriving while [guard] is held is skipped
+ * (the running iteration re-drains on its own completion), so two queue
+ * claim loops never overlap and no capture is stranded.
+ */
+internal suspend fun runExclusive(guard: AtomicBoolean, block: suspend () -> Unit) {
+    if (!guard.compareAndSet(false, true)) return
+    try {
+        block()
+    } finally {
+        guard.set(false)
+    }
+}
+
+/**
+ * Post-processing bookkeeping shared by [CaptureProcessor.processNote] and
+ * JVM unit tests: only the in-flight capture that matches [finishedId]
+ * clears the processing/active-job state, and the cancel flag resets for
+ * the next run.
+ */
+internal fun finishActiveProcessing(
+    currentProcessingId: String?,
+    finishedId: String,
+    cancelFlag: AtomicBoolean,
+): Boolean {
+    if (currentProcessingId != finishedId) return false
+    cancelFlag.set(false)
+    return true
 }
 
 /**
