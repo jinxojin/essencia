@@ -158,6 +158,12 @@ class DebugCaptureService : Service() {
     }
 
     private suspend fun runCase(context: Context, intent: Intent, runId: String) {
+        // PID continuity log: sequential broadcasts (cold→warm pairs) run
+        // in one process unless the OS kills it between cases, so
+        // logcat shows the pid per case — a "warm" case hitting the disk
+        // tier is then distinguishable as an LMKD kill/restart (pid
+        // changed) vs an in-app unload bug (pid identical).
+        Log.i(TAG, "run $runId start pid=${android.os.Process.myPid()}")
         // App-owned internal storage: shell-owned external dirs give the
         // app UID EACCES on `adb push`ed fixtures, so everything lives
         // under filesDir/debug_harness and is transferred with run-as.
@@ -278,6 +284,7 @@ class DebugCaptureService : Service() {
                 else -> File(selection.textModelPath).name
             }
             val engine = engineForModelFile(routingFileName)
+            Log.i(TAG, "run $runId engine=$engine pid=${android.os.Process.myPid()}")
             // The ACTIVE bundle for the experimental branch. A requested
             // override never falls back to the persisted preset (a
             // missing one already threw above — running the wrong
@@ -483,6 +490,11 @@ class DebugCaptureService : Service() {
                 timings.putOpt("prefix_cache_hit", telemetry.prefixCacheHit)
                 timings.putOpt("prefix_cache_source", telemetry.prefixCacheSource)
             }
+            // Stage 2 extraction attempt count (0 = short-circuit, 1 =
+            // fast path, 2 = grammar retry) — honest on both engines;
+            // .toLong() keeps org.json from serializing the ULong as a
+            // quoted string (same reason as the timing fields above).
+            timings.putOpt("stage2_attempts", telemetry.stage2Attempts?.toLong())
             result.put("timings", timings)
             writeResult(context, runId, result)
         } finally {

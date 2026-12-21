@@ -288,19 +288,20 @@ def resolve_fixtures_file(fixtures_dir, suite):
 
 def scoreboard(rows):
     lines = [
-        "| case | ok | assertions | wall_ms | prefill_ms | decode_ms | prefix_hit | prefix_src |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| case | ok | assertions | wall_ms | prefill_ms | decode_ms | attempts | prefix_hit | prefix_src |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for row in rows:
         timings = row.get("result", {}).get("timings") or {}
         lines.append(
-            "| {id} | {ok} | {assertions} | {wall} | {prefill} | {decode} | {hit} | {src} |".format(
+            "| {id} | {ok} | {assertions} | {wall} | {prefill} | {decode} | {attempts} | {hit} | {src} |".format(
                 id=row["id"],
                 ok="✅" if row["ok"] else "❌",
                 assertions="pass" if row["ok"] else "; ".join(row["failures"]),
                 wall=_cell(row.get("result", {}).get("wall_ms")),
                 prefill=_cell(timings.get("prefill_ms")),
                 decode=_cell(timings.get("decode_ms")),
+                attempts=_cell(timings.get("stage2_attempts")),
                 hit=_cell(timings.get("prefix_cache_hit")),
                 src=_cell(timings.get("prefix_cache_source")),
             )
@@ -333,6 +334,7 @@ def self_test():
             "decode_ms": 900,
             "prefix_cache_hit": True,
             "prefix_cache_source": "ram",
+            "stage2_attempts": 1,
         },
     }
     cold = {"run_id": "t0", "timings": {"prefill_ms": 900}}
@@ -363,7 +365,11 @@ def self_test():
             "tasks": [],
         },
         "whisper": {"transcript": None, "audio": False},
-        "timings": {"prefix_cache_hit": None, "prefix_cache_source": "n/a"},
+        "timings": {
+            "prefix_cache_hit": None,
+            "prefix_cache_source": "n/a",
+            "stage2_attempts": 1,
+        },
     }
     checks = [
         ({"id": "a", "expect": {"expect_contains": ["bramble"],
@@ -418,6 +424,23 @@ def self_test():
         print(f"  self-test scoreboard: FAIL (None/'n/a' rendering)\n{board}")
     else:
         print("  self-test scoreboard: pass (None/'n/a' rendering)")
+    # stage2_attempts rendering on BOTH engine rows (integer, never
+    # 'None') and an em dash for a result that carries no attempts field.
+    llama_board = scoreboard([
+        {"id": "llama-demo", "ok": True, "failures": [], "result": good},
+    ])
+    absent_board = scoreboard([
+        {"id": "absent-demo", "ok": True, "failures": [],
+         "result": {**good, "timings": {"prefill_ms": 300}}},
+    ])
+    if "| 1 |" not in llama_board or "| 1 |" not in board or "None" in llama_board:
+        failures += 1
+        print(f"  self-test scoreboard: FAIL (stage2_attempts rendering)\n{llama_board}\n{board}")
+    elif "—" not in absent_board or "None" in absent_board:
+        failures += 1
+        print(f"  self-test scoreboard: FAIL (absent stage2_attempts)\n{absent_board}")
+    else:
+        print("  self-test scoreboard: pass (stage2_attempts rendering)")
     print(summary_header([
         {"id": "litert-demo", "ok": True, "failures": [], "result": litert_result},
     ]))
