@@ -74,6 +74,11 @@ class LocalApiService : Service() {
     @Volatile
     private var ownedCore: CoreHandle? = null
 
+    // Serializes the teardown-target swap in [stopServer]: every stop
+    // path (worker dispatch, onTimeout, onDestroy) owns the targets it
+    // takes, so concurrent paths never stop/close the same handle twice.
+    private val teardownLock = Any()
+
     /**
      * The FFI observer (ADR-0106): one notification per committed
      * mutation, already debounced Rust-side to post-lock events. This
@@ -236,15 +241,25 @@ class LocalApiService : Service() {
                     ),
                 ongoing = true,
             ),
+            ongoing = true,
         )
     }
 
     private fun stopServer(error: String? = null) {
-        val hadServer = handle != null || ownedCore != null
-        runCatching { handle?.stop() }
-        handle = null
-        runCatching { ownedCore?.close() }
-        ownedCore = null
+        // Take the teardown targets exactly once: whichever stop path
+        // grabs a target owns its stop/close, so the worker dispatch,
+        // onTimeout, and onDestroy can race without double-closing.
+        val stoppingHandle: LocalApiHandle?
+        val stoppingCore: CoreHandle?
+        synchronized(teardownLock) {
+            stoppingHandle = handle
+            stoppingCore = ownedCore
+            handle = null
+            ownedCore = null
+        }
+        val hadServer = stoppingHandle != null || stoppingCore != null
+        runCatching { stoppingHandle?.stop() }
+        runCatching { stoppingCore?.close() }
         // A stopped server fires no more mutations: drop any pending
         // batch so a later start never refreshes on stale events.
         synchronized(refreshLock) {
@@ -261,9 +276,13 @@ class LocalApiService : Service() {
     /**
      * The live holder workspace when the app process has it open;
      * otherwise a cold-opened owned handle, closed by [stopServer].
+     * A previously cold-opened owned handle is reused on restart —
+     * opening a fresh one here would overwrite [ownedCore] and leak
+     * that SQLite connection (every restart re-runs this).
      */
     private fun resolveCore(): CoreHandle? {
         SyncStateHolder.core?.let { return it }
+        ownedCore?.let { return it }
         val identity = DeviceIdentityStore(applicationContext).load() ?: return null
         val core = CoreHandle.open(
             File(filesDir, "essencia.db").absolutePath,
@@ -283,11 +302,23 @@ class LocalApiService : Service() {
         stopSelfResult(startId)
     }
 
-    private fun notifyNow(notification: android.app.Notification) {
+    private fun notifyNow(notification: android.app.Notification, ongoing: Boolean = false) {
+        // Ongoing updates go through startForeground, which is exempt
+        // from the POST_NOTIFICATIONS runtime permission: on Android
+        // 13+ with the permission denied, a plain notify() would be
+        // dropped and the notification stuck at "Starting local API…".
+        if (ongoing) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            )
+            return
+        }
         // Android 13+: posting updates requires the runtime permission
         // (asked at toggle time from the Settings page). The foreground
         // notification itself is exempt and always posted via
-        // startForeground; this guard covers updates only.
+        // startForeground; this guard covers non-ongoing updates only.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
                 this,
@@ -333,9 +364,21 @@ class LocalApiService : Service() {
         // and faults the app unless the service stops promptly here.
         // Omit super.onTimeout(...) to stay free of NewApi lint below API 35.
         latestStartId.incrementAndGet()
-        stopServer(
-            error = "Stopped after Android's 6-hour background limit. Start again when needed.",
-        )
+        // The blocking FFI stop / owned-core close must not run on the
+        // main thread: dispatch them to the worker (the take-once swap
+        // in stopServer makes the concurrent onDestroy path harmless).
+        try {
+            executor.execute {
+                stopServer(
+                    error = "Stopped after Android's 6-hour background limit. Start again when needed.",
+                )
+            }
+        } catch (e: RejectedExecutionException) {
+            // Worker already shut down (onDestroy race): its own
+            // stopServer owns the teardown.
+        }
+        // Prompt foreground shutdown on this thread: the service must
+        // leave the foreground state immediately.
         notifyNow(
             buildNotification(
                 "Local API stopped (Android 6-hour limit)",

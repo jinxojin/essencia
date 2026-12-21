@@ -684,6 +684,10 @@ internal class AndroidLiteRtSession(
             benchmark = runCatching { conversation.getBenchmarkInfo() }.getOrNull()
         } finally {
             closeQuietly(conversation)
+            // Reset the global benchmark gate: leaving it enabled would
+            // leak native timing overhead into every later generation
+            // in the process.
+            ExperimentalFlags.enableBenchmark = false
         }
         return LiteRtGenerationStats(
             tokenCount = tokenCount,

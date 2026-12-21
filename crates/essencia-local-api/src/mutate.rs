@@ -201,36 +201,12 @@ const MAX_LINK_URL_CHARS: usize = 2048;
 const MAX_COLLECTION_IDS: usize = 32;
 const MAX_COLLECTION_NAME_CHARS: usize = 120;
 
-/// Strict ASCII `YYYY-MM-DDTHH:MM:SS` check (floating-local stamps,
-/// the same format the engine writes for `trashed_at`). Hand-rolled:
-/// no parser dependency, exact length, digit positions, and sane
-/// month/day/hour/minute/second ranges.
+/// Strict `YYYY-MM-DDTHH:MM:SS` check (floating-local stamps, the
+/// same format the engine writes for `trashed_at`): exact length plus
+/// a real calendar parse, so impossible dates like `2026-02-31` are
+/// rejected (the old hand-rolled range check accepted them).
 fn is_valid_timestamp(raw: &str) -> bool {
-    let bytes = raw.as_bytes();
-    if bytes.len() != 19 {
-        return false;
-    }
-    for index in [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18] {
-        if !bytes[index].is_ascii_digit() {
-            return false;
-        }
-    }
-    if bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || bytes[10] != b'T'
-        || bytes[13] != b':'
-        || bytes[16] != b':'
-    {
-        return false;
-    }
-    let pair = |start: usize| (bytes[start] - b'0') * 10 + (bytes[start + 1] - b'0');
-    let month = pair(5);
-    let day = pair(8);
-    (1..=12).contains(&month)
-        && (1..=31).contains(&day)
-        && pair(11) <= 23
-        && pair(14) <= 59
-        && pair(17) <= 59
+    raw.len() == 19 && chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S").is_ok()
 }
 
 /// The server's floating-local wall clock in the engine's `trashed_at`
@@ -343,17 +319,18 @@ fn checked_title(raw: &str) -> Result<String, ApiError> {
 }
 
 /// Title resolution for `create_capture`: an explicit title wins;
-/// otherwise the body's first non-empty line (capped at 80 chars)
-/// becomes it; with neither, `title_required`.
+/// otherwise the body's first **non-empty** line (capped at 80 chars,
+/// matching `essence_inference::pipeline::fallback_title`) becomes it;
+/// with neither, `title_required`.
 fn resolve_title(title: Option<&str>, body: &str) -> Result<String, ApiError> {
     if let Some(raw) = title {
         return checked_title(raw);
     }
-    let first_line = body.split('\n').next().unwrap_or("").trim();
-    if first_line.is_empty() {
-        return Err(ApiError::BadRequest("title_required"));
+    let first_line = body.lines().map(str::trim).find(|line| !line.is_empty());
+    match first_line {
+        Some(line) => Ok(truncate_chars(line, MAX_DERIVED_TITLE_CHARS)),
+        None => Err(ApiError::BadRequest("title_required")),
     }
-    Ok(truncate_chars(first_line, MAX_DERIVED_TITLE_CHARS))
 }
 
 /// A required, trimmed, non-blank collection name <= 120 chars.
@@ -618,6 +595,11 @@ impl LocalApiService {
                 capture.links = links;
             }
             if let Some(ids) = collection_ids {
+                // Replace, never append: every id is validated into a
+                // fresh list (`checked_collection_ids` already deduped,
+                // order-preserving) and assigned wholesale, so an empty
+                // or null patch clears the memberships.
+                let mut validated: Vec<EntityId> = Vec::with_capacity(ids.len());
                 for id in ids {
                     if db
                         .collection(&id)
@@ -626,8 +608,9 @@ impl LocalApiService {
                     {
                         return Err(ApiError::BadRequest("bad_collection_id"));
                     }
-                    capture.collection_ids.push(id);
+                    validated.push(id);
                 }
+                capture.collection_ids = validated;
             }
             engine
                 .save_capture(db, &mut capture)
@@ -876,7 +859,12 @@ mod tests {
         assert!(!is_valid_timestamp("2026-12-32T09:30:00"), "day 32");
         assert!(!is_valid_timestamp("2026-12-21T24:00:00"), "hour 24");
         assert!(!is_valid_timestamp("2026-12-21T09:60:00"), "minute 60");
-        assert!(!is_valid_timestamp("2026-12-21T09:30:60"), "second 60");
+        // chrono parses a ":60" second as the ISO-8601 leap-second
+        // notation — accepted (the engine's own clock never emits it).
+        assert!(
+            is_valid_timestamp("2026-12-21T09:30:60"),
+            "leap-second form"
+        );
         assert!(!is_valid_timestamp("2026-12-21t09:30:00"), "lowercase t");
         assert!(
             !is_valid_timestamp("2026/12/21T09:30:00"),
@@ -890,6 +878,28 @@ mod tests {
             !is_valid_timestamp("٢٠٢٦-12-21T09:30:00"),
             "non-ascii digits"
         );
+    }
+
+    #[test]
+    fn timestamp_validator_rejects_impossible_calendar_dates() {
+        // Regression: the old hand-rolled day<=31 check accepted these.
+        assert!(
+            !is_valid_timestamp("2026-02-31T00:00:00"),
+            "february 31 never exists"
+        );
+        assert!(
+            !is_valid_timestamp("2026-02-29T00:00:00"),
+            "2026 is not a leap year"
+        );
+        assert!(
+            !is_valid_timestamp("2026-04-31T00:00:00"),
+            "april 31 never exists"
+        );
+        assert!(
+            is_valid_timestamp("2024-02-29T00:00:00"),
+            "2024 is a leap year"
+        );
+        assert!(is_valid_timestamp("2026-12-31T23:59:59"));
     }
 
     #[test]
@@ -948,13 +958,132 @@ mod tests {
             MAX_DERIVED_TITLE_CHARS
         );
         assert!(matches!(
-            resolve_title(None, "   \nsecond"),
+            resolve_title(None, "   \n   "),
             Err(ApiError::BadRequest("title_required"))
         ));
         assert!(matches!(
             resolve_title(Some("   "), "   "),
             Err(ApiError::BadRequest("title_required"))
         ));
+    }
+
+    #[test]
+    fn title_resolution_skips_leading_blank_lines() {
+        // Regression: the old check inspected only the raw first line,
+        // so a leading blank line failed the whole title.
+        assert_eq!(resolve_title(None, "\nReal Title").unwrap(), "Real Title");
+        assert_eq!(
+            resolve_title(None, "\n\n   \n  Real Title  \nbody").unwrap(),
+            "Real Title"
+        );
+    }
+
+    #[tokio::test]
+    async fn update_capture_replaces_collection_ids_instead_of_appending() {
+        use crate::scopes::LocalApiScopes;
+        use essencia_core::crypto::VaultKey;
+        use essencia_core::ids::DeviceId;
+        use essencia_core::store::Database;
+        use essencia_core::workspace::Workspace;
+
+        let workspace = Workspace::new(
+            Database::open_in_memory().unwrap(),
+            DeviceId::generate(),
+            VaultKey::generate(),
+        )
+        .unwrap();
+        let collection_a = EntityId::new();
+        let collection_b = EntityId::new();
+        let mut capture = Capture::note("Seed", "body", SyncStamp::legacy());
+        capture.collection_ids.push(collection_a.clone());
+        workspace
+            .with(|db, _engine| {
+                for (id, name) in [
+                    (collection_a.clone(), "A".to_string()),
+                    (collection_b.clone(), "B".to_string()),
+                ] {
+                    db.upsert_collection(&Collection {
+                        id,
+                        source_id: "local".to_string(),
+                        name,
+                        kind: CollectionKind::Manual,
+                        rule: None,
+                        stamp: SyncStamp::legacy(),
+                    })
+                    .unwrap();
+                }
+                db.upsert_capture(&capture).unwrap();
+            })
+            .unwrap();
+        let capture_id = capture.id.to_string();
+        let service = LocalApiService::new(
+            Arc::clone(&workspace),
+            std::env::temp_dir(),
+            0,
+            LocalApiScopes {
+                write: false,
+                update: true,
+                delete: false,
+            },
+            None,
+        );
+        let patch = |json: &str| -> UpdateCaptureInput { serde_json::from_str(json).unwrap() };
+
+        // Set replaces the seeded [a]: no append, dedup preserved.
+        let detail = service
+            .update_capture(
+                &capture_id,
+                patch(&format!(
+                    r#"{{"collection_ids":["{}","{}","{}"]}}"#,
+                    collection_a, collection_b, collection_a
+                )),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            detail.collection_ids,
+            vec![collection_a.to_string(), collection_b.to_string()]
+        );
+        // A narrower set replaces wholesale.
+        let detail = service
+            .update_capture(
+                &capture_id,
+                patch(&format!(r#"{{"collection_ids":["{}"]}}"#, collection_b)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(detail.collection_ids, vec![collection_b.to_string()]);
+        // An empty array clears.
+        let detail = service
+            .update_capture(&capture_id, patch(r#"{"collection_ids":[]}"#))
+            .await
+            .unwrap();
+        assert!(detail.collection_ids.is_empty());
+        // Re-seed, then JSON null clears through the PatchField::Clear path.
+        service
+            .update_capture(
+                &capture_id,
+                patch(&format!(r#"{{"collection_ids":["{}"]}}"#, collection_a)),
+            )
+            .await
+            .unwrap();
+        let detail = service
+            .update_capture(&capture_id, patch(r#"{"collection_ids":null}"#))
+            .await
+            .unwrap();
+        assert!(detail.collection_ids.is_empty());
+        // An unknown id is still refused, leaving the stored set intact.
+        assert!(matches!(
+            service
+                .update_capture(&capture_id, patch(r#"{"collection_ids":["nope"]}"#))
+                .await,
+            Err(ApiError::BadRequest("bad_collection_id"))
+        ));
+        let stored = workspace
+            .with(|db, _engine| db.capture(&EntityId::parse(&capture_id).unwrap()).unwrap())
+            .unwrap()
+            .unwrap();
+        assert!(stored.collection_ids.is_empty());
     }
 
     #[test]

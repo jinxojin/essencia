@@ -56,7 +56,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CoreHandle
@@ -136,6 +135,10 @@ class CaptureProcessor(
     // fallback notice — set when the experimental engine cannot run
     // (model missing / init failure), cleared by the user switching
     // back to llama.cpp (Stable).
+    // [liteRtLock] serializes every access: the driver is created/used
+    // on Dispatchers.IO inside processing while close paths run on the
+    // main thread (idle unload, one-tap fallback, dispose).
+    private val liteRtLock = Any()
     private var liteRtDriver: LiteRtEngineDriver? = null
 
     /** Absolute path of the bundle [liteRtDriver] was created for —
@@ -785,7 +788,11 @@ class CaptureProcessor(
                 // liteRtDriver.lastError completely. Surface it with
                 // the one-tap fallback instead; only a genuinely clean
                 // run retires the notice.
-                val liteRtError = if (useLiteRt) liteRtDriver?.lastError else null
+                val liteRtError = if (useLiteRt) {
+                    synchronized(liteRtLock) { liteRtDriver?.lastError }
+                } else {
+                    null
+                }
                 if (useLiteRt && (outcome.aiStatus == "fallback" || liteRtError != null)) {
                     engineFallbackNotice =
                         "LiteRT-LM fell back: " +
@@ -825,8 +832,20 @@ class CaptureProcessor(
         }
     }
 
+    /** Serializes queue-drain iterations off the main thread: queue
+      *  claims and the fallback store lookup are blocking reads that
+      *  must never run on the caller's (main) thread, and the single
+      *  worker keeps iterations from overlapping. */
+    private val drainExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "essencia-queue-drain").apply { isDaemon = true }
+    }
+
     /** Drain the persistent auto-process queue while foreground. */
     fun drainQueue() {
+        drainExecutor.execute { drainQueueIteration() }
+    }
+
+    private fun drainQueueIteration() {
         drainQueueNext(
             storage = AutoProcessQueue.storageFor(context),
             canDrain = {
@@ -840,19 +859,18 @@ class CaptureProcessor(
             // Stale-snapshot fallback (back-to-back capture race): a capture
             // claimed while an earlier inference was mid-flight can be absent
             // from the in-memory list until the next refreshNotes() lands.
-            // One authoritative by-id fetch on Dispatchers.IO decides
+            // One authoritative by-id fetch on the drain worker decides
             // missing-vs-stale before the capture is dropped from the queue;
-            // runBlocking bridges the synchronous coordinator, errors degrade
-            // to a skip exactly like a genuine miss.
+            // errors degrade to a skip exactly like a genuine miss.
             fallbackFind = { id ->
                 val current = getHandle() ?: return@drainQueueNext null
-                runCatching {
-                    runBlocking {
-                        withContext(Dispatchers.IO) { current.getCapture(id) }
-                    }
-                }.getOrNull()
+                runCatching { current.getCapture(id) }.getOrNull()
             },
-            startProcess = { note, onDone -> processNote(note, onDone) },
+            // Chain the next iteration through the same worker: this
+            // callback fires from processNote's completion on the
+            // scaffold (main) scope, and the next iteration's store
+            // reads are blocking.
+            startProcess = { note, _ -> processNote(note) { drainQueue() } },
         )
     }
 
@@ -912,35 +930,45 @@ class CaptureProcessor(
       *  custom import 2026-12-20), resolved by the caller. When the
       *  active model path changes, the old driver is closed before a
       *  new one is created for the new file. Null input (nothing
-      *  installed) returns null — an honest missing-model state. */
+      *  installed) returns null — an honest missing-model state.
+      *  Serialized under [liteRtLock]: callers run on Dispatchers.IO
+      *  inside processing, and close paths run on the main thread. */
     private fun liteRtDriverOrCreate(activeFile: File?): LiteRtEngineDriver? {
         val activePath = activeFile?.absolutePath ?: return null
-        liteRtDriver?.let { existing ->
-            if (!existing.isClosed) {
-                if (liteRtDriverModelPath == activePath) return existing
-                // Active bundle switched (built-in <-> imported):
-                // release the old engine before loading the new one.
-                existing.close()
+        return synchronized(liteRtLock) {
+            liteRtDriver?.let { existing ->
+                if (!existing.isClosed) {
+                    if (liteRtDriverModelPath == activePath) return@synchronized existing
+                    // Active bundle switched (built-in <-> imported):
+                    // release the old engine before loading the new one.
+                    existing.close()
+                }
             }
-        }
-        return LiteRtEngineDriver(
-            modelFile = File(activePath),
-            // Device finding: Engine.initialize() writes compiled cache
-            // files — hand it a directory that provably exists, under
-            // context.cacheDir (OS-cleanable, never backup scope).
-            cacheDir = File(context.cacheDir, "litert_cache").apply { mkdirs() },
-        ).also {
-            liteRtDriver = it
-            liteRtDriverModelPath = activePath
+            LiteRtEngineDriver(
+                modelFile = File(activePath),
+                // Device finding: Engine.initialize() writes compiled cache
+                // files — hand it a directory that provably exists, under
+                // context.cacheDir (OS-cleanable, never backup scope).
+                cacheDir = File(context.cacheDir, "litert_cache").apply { mkdirs() },
+            ).also {
+                liteRtDriver = it
+                liteRtDriverModelPath = activePath
+            }
         }
     }
 
     /** Terminal release of the experimental engine (engine switch,
-      *  idle unload): idempotent, frees its model memory. */
+      *  idle unload): idempotent, frees its model memory. The swap is
+      *  taken under [liteRtLock] and the native close runs on the
+      *  unload worker — never on the caller's (main) thread. */
     private fun closeLiteRtDriver() {
-        liteRtDriver?.close()
-        liteRtDriver = null
-        liteRtDriverModelPath = null
+        val driver = synchronized(liteRtLock) {
+            val pending = liteRtDriver
+            liteRtDriver = null
+            liteRtDriverModelPath = null
+            pending
+        } ?: return
+        unloadExecutor.execute { driver.close() }
     }
 
     /** Scaffold-owned "Test engine" probe (Settings > Local Models): runs

@@ -64,6 +64,25 @@ class ArchitectureRulesTest {
     }
 
     @Test
+    fun captureProcessorNeverBlocksTheMainThread() {
+        // Regression guard: drainQueue's stale-snapshot fallback used to
+        // runBlocking-bridge a Dispatchers.IO store read straight onto
+        // the main thread. The drain now runs on its own worker.
+        val sourcesDir = locateSourcesDir()
+            ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
+        val processor = sourcesDir.walkTopDown()
+            .first { it.isFile && it.name == "CaptureProcessor.kt" }
+        val lines = processor.readLines()
+        val violations = lines.indices
+            .filter { lines[it].contains("runBlocking") }
+            .joinToString("\n") { "${processor.path}:${it + 1}: ${lines[it].trim()}" }
+        assertTrue(
+            "CaptureProcessor must never runBlocking-bridge blocking store reads:\n$violations",
+            violations.isEmpty(),
+        )
+    }
+
+    @Test
     fun debugShortcutsStayInParityWithMainShortcuts() {
         val sourcesDir = locateSourcesDir()
             ?: error("could not locate android sources from ${System.getProperty("user.dir")}")

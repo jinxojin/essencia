@@ -200,6 +200,40 @@ class ModelsControllerTest {
     }
 
     @Test
+    fun refreshInstalledModelsComputesStorageAndDetailsLabelsOffComposition() {
+        // Regression: the Local Models page used to walk the models
+        // dir and read SharedPreferences inside composition on every
+        // recomposition; both labels now live in ModelsUiState and are
+        // computed by refreshInstalledModels on the IO dispatcher.
+        runBlocking {
+            val filesDir = tempDir()
+            val modelsDir = File(filesDir, "models").apply { mkdirs() }
+            File(modelsDir, "a.gguf").writeBytes(ByteArray(2048))
+            val context = FakeModelsContext(filesDir)
+            val controller = ModelsController(
+                context = context,
+                scope = CoroutineScope(Job() + Dispatchers.Default),
+                transport = null,
+                onActiveConfigChange = {},
+            )
+            controller.refreshInstalledModels()
+            awaitCondition { controller.state.value.modelDirUsageLabel.isNotEmpty() }
+            assertEquals("2 KB", controller.state.value.modelDirUsageLabel)
+            assertEquals("Advanced", controller.state.value.detailsStatusLabel)
+
+            // One tuning value off its default flips the Details status.
+            val config = EngineConfigStore.load(context)
+            EngineConfigStore.save(
+                context,
+                config.copy(enableReasoning = !config.enableReasoning),
+            )
+            controller.refreshInstalledModels()
+            awaitCondition { controller.state.value.detailsStatusLabel == "Customised" }
+            filesDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun benchThreadsBatchFallsBackToDecodeThreadsWhenUnset() {
         val filesDir = tempDir()
         val context = FakeModelsContext(filesDir)

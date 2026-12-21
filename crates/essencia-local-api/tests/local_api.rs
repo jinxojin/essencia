@@ -1844,11 +1844,14 @@ async fn observer_never_fires_on_rejected_or_idempotent_calls() {
     )
     .await;
     assert_eq!(bad_kind.status(), StatusCode::BAD_REQUEST);
+    // No title derivable: a body whose every line is blank cannot
+    // produce one (a leading blank line alone is fine — the first
+    // non-blank line titles the capture).
     let no_title = json_request(
         addr,
         Method::POST,
         "/v1/captures",
-        json!({"body": "   \nsecond"}),
+        json!({"body": "   \n   "}),
     )
     .await;
     assert_eq!(no_title.status(), StatusCode::BAD_REQUEST);

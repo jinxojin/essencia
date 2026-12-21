@@ -29,6 +29,8 @@ import dev.essencia.mobile.capture.PushToTalkSource
 import dev.essencia.mobile.capture.VoiceRecorder
 import dev.essencia.mobile.capture.copyToSoftwareBitmap
 import dev.essencia.mobile.capture.resolveOutlineOrigin
+import dev.essencia.mobile.models.EngineConfigStore
+import dev.essencia.mobile.models.InferenceEngine
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.NativeCpuGate
@@ -66,6 +68,11 @@ class EssentialKeyService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val screenshotExecutor = Executors.newSingleThreadExecutor()
+
+    /** Gesture pre-warm runs serialized here: one worker, never a raw
+      *  thread per press (a burst of gestures would otherwise spawn
+      *  unbounded model-loading threads). Shut down in [onDestroy]. */
+    private val prewarmExecutor = Executors.newSingleThreadExecutor()
     private val essentialClassifier = KeyGestureClassifier(
         KeySource.ESSENTIAL,
         singleActionProvider = {
@@ -209,6 +216,7 @@ class EssentialKeyService : AccessibilityService() {
         }
         handler.removeCallbacksAndMessages(null)
         screenshotExecutor.shutdownNow()
+        prewarmExecutor.shutdownNow()
         if (instance === this) {
             instance = null
         }
@@ -340,17 +348,27 @@ class EssentialKeyService : AccessibilityService() {
         try {
             if (!GesturePrewarm.isEnabled(this)) return
             if (!NativeCpuGate.deviceSupported()) return
+            // RAM mutual exclusion (ADR-0011): the experimental
+            // LiteRT-LM engine owns the model RAM while selected —
+            // never pre-warm the llama.cpp engines underneath it
+            // (Gemma 4 E2B would be evicted/duplicated).
+            if (EngineConfigStore.load(this).engine == InferenceEngine.LITERT_EXPERIMENTAL) {
+                return
+            }
             val registry = ModelRegistry(this)
             val textPath = registry.resolvedModelPath(ModelTask.TEXT) ?: ""
             val speechPath = registry.resolvedModelPath(ModelTask.SPEECH) ?: ""
             if (textPath.isEmpty() && speechPath.isEmpty()) return
-            Thread {
+            // Serialized single worker (see [prewarmExecutor]): a burst
+            // of presses queues instead of spawning raw threads.
+            prewarmExecutor.execute {
                 runCatching {
                     uniffi.essencia_mobile.warmEngineAtPaths(textPath, speechPath)
                 }
-            }.start()
+            }
         } catch (e: Exception) {
-            // Never let pre-warm disturb the gesture itself.
+            // Never let pre-warm disturb the gesture itself (also
+            // covers a rejected task after onDestroy).
         }
     }
 

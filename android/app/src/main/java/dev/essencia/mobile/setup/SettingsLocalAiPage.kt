@@ -772,7 +772,7 @@ private fun EngineCheckCard(
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         DetailsToggleRow(
             expanded = detailsExpanded,
-            status = detailsStatusLabel(context),
+            status = state.detailsStatusLabel,
             onToggle = { detailsExpanded = !detailsExpanded },
         )
         if (detailsExpanded) {
@@ -850,17 +850,6 @@ private fun EngineCheckCard(
             }
         }
     }
-}
-
-/** Mono "Customised"/"Advanced" status beside the Details toggle —
- *  customised when any tuning value differs from the defaults. */
-private fun detailsStatusLabel(context: Context): String {
-    val config = EngineConfigStore.load(context)
-    val tuningCustomised = config != EngineConfig(
-        engine = config.engine,
-        activeLiteRtPresetId = config.activeLiteRtPresetId,
-    )
-    return if (tuningCustomised) "Customised" else "Advanced"
 }
 
 /** Collapsed-by-default chevron toggle (48dp target) with a mono
@@ -1178,10 +1167,11 @@ private fun CustomImportCard(
         )
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        // Total local model disk usage (tabular mono).
+        // Total local model disk usage (tabular mono) — computed by
+        // ModelsController on its IO dispatcher, never here.
         SettingsStorageRow(
             label = "Local model files",
-            size = modelDirUsageLabel(context),
+            size = state.modelDirUsageLabel,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         // Safe unused-file cleanup: .part temp files + unreferenced
@@ -1280,19 +1270,6 @@ private fun CustomImportCard(
             }
         }
     }
-}
-
-/** Total bytes under `filesDir/models` (tabular-mono label via
- *  [formatBytes]); the walk covers a handful of model files. */
-@Composable
-private fun modelDirUsageLabel(context: Context): String {
-    val dir = File(context.filesDir, "models")
-    val bytes = if (dir.isDirectory) {
-        dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-    } else {
-        0L
-    }
-    return formatBytes(bytes)
 }
 
 /** Picker display name for an imported document (same query the

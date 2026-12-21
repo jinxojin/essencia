@@ -6,6 +6,7 @@ import android.content.IntentSender
 import android.net.Uri
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import dev.essencia.mobile.setup.formatBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -78,6 +79,31 @@ internal object ModelsDiskProbe {
     }
 }
 
+/** Total bytes under `filesDir/models` (tabular-mono label via
+ *  [formatBytes]); the walk covers a handful of model files. Runs on
+ *  the IO dispatcher — never inside composition. */
+internal fun modelsDirUsageLabel(context: Context): String {
+    val dir = File(context.filesDir, "models")
+    val bytes = if (dir.isDirectory) {
+        dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    } else {
+        0L
+    }
+    return formatBytes(bytes)
+}
+
+/** Mono "Customised"/"Advanced" status beside the Details toggle —
+ *  customised when any tuning value differs from the defaults. Reads
+ *  SharedPreferences: runs on the IO dispatcher, never in composition. */
+internal fun engineDetailsStatusLabel(context: Context): String {
+    val config = EngineConfigStore.load(context)
+    val tuningCustomised = config != EngineConfig(
+        engine = config.engine,
+        activeLiteRtPresetId = config.activeLiteRtPresetId,
+    )
+    return if (tuningCustomised) "Customised" else "Advanced"
+}
+
 /**
  * Immutable snapshot of every value the Local Models cards render.
  * Owned by [ModelsController]; Compose collects the flow and never
@@ -118,6 +144,12 @@ data class ModelsUiState(
     val showImportedFiles: Boolean = false,
     val message: String? = null,
     val messageIsError: Boolean = false,
+    /** Total `filesDir/models` usage label — computed on [ModelsController.ioDispatcher]
+      *  inside [ModelsController.refreshInstalledModels], never in composition. */
+    val modelDirUsageLabel: String = "",
+    /** Mono "Customised"/"Advanced" status for the engine Details toggle —
+      *  computed on the IO dispatcher like [modelDirUsageLabel]. */
+    val detailsStatusLabel: String = "Advanced",
 )
 
 /**
@@ -227,6 +259,11 @@ class ModelsController(
                     registry.slotRef(ModelTask.SPEECH),
                 )
             }
+            // Storage + engine-detail labels: filesystem walk and
+            // SharedPreferences read, off the composition thread.
+            val labels = withContext(ioDispatcher) {
+                modelsDirUsageLabel(appContext) to engineDetailsStatusLabel(appContext)
+            }
             _state.update {
                 it.copy(
                     installedIds = snapshot.installedIds,
@@ -243,6 +280,8 @@ class ModelsController(
                     activeTextModelKey = currentTextModelKey(),
                     activeTextFileName = registry.resolvedModelPath(ModelTask.TEXT)
                         ?.let { File(it).name },
+                    modelDirUsageLabel = labels.first,
+                    detailsStatusLabel = labels.second,
                 )
             }
         }

@@ -576,10 +576,28 @@ impl TransportHandle {
         let backend = crate::inference::ExternalBackend::new(
             driver,
             request.speech_model_path.clone(),
-            request.text_threads,
+            driver_stt_threads(&request),
         );
         self.process_and_apply_inner(request, Box::new(backend))
     }
+}
+
+/// Whisper STT thread count for the driver bridge: full prefill cores
+/// — `max(text_threads_batch, text_threads)` — matching
+/// `CombinedBackend::transcribe`; calibrating LLM decode down (e.g. 2)
+/// must never throttle transcription (the old code passed the decode
+/// count, halving STT threads on split-thread winners).
+fn driver_stt_threads(request: &ProcessCaptureRequestFfi) -> u32 {
+    request.text_threads_batch.max(request.text_threads)
+}
+
+/// Runs a blocking engine call with a panic guard: a panic escaping
+/// into JNI would abort the whole process, so it surfaces as a
+/// secret-free [`CoreError`] instead — the same style as
+/// `sync_peer`/`request_pairing`.
+fn guard_engine_call<T>(work: impl FnOnce() -> Result<T, CoreError>) -> Result<T, CoreError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+        .map_err(|_| failure("engine operation panicked"))?
 }
 
 impl TransportHandle {
@@ -746,77 +764,11 @@ impl TransportHandle {
     /// returns the winning config for the shell to persist. Without
     /// the `native` feature, or when no candidate passes, `backend`
     /// is empty and `summary` says so honestly. Blocks; call from IO.
+    /// Panic-guarded at the JNI boundary: an engine panic surfaces as
+    /// a `CoreError`, never aborts the process (same style as
+    /// `sync_peer`/`request_pairing`).
     pub fn benchmark_text_model(&self, model_path: String) -> Result<BenchOutcomeFfi, CoreError> {
-        #[cfg(feature = "native")]
-        {
-            let results =
-                essencia_inference::native_llama::benchmark_text_model(&model_path, &[1, 2, 4]);
-            let candidates = results
-                .iter()
-                .map(|r| {
-                    // Split candidates (decode != prefill) surface the
-                    // pair so the on-device toast shows the 2d/4p probe
-                    // alongside the symmetric thread runs.
-                    let thread_label = if r.threads_batch != r.threads {
-                        format!("{}d/{}p", r.threads, r.threads_batch)
-                    } else {
-                        format!("{}t", r.threads)
-                    };
-                    format!(
-                        "{} {} L{}: prefill {:.0} tok/s decode {:.0} tok/s \
-                         ttft {} ms load_ok={} correct={}",
-                        r.backend.as_str(),
-                        thread_label,
-                        r.gpu_layers
-                            .map(|l| l.to_string())
-                            .unwrap_or_else(|| "-".into()),
-                        r.prefill_tok_s,
-                        r.decode_tok_s,
-                        r.time_to_first_token_ms,
-                        r.load_ok,
-                        r.correct_text,
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let file_name = Path::new(&model_path)
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| model_path.clone());
-            Ok(
-                match essencia_inference::bench::choose_config(&results, &file_name) {
-                    Some(config) => BenchOutcomeFfi {
-                        backend: config.backend.as_str().to_owned(),
-                        threads: config.threads,
-                        threads_batch: config.threads_batch,
-                        summary: config.summary,
-                        candidates,
-                    },
-                    None => BenchOutcomeFfi {
-                        backend: String::new(),
-                        threads: 0,
-                        threads_batch: 0,
-                        summary: "Engine check: no backend passed the correctness probe \
-                                  on this device. Processing will use the deterministic \
-                                  fallback."
-                            .to_owned(),
-                        candidates,
-                    },
-                },
-            )
-        }
-        #[cfg(not(feature = "native"))]
-        {
-            let _ = &model_path;
-            Ok(BenchOutcomeFfi {
-                backend: String::new(),
-                threads: 0,
-                threads_batch: 0,
-                summary: "Engine check unavailable in this build (native engine not compiled in)."
-                    .to_owned(),
-                candidates: String::new(),
-            })
-        }
+        guard_engine_call(|| benchmark_text_model_inner(model_path))
     }
 
     /// Requests cancellation of the running session (no-op when idle).
@@ -878,6 +830,81 @@ impl TransportHandle {
     }
 }
 
+/// Unguarded benchmark body (the exported [`TransportHandle::
+/// benchmark_text_model`] wraps this in [`guard_engine_call`]).
+fn benchmark_text_model_inner(model_path: String) -> Result<BenchOutcomeFfi, CoreError> {
+    #[cfg(feature = "native")]
+    {
+        let results =
+            essencia_inference::native_llama::benchmark_text_model(&model_path, &[1, 2, 4]);
+        let candidates = results
+            .iter()
+            .map(|r| {
+                // Split candidates (decode != prefill) surface the
+                // pair so the on-device toast shows the 2d/4p probe
+                // alongside the symmetric thread runs.
+                let thread_label = if r.threads_batch != r.threads {
+                    format!("{}d/{}p", r.threads, r.threads_batch)
+                } else {
+                    format!("{}t", r.threads)
+                };
+                format!(
+                    "{} {} L{}: prefill {:.0} tok/s decode {:.0} tok/s \
+                     ttft {} ms load_ok={} correct={}",
+                    r.backend.as_str(),
+                    thread_label,
+                    r.gpu_layers
+                        .map(|l| l.to_string())
+                        .unwrap_or_else(|| "-".into()),
+                    r.prefill_tok_s,
+                    r.decode_tok_s,
+                    r.time_to_first_token_ms,
+                    r.load_ok,
+                    r.correct_text,
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let file_name = Path::new(&model_path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| model_path.clone());
+        Ok(
+            match essencia_inference::bench::choose_config(&results, &file_name) {
+                Some(config) => BenchOutcomeFfi {
+                    backend: config.backend.as_str().to_owned(),
+                    threads: config.threads,
+                    threads_batch: config.threads_batch,
+                    summary: config.summary,
+                    candidates,
+                },
+                None => BenchOutcomeFfi {
+                    backend: String::new(),
+                    threads: 0,
+                    threads_batch: 0,
+                    summary: "Engine check: no backend passed the correctness probe \
+                              on this device. Processing will use the deterministic \
+                              fallback."
+                        .to_owned(),
+                    candidates,
+                },
+            },
+        )
+    }
+    #[cfg(not(feature = "native"))]
+    {
+        let _ = &model_path;
+        Ok(BenchOutcomeFfi {
+            backend: String::new(),
+            threads: 0,
+            threads_batch: 0,
+            summary: "Engine check unavailable in this build (native engine not compiled in)."
+                .to_owned(),
+            candidates: String::new(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -932,6 +959,48 @@ mod tests {
         assert!(endpoint_id_from_secret("!!!".into()).is_err());
         assert!(endpoint_id_from_secret(URL_SAFE_NO_PAD.encode([0u8; 8])).is_err());
         assert!(endpoint_id_from_secret(String::new()).is_err());
+    }
+
+    #[test]
+    fn engine_call_guard_converts_panics_to_clean_errors() {
+        // A panic escaping into JNI aborts the process: the guard must
+        // surface it as a CoreError instead (sync_peer/request_pairing
+        // style), while honest errors pass through untouched.
+        let ok = guard_engine_call(|| Ok::<u32, CoreError>(7));
+        match ok {
+            Ok(value) => assert_eq!(value, 7),
+            Err(_) => panic!("healthy engine call must pass through"),
+        }
+        let panicked: Result<u32, CoreError> = guard_engine_call(|| panic!("native boom"));
+        assert!(
+            panicked.is_err(),
+            "a panicking engine call must become an error"
+        );
+        let failed: Result<u32, CoreError> = guard_engine_call(|| Err(failure("honest failure")));
+        assert!(failed.is_err());
+    }
+
+    #[test]
+    fn driver_stt_threads_use_prefill_cores_not_decode_threads() {
+        // Regression: the driver bridge passed text_threads (decode,
+        // e.g. 2) to whisper STT; it must use
+        // max(text_threads_batch, text_threads) like CombinedBackend.
+        let mut request = ProcessCaptureRequestFfi {
+            capture_id: String::new(),
+            blob_dir: String::new(),
+            text_model_path: String::new(),
+            text_threads: 2,
+            text_threads_batch: 4,
+            speech_model_path: String::new(),
+            vision_projector_path: String::new(),
+            engine_config: EngineConfigFfi::default(),
+        };
+        assert_eq!(driver_stt_threads(&request), 4);
+        request.text_threads = 4;
+        request.text_threads_batch = 0;
+        assert_eq!(driver_stt_threads(&request), 4);
+        request.text_threads = 0;
+        assert_eq!(driver_stt_threads(&request), 0);
     }
 
     fn pair_handles() -> (

@@ -1,14 +1,18 @@
 package dev.essencia.mobile
 
 import android.content.Context
+import android.content.Intent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import dev.essencia.mobile.home.CAPTURE_PAGE_SIZE
 import dev.essencia.mobile.home.CaptureProcessor
 import dev.essencia.mobile.home.TaskReminderScheduler
 import dev.essencia.mobile.identity.DeviceIdentityStore
 import dev.essencia.mobile.identity.StoredIdentity
+import dev.essencia.mobile.localapi.LocalApiService
+import dev.essencia.mobile.localapi.LocalApiStateHolder
 import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.sync.SyncStateHolder
 import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
@@ -18,8 +22,10 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CollectionFfi
 import uniffi.essencia_core.CoreHandle
@@ -29,6 +35,11 @@ import uniffi.essencia_core.generateVaultKey
 import uniffi.essencia_mobile.TransportHandle
 import uniffi.essencia_mobile.generateEndpointSecret
 import uniffi.essencia_mobile.newTransportHandle
+
+/** Bounded wait for a running Local API server to finish its teardown
+ *  before [WorkspaceSession.adoptVault] wipes the db file underneath
+ *  it. */
+private const val LOCAL_API_STOP_WAIT_MS = 5_000L
 
 /** Everything the first-launch open produced, kept as UI state. */
 private data class OpenWorkspace(
@@ -162,6 +173,25 @@ internal class WorkspaceSession(
                         "essencia.db",
                     ).absolutePath
                     if (wipe) {
+                        // A running Local API server holds this workspace
+                        // open (the shared holder core or a cold-opened
+                        // owned handle) — stop it BEFORE the db file is
+                        // deleted underneath it, and wait (bounded) for
+                        // the teardown to settle so nothing rebinds to the
+                        // dying workspace afterwards.
+                        val apiStatus = LocalApiStateHolder.status.value
+                        if (apiStatus.running || apiStatus.starting) {
+                            ContextCompat.startForegroundService(
+                                context,
+                                Intent(context, LocalApiService::class.java)
+                                    .setAction(LocalApiService.ACTION_STOP),
+                            )
+                        }
+                        withTimeoutOrNull(LOCAL_API_STOP_WAIT_MS) {
+                            LocalApiStateHolder.status.first {
+                                !it.running && !it.starting
+                            }
+                        }
                         currentHandle.close()
                         listOf(dbPath, "$dbPath-wal", "$dbPath-shm").forEach { path ->
                             File(path).delete()
