@@ -78,7 +78,51 @@ class LocalApiStoreTest {
         assertEquals(LocalApiRules.DEFAULT_ENABLED, false)
         assertEquals(LocalApiBindMode.LOOPBACK, settings.bindMode)
         assertEquals(LocalApiRules.DEFAULT_PORT, settings.port)
-        // v1 contract: strictly read-only, no write toggle exists.
-        assertTrue(LocalApiRules.READ_ONLY)
+        // ADR-0106 contract: all three mutable scopes default OFF, so
+        // the persisted default is still the v1 read-only set.
+        assertFalse(settings.writeEnabled)
+        assertFalse(settings.updateEnabled)
+        assertFalse(settings.deleteEnabled)
+        assertTrue(
+            LocalApiRules.isReadOnly(
+                settings.writeEnabled,
+                settings.updateEnabled,
+                settings.deleteEnabled,
+            ),
+        )
+    }
+
+    @Test
+    fun scopeNamesAndChipLabelsFollowTheCanonicalOrder() {
+        assertEquals(
+            listOf("READ"),
+            LocalApiRules.scopeNames(false, false, false),
+        )
+        assertEquals(
+            listOf("READ", "WRITE", "DELETE"),
+            LocalApiRules.scopeNames(true, false, true),
+        )
+        assertEquals("READ-ONLY", LocalApiRules.scopeChipLabel(false, false, false))
+        assertEquals("FULL ACCESS", LocalApiRules.scopeChipLabel(true, true, true))
+        assertEquals("READ · WRITE", LocalApiRules.scopeChipLabel(true, false, false))
+        assertEquals(
+            "READ · UPDATE · DELETE",
+            LocalApiRules.scopeChipLabel(false, true, true),
+        )
+    }
+
+    @Test
+    fun scopeSummaryNamesTheEnabledScopes() {
+        assertTrue(
+            LocalApiRules.scopeSummary(false, false, false).startsWith("Reads only."),
+        )
+        assertEquals(
+            "Enabled: read, write.",
+            LocalApiRules.scopeSummary(true, false, false),
+        )
+        assertEquals(
+            "Enabled: read, write, update, delete.",
+            LocalApiRules.scopeSummary(true, true, true),
+        )
     }
 }

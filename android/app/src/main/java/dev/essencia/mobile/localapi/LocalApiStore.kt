@@ -19,11 +19,11 @@ enum class LocalApiBindMode {
 
 /**
  * Pure, JVM-testable rules for the local API config and access surface
- * (ADR-0105 phases 2b/3): bind-address formatting, port validation,
- * token masking, and the copyable MCP endpoint URL. The v1
- * contract is strictly read-only — no write endpoint or write toggle
- * exists anywhere ([READ_ONLY] documents it; the Rust surface simply
- * has no write routes).
+ * (ADR-0105 phases 2b/3, extended by ADR-0106): bind-address formatting,
+ * port validation, token masking, the copyable MCP endpoint URL, and
+ * the opt-in scope display rules. ADR-0106 adds three mutable scopes —
+ * `write`, `update`, `delete` — every one default OFF, so the default
+ * configuration is still the v1 read-only contract ([isReadOnly]).
  */
 object LocalApiRules {
 
@@ -35,14 +35,42 @@ object LocalApiRules {
     /** The server is off until the user explicitly starts it. */
     const val DEFAULT_ENABLED = false
 
-    /** v1 serves reads only; the UI carries a quiet "Read-only" badge. */
-    const val READ_ONLY = true
-
     /** LAN snippet host: the phone has no stable public address, so the
      *  copyable JSON keeps a clear placeholder the user fills in. */
     const val LAN_HOST_PLACEHOLDER = "<phone-ip-or-tailscale-ip>"
 
     fun isValidPort(port: Int): Boolean = port in MIN_PORT..MAX_PORT
+
+    /** True when no mutable scope is enabled (the v1 contract). */
+    fun isReadOnly(write: Boolean, update: Boolean, delete: Boolean): Boolean =
+        !write && !update && !delete
+
+    /** Enabled scope names in canonical order (read first). */
+    fun scopeNames(write: Boolean, update: Boolean, delete: Boolean): List<String> =
+        buildList {
+            add("READ")
+            if (write) add("WRITE")
+            if (update) add("UPDATE")
+            if (delete) add("DELETE")
+        }
+
+    /** Status chip label: READ-ONLY when nothing mutable is on,
+     *  FULL ACCESS when all three are, otherwise the canonical
+     *  "READ · WRITE · …" list. */
+    fun scopeChipLabel(write: Boolean, update: Boolean, delete: Boolean): String = when {
+        isReadOnly(write, update, delete) -> "READ-ONLY"
+        write && update && delete -> "FULL ACCESS"
+        else -> scopeNames(write, update, delete).joinToString(" · ")
+    }
+
+    /** One-line Permissions summary: what clients may do right now. */
+    fun scopeSummary(write: Boolean, update: Boolean, delete: Boolean): String =
+        if (isReadOnly(write, update, delete)) {
+            "Reads only. Enable a scope below to let clients create, " +
+                "change, or delete vault data."
+        } else {
+            "Enabled: ${scopeNames(write, update, delete).joinToString(", ").lowercase()}."
+        }
 
     /** Listener bind host per mode: loopback vs all interfaces. */
     fun bindHost(mode: LocalApiBindMode): String = when (mode) {
@@ -72,11 +100,19 @@ object LocalApiRules {
         "http://$host:$port/mcp"
 }
 
-/** One local API configuration snapshot (persisted, non-secret). */
+/** One local API configuration snapshot (persisted, non-secret). The
+ *  three scope flags (ADR-0106) are all default OFF: the persisted
+ *  default is byte-for-byte the v1 read-only contract. */
 data class LocalApiSettings(
     val enabled: Boolean = LocalApiRules.DEFAULT_ENABLED,
     val bindMode: LocalApiBindMode = LocalApiBindMode.LOOPBACK,
     val port: Int = LocalApiRules.DEFAULT_PORT,
+    /** `create_capture` / `create_task` / `create_collection`. */
+    val writeEnabled: Boolean = false,
+    /** `update_*` / `rename_collection` / `restore_capture`. */
+    val updateEnabled: Boolean = false,
+    /** `trash_capture` / `delete_task` / `delete_collection`. */
+    val deleteEnabled: Boolean = false,
 )
 
 /**
@@ -102,6 +138,9 @@ class LocalApiStore(context: Context) {
             enabled = prefs.getBoolean(KEY_ENABLED, LocalApiRules.DEFAULT_ENABLED),
             bindMode = mode,
             port = if (LocalApiRules.isValidPort(port)) port else LocalApiRules.DEFAULT_PORT,
+            writeEnabled = prefs.getBoolean(KEY_WRITE, false),
+            updateEnabled = prefs.getBoolean(KEY_UPDATE, false),
+            deleteEnabled = prefs.getBoolean(KEY_DELETE, false),
         )
     }
 
@@ -110,6 +149,9 @@ class LocalApiStore(context: Context) {
             .putBoolean(KEY_ENABLED, settings.enabled)
             .putString(KEY_BIND_MODE, settings.bindMode.name)
             .putInt(KEY_PORT, settings.port)
+            .putBoolean(KEY_WRITE, settings.writeEnabled)
+            .putBoolean(KEY_UPDATE, settings.updateEnabled)
+            .putBoolean(KEY_DELETE, settings.deleteEnabled)
             .commit()
     }
 
@@ -164,6 +206,9 @@ class LocalApiStore(context: Context) {
         const val KEY_ENABLED = "enabled"
         const val KEY_BIND_MODE = "bind_mode"
         const val KEY_PORT = "port"
+        const val KEY_WRITE = "scope_write"
+        const val KEY_UPDATE = "scope_update"
+        const val KEY_DELETE = "scope_delete"
         const val KEY_TOKEN_ENC = "bearer_token.enc"
     }
 }

@@ -1,30 +1,100 @@
-//! Local API domain (ADR-0105 phase 2a): the UniFFI bridge over the
-//! read-only `essencia-local-api` server. The handle shares the live
-//! SQLite `Workspace` behind `CoreHandle::workspace()` (same `Arc` the
-//! transport bridge borrows), so every read serves current data. The
-//! handle owns a dedicated tokio runtime — `start`/`stop`/`status` are
-//! safe synchronous calls from Kotlin service threads.
+//! Local API domain (ADR-0105 phase 2a, extended by ADR-0106): the
+//! UniFFI bridge over the `essencia-local-api` server. The handle
+//! shares the live SQLite `Workspace` behind `CoreHandle::workspace()`
+//! (same `Arc` the transport bridge borrows), so every read serves
+//! current data. The handle owns a dedicated tokio runtime —
+//! `start`/`stop`/`status` are safe synchronous calls from Kotlin
+//! service threads.
 //!
-//! Strictly read-only in v1 (no write endpoints exist to expose). The
-//! bearer token enters only through `start`, is validated for length
-//! here and again inside the crate, and never surfaces in
-//! [`LocalApiStatusFfi`], error messages, or logs.
+//! ADR-0106: `start` keeps the v1 read-only contract;
+//! `start_with_scopes` opts into the `write`/`update`/`delete` scopes
+//! (all default OFF) and registers the shell's
+//! [`LocalApiMutationObserver`] — fired strictly after each committed
+//! mutation, once the workspace lock is released. The bearer token
+//! enters only through `start`, is validated for length here and again
+//! inside the crate, and never surfaces in [`LocalApiStatusFfi`],
+//! error messages, or logs.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use essencia_core::ffi::{CoreError, CoreHandle};
 use essencia_core::workspace::Workspace;
+use essencia_local_api::mutate::{MutationKind, MutationObserver};
+use essencia_local_api::scopes::LocalApiScopes;
 use essencia_local_api::{LocalApiConfig, LocalApiServer};
 use tokio::runtime::Runtime;
 
 use crate::failure;
 
+/// Opt-in mutable scopes (ADR-0106). Every field defaults `false`:
+/// the v1 read-only contract. The read scope is implicit and always
+/// on; these three gate the mutation tools/routes.
+#[derive(Clone, Copy, Debug, Default, uniffi::Record)]
+pub struct LocalApiScopesFfi {
+    /// `create_capture` / `create_task` / `create_collection`.
+    pub write: bool,
+    /// `update_capture` / `update_task` / `rename_collection` /
+    /// `restore_capture`.
+    pub update: bool,
+    /// `trash_capture` / `delete_task` / `delete_collection`.
+    pub delete: bool,
+}
+
+impl From<LocalApiScopesFfi> for LocalApiScopes {
+    fn from(scopes: LocalApiScopesFfi) -> Self {
+        Self {
+            write: scopes.write,
+            update: scopes.update,
+            delete: scopes.delete,
+        }
+    }
+}
+
 /// Minimum bearer token length (matches `essencia-local-api`'s guard).
 const MIN_TOKEN_LEN: usize = 16;
 
+/// Which entity family a committed mutation touched (drives the
+/// shell's debounced refresh).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LocalApiMutationKindFfi {
+    /// A capture was created, updated, restored, or trashed.
+    Capture,
+    /// A task was created, updated, or deleted.
+    Task,
+    /// A collection was created, renamed, or deleted.
+    Collection,
+}
+
+/// Shell-side observer for committed mutations (ADR-0106). Fired once
+/// per committed mutation, strictly after the workspace lock is
+/// released — never on validation or scope errors, never on
+/// idempotent no-ops. Implementations must not block: the call runs
+/// on the local API's tokio runtime.
+#[uniffi::export(with_foreign)]
+pub trait LocalApiMutationObserver: Send + Sync {
+    /// One mutation committed.
+    fn on_mutation(&self, kind: LocalApiMutationKindFfi);
+}
+
+/// Adapts the Kotlin [`LocalApiMutationObserver`] to the crate's
+/// [`MutationObserver`] trait (the crate cannot depend on uniffi).
+struct ObserverBridge(Arc<dyn LocalApiMutationObserver>);
+
+impl MutationObserver for ObserverBridge {
+    fn on_mutation(&self, kind: MutationKind) {
+        let kind = match kind {
+            MutationKind::Capture => LocalApiMutationKindFfi::Capture,
+            MutationKind::Task => LocalApiMutationKindFfi::Task,
+            MutationKind::Collection => LocalApiMutationKindFfi::Collection,
+        };
+        self.0.on_mutation(kind);
+    }
+}
+
 /// Server status snapshot for the shell. Carries only the public bind
-/// address — never the bearer token, never secrets.
+/// address and the enabled scope names — never the bearer token, never
+/// secrets.
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct LocalApiStatusFfi {
     /// True while the listener is live.
@@ -33,11 +103,15 @@ pub struct LocalApiStatusFfi {
     pub bind_addr: String,
     /// Last start/stop failure message (secret-free), if any.
     pub error: Option<String>,
+    /// Enabled scope names (`read` first; empty when not running).
+    pub scopes: Vec<String>,
 }
 
-/// The live server plus its bound address (the real port, for port 0).
+/// The live server plus its bound address (the real port, for port 0)
+/// and its scope set (for the status snapshot).
 struct RunningServer {
     bind_addr: String,
+    scopes: Vec<String>,
     server: LocalApiServer,
 }
 
@@ -89,7 +163,8 @@ pub fn generate_local_api_token() -> String {
 #[uniffi::export]
 impl LocalApiHandle {
     /// Starts the server on `bind_addr` ("host:port", e.g.
-    /// "127.0.0.1:8765"). If one is already running it is stopped
+    /// "127.0.0.1:8765") with the v1 read-only contract: every mutable
+    /// scope off, no observer. If one is already running it is stopped
     /// first, so bind/token changes restart in place. Blocks only for
     /// the bind — call from the IO dispatcher, never the UI thread.
     /// Errors are secret-free.
@@ -98,6 +173,27 @@ impl LocalApiHandle {
         bind_addr: String,
         bearer_token: String,
         blob_dir: String,
+    ) -> Result<(), CoreError> {
+        self.start_with_scopes(
+            bind_addr,
+            bearer_token,
+            blob_dir,
+            LocalApiScopesFfi::default(),
+            None,
+        )
+    }
+
+    /// Like [`Self::start`] but opts into the ADR-0106 mutable scopes
+    /// (each default OFF) and registers the shell's committed-mutation
+    /// observer (`None` = no observer). Scope decisions are fixed for
+    /// the server's lifetime; changing them restarts the server.
+    pub fn start_with_scopes(
+        &self,
+        bind_addr: String,
+        bearer_token: String,
+        blob_dir: String,
+        scopes: LocalApiScopesFfi,
+        observer: Option<Arc<dyn LocalApiMutationObserver>>,
     ) -> Result<(), CoreError> {
         if bearer_token.chars().count() < MIN_TOKEN_LEN {
             return Err(failure("bearer token must be at least 16 characters"));
@@ -111,10 +207,16 @@ impl LocalApiHandle {
         std::fs::create_dir_all(&blob_dir)
             .map_err(|_| failure("failed to create blob directory"))?;
         let runtime = self.runtime()?;
-        // Restart semantics: a config or token change replaces the
-        // running server atomically from the caller's point of view.
+        // Restart semantics: a config, token, or scope change replaces
+        // the running server atomically from the caller's point of view.
         self.stop()?;
-        let config = LocalApiConfig::new(addr, bearer_token, blob_dir);
+        let scopes: LocalApiScopes = scopes.into();
+        let enabled: Vec<String> = scopes.enabled().into_iter().map(str::to_string).collect();
+        let config = LocalApiConfig {
+            observer: observer
+                .map(|observer| Arc::new(ObserverBridge(observer)) as Arc<dyn MutationObserver>),
+            ..LocalApiConfig::new(addr, bearer_token, blob_dir).with_scope(scopes)
+        };
         let server = runtime
             .block_on(LocalApiServer::start(Arc::clone(&self.workspace), config))
             .map_err(|error| {
@@ -125,6 +227,7 @@ impl LocalApiHandle {
         let bound = server.local_addr().to_string();
         *lock(&self.server) = Some(RunningServer {
             bind_addr: bound,
+            scopes: enabled,
             server,
         });
         self.clear_error();
@@ -165,6 +268,10 @@ impl LocalApiHandle {
                 .map(|server| server.bind_addr.clone())
                 .unwrap_or_default(),
             error: lock(&self.last_error).clone(),
+            scopes: running
+                .as_ref()
+                .map(|server| server.scopes.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -242,6 +349,8 @@ mod tests {
         let handle = new_local_api_handle(core());
         assert!(!handle.status().running);
         assert_eq!(handle.local_addr(), "");
+        // Not running: no scope names at all.
+        assert!(handle.status().scopes.is_empty());
 
         handle
             .start(
@@ -254,6 +363,8 @@ mod tests {
         let status = handle.status();
         assert!(status.running);
         assert!(status.error.is_none());
+        // `start` keeps the v1 contract: read-only scope set.
+        assert_eq!(status.scopes, vec!["read".to_string()]);
         let addr = handle.local_addr();
         assert!(addr.starts_with("127.0.0.1:"));
         assert_ne!(addr, "127.0.0.1:0");
@@ -264,6 +375,7 @@ mod tests {
         handle.stop().unwrap();
         assert!(!handle.status().running);
         assert_eq!(handle.local_addr(), "");
+        assert!(handle.status().scopes.is_empty());
     }
 
     #[test]
@@ -311,6 +423,93 @@ mod tests {
         let status = handle.status();
         assert!(status.running);
         assert_ne!(handle.local_addr(), first);
+        handle.stop().unwrap();
+    }
+
+    /// Records every observer notification (Rust-side implementation
+    /// of the foreign callback trait).
+    #[derive(Default)]
+    struct KindRecorder {
+        kinds: Mutex<Vec<LocalApiMutationKindFfi>>,
+    }
+
+    impl LocalApiMutationObserver for KindRecorder {
+        fn on_mutation(&self, kind: LocalApiMutationKindFfi) {
+            lock(&self.kinds).push(kind);
+        }
+    }
+
+    /// Minimal blocking HTTP/1.1 exchange (no client dep in this
+    /// crate): write the request, read to EOF (`Connection: close`).
+    fn raw_exchange(addr: &str, token: &str, method: &str, path: &str, body: &str) -> String {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(addr).unwrap();
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+
+    #[test]
+    fn start_with_scopes_reports_scopes_and_fires_the_observer() {
+        let handle = new_local_api_handle(core());
+        let recorder = Arc::new(KindRecorder::default());
+        let token = generate_local_api_token();
+        handle
+            .start_with_scopes(
+                "127.0.0.1:0".to_string(),
+                token.clone(),
+                temp_blob_dir("scoped"),
+                LocalApiScopesFfi {
+                    write: true,
+                    update: false,
+                    delete: false,
+                },
+                Some(Arc::clone(&recorder) as Arc<dyn LocalApiMutationObserver>),
+            )
+            .unwrap();
+        let status = handle.status();
+        assert!(status.running);
+        assert_eq!(status.scopes, vec!["read", "write"]);
+        let addr = handle.local_addr();
+
+        // Write enabled: the capture is created and the observer fires.
+        let response = raw_exchange(
+            &addr,
+            &token,
+            "POST",
+            "/v1/captures",
+            r#"{"title":"ffi note"}"#,
+        );
+        assert!(
+            response.starts_with("HTTP/1.1 201"),
+            "expected 201, got: {response}"
+        );
+        assert_eq!(
+            lock(&recorder.kinds).clone(),
+            vec![LocalApiMutationKindFfi::Capture]
+        );
+
+        // Update scope off: the scope gate answers 403 before any id
+        // lookup, and no observer event fires.
+        let response = raw_exchange(
+            &addr,
+            &token,
+            "PATCH",
+            "/v1/tasks/01980000-0000-7000-8000-000000000000",
+            "{}",
+        );
+        assert!(
+            response.starts_with("HTTP/1.1 403"),
+            "expected 403, got: {response}"
+        );
+        assert!(response.contains("scope_disabled"));
+        assert_eq!(lock(&recorder.kinds).len(), 1);
+
         handle.stop().unwrap();
     }
 }

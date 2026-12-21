@@ -21,7 +21,8 @@ mod whisper_dlopen;
 
 pub use inference::{ExternalLlmDriver, InferenceFfiError, warm_engine_at_paths};
 pub use local_api::{
-    LocalApiHandle, LocalApiStatusFfi, generate_local_api_token, new_local_api_handle,
+    LocalApiHandle, LocalApiMutationKindFfi, LocalApiMutationObserver, LocalApiScopesFfi,
+    LocalApiStatusFfi, generate_local_api_token, new_local_api_handle,
 };
 pub use records::{
     BenchOutcomeFfi, EngineConfigFfi, PairRequestOutcomeFfi, ProcessCaptureRequestFfi,

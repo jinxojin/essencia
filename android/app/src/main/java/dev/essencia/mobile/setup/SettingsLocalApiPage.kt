@@ -51,14 +51,15 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
 import uniffi.essencia_mobile.generateLocalApiToken
 
 /**
- * Settings > Local API (ADR-0105 phase 3): exactly two top-level cards —
- * **Server** (master toggle default OFF, Loopback/LAN bind pills, port
- * stepper, live status readout) and **Access** (masked 256-bit bearer
- * token with Reveal/Copy/Regenerate, copyable MCP endpoint URL,
- * quiet Read-only badge). Start/stop goes through the foreground
- * [LocalApiService]; status arrives via [LocalApiStateHolder] — no
- * polling loop. Strictly read-only in v1: there is no write toggle
- * because the Rust surface has no write routes.
+ * Settings > Local API (ADR-0105 phase 3, extended by ADR-0106):
+ * exactly two top-level cards — **Server** (master toggle default OFF,
+ * Loopback/LAN bind pills, port stepper, live status readout) and
+ * **Access** (masked 256-bit bearer token with Reveal/Copy/Regenerate,
+ * copyable MCP endpoint URL, scope chip, and the three opt-in
+ * Permissions toggles — all default OFF). Start/stop goes through the
+ * foreground [LocalApiService]; status arrives via [LocalApiStateHolder]
+ * — no polling loop. ADR-0106: the scope toggles persist and restart a
+ * running server in place; the chip mirrors the enabled set.
  */
 @Composable
 internal fun SettingsLocalApiPage() {
@@ -160,9 +161,9 @@ internal fun SettingsLocalApiPage() {
         SettingsCardTitle("Local API server")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "Serves read-only MCP and HTTP endpoints from this " +
-                "phone's vault. Off by default; nothing listens " +
-                "until you start it.",
+            "Serves MCP and HTTP endpoints from this phone's " +
+                "vault. Off by default; nothing listens until you " +
+                "start it.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         SettingsSwitchSection(
@@ -256,7 +257,12 @@ internal fun SettingsLocalApiPage() {
                 fontSize = EssenciaTypeSizes.small,
             )
             status.running -> Text(
-                text = "Listening on ${status.bindAddr} · Read-only",
+                text = "Listening on ${status.bindAddr} · " +
+                    LocalApiRules.scopeChipLabel(
+                        settings.writeEnabled,
+                        settings.updateEnabled,
+                        settings.deleteEnabled,
+                    ),
                 color = EssenciaTheme.colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
                 fontFamily = FontFamily.Monospace,
@@ -283,7 +289,13 @@ internal fun SettingsLocalApiPage() {
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
             )
-            EssenciaStatusChip(label = "READ-ONLY")
+            EssenciaStatusChip(
+                label = LocalApiRules.scopeChipLabel(
+                    settings.writeEnabled,
+                    settings.updateEnabled,
+                    settings.deleteEnabled,
+                ),
+            )
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         SettingsCardDescription(
@@ -358,5 +370,52 @@ internal fun SettingsLocalApiPage() {
                 onClick = { clipboard.setText(AnnotatedString(endpointUrl)) },
             )
         }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+        Text(
+            text = "Permissions",
+            color = EssenciaTheme.colors.textPrimary,
+            fontSize = EssenciaTypeSizes.body,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        Text(
+            text = LocalApiRules.scopeSummary(
+                settings.writeEnabled,
+                settings.updateEnabled,
+                settings.deleteEnabled,
+            ),
+            color = EssenciaTheme.colors.textSecondary,
+            fontSize = EssenciaTypeSizes.small,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        SettingsSwitchSection(
+            title = "Write",
+            description = "Let clients create captures, tasks, and collections.",
+            checked = settings.writeEnabled,
+            enabled = !busy,
+            onCheckedChange = { checked ->
+                updateSettings { it.copy(writeEnabled = checked) }
+            },
+        )
+        SettingsSwitchSection(
+            title = "Update",
+            description = "Let clients patch captures and tasks, rename collections, and restore from Trash.",
+            checked = settings.updateEnabled,
+            enabled = !busy,
+            onCheckedChange = { checked ->
+                updateSettings { it.copy(updateEnabled = checked) }
+            },
+        )
+        SettingsSwitchSection(
+            title = "Delete",
+            description = "Let clients move captures to Trash and tombstone tasks and collections.",
+            checked = settings.deleteEnabled,
+            enabled = !busy,
+            onCheckedChange = { checked ->
+                updateSettings { it.copy(deleteEnabled = checked) }
+            },
+        )
     }
 }

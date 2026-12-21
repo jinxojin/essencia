@@ -68,6 +68,7 @@ import dev.essencia.mobile.home.rememberCaptureProcessor
 import dev.essencia.mobile.library.CaptureInspectorSheet
 import dev.essencia.mobile.library.LibraryScreen
 import dev.essencia.mobile.library.resolvePlayableAudio
+import dev.essencia.mobile.localapi.LocalApiStateHolder
 import dev.essencia.mobile.pairing.PairingScreen
 import dev.essencia.mobile.search.SearchScreen
 import dev.essencia.mobile.setup.SettingsScreen
@@ -84,6 +85,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.InspectorContextFfi
+import uniffi.essencia_mobile.LocalApiMutationKindFfi
 
 /**
  * First-run workspace screen: loads the Keystore-wrapped device
@@ -307,6 +309,36 @@ internal fun EssenciaScaffoldScreen(
         }
         onDispose {
             AutoSync.setInboundUpdateListener(null)
+        }
+    }
+
+    // Local API mutations (ADR-0106): the foreground service debounces
+    // the Rust observer events into one batch per ~250ms window and
+    // records one notification per distinct family. Reload exactly
+    // what each family can change — Capture -> notes + tasks +
+    // collections, Task -> tasks, Collection -> collections + notes
+    // (smart memberships).
+    LaunchedEffect(Unit) {
+        LocalApiStateHolder.mutations.collect { kind ->
+            try {
+                when (kind) {
+                    LocalApiMutationKindFfi.CAPTURE -> {
+                        processor.refreshNotes()
+                        session.loadTasks()
+                        session.loadCollections()
+                    }
+                    LocalApiMutationKindFfi.TASK -> session.loadTasks()
+                    LocalApiMutationKindFfi.COLLECTION -> {
+                        session.loadCollections()
+                        processor.refreshNotes()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                processor.error =
+                    e.message ?: "could not refresh after local API write"
+            }
         }
     }
 

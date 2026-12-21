@@ -12,32 +12,52 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import dev.essencia.mobile.home.TaskReminderScheduler
 import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.sync.SyncStateHolder
+import dev.essencia.mobile.widget.NextTaskWidgetRefresher
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_mobile.LocalApiHandle
+import uniffi.essencia_mobile.LocalApiMutationKindFfi
+import uniffi.essencia_mobile.LocalApiMutationObserver
+import uniffi.essencia_mobile.LocalApiScopesFfi
 import uniffi.essencia_mobile.generateLocalApiToken
 import uniffi.essencia_mobile.newLocalApiHandle
 
 /**
  * User-started foreground local API server (ADR-0105 phase 2c,
- * PRINCIPLES §7): owns the persistent low-priority notification and the
- * Stop action, then drives the blocking `LocalApiHandle.start/stop` on
- * a worker thread. Default OFF — nothing listens until the user flips
- * the Settings > Local API toggle. Reuses `SyncStateHolder.core` when
- * the app process has the workspace open; otherwise cold-opens an owned
- * `CoreHandle` and closes it on stop. Strictly read-only in v1; no
- * polling loop, alarm, or background start anywhere in the shell.
+ * PRINCIPLES §7; ADR-0106 mutable scopes): owns the persistent
+ * low-priority notification and the Stop action, then drives the
+ * blocking `LocalApiHandle.start/stop` on a worker thread. Default OFF
+ * — nothing listens until the user flips the Settings > Local API
+ * toggle. Reuses `SyncStateHolder.core` when the app process has the
+ * workspace open; otherwise cold-opens an owned `CoreHandle` and closes
+ * it on stop. No polling loop, alarm, or background start anywhere in
+ * the shell: the ADR-0106 mutation observer debounces (~250 ms) into
+ * one widget/reminder/sync refresh per batch.
  */
 class LocalApiService : Service() {
 
     // One worker serializes every start/stop transition; the FFI calls
     // block (bind/join) and must never run on the main thread.
     private val executor = Executors.newSingleThreadExecutor()
+
+    // Mutation refresh debouncer (ADR-0106): the FFI observer fires on
+    // the local API's tokio runtime; kinds accumulate into one set and
+    // a single scheduled task drains it after MUTATION_DEBOUNCE_MS, so
+    // a burst of writes refreshes exactly once per distinct family.
+    private val refreshExecutor = Executors.newSingleThreadScheduledExecutor()
+    private val pendingMutations = linkedSetOf<LocalApiMutationKindFfi>()
+    private val refreshLock = Any()
+
+    @Volatile
+    private var refreshScheduled = false
 
     // FIFO queue order: the newest startId wins. Tasks queued ahead of
     // a newer command bail out when they notice they were superseded
@@ -53,6 +73,51 @@ class LocalApiService : Service() {
     // the server stops.
     @Volatile
     private var ownedCore: CoreHandle? = null
+
+    /**
+     * The FFI observer (ADR-0106): one notification per committed
+     * mutation, already debounced Rust-side to post-lock events. This
+     * side only accumulates kinds — the drain owns the refresh.
+     */
+    private val mutationObserver = object : LocalApiMutationObserver {
+        override fun onMutation(kind: LocalApiMutationKindFfi) {
+            val shouldSchedule = synchronized(refreshLock) {
+                pendingMutations += kind
+                if (refreshScheduled) {
+                    false
+                } else {
+                    refreshScheduled = true
+                    true
+                }
+            }
+            if (!shouldSchedule) return
+            runCatching {
+                refreshExecutor.schedule(
+                    { drainMutations() },
+                    MUTATION_DEBOUNCE_MS,
+                    TimeUnit.MILLISECONDS,
+                )
+            }
+        }
+    }
+
+    /** Drains the pending kinds: one refresh per distinct family into
+     *  the scaffold collector, then widget + reminders + auto-sync once
+     *  for the whole batch. */
+    private fun drainMutations() {
+        val kinds = synchronized(refreshLock) {
+            refreshScheduled = false
+            val drained = pendingMutations.toSet()
+            pendingMutations.clear()
+            drained
+        }
+        if (kinds.isEmpty()) return
+        kinds.forEach(LocalApiStateHolder::recordMutation)
+        val context = applicationContext
+        NextTaskWidgetRefresher.refresh(context)
+        TaskReminderScheduler.rescheduleAsync(context)
+        AutoSync.schedule(context)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -112,11 +177,12 @@ class LocalApiService : Service() {
     }
 
     /**
-     * Reads fresh settings, ensures a bearer token exists (generating +
-     * persisting one on first start), and (re)starts the server. A
-     * config or token change restarts in place — the FFI `start` stops
-     * the previous listener first. On success the service keeps running
-     * to host the foreground session.
+     * Reads fresh settings (including the ADR-0106 scope flags), ensures
+     * a bearer token exists (generating + persisting one on first
+     * start), and (re)starts the server with the observer registered. A
+     * config, token, or scope change restarts in place — the FFI start
+     * stops the previous listener first. On success the service keeps
+     * running to host the foreground session.
      */
     private fun startServer(startId: Int) {
         if (startId != latestStartId.get()) return
@@ -132,11 +198,18 @@ class LocalApiService : Service() {
         }
         val current = handle ?: newLocalApiHandle(core).also { handle = it }
         val blobDir = File(filesDir, BLOB_DIR_NAME).apply { mkdirs() }
+        val scopes = LocalApiScopesFfi(
+            write = settings.writeEnabled,
+            update = settings.updateEnabled,
+            delete = settings.deleteEnabled,
+        )
         runCatching {
-            current.start(
+            current.startWithScopes(
                 LocalApiRules.bindAddress(settings.bindMode, settings.port),
                 token,
                 blobDir.absolutePath,
+                scopes,
+                mutationObserver,
             )
         }.exceptionOrNull()?.let { error ->
             LocalApiStateHolder.set(
@@ -147,10 +220,22 @@ class LocalApiService : Service() {
         }
         val status = current.status()
         LocalApiStateHolder.set(
-            LocalApiUiStatus(running = status.running, bindAddr = status.bindAddr),
+            LocalApiUiStatus(
+                running = status.running,
+                bindAddr = status.bindAddr,
+                scopes = status.scopes,
+            ),
         )
         notifyNow(
-            buildNotification("Listening on ${status.bindAddr} · Read-only", ongoing = true),
+            buildNotification(
+                "Listening on ${status.bindAddr} · " +
+                    LocalApiRules.scopeChipLabel(
+                        settings.writeEnabled,
+                        settings.updateEnabled,
+                        settings.deleteEnabled,
+                    ),
+                ongoing = true,
+            ),
         )
     }
 
@@ -160,6 +245,12 @@ class LocalApiService : Service() {
         handle = null
         runCatching { ownedCore?.close() }
         ownedCore = null
+        // A stopped server fires no more mutations: drop any pending
+        // batch so a later start never refreshes on stale events.
+        synchronized(refreshLock) {
+            refreshScheduled = false
+            pendingMutations.clear()
+        }
         if (error != null) {
             LocalApiStateHolder.set(LocalApiUiStatus(error = error))
         } else if (hadServer || LocalApiStateHolder.status.value.error == null) {
@@ -260,6 +351,7 @@ class LocalApiService : Service() {
         // exit); in-flight connections finish naturally in the runtime.
         stopServer()
         executor.shutdownNow()
+        refreshExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -269,5 +361,9 @@ class LocalApiService : Service() {
         private const val CHANNEL_ID = "local_api"
         private const val NOTIFICATION_ID = 42
         private const val BLOB_DIR_NAME = "blobs"
+
+        /** ADR-0106 mutation debounce window: a burst of writes drains
+         *  as one refresh batch after this quiet period. */
+        private const val MUTATION_DEBOUNCE_MS = 250L
     }
 }
