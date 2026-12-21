@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -44,6 +43,7 @@ import dev.essencia.mobile.models.LiteRtPreset
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.NativeCpuGate
+import dev.essencia.mobile.openableDisplayName
 import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import java.io.File
@@ -74,25 +74,8 @@ fun formatElapsed(ms: Long): String {
 const val CAPTURE_PAGE_SIZE = 50
 
 /** Display name for a shared image URI, or a generic title. */
-private fun sharedImageTitle(context: Context, uri: Uri): String {
-    try {
-        context.contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (index >= 0 && cursor.moveToFirst()) {
-                cursor.getString(index)?.takeIf { it.isNotBlank() }?.let { return it }
-            }
-        }
-    } catch (e: Exception) {
-        // Fall through to the generic title below.
-    }
-    return "Shared image"
-}
+private fun sharedImageTitle(context: Context, uri: Uri): String =
+    openableDisplayName(context, uri)?.takeIf { it.isNotBlank() } ?: "Shared image"
 
 /** Engine inputs resolved for one Process tap (ADR-0008 slices 3–5). */
 data class ProcessSelection(
@@ -130,20 +113,12 @@ class CaptureProcessor(
     var error by mutableStateOf<String?>(null)
     var notesLoaded by mutableStateOf(false)
 
-    // Experimental LiteRT-LM engine (2026-12-19): the scaffold-owned
-    // driver instance (lazy, single-threaded) plus the one-tap
-    // fallback notice — set when the experimental engine cannot run
-    // (model missing / init failure), cleared by the user switching
-    // back to llama.cpp (Stable).
-    // [liteRtLock] serializes every access: the driver is created/used
-    // on Dispatchers.IO inside processing while close paths run on the
-    // main thread (idle unload, one-tap fallback, dispose).
-    private val liteRtLock = Any()
-    private var liteRtDriver: LiteRtEngineDriver? = null
-
-    /** Absolute path of the bundle [liteRtDriver] was created for —
-      *  a change (built-in <-> imported `.litertlm`) recreates it. */
-    private var liteRtDriverModelPath: String? = null
+    // Experimental LiteRT-LM engine (2026-12-19): the driver instance
+    // lives in the process-scoped [LiteRtDriverHolder] (shared with the
+    // debug harness, so the two shells never hold two engines at once);
+    // the one-tap fallback notice is set when the experimental engine
+    // cannot run (model missing / init failure) and cleared by the user
+    // switching back to llama.cpp (Stable).
     var engineFallbackNotice by mutableStateOf<String?>(null)
 
     // Clipboard suggestion (ADR-0089): the current probe result
@@ -788,11 +763,7 @@ class CaptureProcessor(
                 // liteRtDriver.lastError completely. Surface it with
                 // the one-tap fallback instead; only a genuinely clean
                 // run retires the notice.
-                val liteRtError = if (useLiteRt) {
-                    synchronized(liteRtLock) { liteRtDriver?.lastError }
-                } else {
-                    null
-                }
+                val liteRtError = if (useLiteRt) LiteRtDriverHolder.lastError() else null
                 if (useLiteRt && (outcome.aiStatus == "fallback" || liteRtError != null)) {
                     engineFallbackNotice =
                         "LiteRT-LM fell back: " +
@@ -925,50 +896,21 @@ class CaptureProcessor(
 
     // -- Experimental LiteRT-LM driver lifecycle ------------------------
 
-    /** Lazy scaffold-owned driver for [activeFile] — the ACTIVE bundle
-      *  (built-in Gemma 4 E2B or the selected imported `.litertlm`,
-      *  custom import 2026-12-20), resolved by the caller. When the
-      *  active model path changes, the old driver is closed before a
-      *  new one is created for the new file. Null input (nothing
-      *  installed) returns null — an honest missing-model state.
-      *  Serialized under [liteRtLock]: callers run on Dispatchers.IO
-      *  inside processing, and close paths run on the main thread. */
+    /** Lazy driver for [activeFile] via the process-scoped
+      *  [LiteRtDriverHolder]: reused across runs while the active bundle
+      *  path is unchanged; a switched bundle closes the old engine first.
+      *  Null input (nothing installed) returns null — an honest
+      *  missing-model state. */
     private fun liteRtDriverOrCreate(activeFile: File?): LiteRtEngineDriver? {
-        val activePath = activeFile?.absolutePath ?: return null
-        return synchronized(liteRtLock) {
-            liteRtDriver?.let { existing ->
-                if (!existing.isClosed) {
-                    if (liteRtDriverModelPath == activePath) return@synchronized existing
-                    // Active bundle switched (built-in <-> imported):
-                    // release the old engine before loading the new one.
-                    existing.close()
-                }
-            }
-            LiteRtEngineDriver(
-                modelFile = File(activePath),
-                // Device finding: Engine.initialize() writes compiled cache
-                // files — hand it a directory that provably exists, under
-                // context.cacheDir (OS-cleanable, never backup scope).
-                cacheDir = File(context.cacheDir, "litert_cache").apply { mkdirs() },
-            ).also {
-                liteRtDriver = it
-                liteRtDriverModelPath = activePath
-            }
-        }
+        val file = activeFile ?: return null
+        return LiteRtDriverHolder.acquire(context, file)
     }
 
     /** Terminal release of the experimental engine (engine switch,
-      *  idle unload): idempotent, frees its model memory. The swap is
-      *  taken under [liteRtLock] and the native close runs on the
-      *  unload worker — never on the caller's (main) thread. */
+      *  idle unload): the holder detaches it and the native close runs
+      *  on the unload worker — never on the caller's (main) thread. */
     private fun closeLiteRtDriver() {
-        val driver = synchronized(liteRtLock) {
-            val pending = liteRtDriver
-            liteRtDriver = null
-            liteRtDriverModelPath = null
-            pending
-        } ?: return
-        unloadExecutor.execute { driver.close() }
+        LiteRtDriverHolder.release(unloadExecutor)
     }
 
     /** Scaffold-owned "Test engine" probe (Settings > Local Models): runs

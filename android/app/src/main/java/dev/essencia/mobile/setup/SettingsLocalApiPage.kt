@@ -109,10 +109,8 @@ internal fun SettingsLocalApiPage() {
         // The switch is bound to live service status, not the stored
         // enabled flag; only drive start/stop here.
         if (enabled) {
-            // Android 13+: the foreground notification itself is
-            // exempt, but live updates need the runtime permission —
-            // asked at this user-initiated moment; start proceeds
-            // either way (the service guard skips updates if denied).
+            // Notification permission ask lives at the launcher
+            // declaration above (same user-initiated moment).
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(
                     context,
@@ -257,12 +255,10 @@ internal fun SettingsLocalApiPage() {
                 fontSize = EssenciaTypeSizes.small,
             )
             status.running -> Text(
+                // Live readout: the scopes the RUNNING server actually
+                // committed (status.scopes), never the stored toggles.
                 text = "Listening on ${status.bindAddr} · " +
-                    LocalApiRules.scopeChipLabel(
-                        settings.writeEnabled,
-                        settings.updateEnabled,
-                        settings.deleteEnabled,
-                    ),
+                    status.scopes.joinToString(" · ") { it.uppercase() },
                 color = EssenciaTheme.colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
                 fontFamily = FontFamily.Monospace,
@@ -389,6 +385,26 @@ internal fun SettingsLocalApiPage() {
             color = EssenciaTheme.colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
         )
+        // ADR-0106 LAN+mutable warning: both switches open at once is
+        // the one combination that lets network devices act on the
+        // vault — say so while it is live (condition-driven, so it
+        // leaves as soon as either side turns off).
+        if (settings.bindMode == LocalApiBindMode.LAN &&
+            !LocalApiRules.isReadOnly(
+                settings.writeEnabled,
+                settings.updateEnabled,
+                settings.deleteEnabled,
+            )
+        ) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaBanner(
+                message = "LAN bind with mutable scopes is on: devices " +
+                    "on the network can create, change, or delete vault " +
+                    "data with the token. Switch bind to Loopback or " +
+                    "turn a scope off to lock it down.",
+                tone = EssenciaBannerTone.Warning,
+            )
+        }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Write",

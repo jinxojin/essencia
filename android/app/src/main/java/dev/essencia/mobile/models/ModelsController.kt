@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.IntentSender
 import android.net.Uri
 import android.provider.MediaStore
-import android.provider.OpenableColumns
+import dev.essencia.mobile.openableDisplayName
 import dev.essencia.mobile.setup.formatBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -692,7 +692,7 @@ class ModelsController(
             try {
                 val imported = withContext(ioDispatcher) {
                     customDir.mkdirs()
-                    val displayName = queryDisplayName(appContext, uri) ?: "model"
+                    val displayName = openableDisplayName(appContext, uri) ?: "model"
                     var fileName = ModelImport.safeFileName(displayName)
                     var target = File(customDir, fileName)
                     var counter = 2
@@ -770,7 +770,7 @@ class ModelsController(
             var target: File? = null
             try {
                 val entry = withContext(ioDispatcher) {
-                    val displayName = queryDisplayName(appContext, uri) ?: "model"
+                    val displayName = openableDisplayName(appContext, uri) ?: "model"
                     // Honest suffix validation: .gguf / .bin / .part are
                     // not LiteRT-LM bundles.
                     if (!LiteRtImport.isLitertFile(displayName)) {
@@ -1044,19 +1044,3 @@ private fun findDownloadCopy(
     return null
 }
 
-private fun queryDisplayName(context: Context, uri: Uri): String? {
-    val cursor = context.contentResolver.query(
-        uri,
-        arrayOf(OpenableColumns.DISPLAY_NAME),
-        null,
-        null,
-        null,
-    )
-    cursor?.use {
-        if (it.moveToFirst()) {
-            val idx = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0) return it.getString(idx)
-        }
-    }
-    return null
-}

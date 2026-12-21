@@ -640,13 +640,7 @@ async fn list_captures(
         tag,
         since,
     };
-    match service.list_captures(query).await {
-        Ok(page) => rpc_result(
-            id,
-            tool_result(&serde_json::to_value(&page).unwrap_or(Value::Null)),
-        ),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(id, service.list_captures(query).await)
 }
 
 async fn get_capture(
@@ -654,17 +648,11 @@ async fn get_capture(
     id: Value,
     args: &Value,
 ) -> Response<Full<Bytes>> {
-    let capture_id = match arg_str(args, "id") {
-        Ok(Some(capture_id)) => capture_id,
-        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    let capture_id = match required_str(&id, args, "id") {
+        Ok(value) => value,
+        Err(response) => return response,
     };
-    match service.get_capture(capture_id).await {
-        Ok(detail) => rpc_result(
-            id,
-            tool_result(&serde_json::to_value(&detail).unwrap_or(Value::Null)),
-        ),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(id, service.get_capture(capture_id).await)
 }
 
 async fn list_tasks(
@@ -697,18 +685,21 @@ async fn list_tasks(
         capture_id,
         limit,
     };
-    match service.list_tasks(query).await {
-        // structuredContent must always be a JSON object: wrap the
-        // task list as `{ "items": [...] }` (never a bare array).
-        Ok(tasks) => rpc_result(id, tool_result(&json!({ "items": tasks }))),
-        Err(err) => tool_error_response(id, &err),
-    }
+    // structuredContent must always be a JSON object: wrap the
+    // task list as `{ "items": [...] }` (never a bare array).
+    finish_tool(
+        id,
+        service
+            .list_tasks(query)
+            .await
+            .map(|tasks| json!({ "items": tasks })),
+    )
 }
 
 async fn search(service: Arc<LocalApiService>, id: Value, args: &Value) -> Response<Full<Bytes>> {
-    let q = match arg_str(args, "q") {
-        Ok(Some(q)) => q,
-        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    let q = match required_str(&id, args, "q") {
+        Ok(value) => value,
+        Err(response) => return response,
     };
     let scope = match arg_str(args, "scope") {
         Ok(Some(scope)) if matches!(scope, "all" | "captures" | "tasks") => Some(scope),
@@ -725,35 +716,23 @@ async fn search(service: Arc<LocalApiService>, id: Value, args: &Value) -> Respo
         scope,
         limit,
     };
-    match service.search(query).await {
-        Ok(result) => rpc_result(
-            id,
-            tool_result(&serde_json::to_value(&result).unwrap_or(Value::Null)),
-        ),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(id, service.search(query).await)
 }
 
 /// `get_blob`: metadata by default; `inline_base64: true` embeds the
 /// bytes (image content block for `image/*`); oversized payloads come
 /// back `isError: true` with the REST path.
 async fn get_blob(service: Arc<LocalApiService>, id: Value, args: &Value) -> Response<Full<Bytes>> {
-    let hash = match arg_str(args, "hash") {
-        Ok(Some(hash)) => hash,
-        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    let hash = match required_str(&id, args, "hash") {
+        Ok(value) => value,
+        Err(response) => return response,
     };
     let inline = match arg_bool(args, "inline_base64") {
         Ok(inline) => inline.unwrap_or(false),
         Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
     };
     if !inline {
-        return match service.blob_meta(hash).await {
-            Ok(meta) => rpc_result(
-                id,
-                tool_result(&serde_json::to_value(&meta).unwrap_or(Value::Null)),
-            ),
-            Err(err) => tool_error_response(id, &err),
-        };
+        return finish_tool(id, service.blob_meta(hash).await);
     }
     match service.blob_inline(hash).await {
         Ok(InlineBlob::Data { base64, meta }) => {
@@ -809,13 +788,7 @@ async fn get_blob(service: Arc<LocalApiService>, id: Value, args: &Value) -> Res
 }
 
 async fn get_stats(service: Arc<LocalApiService>, id: Value) -> Response<Full<Bytes>> {
-    match service.stats().await {
-        Ok(stats) => rpc_result(
-            id,
-            tool_result(&serde_json::to_value(&stats).unwrap_or(Value::Null)),
-        ),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(id, service.stats().await)
 }
 
 async fn list_collections_tool(
@@ -827,10 +800,13 @@ async fn list_collections_tool(
         Err(()) | Ok(Some(0)) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
         Ok(value) => value,
     };
-    match service.list_collections(limit).await {
-        Ok(collections) => rpc_result(id, tool_result(&json!({ "items": collections }))),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(
+        id,
+        service
+            .list_collections(limit)
+            .await
+            .map(|collections| json!({ "items": collections })),
+    )
 }
 
 async fn list_trashed_captures_tool(
@@ -842,10 +818,13 @@ async fn list_trashed_captures_tool(
         Err(()) | Ok(Some(0)) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
         Ok(value) => value,
     };
-    match service.list_trashed_captures(limit).await {
-        Ok(items) => rpc_result(id, tool_result(&json!({ "items": items }))),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(
+        id,
+        service
+            .list_trashed_captures(limit)
+            .await
+            .map(|items| json!({ "items": items })),
+    )
 }
 
 /// Typed-input tools: a structurally wrong `arguments` payload (e.g.
@@ -858,6 +837,20 @@ fn deserialize_args<T: serde::de::DeserializeOwned>(
         .map_err(|_| rpc_error(id.clone(), INVALID_PARAMS, "invalid params"))
 }
 
+/// Required string argument: absent, JSON `null`, or a wrong-typed
+/// value is the same hard `-32602` every handler answered inline
+/// before this helper existed.
+fn required_str<'a>(
+    id: &Value,
+    args: &'a Value,
+    name: &str,
+) -> Result<&'a str, Response<Full<Bytes>>> {
+    match arg_str(args, name) {
+        Ok(Some(value)) => Ok(value),
+        Ok(None) | Err(()) => Err(rpc_error(id.clone(), INVALID_PARAMS, "invalid params")),
+    }
+}
+
 async fn create_capture_tool(
     service: Arc<LocalApiService>,
     id: Value,
@@ -867,13 +860,7 @@ async fn create_capture_tool(
         Ok(input) => input,
         Err(response) => return response,
     };
-    match service.create_capture(input).await {
-        Ok(detail) => rpc_result(
-            id,
-            tool_result(&serde_json::to_value(&detail).unwrap_or(Value::Null)),
-        ),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(id, service.create_capture(input).await)
 }
 
 async fn create_task_tool(
@@ -885,13 +872,7 @@ async fn create_task_tool(
         Ok(input) => input,
         Err(response) => return response,
     };
-    match service.create_task(input).await {
-        Ok(task) => rpc_result(
-            id,
-            tool_result(&serde_json::to_value(&task).unwrap_or(Value::Null)),
-        ),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(id, service.create_task(input).await)
 }
 
 async fn create_collection_tool(
@@ -899,17 +880,11 @@ async fn create_collection_tool(
     id: Value,
     args: &Value,
 ) -> Response<Full<Bytes>> {
-    let name = match arg_str(args, "name") {
-        Ok(Some(name)) => name,
-        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    let name = match required_str(&id, args, "name") {
+        Ok(value) => value,
+        Err(response) => return response,
     };
-    match service.create_collection(name).await {
-        Ok(collection) => rpc_result(
-            id,
-            tool_result(&serde_json::to_value(&collection).unwrap_or(Value::Null)),
-        ),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(id, service.create_collection(name).await)
 }
 
 async fn update_capture_tool(
@@ -917,21 +892,15 @@ async fn update_capture_tool(
     id: Value,
     args: &Value,
 ) -> Response<Full<Bytes>> {
-    let capture_id = match arg_str(args, "id") {
-        Ok(Some(capture_id)) => capture_id,
-        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    let capture_id = match required_str(&id, args, "id") {
+        Ok(value) => value,
+        Err(response) => return response,
     };
     let input: UpdateCaptureInput = match deserialize_args(&id, args) {
         Ok(input) => input,
         Err(response) => return response,
     };
-    match service.update_capture(capture_id, input).await {
-        Ok(detail) => rpc_result(
-            id,
-            tool_result(&serde_json::to_value(&detail).unwrap_or(Value::Null)),
-        ),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(id, service.update_capture(capture_id, input).await)
 }
 
 async fn update_task_tool(
@@ -939,21 +908,15 @@ async fn update_task_tool(
     id: Value,
     args: &Value,
 ) -> Response<Full<Bytes>> {
-    let task_id = match arg_str(args, "id") {
-        Ok(Some(task_id)) => task_id,
-        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    let task_id = match required_str(&id, args, "id") {
+        Ok(value) => value,
+        Err(response) => return response,
     };
     let input: UpdateTaskInput = match deserialize_args(&id, args) {
         Ok(input) => input,
         Err(response) => return response,
     };
-    match service.update_task(task_id, input).await {
-        Ok(task) => rpc_result(
-            id,
-            tool_result(&serde_json::to_value(&task).unwrap_or(Value::Null)),
-        ),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(id, service.update_task(task_id, input).await)
 }
 
 async fn rename_collection_tool(
@@ -961,21 +924,15 @@ async fn rename_collection_tool(
     id: Value,
     args: &Value,
 ) -> Response<Full<Bytes>> {
-    let collection_id = match arg_str(args, "id") {
-        Ok(Some(collection_id)) => collection_id,
-        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    let collection_id = match required_str(&id, args, "id") {
+        Ok(value) => value,
+        Err(response) => return response,
     };
-    let name = match arg_str(args, "name") {
-        Ok(Some(name)) => name,
-        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    let name = match required_str(&id, args, "name") {
+        Ok(value) => value,
+        Err(response) => return response,
     };
-    match service.rename_collection(collection_id, name).await {
-        Ok(collection) => rpc_result(
-            id,
-            tool_result(&serde_json::to_value(&collection).unwrap_or(Value::Null)),
-        ),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(id, service.rename_collection(collection_id, name).await)
 }
 
 async fn restore_capture_tool(
@@ -983,17 +940,11 @@ async fn restore_capture_tool(
     id: Value,
     args: &Value,
 ) -> Response<Full<Bytes>> {
-    let capture_id = match arg_str(args, "id") {
-        Ok(Some(capture_id)) => capture_id,
-        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    let capture_id = match required_str(&id, args, "id") {
+        Ok(value) => value,
+        Err(response) => return response,
     };
-    match service.restore_capture(capture_id).await {
-        Ok(detail) => rpc_result(
-            id,
-            tool_result(&serde_json::to_value(&detail).unwrap_or(Value::Null)),
-        ),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(id, service.restore_capture(capture_id).await)
 }
 
 async fn trash_capture_tool(
@@ -1001,17 +952,11 @@ async fn trash_capture_tool(
     id: Value,
     args: &Value,
 ) -> Response<Full<Bytes>> {
-    let capture_id = match arg_str(args, "id") {
-        Ok(Some(capture_id)) => capture_id,
-        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    let capture_id = match required_str(&id, args, "id") {
+        Ok(value) => value,
+        Err(response) => return response,
     };
-    match service.trash_capture(capture_id).await {
-        Ok(result) => rpc_result(
-            id,
-            tool_result(&serde_json::to_value(&result).unwrap_or(Value::Null)),
-        ),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(id, service.trash_capture(capture_id).await)
 }
 
 async fn delete_task_tool(
@@ -1019,17 +964,11 @@ async fn delete_task_tool(
     id: Value,
     args: &Value,
 ) -> Response<Full<Bytes>> {
-    let task_id = match arg_str(args, "id") {
-        Ok(Some(task_id)) => task_id,
-        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    let task_id = match required_str(&id, args, "id") {
+        Ok(value) => value,
+        Err(response) => return response,
     };
-    match service.delete_task(task_id).await {
-        Ok(result) => rpc_result(
-            id,
-            tool_result(&serde_json::to_value(&result).unwrap_or(Value::Null)),
-        ),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(id, service.delete_task(task_id).await)
 }
 
 async fn delete_collection_tool(
@@ -1037,17 +976,11 @@ async fn delete_collection_tool(
     id: Value,
     args: &Value,
 ) -> Response<Full<Bytes>> {
-    let collection_id = match arg_str(args, "id") {
-        Ok(Some(collection_id)) => collection_id,
-        Ok(None) | Err(()) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+    let collection_id = match required_str(&id, args, "id") {
+        Ok(value) => value,
+        Err(response) => return response,
     };
-    match service.delete_collection(collection_id).await {
-        Ok(result) => rpc_result(
-            id,
-            tool_result(&serde_json::to_value(&result).unwrap_or(Value::Null)),
-        ),
-        Err(err) => tool_error_response(id, &err),
-    }
+    finish_tool(id, service.delete_collection(collection_id).await)
 }
 
 /// Map an [`ApiError`] onto an `isError: true` tool result. Scope
@@ -1066,6 +999,23 @@ fn tool_error_response(id: Value, err: &ApiError) -> Response<Full<Bytes>> {
         "isError": true,
     });
     rpc_result(id, result)
+}
+
+/// Wrap one tool outcome into its response: `Ok` payloads become the
+/// standard complete tool result (pretty text block + structuredContent),
+/// `ApiError`s become the `isError: true` response — the exact match
+/// every handler repeated inline before this helper existed.
+fn finish_tool<T: serde::Serialize>(
+    id: Value,
+    outcome: Result<T, ApiError>,
+) -> Response<Full<Bytes>> {
+    match outcome {
+        Ok(value) => rpc_result(
+            id,
+            tool_result(&serde_json::to_value(&value).unwrap_or(Value::Null)),
+        ),
+        Err(err) => tool_error_response(id, &err),
+    }
 }
 
 /// Strict argument readers: a present value of the wrong type is a

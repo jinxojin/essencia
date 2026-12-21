@@ -428,10 +428,12 @@ impl LocalApiService {
         .map_err(|_| ApiError::Internal)?
     }
 
-    /// Resolve a content-addressed blob: canonical-hash gate, active
-    /// reference gate (`has_active_asset`), then the file read.
-    /// Missing files and trash-only references are `404`.
-    pub async fn resolve_blob(&self, hash: &str) -> Result<Blob, ApiError> {
+    /// Shared blob gate for [`Self::resolve_blob`] and
+    /// [`Self::stat_blob`]: canonical-hash check (`400` on unknown
+    /// hashes), then the active-reference check (`has_active_asset`,
+    /// `404` on trash-only references) — both surfaces reject the same
+    /// inputs the same way before any file access.
+    async fn blob_gate(&self, hash: &str) -> Result<(), ApiError> {
         if !mime::is_valid_blob_hash(hash) {
             return Err(ApiError::BadRequest("bad_blob_hash"));
         }
@@ -449,8 +451,16 @@ impl LocalApiService {
         if !active {
             return Err(ApiError::NotFound);
         }
-        let path = self.blob_dir.join(hash);
-        let bytes = tokio::fs::read(&path).await.map_err(blob_io_error)?;
+        Ok(())
+    }
+
+    /// Resolve a content-addressed blob: [`Self::blob_gate`], then the
+    /// file read. Missing files and trash-only references are `404`.
+    pub async fn resolve_blob(&self, hash: &str) -> Result<Blob, ApiError> {
+        self.blob_gate(hash).await?;
+        let bytes = tokio::fs::read(self.blob_dir.join(hash))
+            .await
+            .map_err(blob_io_error)?;
         Ok(Blob {
             mime_type: mime::sniff_mime(&bytes),
             bytes,
@@ -495,37 +505,25 @@ impl LocalApiService {
         })
     }
 
-    /// Hash gate -> active-reference gate -> filesystem metadata +
-    /// 12-byte header sniff. Deliberately never reads the full file:
-    /// every documented MIME signature fits in 12 bytes, so the sniff
-    /// is exact without touching the payload.
+    /// [`Self::blob_gate`] -> filesystem metadata + 12-byte header
+    /// sniff. Deliberately never reads the full file: every documented
+    /// MIME signature fits in 12 bytes, so the sniff is exact without
+    /// touching the payload. The synchronous open+read runs on the
+    /// blocking pool — the async worker never stalls on file IO.
     async fn stat_blob(&self, hash: &str) -> Result<BlobStat, ApiError> {
-        if !mime::is_valid_blob_hash(hash) {
-            return Err(ApiError::BadRequest("bad_blob_hash"));
-        }
-        let workspace = Arc::clone(&self.workspace);
-        let owned_hash = hash.to_string();
-        let active = task::spawn_blocking(move || {
-            match workspace.with(|db, _| db.has_active_asset(&owned_hash)) {
-                Ok(result) => result.map_err(|_| ApiError::Internal),
-                Err(_) => Err(ApiError::Internal),
-            }
-        })
-        .await
-        .map_err(|_| ApiError::Internal)?
-        .map_err(|_| ApiError::Internal)?;
-        if !active {
-            return Err(ApiError::NotFound);
-        }
+        self.blob_gate(hash).await?;
         let path = self.blob_dir.join(hash);
         let metadata = tokio::fs::metadata(&path).await.map_err(blob_io_error)?;
-        // Plain std read of at most 12 bytes: no tokio io-util needed,
-        // and the blocking window is bounded by the header size.
-        let mut header = [0u8; 12];
-        let mut file = std::fs::File::open(&path).map_err(blob_io_error)?;
-        let read = std::io::Read::read(&mut file, &mut header).map_err(blob_io_error)?;
+        let mime_type = task::spawn_blocking(move || -> Result<&'static str, ApiError> {
+            let mut header = [0u8; 12];
+            let mut file = std::fs::File::open(&path).map_err(blob_io_error)?;
+            let read = std::io::Read::read(&mut file, &mut header).map_err(blob_io_error)?;
+            Ok(mime::sniff_mime(&header[..read]))
+        })
+        .await
+        .map_err(|_| ApiError::Internal)??;
         Ok(BlobStat {
-            mime_type: mime::sniff_mime(&header[..read]),
+            mime_type,
             size_bytes: usize::try_from(metadata.len()).unwrap_or(usize::MAX),
         })
     }

@@ -73,9 +73,8 @@ class LocalApiStoreTest {
     @Test
     fun defaultsAreOffLoopbackAndReadOnly() {
         val settings = LocalApiSettings()
-        // Default OFF: nothing listens until the user starts it.
-        assertFalse(settings.enabled)
-        assertEquals(LocalApiRules.DEFAULT_ENABLED, false)
+        // The server itself has no persisted on/off flag: nothing
+        // listens until the user starts the foreground service.
         assertEquals(LocalApiBindMode.LOOPBACK, settings.bindMode)
         assertEquals(LocalApiRules.DEFAULT_PORT, settings.port)
         // ADR-0106 contract: all three mutable scopes default OFF, so

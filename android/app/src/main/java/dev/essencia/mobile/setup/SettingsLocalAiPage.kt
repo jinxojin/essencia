@@ -3,7 +3,6 @@ package dev.essencia.mobile.setup
 import android.app.Activity
 import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -69,6 +68,7 @@ import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.models.ModelsUiState
 import dev.essencia.mobile.models.formatModelSize
+import dev.essencia.mobile.openableDisplayName
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -1142,7 +1142,7 @@ private fun CustomImportCard(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val displayName = queryImportDisplayName(context, uri) ?: ""
+        val displayName = openableDisplayName(context, uri) ?: ""
         if (LiteRtImport.isLitertFile(displayName)) {
             controller.importLitert(uri)
         } else {
@@ -1270,23 +1270,4 @@ private fun CustomImportCard(
             }
         }
     }
-}
-
-/** Picker display name for an imported document (same query the
- *  former import paths used). */
-private fun queryImportDisplayName(context: Context, uri: Uri): String? {
-    val cursor = context.contentResolver.query(
-        uri,
-        arrayOf(OpenableColumns.DISPLAY_NAME),
-        null,
-        null,
-        null,
-    )
-    cursor?.use {
-        if (it.moveToFirst()) {
-            val idx = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0) return it.getString(idx)
-        }
-    }
-    return null
 }

@@ -10,7 +10,7 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import dev.essencia.mobile.home.CaptureProcessor
-import dev.essencia.mobile.home.LiteRtEngineDriver
+import dev.essencia.mobile.home.LiteRtDriverHolder
 import dev.essencia.mobile.identity.DeviceIdentityStore
 import dev.essencia.mobile.models.InferenceEngine
 import dev.essencia.mobile.models.LiteRtImport
@@ -149,7 +149,7 @@ class DebugCaptureService : Service() {
     override fun onDestroy() {
         // Only reached when the queue has drained (or the system kills
         // us); cancel any stragglers. The process-scoped LiteRT-LM
-        // driver deliberately stays warm (companion object) so
+        // driver deliberately stays warm in [LiteRtDriverHolder] so
         // sequential broadcasts keep Gemma 4 E2B resident between
         // stopSelfResult() restarts — it is released on clear_cache,
         // engine switch, or process kill (am force-stop).
@@ -333,7 +333,7 @@ class DebugCaptureService : Service() {
                 // Cold parity for the experimental branch too: the
                 // process-scoped LiteRT-LM driver is dropped with its
                 // compiled session cache (next run re-initializes).
-                closeLiteRtDriver()
+                LiteRtDriverHolder.releaseNow()
             }
 
             // Save the fixture as a temporary capture through the same
@@ -394,12 +394,12 @@ class DebugCaptureService : Service() {
                 runCatching { transport.unloadProcessingEngine() }
                 transport.processAndApplyCaptureWithDriver(
                     request,
-                    liteRtDriverOrCreate(context, liteRtActiveFile!!),
+                    LiteRtDriverHolder.acquire(context, liteRtActiveFile!!),
                 )
             } else {
                 // Stable path unchanged — but free the experimental
                 // engine's memory first if it was previously active.
-                closeLiteRtDriver()
+                LiteRtDriverHolder.releaseNow()
                 transport.processAndApplyCapture(request)
             }
             val wallMs = (System.nanoTime() - started) / 1_000_000
@@ -654,45 +654,12 @@ class DebugCaptureService : Service() {
         // FIFO lock: serializes queued runs in broadcast order (cold→warm).
         private val runMutex = Mutex()
 
-        // Process-scoped LiteRT-LM driver (experimental branch only):
-        // reused across runs while the active bundle path is unchanged;
-        // closed on clear_cache, engine switch, or process kill (RAM
-        // honesty — deliberately never on onDestroy).
-        private var liteRtDriver: LiteRtEngineDriver? = null
-        private var liteRtDriverModelPath: String? = null
-
-        /** Lazy process-scoped driver for [activeFile] (same lifecycle as
-          *  CaptureProcessor's): reused across runs while the active bundle
-          *  path is unchanged; a switched bundle closes the old engine
-          *  first. The compiled-cache dir is created eagerly under the
-          *  application's cacheDir (Engine.initialize() writes cache files
-          *  into it) — app context only, so no Service context is ever
-          *  retained across the process-scoped lifetime. */
-        internal fun liteRtDriverOrCreate(context: Context, activeFile: File): LiteRtEngineDriver {
-            val activePath = activeFile.absolutePath
-            liteRtDriver?.let { existing ->
-                if (!existing.isClosed) {
-                    if (liteRtDriverModelPath == activePath) return existing
-                    existing.close()
-                }
-            }
-            return LiteRtEngineDriver(
-                modelFile = activeFile,
-                cacheDir = File(context.applicationContext.cacheDir, "litert_cache").apply { mkdirs() },
-            ).also {
-                liteRtDriver = it
-                liteRtDriverModelPath = activePath
-            }
-        }
-
-        /** Terminal release of the experimental engine (clear_cache,
-          *  engine switch, process kill): idempotent, frees its model
-          *  memory. */
-        fun closeLiteRtDriver() {
-            liteRtDriver?.close()
-            liteRtDriver = null
-            liteRtDriverModelPath = null
-        }
+        // The process-scoped LiteRT-LM driver itself lives in
+        // [dev.essencia.mobile.home.LiteRtDriverHolder] (shared with the
+        // scaffold's CaptureProcessor): warm across sequential runs
+        // while the active bundle path is unchanged, closed on
+        // clear_cache / engine switch / process kill (RAM honesty —
+        // deliberately never on onDestroy).
 
         /** Outcome of a LiteRT-LM model override against [modelsDir]: the
           *  bundle file when present, plus the routing file name that

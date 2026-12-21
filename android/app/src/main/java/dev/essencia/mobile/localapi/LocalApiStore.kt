@@ -32,9 +32,6 @@ object LocalApiRules {
     const val MIN_PORT = 1024
     const val MAX_PORT = 65535
 
-    /** The server is off until the user explicitly starts it. */
-    const val DEFAULT_ENABLED = false
-
     /** LAN snippet host: the phone has no stable public address, so the
      *  copyable JSON keeps a clear placeholder the user fills in. */
     const val LAN_HOST_PLACEHOLDER = "<phone-ip-or-tailscale-ip>"
@@ -104,7 +101,6 @@ object LocalApiRules {
  *  three scope flags (ADR-0106) are all default OFF: the persisted
  *  default is byte-for-byte the v1 read-only contract. */
 data class LocalApiSettings(
-    val enabled: Boolean = LocalApiRules.DEFAULT_ENABLED,
     val bindMode: LocalApiBindMode = LocalApiBindMode.LOOPBACK,
     val port: Int = LocalApiRules.DEFAULT_PORT,
     /** `create_capture` / `create_task` / `create_collection`. */
@@ -117,8 +113,8 @@ data class LocalApiSettings(
 
 /**
  * Local API config + bearer token persistence (ADR-0105 phase 2b):
- * non-secret settings (enabled/bind mode/port) live in plain
- * SharedPreferences, while the 256-bit bearer token exists only as
+ * non-secret settings (bind mode/port, ADR-0106 scope flags) live in
+ * plain SharedPreferences, while the 256-bit bearer token exists only as
  * AES-GCM ciphertext under a dedicated Android Keystore key — the exact
  * pattern of `DeviceIdentityStore`. The token is never written in the
  * clear, never enters the database, and is never logged. Backup
@@ -135,7 +131,6 @@ class LocalApiStore(context: Context) {
             ?: LocalApiBindMode.LOOPBACK
         val port = prefs.getInt(KEY_PORT, LocalApiRules.DEFAULT_PORT)
         return LocalApiSettings(
-            enabled = prefs.getBoolean(KEY_ENABLED, LocalApiRules.DEFAULT_ENABLED),
             bindMode = mode,
             port = if (LocalApiRules.isValidPort(port)) port else LocalApiRules.DEFAULT_PORT,
             writeEnabled = prefs.getBoolean(KEY_WRITE, false),
@@ -146,7 +141,6 @@ class LocalApiStore(context: Context) {
 
     fun saveSettings(settings: LocalApiSettings) {
         prefs.edit()
-            .putBoolean(KEY_ENABLED, settings.enabled)
             .putString(KEY_BIND_MODE, settings.bindMode.name)
             .putInt(KEY_PORT, settings.port)
             .putBoolean(KEY_WRITE, settings.writeEnabled)
@@ -203,7 +197,6 @@ class LocalApiStore(context: Context) {
         const val KEYSTORE_ANDROID = "AndroidKeyStore"
         const val KEY_ALIAS = "essencia_local_api_token"
         const val PREFS_NAME = "essencia_local_api"
-        const val KEY_ENABLED = "enabled"
         const val KEY_BIND_MODE = "bind_mode"
         const val KEY_PORT = "port"
         const val KEY_WRITE = "scope_write"
