@@ -223,6 +223,36 @@ separately).
   display, snippet host/port updates with Reach mode, server-stop
   behaviour on toggle-off, loopback-mode refusal from another device.
 
+## Local API v2 — mutable scopes (ADR-0106)
+
+The Settings > Local API Card 2 gains three Permissions toggles —
+**write** / **update** / **delete**, all default OFF (default config =
+the v1 read-only contract). Toggles persist; a change restarts the
+server, and in-flight MCP sessions see the new tool catalog on their
+next `tools/list`.
+
+- [x] **Wireless ADB scope smoke test** *(2026-12-21)*: on Nothing
+  Phone 3a (A059, Android 17) over wireless ADB, **12/12 executed
+  checks passed**: default READ-ONLY advertises exactly 8 tools and
+  scope-gated calls answer `403` + `scope_disabled` (REST) /
+  `isError` + `structuredContent` (MCP); the dynamic catalog grew
+  8→11→15→18 as write/update/delete were enabled and returned to 8
+  after restore; write/update/delete/restore E2E passed including the
+  `PatchField` `due_at: null` clear and a tags patch; a `TASK_REMINDER`
+  alarm was armed for the created task's due time (2026-12-22 08:30)
+  and cancelled on `delete_task`; cleanup removed all test rows and
+  left all three scopes OFF; OpenCode `mcp list` stayed connected
+  throughout. Bearer token never recorded (placeholder only).
+- [ ] **Widget refresh after mutation** — *skipped* 2026-12-21: this
+  ROM exposes no `appwidgets` dumpsys service, so the observer→widget
+  refresh leg could not be observed on-device; automated tests cover
+  the debounced batch, the widget leg needs a device with the service.
+- [ ] **Desktop peer sync of API-written rows** — *skipped* 2026-12-21:
+  no desktop peer paired ("Not paired"), so scope-written captures/
+  tasks could not be checked for sync convergence; mutations go
+  through `SyncEngine` (sealed events + HLC), covered by crate
+  integration tests that decrypt the logged payloads.
+
 ## Task reminders (ADR-0099)
 
 - [x] **Opt-in flow**: Settings → Capture → Task reminders on →
@@ -301,6 +331,7 @@ separately).
 
 | Date | Build | Device | Rows passed | Notes |
 | --- | --- | --- | --- | --- |
+| 2026-12-21 | working tree on top of `db83f59` (ADR-0106 mutable scopes) | Nothing Phone 3a (A059, Android 17) | ADR-0106 wireless ADB smoke 12/12 executed checks | Default READ-ONLY 8 tools + `403`/`isError` `scope_disabled`; catalog 8→11→15→18→8 with scope toggles; write/update/delete/restore E2E incl. `due_at: null` clear + tags patch; TASK_REMINDER armed 2026-12-22 08:30 on create, cancelled on `delete_task`; cleanup + all scopes restored OFF; OpenCode connected. Widget dumpsys skipped (ROM has no appwidgets service); desktop peer sync skipped (Not paired). |
 | 2026-12-21 | debug build installed 2026-12-21 10:42:26 (contains `287bfa3` `extract_json_object` balanced-brace fix + ADR-0105) | Nothing Phone 3a (A059, Android 17) | llama.cpp suite 7/7 (`tools/device_bench/runs/20261221-114937`) + LiteRT-LM suite 6/6 (`tools/device_bench/runs/20261221-115333`) | Both automated sweeps re-run after the balanced-brace fix: zero wasted Attempt 2 retries — every Stage 2 case `stage2_attempts=1` (lockscreen negative short-circuits at 0, as designed). Before→after vs pre-fix `20261220-205040` (llama.cpp, attempts 2→1): `unrelated_note_b` 8082→2286 ms, `disk_prefix_cold` 20240→14855 ms, `disk_prefix_warm_after_kill` 9748→4129 ms with 304 ms disk-tier prefill vs 10924 ms cold miss. LiteRT-LM (Gemma 4 E2B): cold 54.5 s → warm 36.6 s, cold-reload 24.6 s, all attempts=1. |
 | 2026-12-21 | working tree on top of `6314488` (ADR-0105 Phases 1–3 + audit fixes) | Nothing Phone 3a (A059, Android 17) | Local API live checks 7/7 (REST + MCP) + OpenCode v2.6.4 six tools + live `get_stats` | LAN-reach bind over Tailscale; bearer token via `<token>` placeholder (never committed). OpenCode `2026-07-28` tools/list requires `ttlMs`/`cacheScope` — client pinned to `protocol: "legacy"` until added. Finger-pass UI rows pending. |
 | 2026-12-20 | `3c0a481` / `a5e1d68`+`b0748d2` (device-bench harness, release-native arm64 `.so` in `assembleDebug`) | Nothing Phone 3a (A059, Android 17) | llama.cpp suite 7/7 + LiteRT-LM suite 6/6 + honest missing-bundle negative | Headless `adb` sweeps (`tools/device_bench/runs/`). llama.cpp: `miss`/`ram`/`disk` prefix tiers all proven (cold 13008 ms prefill → warm RAM 2265 ms in one pid; post-force-stop disk restore 585 ms), `stage2_attempts` honest 0/1/2, pid 11429→14147 changed only on the runner's own `am force-stop`; earlier `reddit_dark_warm` disk hit diagnosed as OS LMKD pressure, not an in-app bug (`20261220-205040/DIAGNOSIS.md`). LiteRT-LM (Gemma 4 E2B `.litertlm`): warm reuse 54.7 s → 37.6 s, cold-reload 23.4 s, `stage1_gate` populated, LiteRT `timings` null/`"n/a"`, missing bundle → honest `ok=false` error (`20261220-202000/`). Settings > Local Models visual check deferred — screen locked during the runs. |

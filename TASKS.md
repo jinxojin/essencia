@@ -425,8 +425,26 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   3a over Tailscale: 7/7 REST+MCP checks; OpenCode v2.6.4 confirmed all
   six tools + live `get_stats`. Remaining: OpenCode `2026-07-28`
   tools/list descriptors need `ttlMs`/`cacheScope` annotations (client
-  currently pinned to `protocol: "legacy"`); phase 4 (write endpoints)
-  needs a future ADR.
+  currently pinned to `protocol: "legacy"`) — resolved server-side
+  (`b46fc5b`); the write-endpoint phase shipped as ADR-0106 below.
+- [x] **Local API v2 — opt-in mutable scopes (ADR-0106)** ✅
+  2026-12-21: `write`/`update`/`delete` scopes, all default OFF (default
+  = byte-for-byte the v1 read-only contract). Shared mutation layer
+  (`scopes.rs`/`mutate.rs`) enforces identically on REST + MCP: create
+  capture/task/collection, tri-state `PatchField` PATCH updates,
+  rename/restore, Trash + tombstone deletes (no purge); structured
+  `scope_disabled` 403/`isError` denials; dynamic tool catalog
+  (8 read tools default → 18 with all scopes); post-lock
+  `MutationObserver` → debounced widget/reminder/AutoSync refresh;
+  Settings > Local API Permissions toggles (server restarts on change).
+  FFI: `LocalApiScopesFfi` / `LocalApiMutationObserver` /
+  `start_with_scopes`. Zero new crates. Crate tests 27 → 34,
+  `LocalApiStoreTest` 6 → 8. Live-verified 2026-12-21 on Nothing Phone
+  3a (A059, Android 17) over wireless ADB: 12/12 executed checks
+  (catalog 8→11→15→18→8, E2E write/update/delete/restore incl.
+  `due_at: null` clear + tags patch, TASK_REMINDER arm/cancel, all
+  scopes restored OFF, OpenCode connected); widget dumpsys (no
+  appwidgets service in ROM) + desktop peer sync (Not paired) skipped.
 
 ## Release — v1.0 blockers
 

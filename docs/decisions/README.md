@@ -141,3 +141,4 @@ Reading guidance:
 | [0103](0103-native-overlay-composer.md) | Native system overlay composer for gesture/assistant capture (TYPE_ACCESSIBILITY_OVERLAY + TYPE_VOICE_INTERACTION; activity retained as fallback) | accepted (2026-12-18). Supersedes ADR-0039/0058 for hardware-key and assistant entry points |
 | [0104](0104-litert-lm-runtime-0.21-kotlin-2.4.md) | LiteRT-LM runtime 0.21.0 + Kotlin 2.4.21 — Gemma 4 E2B bundle needs the format-1.9 loader | accepted (2026-12-19) |
 | [0105](0105-local-api-mcp-endpoint.md) | Local read-only HTTP + MCP endpoint crate — zero-axum hyper 1.13.1 (zero new crates), `has_active_asset`/`trashed_at` blob gating | accepted (2026-12-21) |
+| [0106](0106-local-api-v2-mutable-scopes.md) | Local API v2 — opt-in `write`/`update`/`delete` scopes (default OFF = v1 contract), shared mutation layer, post-lock mutation observer, structured `scope_disabled` on both surfaces, zero new crates | implemented + live-verified (2026-12-21) |
