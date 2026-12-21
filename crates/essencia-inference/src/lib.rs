@@ -21,6 +21,7 @@ pub mod native_llama;
 #[cfg(feature = "native-whisper")]
 pub mod native_whisper;
 pub mod pipeline;
+mod postprocess;
 pub mod prompt;
 pub mod wav;
 

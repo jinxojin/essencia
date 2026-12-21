@@ -25,16 +25,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.essencia.mobile.MainActivity
 import dev.essencia.mobile.capture.AutoProcessQueue
-import dev.essencia.mobile.capture.ClipboardKind
-import dev.essencia.mobile.capture.ClipboardReader
 import dev.essencia.mobile.capture.ClipboardSuggestion
 import dev.essencia.mobile.capture.EngineAlwaysOn
 import dev.essencia.mobile.capture.VoiceRecorder
-import dev.essencia.mobile.capture.clipboardSuggestionKey
 import dev.essencia.mobile.capture.sharedTextBody
 import dev.essencia.mobile.capture.sharedTextTitle
-import dev.essencia.mobile.capture.withHandledKey
-import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.models.EngineConfig
 import dev.essencia.mobile.models.EngineConfigStore
 import dev.essencia.mobile.models.InferenceEngine
@@ -43,7 +38,6 @@ import dev.essencia.mobile.models.LiteRtPreset
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.NativeCpuGate
-import dev.essencia.mobile.openableDisplayName
 import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import java.io.File
@@ -72,10 +66,6 @@ fun formatElapsed(ms: Long): String {
 
 /** Captures per Library page (ADR-0076); the first load is one page. */
 const val CAPTURE_PAGE_SIZE = 50
-
-/** Display name for a shared image URI, or a generic title. */
-private fun sharedImageTitle(context: Context, uri: Uri): String =
-    openableDisplayName(context, uri)?.takeIf { it.isNotBlank() } ?: "Shared image"
 
 /** Engine inputs resolved for one Process tap (ADR-0008 slices 3–5). */
 data class ProcessSelection(
@@ -121,36 +111,35 @@ class CaptureProcessor(
     // switching back to llama.cpp (Stable).
     var engineFallbackNotice by mutableStateOf<String?>(null)
 
-    // Clipboard suggestion (ADR-0089): the current probe result
-    // awaiting Capture/Dismiss. Dismissed or captured content is
-    // remembered by hashed key — persisted across restarts
-    // (recent 100, digests only) so the same clipboard content is
-    // never re-suggested; a different clip replaces the suggestion.
-    var clipboardSuggestion by mutableStateOf<ClipboardSuggestion?>(null)
-    private var clipboardHandledKeys: MutableList<String>? = null
-    private var clipboardProbeSeq = 0
+    // Clipboard suggestion (ADR-0089): owned by
+    // [ClipboardCaptureController] (Pass 3 extraction); the
+    // scaffold-facing API below delegates to it unchanged.
+    private val clipboardController = ClipboardCaptureController(
+        scope = scope,
+        context = context,
+        getHandle = getHandle,
+        onSaved = { savedId ->
+            refreshNotes()
+            noteWritten()
+            maybeAutoProcess(savedId)
+        },
+        onFailed = { message -> error = message },
+    )
 
-    /** Handled keys, loaded from prefs on first use this process. */
+    val clipboardSuggestion: ClipboardSuggestion?
+        get() = clipboardController.suggestion
+
+    fun probeClipboard() = clipboardController.probeClipboard()
+
+    fun dismissClipboardSuggestion() = clipboardController.dismissClipboardSuggestion()
+
+    fun clearClipboardSuggestion() = clipboardController.clearClipboardSuggestion()
+
+    fun captureClipboardSuggestion() = clipboardController.captureClipboardSuggestion()
+
     /** A local user write landed: debounce a silent LAN auto-sync. */
     private fun noteWritten() {
         AutoSync.schedule(context)
-    }
-
-    private fun handledClipboardKeys(): MutableList<String> {
-        val existing = clipboardHandledKeys
-        if (existing != null) return existing
-        val loaded = CaptureAccessibles.clipboardHandledKeys(context).toMutableList()
-        clipboardHandledKeys = loaded
-        return loaded
-    }
-
-    private fun rememberHandledClipboard(key: String) {
-        val updated = withHandledKey(
-            handledClipboardKeys(),
-            key,
-        )
-        clipboardHandledKeys = updated.toMutableList()
-        CaptureAccessibles.setClipboardHandledKeys(context, updated)
     }
 
     // Library paging (ADR-0076): the scaffold list grows page by
@@ -179,119 +168,6 @@ class CaptureProcessor(
     var micPermissionRequest: () -> Unit = {}
 
     fun recorderElapsedMs(): Long = voiceRecorder.elapsedMs()
-
-    /**
-     * Probe the clipboard for a capture suggestion (ADR-0089).
-     * Runs on foreground resume (the only moment Android allows
-     * the read): a text or image clip becomes a banner suggestion
-     * unless it was already dismissed/captured this session.
-     * An empty/unreadable clipboard leaves any showing suggestion
-     * alone; stale probe results are dropped by sequence.
-     */
-    fun probeClipboard() {
-        if (!CaptureAccessibles.clipboardSuggestEnabled(context)) {
-            clipboardSuggestion = null
-            return
-        }
-        val seq = ++clipboardProbeSeq
-        scope.launch {
-            val found = withContext(Dispatchers.IO) {
-                ClipboardReader.probe(context)
-            } ?: return@launch
-            if (seq != clipboardProbeSeq) return@launch
-            val key = clipboardSuggestionKey(found)
-            if (key in handledClipboardKeys()) {
-                clipboardSuggestion = null
-                return@launch
-            }
-            val current = clipboardSuggestion
-            if (current != null && clipboardSuggestionKey(current) == key) {
-                return@launch
-            }
-            clipboardSuggestion = found
-        }
-    }
-
-    /** Dismiss the suggestion; this content is remembered
-     *  (persistently) and not offered again. */
-    fun dismissClipboardSuggestion() {
-        val current = clipboardSuggestion ?: return
-        rememberHandledClipboard(clipboardSuggestionKey(current))
-        clipboardSuggestion = null
-    }
-
-    /** Clear a showing suggestion without marking it handled
-     *  (suggestions turned off in Settings, ADR-0089). */
-    fun clearClipboardSuggestion() {
-        clipboardSuggestion = null
-    }
-
-    /**
-     * Capture the showing suggestion: text saves as a note through
-     * the same intake as share-sheet text (title derived from the
-     * first line; body is the *full* clipboard text re-read at tap
-     * time, falling back to the probe-capped preview), an image
-     * streams into the blob store like a shared image. Saving
-     * marks the content handled; a failed save restores the
-     * suggestion so nothing is silently lost.
-     */
-    fun captureClipboardSuggestion() {
-        val suggestion = clipboardSuggestion ?: return
-        val current = getHandle() ?: return
-        clipboardSuggestion = null
-        val key = clipboardSuggestionKey(suggestion)
-        scope.launch {
-            try {
-                val saved = withContext(Dispatchers.IO) {
-                    when (suggestion.kind) {
-                        ClipboardKind.TEXT -> {
-                            val full = ClipboardReader.readFullText(context)
-                                ?: suggestion.text.orEmpty()
-                            current.saveNote(
-                                title = sharedTextTitle(full, fallback = "Clipboard note"),
-                                body = sharedTextBody(full),
-                                createdAt = null,
-                            )
-                        }
-                        ClipboardKind.IMAGE -> {
-                            val uri = Uri.parse(suggestion.imageUriString)
-                            val file = File(
-                                context.cacheDir,
-                                "clipboard-${System.currentTimeMillis()}.img",
-                            )
-                            try {
-                                val input = context.contentResolver.openInputStream(uri)
-                                    ?: throw IllegalStateException("could not read clipboard image")
-                                input.use { stream ->
-                                    file.outputStream().use { stream.copyTo(it) }
-                                }
-                                current.saveImageCapture(
-                                    file.absolutePath,
-                                    sharedImageTitle(context, uri),
-                                    File(context.filesDir, "blobs").absolutePath,
-                                )
-                            } finally {
-                                runCatching { file.delete() }
-                            }
-                        }
-                    }
-                }
-                rememberHandledClipboard(key)
-                refreshNotes()
-                noteWritten()
-                // Silent success (ADR-0067 pattern, requested
-                // 2026-12-13): no notice banner — the suggestion
-                // disappearing is the confirmation. Errors above
-                // still surface.
-                maybeAutoProcess(saved.id)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                clipboardSuggestion = suggestion
-                error = e.message ?: "failed to save clipboard capture"
-            }
-        }
-    }
 
     /** Entry point for hotkey/assistant voice requests (ADR-0012). */
     fun requestVoiceCapture() {

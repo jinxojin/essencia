@@ -68,7 +68,6 @@ import dev.essencia.mobile.home.rememberCaptureProcessor
 import dev.essencia.mobile.library.CaptureInspectorSheet
 import dev.essencia.mobile.library.LibraryScreen
 import dev.essencia.mobile.library.resolvePlayableAudio
-import dev.essencia.mobile.localapi.LocalApiStateHolder
 import dev.essencia.mobile.pairing.PairingScreen
 import dev.essencia.mobile.search.SearchScreen
 import dev.essencia.mobile.setup.SettingsScreen
@@ -83,9 +82,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.essencia_core.CaptureFfi
-import uniffi.essencia_core.InspectorContextFfi
-import uniffi.essencia_mobile.LocalApiMutationKindFfi
 
 /**
  * First-run workspace screen: loads the Keystore-wrapped device
@@ -240,6 +236,14 @@ internal fun EssenciaScaffoldScreen(
         },
     )
 
+    // Scaffold data plumbing (Pass 3): the Local API mutation reloads,
+    // the AutoSync inbound refresh, and the inspector resolution/edit
+    // handlers live in InspectorState; the scaffold keeps the effect
+    // hooks and the UI composition.
+    val inspectorState = remember(session, processor) {
+        InspectorState(scope, context, session, processor)
+    }
+
     // Foreground LAN listener: the first resume can precede the
     // workspace open, so (re)start it once the handle exists while
     // foreground. AutoSync tears it down on the 1 -> 0 transition.
@@ -284,62 +288,19 @@ internal fun EssenciaScaffoldScreen(
         }
     }
 
-    // Inbound auto-sync refresh: when a silent AutoSync session
-    // applies Desktop writes (applied/blobs > 0, dispatched on the
-    // main thread by AutoSync), reload captures, tasks, collections
-    // and the trash count so the UI updates without a manual restart.
-    // The listener reads the latest handle via rememberUpdatedState
-    // and is unregistered on dispose.
+    // Inbound auto-sync refresh + Local API mutation fan-out (ADR-0106):
+    // both handler bodies live in InspectorState (Pass 3); the listener
+    // reads the latest handle via rememberUpdatedState and is
+    // unregistered on dispose.
     val currentHandleForSync by rememberUpdatedState(handle)
-    DisposableEffect(Unit) {
-        AutoSync.setInboundUpdateListener {
-            if (currentHandleForSync == null) return@setInboundUpdateListener
-            scope.launch {
-                try {
-                    processor.refreshNotes()
-                    session.loadCollections()
-                    session.loadTasks()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    processor.error =
-                        e.message ?: "could not refresh after sync"
-                }
-            }
-        }
+    DisposableEffect(inspectorState) {
+        inspectorState.registerInboundListener { currentHandleForSync }
         onDispose {
-            AutoSync.setInboundUpdateListener(null)
+            inspectorState.unregisterInboundListener()
         }
     }
-
-    // Local API mutations (ADR-0106): the foreground service debounces
-    // the Rust observer events into one batch per ~250ms window and
-    // records one notification per distinct family. Reload exactly
-    // what each family can change — Capture -> notes + tasks +
-    // collections, Task -> tasks, Collection -> collections + notes
-    // (smart memberships).
-    LaunchedEffect(Unit) {
-        LocalApiStateHolder.mutations.collect { kind ->
-            try {
-                when (kind) {
-                    LocalApiMutationKindFfi.CAPTURE -> {
-                        processor.refreshNotes()
-                        session.loadTasks()
-                        session.loadCollections()
-                    }
-                    LocalApiMutationKindFfi.TASK -> session.loadTasks()
-                    LocalApiMutationKindFfi.COLLECTION -> {
-                        session.loadCollections()
-                        processor.refreshNotes()
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                processor.error =
-                    e.message ?: "could not refresh after local API write"
-            }
-        }
+    LaunchedEffect(inspectorState) {
+        inspectorState.collectMutations()
     }
 
     // Reload For You tasks whenever captures refresh (startup,
@@ -672,48 +633,16 @@ internal fun EssenciaScaffoldScreen(
             modifier = Modifier.weight(1f),
             tabContent = { tab -> tabContent(tab) },
         ) {
-        // Inspector resolution (ADR-0076): loaded pages first, then
-        // a by-id fetch — For You task sources and FTS search
-        // results can name captures beyond the loaded pages.
-        var fetchedInspectorNote by remember { mutableStateOf<CaptureFfi?>(null) }
-        LaunchedEffect(inspectorId, notes, handle) {
-            val id = inspectorId ?: run {
-                fetchedInspectorNote = null
-                return@LaunchedEffect
-            }
-            val loaded = notes.firstOrNull { it.id == id }
-            if (loaded != null) {
-                fetchedInspectorNote = loaded
-            } else if (fetchedInspectorNote?.id != id) {
-                val current = handle ?: return@LaunchedEffect
-                fetchedInspectorNote = withContext(Dispatchers.IO) {
-                    current.getCapture(id)
-                }
-            }
+        // Inspector resolution (ADR-0076) + parity context (ADR-0086):
+        // the fetch/edit bodies live in InspectorState (Pass 3); these
+        // effects are the composition hooks.
+        LaunchedEffect(inspectorId, notes, handle, inspectorState) {
+            inspectorState.resolveNote(inspectorId, notes, handle)
         }
-        // Inspector parity context (ADR-0086): linked tasks and
-        // derived smart-collection state,
-        // resolved over the whole workspace in the core.
-        var inspectorContext by remember { mutableStateOf<InspectorContextFfi?>(null) }
-        LaunchedEffect(inspectorId, handle) {
-            val id = inspectorId
-            val current = handle
-            if (id == null || current == null) {
-                inspectorContext = null
-                return@LaunchedEffect
-            }
-            try {
-                inspectorContext = withContext(Dispatchers.IO) {
-                    current.inspectorContext(id)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                inspectorContext = null
-                processor.error = e.message ?: "could not load capture details"
-            }
+        LaunchedEffect(inspectorId, handle, inspectorState) {
+            inspectorState.loadInspectorContext(inspectorId, handle)
         }
-        val inspectorNote = fetchedInspectorNote?.takeIf { it.id == inspectorId }
+        val inspectorNote = inspectorState.fetchedNote?.takeIf { it.id == inspectorId }
         if (inspectorNote != null) {
             CaptureInspectorSheet(
                 note = inspectorNote,
@@ -769,59 +698,26 @@ internal fun EssenciaScaffoldScreen(
                     }
                     processor.setCaptureCollections(inspectorNote, ids)
                 },
-                tasks = inspectorContext?.tasks ?: emptyList(),
+                tasks = inspectorState.inspectorContext?.tasks ?: emptyList(),
                 smartCollections = session.collections.filter { it.kind == "smart" },
-                smartCounts = inspectorContext?.smartCounts?.associate {
+                smartCounts = inspectorState.inspectorContext?.smartCounts?.associate {
                     it.collectionId to it.count.toInt()
                 } ?: emptyMap(),
-                smartMembershipIds = inspectorContext?.smartCollectionIds?.toSet()
+                smartMembershipIds = inspectorState.inspectorContext?.smartCollectionIds?.toSet()
                     ?: emptySet(),
                 onToggleTask = { task ->
                     session.toggleTask(task, processor) {
-                        val current = session.handle
-                        if (current != null) {
-                            inspectorContext = withContext(Dispatchers.IO) {
-                                current.inspectorContext(inspectorNote.id)
-                            }
-                        }
+                        inspectorState.reloadInspectorContext(inspectorNote.id)
                     }
                 },
                 onDeleteTask = { task ->
                     session.deleteTask(task, processor) {
-                        val current = session.handle
-                        if (current != null) {
-                            inspectorContext = withContext(Dispatchers.IO) {
-                                current.inspectorContext(inspectorNote.id)
-                            }
-                        }
+                        inspectorState.reloadInspectorContext(inspectorNote.id)
                     }
                 },
                 onOpenCapture = { inspectorId = it },
                 onSaveEdit = { title, body ->
-                    val current = handle
-                    if (current != null) {
-                        scope.launch {
-                            try {
-                                val updated = withContext(Dispatchers.IO) {
-                                    current.setCaptureText(
-                                        inspectorNote.id,
-                                        title,
-                                        body,
-                                    )
-                                }
-                                fetchedInspectorNote = updated
-                                processor.refreshNotes()
-                                AutoSync.schedule(context)
-                                inspectorContext = withContext(Dispatchers.IO) {
-                                    current.inspectorContext(inspectorNote.id)
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                processor.error = e.message ?: "could not save capture"
-                            }
-                        }
-                    }
+                    inspectorState.saveEdit(inspectorNote, title, body, handle)
                 },
                 onTagClick = { tag ->
                     inspectorId = null
