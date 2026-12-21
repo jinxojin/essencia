@@ -122,6 +122,11 @@ internal enum class SetupPage(
         "Pairing & devices",
         dev.essencia.mobile.R.drawable.ic_sync,
     ),
+    LocalApi(
+        "Local API",
+        "MCP & local HTTP",
+        dev.essencia.mobile.R.drawable.ic_api,
+    ),
     About(
         "About",
         "Version info",

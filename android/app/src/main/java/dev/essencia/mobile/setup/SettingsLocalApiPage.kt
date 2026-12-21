@@ -1,0 +1,356 @@
+package dev.essencia.mobile.setup
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.core.content.ContextCompat
+import dev.essencia.mobile.components.EssenciaBanner
+import dev.essencia.mobile.components.EssenciaBannerTone
+import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaDivider
+import dev.essencia.mobile.components.EssenciaPill
+import dev.essencia.mobile.components.EssenciaPillRow
+import dev.essencia.mobile.components.EssenciaStatusChip
+import dev.essencia.mobile.localapi.LocalApiBindMode
+import dev.essencia.mobile.localapi.LocalApiRules
+import dev.essencia.mobile.localapi.LocalApiService
+import dev.essencia.mobile.localapi.LocalApiSettings
+import dev.essencia.mobile.localapi.LocalApiStateHolder
+import dev.essencia.mobile.localapi.LocalApiStore
+import dev.essencia.mobile.theme.EssenciaSpacing
+import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.EssenciaTypeSizes
+import uniffi.essencia_mobile.generateLocalApiToken
+
+/**
+ * Settings > Local API (ADR-0105 phase 3): exactly two top-level cards —
+ * **Server** (master toggle default OFF, Loopback/LAN bind pills, port
+ * stepper, live status readout) and **Access** (masked 256-bit bearer
+ * token with Reveal/Copy/Regenerate, copyable MCP endpoint snippet,
+ * quiet Read-only badge). Start/stop goes through the foreground
+ * [LocalApiService]; status arrives via [LocalApiStateHolder] — no
+ * polling loop. Strictly read-only in v1: there is no write toggle
+ * because the Rust surface has no write routes.
+ */
+@Composable
+internal fun SettingsLocalApiPage() {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val status by LocalApiStateHolder.status.collectAsState()
+    val store = remember(context) { LocalApiStore(context) }
+    var settings by remember { mutableStateOf(store.loadSettings()) }
+    var token by remember { mutableStateOf(store.loadToken()) }
+    var revealed by remember { mutableStateOf(false) }
+
+    // The service generates + persists the bearer token on first
+    // start; reload it once the server is up so the Access card
+    // shows the live token instead of "Generate token".
+    LaunchedEffect(status.running) {
+        if (status.running && token == null) {
+            token = store.loadToken()
+        }
+    }
+
+    // Android 13+: the foreground notification itself is exempt, but
+    // live updates need the runtime permission — asked at this
+    // user-initiated moment; start proceeds either way (the service
+    // guard skips updates when denied).
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { /* no dead end: the server runs regardless */ }
+
+    fun startService() {
+        ContextCompat.startForegroundService(
+            context,
+            Intent(context, LocalApiService::class.java),
+        )
+    }
+
+    fun stopService() {
+        if (status.running || status.starting) {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, LocalApiService::class.java)
+                    .setAction(LocalApiService.ACTION_STOP),
+            )
+        }
+    }
+
+    fun setEnabled(enabled: Boolean) {
+        // The switch is bound to live service status, not the stored
+        // enabled flag; only drive start/stop here.
+        if (enabled) {
+            // Android 13+: the foreground notification itself is
+            // exempt, but live updates need the runtime permission —
+            // asked at this user-initiated moment; start proceeds
+            // either way (the service guard skips updates if denied).
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            startService()
+        } else {
+            stopService()
+        }
+    }
+
+    /** Persist a config change; a running server restarts in place so
+     *  bind/port edits take effect immediately. */
+    fun updateSettings(transform: (LocalApiSettings) -> LocalApiSettings) {
+        settings = transform(settings)
+        store.saveSettings(settings)
+        if (status.running || status.starting) startService()
+    }
+
+    fun setPort(port: Int) {
+        if (!LocalApiRules.isValidPort(port)) return
+        updateSettings { it.copy(port = port) }
+    }
+
+    /** Fresh Keystore-encrypted token; revealed once so the user can
+     *  copy it, and the server restarts with it when running. */
+    fun regenerateToken() {
+        val fresh = generateLocalApiToken()
+        store.saveToken(fresh)
+        token = fresh
+        revealed = true
+        if (status.running || status.starting) startService()
+    }
+
+    val busy = status.starting
+    val snippet = LocalApiRules.mcpSnippet(
+        LocalApiRules.snippetHost(settings.bindMode),
+        settings.port,
+    )
+
+    // ── Card 1: Server ─────────────────────────────────────────────
+    EssenciaCard(padding = EssenciaSpacing.md) {
+        SettingsCardTitle("Local API server")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        SettingsCardDescription(
+            "Serves read-only MCP and HTTP endpoints from this " +
+                "phone's vault. Off by default; nothing listens " +
+                "until you start it.",
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+        SettingsSwitchSection(
+            title = "Run server",
+            description = "Runs as a visible foreground service " +
+                "with a Stop action; it never starts by itself.",
+            checked = status.running || status.starting,
+            enabled = !busy,
+            onCheckedChange = ::setEnabled,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        Text(
+            text = "Reach",
+            color = EssenciaTheme.colors.textPrimary,
+            fontSize = EssenciaTypeSizes.body,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        EssenciaPillRow {
+            EssenciaPill(
+                label = "Loopback / ADB",
+                selected = settings.bindMode == LocalApiBindMode.LOOPBACK,
+                modifier = Modifier.weight(1f),
+                onClick = { updateSettings { it.copy(bindMode = LocalApiBindMode.LOOPBACK) } },
+            )
+            EssenciaPill(
+                label = "LAN / Tailscale",
+                selected = settings.bindMode == LocalApiBindMode.LAN,
+                modifier = Modifier.weight(1f),
+                onClick = { updateSettings { it.copy(bindMode = LocalApiBindMode.LAN) } },
+            )
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        Text(
+            text = if (settings.bindMode == LocalApiBindMode.LOOPBACK) {
+                "Only this phone can reach it. From a computer: " +
+                    "adb forward tcp:${settings.port} tcp:${settings.port}"
+            } else {
+                "Any device on the network can attempt a connection " +
+                    "— use only on trusted Wi-Fi or Tailscale."
+            },
+            color = EssenciaTheme.colors.textSecondary,
+            fontSize = EssenciaTypeSizes.small,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Port",
+                color = EssenciaTheme.colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+            )
+            EssenciaButton(
+                label = "−",
+                variant = EssenciaButtonVariant.Ghost,
+                enabled = !busy && settings.port > LocalApiRules.MIN_PORT,
+                onClick = { setPort(settings.port - 1) },
+            )
+            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+            Text(
+                text = settings.port.toString(),
+                color = EssenciaTheme.colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                modifier = Modifier.padding(horizontal = EssenciaSpacing.sm),
+            )
+            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+            EssenciaButton(
+                label = "+",
+                variant = EssenciaButtonVariant.Ghost,
+                enabled = !busy && settings.port < LocalApiRules.MAX_PORT,
+                onClick = { setPort(settings.port + 1) },
+            )
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+        when {
+            status.error != null -> EssenciaBanner(
+                message = status.error!!,
+                tone = EssenciaBannerTone.Error,
+                onDismiss = { LocalApiStateHolder.set(status.copy(error = null)) },
+            )
+            busy -> Text(
+                text = "Starting…",
+                color = EssenciaTheme.colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            status.running -> Text(
+                text = "Listening on ${status.bindAddr} · Read-only",
+                color = EssenciaTheme.colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+            else -> Text(
+                text = "Stopped",
+                color = EssenciaTheme.colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+
+    // ── Card 2: Access ─────────────────────────────────────────────
+    EssenciaCard(padding = EssenciaSpacing.md) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Access",
+                color = EssenciaTheme.colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+            )
+            EssenciaStatusChip(label = "READ-ONLY")
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+        SettingsCardDescription(
+            "Every request needs this bearer token. It is stored " +
+                "encrypted under Android Keystore and never logged.",
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+        val currentToken = token
+        if (currentToken == null) {
+            EssenciaButton(
+                label = "Generate token",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Primary,
+                onClick = ::regenerateToken,
+            )
+        } else {
+            SettingsMonoPanel(if (revealed) currentToken else LocalApiRules.maskToken(currentToken))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            // Root button-pair rule: equal-weight Secondary buttons
+            // with md separation (inspector action-row pattern).
+            Row(horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md)) {
+                EssenciaButton(
+                    label = if (revealed) "Hide" else "Reveal",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = { revealed = !revealed },
+                )
+                EssenciaButton(
+                    label = "Copy",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = { clipboard.setText(AnnotatedString(currentToken)) },
+                )
+                EssenciaButton(
+                    label = "Regenerate",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = ::regenerateToken,
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaDivider()
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                text = "MCP endpoint",
+                color = EssenciaTheme.colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            SettingsMonoPanel(snippet)
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            if (settings.bindMode == LocalApiBindMode.LAN) {
+                Text(
+                    text = "Replace the placeholder host with the " +
+                        "phone's LAN or Tailscale address.",
+                    color = EssenciaTheme.colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            }
+            EssenciaButton(
+                label = "Copy snippet",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Ghost,
+                onClick = { clipboard.setText(AnnotatedString(snippet)) },
+            )
+        }
+    }
+}

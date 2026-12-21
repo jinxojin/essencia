@@ -24,6 +24,8 @@ opencl = ["essencia-inference/native-llama-opencl"]
 base64.workspace = true
 essencia-core = { path = "../essencia-core", features = ["store", "ffi"] }
 essencia-inference = { path = "../essencia-inference" }
+essencia-local-api = { path = "../essencia-local-api" }
+getrandom.workspace = true
 libc.workspace = true
 iroh.workspace = true
 essencia-transport = { path = "../essencia-transport", features = ["iroh", "lan-discovery"] }

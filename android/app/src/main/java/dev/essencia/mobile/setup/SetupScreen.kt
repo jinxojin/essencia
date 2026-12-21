@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +53,7 @@ import dev.essencia.mobile.capture.CaptureNotification
 import dev.essencia.mobile.capture.EngineAlwaysOn
 import dev.essencia.mobile.capture.GesturePrewarm
 import dev.essencia.mobile.home.LiteRtProbeResult
+import dev.essencia.mobile.localapi.LocalApiStateHolder
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.NativeCpuGate
@@ -115,6 +117,9 @@ fun SettingsScreen(
     val context = LocalContext.current
     var peers by remember { mutableStateOf<List<PairedDeviceFfi>>(emptyList()) }
     var storage by remember { mutableStateOf<Triple<Long, Long, Long>?>(null) }
+    // Live local API server state (ADR-0105): the root row's trailing
+    // value reads the service-pushed holder, never a poll.
+    val localApiStatus by LocalApiStateHolder.status.collectAsState()
 
     // Capture accessibles (ADR-0012): hotkey/notification/assistant prefs
     // plus live accessibility-service status, refreshed on resume after
@@ -283,6 +288,7 @@ fun SettingsScreen(
                         1 -> "1 paired"
                         else -> "${peers.size} paired"
                     },
+                    SetupPage.LocalApi to if (localApiStatus.running) "On" else "Off",
                     SetupPage.About to BuildConfig.VERSION_NAME,
                 )
                 val groups = listOf(
@@ -294,6 +300,7 @@ fun SettingsScreen(
                     "DEVICE & DATA" to listOf(
                         SetupPage.Storage,
                         SetupPage.Sync,
+                        SetupPage.LocalApi,
                         SetupPage.About,
                     ),
                 )
@@ -390,6 +397,7 @@ fun SettingsScreen(
                         onOpenPairing = onOpenPairing,
                         onDataChanged = onDataChanged,
                     )
+                    SetupPage.LocalApi -> SettingsLocalApiPage()
                     SetupPage.About -> SettingsAboutPage()
                 }
             }

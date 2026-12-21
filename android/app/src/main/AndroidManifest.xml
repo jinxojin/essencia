@@ -207,6 +207,14 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- User-started foreground local API server (ADR-0105
+             phase 2c): default OFF, explicit toggle only, strictly
+             read-only; no background restart, no polling when idle. -->
+        <service
+            android:name=".localapi.LocalApiService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Opt-in periodic background Wi-Fi sync (platform
              JobScheduler, 15 min, unmetered only): scheduled only
              when the user enables "Background Wi-Fi sync" in
