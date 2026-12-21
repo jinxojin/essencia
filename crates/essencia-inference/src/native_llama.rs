@@ -306,10 +306,36 @@ pub struct TextRunTelemetry {
 
 static LAST_TEXT_RUN: Mutex<Option<TextRunTelemetry>> = Mutex::new(None);
 
-/// Store the latest run stats (debug harness only reads them).
+/// Reset-scoped capture accumulator: a harness case can call the engine
+/// several times (Stage 2 grammar retry), and each call overwrites
+/// [`LAST_TEXT_RUN`], so the case's real cost and its first-attempt prefix
+/// tier were lost. [`record_text_run_telemetry`] folds every call into this
+/// snapshot: the FIRST call's `prefix_cache_hit`/`prefix_cache_source` is
+/// preserved verbatim (the tier the case actually paid for), prefill/decode
+/// sum via `saturating_add`, and token counts take the latest call. Cleared
+/// only by [`reset_text_run_telemetry`].
+static CAPTURE_TEXT_RUN: Mutex<Option<TextRunTelemetry>> = Mutex::new(None);
+
+/// Store the latest run stats (debug harness only reads them). Also folds
+/// the call into [`CAPTURE_TEXT_RUN`]: first call verbatim, later calls
+/// keep the first attempt's prefix tier and sum the timings.
 pub fn record_text_run_telemetry(telemetry: TextRunTelemetry) {
     if let Ok(mut slot) = LAST_TEXT_RUN.lock() {
         *slot = Some(telemetry);
+    }
+    if let Ok(mut acc) = CAPTURE_TEXT_RUN.lock() {
+        let merged = match *acc {
+            Some(existing) => TextRunTelemetry {
+                prefill_ms: existing.prefill_ms.saturating_add(telemetry.prefill_ms),
+                decode_ms: existing.decode_ms.saturating_add(telemetry.decode_ms),
+                prompt_tokens: telemetry.prompt_tokens,
+                generated_tokens: telemetry.generated_tokens,
+                prefix_cache_hit: existing.prefix_cache_hit,
+                prefix_cache_source: existing.prefix_cache_source,
+            },
+            None => telemetry,
+        };
+        *acc = Some(merged);
     }
 }
 
@@ -322,11 +348,25 @@ pub fn last_text_run_telemetry() -> Option<TextRunTelemetry> {
     *guard
 }
 
-/// Clear the snapshot so the next read cannot mistake stale stats for a
+/// The reset-scoped capture accumulation: summed prefill/decode across
+/// every engine call since the last [`reset_text_run_telemetry`], the
+/// first call's prefix tier preserved, latest token counts. `None` when no
+/// run happened since the last reset.
+pub fn last_capture_text_run_telemetry() -> Option<TextRunTelemetry> {
+    let guard = CAPTURE_TEXT_RUN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard
+}
+
+/// Clear both snapshots so the next read cannot mistake stale stats for a
 /// fresh run.
 pub fn reset_text_run_telemetry() {
     if let Ok(mut slot) = LAST_TEXT_RUN.lock() {
         *slot = None;
+    }
+    if let Ok(mut acc) = CAPTURE_TEXT_RUN.lock() {
+        *acc = None;
     }
 }
 
@@ -1722,6 +1762,110 @@ mod tests {
         ENGINE_TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Reset-scoped accumulator, (miss + ram) retry: first call stored
+    /// verbatim, retry keeps Attempt 1's tier, sums prefill/decode, takes
+    /// the latest token counts — while `last_text_run_telemetry()` still
+    /// returns the last individual call untouched.
+    #[test]
+    fn capture_accumulator_miss_then_ram_retry_folds_case_totals() {
+        let _engine_guard = lock_engine_test();
+        reset_text_run_telemetry();
+        let miss = TextRunTelemetry {
+            prefill_ms: 900,
+            decode_ms: 400,
+            prompt_tokens: 640,
+            generated_tokens: 120,
+            prefix_cache_hit: false,
+            prefix_cache_source: Some("miss"),
+        };
+        let ram = TextRunTelemetry {
+            prefill_ms: 30,
+            decode_ms: 110,
+            prompt_tokens: 655,
+            generated_tokens: 98,
+            prefix_cache_hit: true,
+            prefix_cache_source: Some("ram"),
+        };
+        record_text_run_telemetry(miss);
+        let acc = last_capture_text_run_telemetry().expect("first call folds verbatim");
+        assert_eq!(acc, miss, "first call must store verbatim");
+        assert_eq!(
+            last_text_run_telemetry(),
+            Some(miss),
+            "single-call semantics untouched"
+        );
+
+        record_text_run_telemetry(ram);
+        let acc = last_capture_text_run_telemetry().expect("retry folds");
+        assert_eq!(acc.prefill_ms, 930);
+        assert_eq!(acc.decode_ms, 510);
+        assert_eq!(acc.prompt_tokens, 655, "latest call's tokens win");
+        assert_eq!(acc.generated_tokens, 98);
+        assert!(!acc.prefix_cache_hit, "Attempt 1 tier preserved");
+        assert_eq!(
+            acc.prefix_cache_source,
+            Some("miss"),
+            "Attempt 1 tier preserved"
+        );
+        assert_eq!(
+            last_text_run_telemetry(),
+            Some(ram),
+            "single-call semantics untouched"
+        );
+
+        reset_text_run_telemetry();
+        assert_eq!(
+            last_capture_text_run_telemetry(),
+            None,
+            "reset clears accumulator"
+        );
+        assert_eq!(last_text_run_telemetry(), None, "reset clears snapshot");
+    }
+
+    /// Reset-scoped accumulator, (disk + ram) retry: the case's honest
+    /// first-attempt tier stays `disk` (the restore it actually paid for)
+    /// even though the retry hit RAM.
+    #[test]
+    fn capture_accumulator_disk_then_ram_retry_preserves_first_tier() {
+        let _engine_guard = lock_engine_test();
+        reset_text_run_telemetry();
+        let disk = TextRunTelemetry {
+            prefill_ms: 45,
+            decode_ms: 90,
+            prompt_tokens: 640,
+            generated_tokens: 120,
+            prefix_cache_hit: true,
+            prefix_cache_source: Some("disk"),
+        };
+        let ram = TextRunTelemetry {
+            prefill_ms: 12,
+            decode_ms: 40,
+            prompt_tokens: 655,
+            generated_tokens: 98,
+            prefix_cache_hit: true,
+            prefix_cache_source: Some("ram"),
+        };
+        record_text_run_telemetry(disk);
+        record_text_run_telemetry(ram);
+        let acc = last_capture_text_run_telemetry().expect("retry folds");
+        assert_eq!(acc.prefill_ms, 57);
+        assert_eq!(acc.decode_ms, 130);
+        assert_eq!(acc.prompt_tokens, 655);
+        assert_eq!(acc.generated_tokens, 98);
+        assert!(acc.prefix_cache_hit);
+        assert_eq!(
+            acc.prefix_cache_source,
+            Some("disk"),
+            "Attempt 1 disk tier must survive the RAM retry"
+        );
+        assert_eq!(
+            last_text_run_telemetry(),
+            Some(ram),
+            "single-call semantics untouched"
+        );
+        reset_text_run_telemetry();
     }
 
     #[test]

@@ -55,15 +55,22 @@ pub struct DebugRunTelemetryFfi {
     /// Where the prefix restore came from: "ram", "disk", or "miss"
     /// (cold prefix prefill). `None` when the run had no cacheable prefix.
     pub prefix_cache_source: Option<String>,
+    /// Stage 2 extraction calls this run made (0 short-circuit, 1 fast
+    /// path, 2 grammar retry) — honest for both engines. `None` when no
+    /// Stage 1 snapshot exists since the last reset.
+    pub stage2_attempts: Option<u32>,
     pub screen_type: Option<String>,
     pub discard_reason: Option<String>,
     pub ocr_chars: Option<u32>,
     pub ocr_seeded_whisper: Option<bool>,
 }
 
-/// Last text-run stats as plain FFI field values. The native engine
-/// is feature-gated, so the gated read is a statement-level cfg and
-/// the fallback below is the only expression in pure builds.
+/// Last text-run stats as plain FFI field values, read from the
+/// reset-scoped capture accumulator (summed across Stage 2 retries, first
+/// attempt's prefix tier preserved) so a case reports its real total cost.
+/// The native engine is feature-gated, so the gated read is a
+/// statement-level cfg and the fallback below is the only expression in
+/// pure builds.
 struct TextRunFields {
     prefill_ms: Option<u64>,
     decode_ms: Option<u64>,
@@ -75,7 +82,7 @@ struct TextRunFields {
 
 fn last_text_run_fields() -> TextRunFields {
     #[cfg(feature = "native")]
-    if let Some(t) = essencia_inference::native_llama::last_text_run_telemetry() {
+    if let Some(t) = essencia_inference::native_llama::last_capture_text_run_telemetry() {
         return TextRunFields {
             prefill_ms: Some(t.prefill_ms),
             decode_ms: Some(t.decode_ms),
@@ -117,6 +124,7 @@ pub fn last_debug_run_telemetry() -> DebugRunTelemetryFfi {
         generated_tokens: text.generated_tokens,
         prefix_cache_hit: text.prefix_cache_hit,
         prefix_cache_source: text.prefix_cache_source,
+        stage2_attempts: pipeline.as_ref().map(|p| p.stage2_attempts),
         screen_type: pipeline.as_ref().and_then(|p| p.screen_type.clone()),
         discard_reason: pipeline.as_ref().and_then(|p| p.discard_reason.clone()),
         ocr_chars: pipeline.as_ref().and_then(|p| p.ocr_chars),
@@ -474,6 +482,7 @@ mod tests {
         assert_eq!(telemetry.generated_tokens, None);
         assert_eq!(telemetry.prefix_cache_hit, None);
         assert_eq!(telemetry.prefix_cache_source, None);
+        assert_eq!(telemetry.stage2_attempts, None);
         assert_eq!(telemetry.screen_type, None);
         assert_eq!(telemetry.discard_reason, None);
         assert_eq!(telemetry.ocr_chars, None);

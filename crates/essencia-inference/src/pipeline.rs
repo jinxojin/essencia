@@ -54,6 +54,11 @@ pub struct PipelineTelemetry {
     pub discard_reason: Option<String>,
     pub ocr_chars: Option<u32>,
     pub ocr_seeded_whisper: bool,
+    /// Stage 2 extraction calls this run made: `0` when Stage 2 was
+    /// short-circuited (lockscreen discard / empty utterance), `1` on the
+    /// fast path, `2` after a grammar-enforced retry. Recorded by
+    /// [`record_stage2_attempts`] once [`run_text_extraction`] finishes.
+    pub stage2_attempts: u32,
 }
 
 static LAST_PIPELINE_RUN: Mutex<Option<PipelineTelemetry>> = Mutex::new(None);
@@ -72,6 +77,26 @@ pub fn last_pipeline_telemetry() -> Option<PipelineTelemetry> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone()
+}
+
+/// Record the Stage 2 extraction attempt count into the current snapshot
+/// once [`run_text_extraction`] finishes (both engines report the same
+/// honest number: 0 on a short-circuit, 1 fast path, 2 grammar retry).
+fn record_stage2_attempts(attempts: u32) {
+    if let Ok(mut slot) = LAST_PIPELINE_RUN.lock() {
+        match slot.as_mut() {
+            Some(telemetry) => telemetry.stage2_attempts = attempts,
+            None => {
+                *slot = Some(PipelineTelemetry {
+                    screen_type: None,
+                    discard_reason: None,
+                    ocr_chars: None,
+                    ocr_seeded_whisper: false,
+                    stage2_attempts: attempts,
+                });
+            }
+        }
+    }
 }
 
 /// Clear the snapshot so the next read cannot mistake stale metadata
@@ -357,6 +382,8 @@ pub fn process_capture(
     // Debug harness Stage 1 telemetry (metadata only — never raw OCR
     // text, scene, or transcript): recorded before any short-circuit
     // return so a discarded image still reports its gate verdict.
+    // stage2_attempts starts at 0 (no Stage 2 call yet); a completed
+    // Stage 2 pass overwrites it via record_stage2_attempts().
     record_pipeline_telemetry(PipelineTelemetry {
         screen_type: vision_gate
             .as_ref()
@@ -370,6 +397,7 @@ pub fn process_capture(
         // Honest seeding: the OCR hint only reaches whisper when this
         // capture actually carries audio to transcribe.
         ocr_seeded_whisper: input.audio_path.is_some() && whisper_hint.is_some(),
+        stage2_attempts: 0,
     });
     let transcript = input
         .audio_path
@@ -449,13 +477,14 @@ pub fn process_capture(
 
     // Stage 2: Prompt v8b text extraction pass (never attaches the image;
     // Stage 1 gate context is folded into the text when useful).
-    let extraction_result = run_text_extraction(
+    let (extraction_result, stage2_attempts) = run_text_extraction(
         backend,
         &system_prompt,
         &stage2_utterance,
         temperature,
         input.enable_reasoning,
     );
+    record_stage2_attempts(stage2_attempts);
 
     match extraction_result {
         Some(mut extraction) => {
@@ -610,14 +639,20 @@ fn run_vision_gate(
     None
 }
 
+/// One Stage 2 extraction pass over the attempt ladder. Returns the parsed
+/// extraction (or `None` on fail-open) plus the honest count of
+/// `backend.extract` calls this pass made (1 fast path, 2 after a
+/// grammar-enforced retry), recorded by the caller via
+/// [`record_stage2_attempts`].
 fn run_text_extraction(
     backend: &mut dyn InferenceBackend,
     system_prompt: &str,
     utterance: &str,
     temperature: f32,
     enable_reasoning: bool,
-) -> Option<LlmExtraction> {
+) -> (Option<LlmExtraction>, u32) {
     let mut corrected = false;
+    let mut attempts = 0u32;
     for attempt in attempt_ladder(false) {
         // Retry keeps the utterance completely untouched (grammar sampler
         // enforces valid JSON on the corrected attempt).
@@ -634,22 +669,23 @@ fn run_text_extraction(
                 enforce_grammar: corrected,
                 max_tokens_cap: stage_max_tokens_cap(false, enable_reasoning),
             };
+            attempts += 1;
             match backend.extract(&request) {
                 Ok(raw) => match parse_llm_json(&raw) {
-                    Ok(extraction) => return Some(extraction),
+                    Ok(extraction) => return (Some(extraction), attempts),
                     Err(_) => {
                         if corrected {
-                            return None;
+                            return (None, attempts);
                         }
                         corrected = true;
                     }
                 },
                 Err(InferenceError::Rejected(_)) => break,
-                Err(_) => return None,
+                Err(_) => return (None, attempts),
             }
         }
     }
-    None
+    (None, attempts)
 }
 
 /// Deterministic chrono-based extraction used when no local model is
@@ -1788,6 +1824,20 @@ mod tests {
         }
     }
 
+    /// Serializes the stage2_attempts telemetry tests against each other:
+    /// they assert on the same process-global snapshot field, so parallel
+    /// runs of two of them could fold one run's count into the other's
+    /// marker-matched read. Other pipeline tests may still interleave
+    /// freely — their snapshots simply miss the unique OCR marker and the
+    /// re-arm loop retries.
+    static STAGE2_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    fn lock_stage2_test() -> std::sync::MutexGuard<'static, ()> {
+        STAGE2_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// Scripted backend: plays back queued extraction replies/errors
     /// and one canned transcript; records attempt shapes, the whisper
     /// initial prompts it received, and a cross-call event log so tests
@@ -2445,6 +2495,86 @@ mod tests {
             }
         }
         panic!("telemetry snapshot never reflected this run under parallel tests");
+    }
+
+    /// Fast path: one `backend.extract` call in Stage 2 reports
+    /// `stage2_attempts == 1`. Unique OCR marker (useful gate, 6 chars)
+    /// re-arms until this run's own snapshot wins the read. Serialized
+    /// against the other stage2_attempts tests (they share the same
+    /// process-global snapshot field).
+    #[test]
+    fn pipeline_telemetry_records_stage2_fast_path_attempts() {
+        let _stage2_guard = lock_stage2_test();
+        let gate = r#"{"screen_type":"useful_content","discard_reason":null,"ocr_text":"ZZTT1A","scene":"A telemetry probe."}"#;
+        for _ in 0..64 {
+            reset_pipeline_telemetry();
+            let mut inp = input("email the studio");
+            inp.image_path = Some("/tmp/shot.png".into());
+            let mut backend = FakeBackend::new(vec![Ok(gate.to_owned()), Ok(GOOD_JSON.to_owned())]);
+            let out = process_capture(&inp, &mut backend, fixed_now());
+            assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+            if let Some(telemetry) = last_pipeline_telemetry()
+                && telemetry.ocr_chars == Some(6)
+                && telemetry.screen_type.as_deref() == Some("useful_content")
+                && telemetry.stage2_attempts == 1
+            {
+                return;
+            }
+        }
+        panic!("stage2_attempts snapshot never reflected this run under parallel tests");
+    }
+
+    /// Grammar retry: a Stage 2 parse failure triggers exactly one more
+    /// `backend.extract` call, reported as `stage2_attempts == 2`.
+    #[test]
+    fn pipeline_telemetry_records_stage2_grammar_retry_attempts() {
+        let _stage2_guard = lock_stage2_test();
+        let gate = r#"{"screen_type":"useful_content","discard_reason":null,"ocr_text":"ZZTT2AB","scene":"A telemetry probe."}"#;
+        for _ in 0..64 {
+            reset_pipeline_telemetry();
+            let mut inp = input("email the studio");
+            inp.image_path = Some("/tmp/shot.png".into());
+            let mut backend = FakeBackend::new(vec![
+                Ok(gate.to_owned()),
+                Ok("not json".to_owned()),
+                Ok(GOOD_JSON.to_owned()),
+            ]);
+            let out = process_capture(&inp, &mut backend, fixed_now());
+            assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+            if let Some(telemetry) = last_pipeline_telemetry()
+                && telemetry.ocr_chars == Some(7)
+                && telemetry.screen_type.as_deref() == Some("useful_content")
+                && telemetry.stage2_attempts == 2
+            {
+                return;
+            }
+        }
+        panic!("stage2_attempts snapshot never reflected this run under parallel tests");
+    }
+
+    /// Lockscreen short-circuit: Stage 2 never runs, so the snapshot keeps
+    /// the initial `stage2_attempts == 0`. Unique 6-char lockscreen OCR
+    /// marker (differs from LOCKSCREEN_GATE's 5-char "12:30").
+    #[test]
+    fn pipeline_telemetry_records_zero_attempts_on_lockscreen_short_circuit() {
+        let _stage2_guard = lock_stage2_test();
+        let gate = r#"{"screen_type":"lockscreen","discard_reason":"Phone lockscreen","ocr_text":"ZZLCKK","scene":"A telemetry probe lockscreen."}"#;
+        for _ in 0..64 {
+            reset_pipeline_telemetry();
+            let mut inp = input("");
+            inp.image_path = Some("/tmp/shot.png".into());
+            let mut backend = FakeBackend::new(vec![Ok(gate.to_owned())]);
+            let out = process_capture(&inp, &mut backend, fixed_now());
+            assert!(out.ai_discarded_image);
+            if let Some(telemetry) = last_pipeline_telemetry()
+                && telemetry.ocr_chars == Some(6)
+                && telemetry.screen_type.as_deref() == Some("lockscreen")
+                && telemetry.stage2_attempts == 0
+            {
+                return;
+            }
+        }
+        panic!("stage2_attempts snapshot never reflected this run under parallel tests");
     }
 
     #[test]
