@@ -48,7 +48,10 @@ capabilities — record unknowns as unknown and stop.
    writing or editing **any** Jetpack Compose UI. For screen layout, hierarchy,
    states, or UI review work, also load
    `.agents/skills/essencia-mobile-ui/SKILL.md` (Nothing-style mobile UX laws
-   and screen patterns; the compose-design skill still owns tokens).
+   and screen patterns; the compose-design skill still owns tokens). Write or
+   edit any user-facing copy (docs, labels, error text, release notes) with
+   `.agents/skills/essencia-ste100-copy/SKILL.md` loaded (ASD-STE100 rules +
+   the Essencia Technical Dictionary).
 6. **Release tags carry a changelog.** Always create release tags as annotated
    tags (`git tag -a vX.Y.Z`) whose message contains a concise changelog since
    the prior `v*` tag (grouped by Features, Fixes, Refactors, and CI/Docs)
@@ -81,6 +84,58 @@ capabilities — record unknowns as unknown and stop.
      process-scoped scopes when a UI exits mid-save.
    - **Caller & behavior compatibility:** unchanged callers, error contracts,
      defaults, and security boundaries remain intact.
+9. **Release tags need a passed gate (hard stop).** Never run `git tag`
+   (annotated or bare) unless `scripts/release-gate.sh --full` exits 0 for the
+   exact SHA being tagged, and Gates D/E/F in `docs/RELEASE_GATE.md` are
+   satisfied. A failed or skipped gate row is not a pass — resolve or record it
+   first. Do not weaken a gate, threshold, or safety lock to make it pass.
+
+## Delivery lifecycle (5 mandatory stages)
+
+Every non-trivial change walks all five stages, in order. Skipping a stage is
+the usual cause of a regression that green tests miss.
+
+1. **Scope & blast-radius map.** Before editing, list every file you will
+   touch and every caller, test, comment, ADR, and doc that depends on those
+   lines. Read them; do not infer them. This is where you find the invariant
+   you were about to break. Record the map in the task report.
+2. **Failure/edge states.** Enumerate and handle the **six** states below for
+   the code you touch. A state that genuinely does not apply must be stated as
+   not-applicable with a reason, never left silent.
+3. **Full-diff self-audit.** Read the **entire** `git diff` of every modified
+   production file and audit it against rule 8. Never audit a summary.
+4. **Mechanical host verification.** Run the real commands from the validation
+   gate below and quote observed exit codes. `cargo fmt --check`, `cargo check`,
+   both clippy passes, the test set, `python3 scripts/gen_tokens.py --check`,
+   `python3 scripts/check-ste100-docs.py`, and the Android/Paparazzi gates when
+   `android/` or `src/ffi.rs` changed.
+5. **Pre-tag release gate.** `scripts/release-gate.sh --full` must exit 0
+   before any tag (rule 9). Attach the `/tmp/opencode/release-gate-<sha>.md`
+   report and log the run in `docs/DEVICE_VERIFICATION.md`.
+
+### The six failure/edge states
+
+For every change, walk these six and say what happens:
+
+1. **First run / empty state.** No vault, no captures, no paired device, no
+   model pack, fresh install onboarding (ADR-0108). Nothing may crash or show
+   fabricated content.
+2. **Cancellation and mid-flight teardown.** The user leaves mid-save, mid-stream,
+   or mid-sync; the process is killed; a timeout races a completion. Cleanup must
+   run under `NonCancellable` or a process-scoped scope, and partial writes must
+   not survive.
+3. **Permission and scope denial.** Notification, microphone, overlay, and Local
+   API scope denial (`scope_disabled`, ADR-0106) plus the Shizuku gate. Deny
+   paths must degrade honestly, never silently succeed.
+4. **No network / no peer / transport loss.** Airplane mode, an unreachable
+   mailbox, a dropped LAN peer, a dead relay (ADR-0003). Sync must retry and
+   report a copyable status, never invent progress.
+5. **Resource pressure.** Low memory, LMKD kills, thermal throttling, a large
+   library, and model RAM contention between engines (the `release` hook). No
+   wake locks, no polling loops, no background service.
+6. **Data-version and integrity edge.** Schema migration (`PRAGMA user_version`),
+   a restore from backup, a tombstone replay, and trash restore/purge. Ordering
+   stays on the HLC; deletes stay tombstones.
 
 ## Rules inherited from Essencia Desktop (adapted, not weakened)
 
@@ -255,7 +310,16 @@ cargo test --workspace
 cargo test -p essencia-core --no-default-features
 cargo test -p essencia-transport --features iroh
 cargo build --release
+python3 scripts/gen_tokens.py --check          # desktop TOKENS.toml parity
+python3 scripts/check-ste100-docs.py           # user-facing copy (ASD-STE100)
 ```
+
+`scripts/check-ste100-docs.py` runs `--report-only` until the staged copy
+rewrite lands (`.agents/skills/essencia-ste100-copy/SKILL.md` §6); it becomes
+strict with `scripts/release-gate.sh --ste100-strict`.
+
+Before any `git tag`, run `scripts/release-gate.sh --full` (rule 9; contract in
+`docs/RELEASE_GATE.md`).
 
 When touching `ffi.rs`, UniFFI bindings, or anything under `android/`:
 
