@@ -202,6 +202,7 @@ internal fun OnboardingScreen(
                 OnboardingStep.SYNC -> OnboardingSyncStep(
                     core = core,
                     notesCount = notesCount,
+                    revisit = revisit,
                     onOpenPairing = onOpenPairing,
                     onDataChanged = onDataChanged,
                     onContinue = { onStepChange(OnboardingStep.MCP) },
@@ -250,6 +251,11 @@ private fun StepSegmentIndicator(
     }
 }
 
+/** Doto Medium (OFL-1.1), hoisted once: `Font(R.font.…)` resolves a
+ *  resource at composition time, so the download fill label must not
+ *  re-resolve it on every recomposition. */
+private val DotoMediumFamily = FontFamily(Font(R.font.doto_medium))
+
 /** Centered, stretched "Downloading model" label that fills
  *  left-to-right in true Essential Yellow ([colors.essentialYellow],
  *  since `highlightFill` is white in Dark/ExtraDark) as [progress]
@@ -266,7 +272,7 @@ private fun DownloadFillLabel(
     val style = TextStyle(
         fontSize = EssenciaTypeSizes.lg,
         letterSpacing = 1.5.sp,
-        fontFamily = FontFamily(Font(R.font.doto_medium)),
+        fontFamily = DotoMediumFamily,
     )
     Box(
         modifier = modifier,

@@ -73,12 +73,14 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
  * dropdown revealing every model in the pack (name · task · size). A
  * metered-network / free-space callout comes from
  * [OnboardingHardware.probeHardwareProfile]; the SAF import path reuses
- * the controller's importers, and the one Primary CTA — "Download &
- * continue" starts the tier install on the scaffold-hoisted controller
- * (non-blocking) and the tour advances immediately; the shell bar
- * carries progress from there. When every file of the selected tier is
- * already on disk the CTA flips to a plain "Continue" (and the
- * free-space warning hides). "Set up models later" is the quiet Ghost.
+ * the controller's importers, and an import auto-selects the imported
+ * custom models (the card also selects on tap once imports exist) —
+ * that selection flips the one Primary CTA to a plain "Continue" that
+ * installs no tier. Tier selection keeps "Download & continue": the tier
+ * install starts on the scaffold-hoisted controller (non-blocking) and
+ * the tour advances immediately; the shell bar carries progress from
+ * there. When every file of the selected tier is already on disk the CTA
+ * flips to a plain "Continue" (and the free-space warning hides).
  */
 @Composable
 internal fun OnboardingModelStep(
@@ -118,7 +120,23 @@ internal fun OnboardingModelStep(
     }
 
     var selectedTier by remember { mutableStateOf<OnboardingTier?>(null) }
-    val tier = selectedTier ?: recommended
+    // Imported-custom selection (2026-12-22 polish): selecting it skips
+    // any tier download — the CTA becomes a plain "Continue" and
+    // installLiteTier()/installStandardTier() are never called.
+    var customSelected by remember { mutableStateOf(false) }
+    val hasCustomImports =
+        models.customs.isNotEmpty() || models.litertImports.isNotEmpty()
+    val usingCustom = customSelected && hasCustomImports
+    val tier = if (usingCustom) null else selectedTier ?: recommended
+    // Auto-select on import completion: a false->true flip during this
+    // session means the tour just imported a file, so the imported models
+    // become the selection. A mount-time import list is left alone — the
+    // owner picks a tier or taps the card.
+    var prevHasImports by remember { mutableStateOf(hasCustomImports) }
+    LaunchedEffect(hasCustomImports) {
+        if (hasCustomImports && !prevHasImports) customSelected = true
+        prevHasImports = hasCustomImports
+    }
     val downloadBusy = models.activeDownloadProgress != null ||
         models.litertDownloading ||
         models.downloadingId != null
@@ -162,7 +180,10 @@ internal fun OnboardingModelStep(
         selected = tier == OnboardingTier.LITE,
         meta = litePack?.let { formatModelSize(it.totalSizeBytes) }.orEmpty(),
         modelRows = liteRows,
-        onClick = { selectedTier = OnboardingTier.LITE },
+        onClick = {
+            selectedTier = OnboardingTier.LITE
+            customSelected = false
+        },
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
     TierCard(
@@ -171,7 +192,10 @@ internal fun OnboardingModelStep(
         selected = tier == OnboardingTier.STANDARD,
         meta = formatModelSize(standardBytes),
         modelRows = standardRows,
-        onClick = { selectedTier = OnboardingTier.STANDARD },
+        onClick = {
+            selectedTier = OnboardingTier.STANDARD
+            customSelected = false
+        },
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
     val customStatus = summarizeCustomModels(
@@ -179,11 +203,22 @@ internal fun OnboardingModelStep(
         litertImports = models.litertImports,
         installedCatalogIds = models.installedIds,
     )
-    val hasCustomImports = models.customs.isNotEmpty() || models.litertImports.isNotEmpty()
     ImportCard(
         enabled = !downloadBusy,
+        selectable = hasCustomImports,
+        selected = usingCustom,
         status = if (hasCustomImports) customStatus else null,
-        onClick = { importLauncher.launch(arrayOf("*/*")) },
+        onImportAnother = { importLauncher.launch(arrayOf("*/*")) },
+        onClick = {
+            // No imports yet: the tap is the SAF import entry. Imports
+            // exist: the tap selects them (2026-12-22 polish) and the
+            // CTA downloads nothing.
+            if (hasCustomImports) {
+                customSelected = true
+            } else {
+                importLauncher.launch(arrayOf("*/*"))
+            }
+        },
     )
 
     hardware?.let { profile ->
@@ -215,23 +250,43 @@ internal fun OnboardingModelStep(
 
     Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
     EssenciaButton(
-        label = if (tierAlreadyInstalled) "Continue" else "Download & continue",
+        label = onboardingCtaLabel(tierAlreadyInstalled, usingCustom),
         modifier = Modifier.fillMaxWidth(),
         variant = EssenciaButtonVariant.Primary,
-        enabled = !downloadBusy && tier != null,
+        enabled = !downloadBusy && (tier != null || usingCustom),
         onClick = {
-            when (tier) {
-                // installLiteTier always queues the pack's missing
-                // files — usePack would no-op on the fresh-install
-                // default (ADR-0108 phase 4 fix).
-                OnboardingTier.LITE -> controller.installLiteTier()
-                OnboardingTier.STANDARD -> controller.installStandardTier()
-                null -> Unit
+            // Custom selection never touches the tier installers
+            // (2026-12-22 polish): the imported files are already on
+            // disk, so the CTA only advances the tour.
+            if (onboardingCtaInstallsTier(usingCustom)) {
+                when (tier) {
+                    // installLiteTier always queues the pack's missing
+                    // files — usePack would no-op on the fresh-install
+                    // default (ADR-0108 phase 4 fix).
+                    OnboardingTier.LITE -> controller.installLiteTier()
+                    OnboardingTier.STANDARD -> controller.installStandardTier()
+                    null -> Unit
+                }
             }
             onContinue()
         },
     )
 }
+
+/** Pure CTA-label rule (ADR-0108 phase 4 fix, 2026-12-22 polish): a
+ *  custom-model selection or a fully installed tier reads a plain
+ *  "Continue"; a selected tier with missing files downloads first.
+ *  Unit-tested on JVM. */
+internal fun onboardingCtaLabel(
+    tierAlreadyInstalled: Boolean,
+    usingCustom: Boolean,
+): String =
+    if (tierAlreadyInstalled || usingCustom) "Continue" else "Download & continue"
+
+/** Whether the Primary CTA still runs a tier installer. Only a custom
+ *  selection skips it — the imported files are already on disk, so
+ *  installLiteTier()/installStandardTier() must never fire. */
+internal fun onboardingCtaInstallsTier(usingCustom: Boolean): Boolean = !usingCustom
 
 /** One expandable model-list row: display name left, tabular-mono
  *  "task · size" readout flush right (2026-12-22 polish). */
@@ -425,11 +480,16 @@ private fun TierCard(
 
 /** Equal-height import card: single collapsed 48.dp row matching
  *  [TierCard], expanding automatically to show detected, missing, and
- *  incompatible custom model roles once the user imports a file. */
+ *  incompatible custom model roles once the user imports a file. Once
+ *  imports exist the card is selectable ([selectable]/[selected]) and
+ *  highlights with the same border as [TierCard]. */
 @Composable
 private fun ImportCard(
     enabled: Boolean,
+    selectable: Boolean,
+    selected: Boolean,
     status: CustomModelStatus?,
+    onImportAnother: () -> Unit,
     onClick: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -438,9 +498,15 @@ private fun ImportCard(
             .fillMaxWidth()
             .semantics {
                 role = Role.Button
-                contentDescription = "Import your own model file"
+                this.selected = selected
+                contentDescription = if (selectable) {
+                    "Use imported models"
+                } else {
+                    "Import your own model file"
+                }
             }
             .clickable(enabled = enabled, onClick = onClick),
+        borderColor = if (selected) colors.highlightFill else null,
     ) {
         Row(
             modifier = Modifier
@@ -500,6 +566,14 @@ private fun ImportCard(
                     tone = EssenciaBannerTone.Warning,
                 )
             }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaButton(
+                label = "Import another file",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Secondary,
+                enabled = enabled,
+                onClick = onImportAnother,
+            )
         }
     }
 }

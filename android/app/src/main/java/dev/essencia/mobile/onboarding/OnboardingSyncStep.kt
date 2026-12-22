@@ -53,13 +53,15 @@ import uniffi.essencia_core.PairedDeviceFfi
  * honestly shows Waiting / Connected. "Restore from backup file" reuses
  * the existing SAF backup import as a Secondary alternate in BOTH
  * states (2026-12-22 polish — backup is a real path, not a paired-only
- * afterthought), and a quiet Ghost "Skip for now" keeps Step 4 reachable
- * without a peer.
+ * afterthought). Revisit mode with no paired device gets a quiet Ghost
+ * "Continue" so Step 4 (MCP) is always reachable; first launch relies on
+ * the shell's top-right Skip and gets no duplicate button here.
  */
 @Composable
 internal fun OnboardingSyncStep(
     core: CoreHandle,
     notesCount: Int,
+    revisit: Boolean,
     onOpenPairing: () -> Unit,
     onDataChanged: () -> Unit,
     onContinue: () -> Unit,
@@ -80,13 +82,26 @@ internal fun OnboardingSyncStep(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    var peers by remember { mutableStateOf<List<PairedDeviceFfi>?>(null) }
+    // Tri-state probe (2026-12-22 polish): peersLoaded/peersLoadFailed
+    // separate "not checked yet" from "check failed" — the error line
+    // never flashes before the IO finishes.
+    var peers by remember { mutableStateOf<List<PairedDeviceFfi>>(emptyList()) }
+    var peersLoaded by remember { mutableStateOf(false) }
+    var peersLoadFailed by remember { mutableStateOf(false) }
     LaunchedEffect(core, resumeTick) {
-        peers = withContext(Dispatchers.IO) {
-            runCatching { core.pairedDevices() }.getOrNull()
+        val result = withContext(Dispatchers.IO) {
+            runCatching { core.pairedDevices() }
+        }
+        result.onSuccess { list ->
+            peers = list
+            peersLoaded = true
+            peersLoadFailed = false
+        }.onFailure {
+            peersLoaded = false
+            peersLoadFailed = true
         }
     }
-    val paired = peers?.isNotEmpty() == true
+    val paired = peersLoaded && peers.isNotEmpty()
 
     // Backup restore: same folder-pick + core merge as Settings > Storage
     // (WorkspaceBackup.importBackup), result inline, failure as a toast.
@@ -141,7 +156,7 @@ internal fun OnboardingSyncStep(
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         Text(
-            text = "${peers?.size ?: "—"} paired · $notesCount captures",
+            text = "${if (peersLoaded) peers.size else "—"} paired · $notesCount captures",
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
             fontFamily = FontFamily.Monospace,
@@ -151,7 +166,8 @@ internal fun OnboardingSyncStep(
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
             text = when {
-                peers == null -> "Could not check paired devices."
+                peersLoadFailed -> "Could not check paired devices."
+                !peersLoaded -> "Checking paired devices…"
                 paired -> "Connected — $notesCount captures live in this vault."
                 else -> "Waiting — pair a device to start syncing."
             },
@@ -175,6 +191,18 @@ internal fun OnboardingSyncStep(
             variant = EssenciaButtonVariant.Primary,
             onClick = onOpenPairing,
         )
+        // Revisit mode has no top-right Skip (only Close), so an unpaired
+        // revisit user needs a quiet in-step Continue to reach Step 4
+        // (MCP). First launch keeps the shell Skip — no duplicate here.
+        if (revisit) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            EssenciaButton(
+                label = "Continue",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Ghost,
+                onClick = onContinue,
+            )
+        }
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
     // Backup restore is a real alternate path in both states

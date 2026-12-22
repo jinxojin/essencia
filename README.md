@@ -81,7 +81,7 @@ crates/essencia-core/          Shared Rust core (UniFFI-exposed)
   src/ffi/                     UniFFI boundary for Kotlin
   migrations/                  0001..0007 shared with desktop, 0008 sync, 0009 local search index
 crates/essencia-transport/     Sealed-byte transports (iroh P2P, mDNS LAN, blobs)
-crates/essencia-inference/     On-device AI (llama.cpp + whisper.cpp, Prompt v8c)
+crates/essencia-inference/     On-device AI (llama.cpp + whisper.cpp, Prompt v9c)
 crates/essencia-local-api/     Local HTTP + MCP endpoint (hyper, ADR-0105 + ADR-0106 scopes)
 crates/essencia-mobile-ffi/    Android bridge cdylib (records, whisper_dlopen, inference, transport, LocalApiHandle)
 crates/essencia-whisper-ffi/   whisper.cpp facade cdylib (dlopened, ADR-0008)

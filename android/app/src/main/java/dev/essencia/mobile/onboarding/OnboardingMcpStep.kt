@@ -262,7 +262,6 @@ internal fun OnboardingMcpStep(
                 modifier = Modifier.weight(1f),
                 onClick = { setBindMode(LocalApiBindMode.LOOPBACK) },
             )
-            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
             EssenciaPill(
                 label = "LAN / Tailscale",
                 selected = bindMode == LocalApiBindMode.LAN,

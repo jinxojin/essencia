@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes target the latest `0.3.x` release line on `master`. Older tags do not receive backports.
+Security fixes target the latest `0.6.x` release line on `master`. Older tags do not receive backports.
 
 ## Reporting a Vulnerability
 
@@ -21,3 +21,4 @@ Do **not** include personal captures, vault keys, pairing codes, or keystore cre
 - **Identity & keys:** Essencia wraps the device secret, vault key, and endpoint secret in AES-GCM under an Android Keystore key (`DeviceIdentityStore.kt`).
 - **Peer Sync:** Essencia encrypts end to end (`X25519` + `ChaCha20-Poly1305`) over `iroh` QUIC. Sync stays LAN-only unless the user opts into relay.
 - **Media & downloads:** Essencia checks synced blobs against their BLAKE3 content address on arrival. Essencia checks curated model downloads and self-update APKs against pinned SHA-256 digests before use or install.
+- **Local API:** Every request must present a Bearer token. Essencia rejects requests that carry an `Origin` header. Mutable scopes (`write`, `update`, `delete`) start off. Open Settings > Local API to change them.

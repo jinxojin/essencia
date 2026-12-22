@@ -124,6 +124,34 @@ class OnboardingLogicTest {
     }
 
     @Test
+    fun customSelectionSkipsTierDownload() {
+        // 2026-12-22 polish: selecting imported custom models flips the
+        // CTA to a plain "Continue" and never runs the tier installers;
+        // a tier selection with missing files still downloads first, and
+        // a fully installed tier reads "Continue".
+        assertFalse(
+            "custom selection never installs a tier",
+            onboardingCtaInstallsTier(usingCustom = true),
+        )
+        assertTrue(
+            "a tier selection keeps the tier installers",
+            onboardingCtaInstallsTier(usingCustom = false),
+        )
+        assertEquals(
+            "Continue",
+            onboardingCtaLabel(tierAlreadyInstalled = false, usingCustom = true),
+        )
+        assertEquals(
+            "Download & continue",
+            onboardingCtaLabel(tierAlreadyInstalled = false, usingCustom = false),
+        )
+        assertEquals(
+            "Continue",
+            onboardingCtaLabel(tierAlreadyInstalled = true, usingCustom = false),
+        )
+    }
+
+    @Test
     fun showOnFreshInstall() {
         assertTrue(shouldShowOnboarding(false, false, false))
     }
