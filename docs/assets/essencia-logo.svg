@@ -4,62 +4,59 @@
   <!-- Gray plumage, beak, legs, feet, and tail -->
   <g fill="#68686E">
     <!-- Row 0 -->
-    <circle cx="328" cy="64" r="9.5"/><circle cx="352" cy="64" r="9.5"/><circle cx="376" cy="64" r="9.5"/>
+    <circle cx="256.00" cy="52.00" r="9.5"/> <circle cx="280.00" cy="52.00" r="9.5"/> <circle cx="304.00" cy="52.00" r="9.5"/>
     <!-- Row 1 -->
-    <circle cx="304" cy="88" r="9.5"/><circle cx="328" cy="88" r="9.5"/><circle cx="376" cy="88" r="9.5"/><circle cx="400" cy="88" r="9.5"/>
+    <circle cx="232.00" cy="76.00" r="9.5"/> <circle cx="256.00" cy="76.00" r="9.5"/> <circle cx="304.00" cy="76.00" r="9.5"/> <circle cx="328.00" cy="76.00" r="9.5"/>
     <!-- Row 2 -->
-    <circle cx="280" cy="112" r="9.5"/><circle cx="304" cy="112" r="9.5"/><circle cx="328" cy="112" r="9.5"/><circle cx="352" cy="112" r="9.5"/><circle cx="376" cy="112" r="9.5"/><circle cx="400" cy="112" r="9.5"/><circle cx="424" cy="112" r="9.5"/>
+    <circle cx="208.00" cy="100.00" r="9.5"/> <circle cx="232.00" cy="100.00" r="9.5"/> <circle cx="256.00" cy="100.00" r="9.5"/> <circle cx="280.00" cy="100.00" r="9.5"/> <circle cx="304.00" cy="100.00" r="9.5"/> <circle cx="328.00" cy="100.00" r="9.5"/> <circle cx="352.00" cy="100.00" r="9.5"/>
     <!-- Row 3 -->
-    <circle cx="328" cy="136" r="9.5"/><circle cx="352" cy="136" r="9.5"/><circle cx="376" cy="136" r="9.5"/><circle cx="400" cy="136" r="9.5"/><circle cx="424" cy="136" r="9.5"/>
+    <circle cx="256.00" cy="124.00" r="9.5"/> <circle cx="280.00" cy="124.00" r="9.5"/> <circle cx="304.00" cy="124.00" r="9.5"/> <circle cx="328.00" cy="124.00" r="9.5"/> <circle cx="352.00" cy="124.00" r="9.5"/>
     <!-- Row 4 -->
-    <circle cx="328" cy="160" r="9.5"/><circle cx="352" cy="160" r="9.5"/><circle cx="376" cy="160" r="9.5"/><circle cx="400" cy="160" r="9.5"/><circle cx="424" cy="160" r="9.5"/><circle cx="448" cy="160" r="9.5"/>
+    <circle cx="256.00" cy="148.00" r="9.5"/> <circle cx="280.00" cy="148.00" r="9.5"/> <circle cx="304.00" cy="148.00" r="9.5"/> <circle cx="328.00" cy="148.00" r="9.5"/> <circle cx="352.00" cy="148.00" r="9.5"/> <circle cx="376.00" cy="148.00" r="9.5"/>
     <!-- Row 5 -->
-    <circle cx="352" cy="184" r="9.5"/><circle cx="376" cy="184" r="9.5"/><circle cx="400" cy="184" r="9.5"/><circle cx="424" cy="184" r="9.5"/><circle cx="448" cy="184" r="9.5"/>
+    <circle cx="280.00" cy="172.00" r="9.5"/> <circle cx="304.00" cy="172.00" r="9.5"/> <circle cx="328.00" cy="172.00" r="9.5"/> <circle cx="352.00" cy="172.00" r="9.5"/> <circle cx="376.00" cy="172.00" r="9.5"/>
     <!-- Row 6 -->
-    <circle cx="328" cy="208" r="9.5"/><circle cx="352" cy="208" r="9.5"/><circle cx="376" cy="208" r="9.5"/><circle cx="400" cy="208" r="9.5"/><circle cx="424" cy="208" r="9.5"/><circle cx="448" cy="208" r="9.5"/>
+    <circle cx="256.00" cy="196.00" r="9.5"/> <circle cx="280.00" cy="196.00" r="9.5"/> <circle cx="304.00" cy="196.00" r="9.5"/> <circle cx="328.00" cy="196.00" r="9.5"/> <circle cx="352.00" cy="196.00" r="9.5"/> <circle cx="376.00" cy="196.00" r="9.5"/>
     <!-- Row 7 -->
-    <circle cx="304" cy="232" r="9.5"/><circle cx="328" cy="232" r="9.5"/><circle cx="376" cy="232" r="9.5"/><circle cx="400" cy="232" r="9.5"/><circle cx="424" cy="232" r="9.5"/>
+    <circle cx="232.00" cy="220.00" r="9.5"/> <circle cx="256.00" cy="220.00" r="9.5"/> <circle cx="280.00" cy="220.00" r="9.5"/> <circle cx="328.00" cy="220.00" r="9.5"/> <circle cx="352.00" cy="220.00" r="9.5"/>
     <!-- Row 8 -->
-    <circle cx="208" cy="256" r="9.5"/><circle cx="232" cy="256" r="9.5"/><circle cx="280" cy="256" r="9.5"/><circle cx="304" cy="256" r="9.5"/><circle cx="328" cy="256" r="9.5"/>
+    <circle cx="136.00" cy="244.00" r="9.5"/> <circle cx="160.00" cy="244.00" r="9.5"/> <circle cx="208.00" cy="244.00" r="9.5"/> <circle cx="232.00" cy="244.00" r="9.5"/>
     <!-- Row 9 -->
-    <circle cx="208" cy="280" r="9.5"/><circle cx="232" cy="280" r="9.5"/><circle cx="256" cy="280" r="9.5"/><circle cx="280" cy="280" r="9.5"/>
+    <circle cx="136.00" cy="268.00" r="9.5"/> <circle cx="160.00" cy="268.00" r="9.5"/> <circle cx="184.00" cy="268.00" r="9.5"/> <circle cx="208.00" cy="268.00" r="9.5"/>
     <!-- Row 10 -->
-    <circle cx="184" cy="304" r="9.5"/><circle cx="208" cy="304" r="9.5"/><circle cx="232" cy="304" r="9.5"/><circle cx="256" cy="304" r="9.5"/>
+    <circle cx="112.00" cy="292.00" r="9.5"/> <circle cx="136.00" cy="292.00" r="9.5"/> <circle cx="160.00" cy="292.00" r="9.5"/> <circle cx="184.00" cy="292.00" r="9.5"/>
     <!-- Row 11 -->
-    <circle cx="184" cy="328" r="9.5"/><circle cx="208" cy="328" r="9.5"/><circle cx="232" cy="328" r="9.5"/>
-    <!-- Row 12 (tail + upper legs) -->
-    <circle cx="160" cy="352" r="9.5"/><circle cx="184" cy="352" r="9.5"/><circle cx="280" cy="352" r="9.5"/><circle cx="352" cy="352" r="9.5"/>
-    <!-- Row 13 (tail + mid legs) -->
-    <circle cx="136" cy="376" r="9.5"/><circle cx="160" cy="376" r="9.5"/><circle cx="280" cy="376" r="9.5"/><circle cx="352" cy="376" r="9.5"/>
-    <!-- Row 14 (tail + 1-grid curved lower legs) -->
-    <circle cx="112" cy="400" r="9.5"/><circle cx="136" cy="400" r="9.5"/><circle cx="304" cy="400" r="9.5"/><circle cx="376" cy="400" r="9.5"/>
-    <!-- Row 15 (tail + 7-dot feet) -->
-    <circle cx="88" cy="424" r="9.5"/><circle cx="112" cy="424" r="9.5"/>
-    <circle cx="280" cy="424" r="9.5"/><circle cx="304" cy="424" r="9.5"/><circle cx="328" cy="424" r="9.5"/><circle cx="352" cy="424" r="9.5"/><circle cx="376" cy="424" r="9.5"/><circle cx="400" cy="424" r="9.5"/><circle cx="424" cy="424" r="9.5"/>
-    <!-- Row 16 (tail tip) -->
-    <circle cx="64" cy="448" r="9.5"/><circle cx="88" cy="448" r="9.5"/>
+    <circle cx="112.00" cy="316.00" r="9.5"/> <circle cx="136.00" cy="316.00" r="9.5"/> <circle cx="160.00" cy="316.00" r="9.5"/>
+    <!-- Row 12 -->
+    <circle cx="88.00" cy="340.00" r="9.5"/> <circle cx="112.00" cy="340.00" r="9.5"/> <circle cx="208.00" cy="340.00" r="9.5"/> <circle cx="280.00" cy="340.00" r="9.5"/>
+    <!-- Row 13 -->
+    <circle cx="64.00" cy="364.00" r="9.5"/> <circle cx="88.00" cy="364.00" r="9.5"/> <circle cx="208.00" cy="364.00" r="9.5"/> <circle cx="280.00" cy="364.00" r="9.5"/>
+    <!-- Row 14 -->
+    <circle cx="40.00" cy="388.00" r="9.5"/> <circle cx="64.00" cy="388.00" r="9.5"/> <circle cx="232.00" cy="388.00" r="9.5"/> <circle cx="304.00" cy="388.00" r="9.5"/>
+    <!-- Row 15 -->
+    <circle cx="208.00" cy="412.00" r="9.5"/> <circle cx="232.00" cy="412.00" r="9.5"/> <circle cx="256.00" cy="412.00" r="9.5"/> <circle cx="280.00" cy="412.00" r="9.5"/> <circle cx="304.00" cy="412.00" r="9.5"/> <circle cx="328.00" cy="412.00" r="9.5"/> <circle cx="352.00" cy="412.00" r="9.5"/>
   </g>
 
   <!-- White eye, wing patch, and belly -->
   <g fill="#F5F5F7">
-    <!-- Eye -->
-    <circle cx="352" cy="88" r="9.5"/>
+    <!-- Row 1 -->
+    <circle cx="280.00" cy="76.00" r="9.5"/>
     <!-- Row 5 -->
-    <circle cx="280" cy="184" r="9.5"/><circle cx="304" cy="184" r="9.5"/><circle cx="328" cy="184" r="9.5"/>
+    <circle cx="208.00" cy="172.00" r="9.5"/> <circle cx="232.00" cy="172.00" r="9.5"/> <circle cx="256.00" cy="172.00" r="9.5"/>
     <!-- Row 6 -->
-    <circle cx="256" cy="208" r="9.5"/><circle cx="280" cy="208" r="9.5"/><circle cx="304" cy="208" r="9.5"/>
+    <circle cx="184.00" cy="196.00" r="9.5"/> <circle cx="208.00" cy="196.00" r="9.5"/> <circle cx="232.00" cy="196.00" r="9.5"/>
     <!-- Row 7 -->
-    <circle cx="232" cy="232" r="9.5"/><circle cx="256" cy="232" r="9.5"/><circle cx="280" cy="232" r="9.5"/><circle cx="352" cy="232" r="9.5"/><circle cx="448" cy="232" r="9.5"/>
+    <circle cx="160.00" cy="220.00" r="9.5"/> <circle cx="184.00" cy="220.00" r="9.5"/> <circle cx="208.00" cy="220.00" r="9.5"/> <circle cx="304.00" cy="220.00" r="9.5"/> <circle cx="376.00" cy="220.00" r="9.5"/>
     <!-- Row 8 -->
-    <circle cx="256" cy="256" r="9.5"/><circle cx="352" cy="256" r="9.5"/><circle cx="376" cy="256" r="9.5"/><circle cx="400" cy="256" r="9.5"/><circle cx="424" cy="256" r="9.5"/><circle cx="448" cy="256" r="9.5"/>
+    <circle cx="184.00" cy="244.00" r="9.5"/> <circle cx="256.00" cy="244.00" r="9.5"/> <circle cx="280.00" cy="244.00" r="9.5"/> <circle cx="304.00" cy="244.00" r="9.5"/> <circle cx="328.00" cy="244.00" r="9.5"/> <circle cx="352.00" cy="244.00" r="9.5"/> <circle cx="376.00" cy="244.00" r="9.5"/>
     <!-- Row 9 -->
-    <circle cx="304" cy="280" r="9.5"/><circle cx="328" cy="280" r="9.5"/><circle cx="352" cy="280" r="9.5"/><circle cx="376" cy="280" r="9.5"/><circle cx="400" cy="280" r="9.5"/><circle cx="424" cy="280" r="9.5"/>
+    <circle cx="232.00" cy="268.00" r="9.5"/> <circle cx="256.00" cy="268.00" r="9.5"/> <circle cx="280.00" cy="268.00" r="9.5"/> <circle cx="304.00" cy="268.00" r="9.5"/> <circle cx="328.00" cy="268.00" r="9.5"/> <circle cx="352.00" cy="268.00" r="9.5"/>
     <!-- Row 10 -->
-    <circle cx="280" cy="304" r="9.5"/><circle cx="304" cy="304" r="9.5"/><circle cx="328" cy="304" r="9.5"/><circle cx="352" cy="304" r="9.5"/><circle cx="376" cy="304" r="9.5"/><circle cx="400" cy="304" r="9.5"/>
+    <circle cx="208.00" cy="292.00" r="9.5"/> <circle cx="232.00" cy="292.00" r="9.5"/> <circle cx="256.00" cy="292.00" r="9.5"/> <circle cx="280.00" cy="292.00" r="9.5"/> <circle cx="304.00" cy="292.00" r="9.5"/> <circle cx="328.00" cy="292.00" r="9.5"/>
     <!-- Row 11 -->
-    <circle cx="256" cy="328" r="9.5"/><circle cx="280" cy="328" r="9.5"/><circle cx="304" cy="328" r="9.5"/><circle cx="328" cy="328" r="9.5"/><circle cx="352" cy="328" r="9.5"/><circle cx="376" cy="328" r="9.5"/>
+    <circle cx="184.00" cy="316.00" r="9.5"/> <circle cx="208.00" cy="316.00" r="9.5"/> <circle cx="232.00" cy="316.00" r="9.5"/> <circle cx="256.00" cy="316.00" r="9.5"/> <circle cx="280.00" cy="316.00" r="9.5"/> <circle cx="304.00" cy="316.00" r="9.5"/>
   </g>
 
   <!-- Red capture dot -->
-  <circle cx="256" cy="112" r="9.5" fill="#D71921"/>
+  <circle cx="184.00" cy="100.00" r="9.5" fill="#D71921"/>
 </svg>
