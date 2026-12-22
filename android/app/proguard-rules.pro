@@ -20,6 +20,14 @@
 # component kept explicitly for the same refactor-safety reason.
 -keep class dev.essencia.mobile.home.LiteRtEngineDriver { *; }
 -keep class dev.essencia.mobile.localapi.LocalApiService { *; }
+# litertlm-android 0.21.0 ships no consumer proguard.txt inside its AAR.
+# Without this rule R8 strips JNI-constructed/inspected members (confirmed
+# in release usage.txt: BenchmarkInfo.<init> + fields, SamplerConfig and
+# ThinkingConfig getters/fields, SpeculativeDecodingConfig), breaking
+# nativeConversationGetBenchmarkInfo() so v0.6.0 fell back to ~3x-lower
+# MTP chunk counting in the Engine check.
+-keep class com.google.ai.edge.litertlm.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**
 # Coroutine/generic signatures must survive for exception and state
 # machinery; ZXing's embedded scanner is reached by name from its
 # own activity/fragment classes.
