@@ -181,6 +181,20 @@ else
 fi
 
 # --- C4: gfxinfo janky frames (scripts/device-perf.sh) ----------------------
+# Reset cold-launch startup frames first, then drive one pass across the
+# four bottom tabs so C4 measures real interaction jank (RELEASE_GATE C6)
+# instead of one-time cold shader/class-init frames.
+adb_cmd shell dumpsys gfxinfo "$PKG" reset >/dev/null 2>&1 || true
+SIZE_LINE="$(adb_cmd shell wm size 2>/dev/null | tr -d '\r' | tail -n 1 || true)"
+SCR_W="$(printf '%s' "$SIZE_LINE" | grep -oE '[0-9]+x[0-9]+' | cut -d x -f 1 || true)"
+SCR_H="$(printf '%s' "$SIZE_LINE" | grep -oE '[0-9]+x[0-9]+' | cut -d x -f 2 || true)"
+if [ -n "${SCR_W:-}" ] && [ -n "${SCR_H:-}" ] && [ "$SCR_W" -gt 0 ] && [ "$SCR_H" -gt 0 ]; then
+    TAB_Y=$(( SCR_H * 956 / 1000 ))
+    for pct in 38 61 83 17; do
+        adb_cmd shell input tap $(( SCR_W * pct / 100 )) "$TAB_Y" >/dev/null 2>&1 || true
+        sleep 0.6
+    done
+fi
 
 PERF_OUT="$(mktemp "${PERF_DIR%/}/smoke-gfxinfo-XXXXXX.txt")"
 if scripts/device-perf.sh dump >"$PERF_OUT" 2>&1; then
