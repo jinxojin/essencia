@@ -221,15 +221,24 @@ internal fun OnboardingMcpStep(
         scopeUpdate = update
         scopeDelete = delete
         scopesApplied = true
+        // Reload at save time (2026-12-22 sync audit): the
+        // composition-entry snapshot could clobber port/bindMode fields
+        // changed elsewhere while this step was open.
         store.saveSettings(
-            settings.copy(
+            store.loadSettings().copy(
                 writeEnabled = write,
                 updateEnabled = update,
                 deleteEnabled = delete,
             ),
         )
-        if (status.running || status.starting) startServer(readOnly = false)
-        AppToasts.notify(context, "Permissions updated — server restarted")
+        if (status.running || status.starting) {
+            startServer(readOnly = false)
+            AppToasts.notify(context, "Permissions updated — server restarted")
+        } else {
+            // Server stopped: the flags persist and apply on the next
+            // start — never claim a restart that did not happen.
+            AppToasts.notify(context, "Permissions saved")
+        }
     }
 
     fun stopServer() {
