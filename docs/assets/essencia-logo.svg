@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Essencia">
+  <rect width="512" height="512" fill="#0B0B0C"/>
+
+  <!-- Gray plumage, beak, legs, feet, and tail -->
+  <g fill="#68686E">
+    <!-- Row 0 -->
+    <circle cx="328" cy="64" r="9.5"/><circle cx="352" cy="64" r="9.5"/><circle cx="376" cy="64" r="9.5"/>
+    <!-- Row 1 -->
+    <circle cx="304" cy="88" r="9.5"/><circle cx="328" cy="88" r="9.5"/><circle cx="376" cy="88" r="9.5"/><circle cx="400" cy="88" r="9.5"/>
+    <!-- Row 2 -->
+    <circle cx="280" cy="112" r="9.5"/><circle cx="304" cy="112" r="9.5"/><circle cx="328" cy="112" r="9.5"/><circle cx="352" cy="112" r="9.5"/><circle cx="376" cy="112" r="9.5"/><circle cx="400" cy="112" r="9.5"/><circle cx="424" cy="112" r="9.5"/>
+    <!-- Row 3 -->
+    <circle cx="328" cy="136" r="9.5"/><circle cx="352" cy="136" r="9.5"/><circle cx="376" cy="136" r="9.5"/><circle cx="400" cy="136" r="9.5"/><circle cx="424" cy="136" r="9.5"/>
+    <!-- Row 4 -->
+    <circle cx="328" cy="160" r="9.5"/><circle cx="352" cy="160" r="9.5"/><circle cx="376" cy="160" r="9.5"/><circle cx="400" cy="160" r="9.5"/><circle cx="424" cy="160" r="9.5"/><circle cx="448" cy="160" r="9.5"/>
+    <!-- Row 5 -->
+    <circle cx="352" cy="184" r="9.5"/><circle cx="376" cy="184" r="9.5"/><circle cx="400" cy="184" r="9.5"/><circle cx="424" cy="184" r="9.5"/><circle cx="448" cy="184" r="9.5"/>
+    <!-- Row 6 -->
+    <circle cx="328" cy="208" r="9.5"/><circle cx="352" cy="208" r="9.5"/><circle cx="376" cy="208" r="9.5"/><circle cx="400" cy="208" r="9.5"/><circle cx="424" cy="208" r="9.5"/><circle cx="448" cy="208" r="9.5"/>
+    <!-- Row 7 -->
+    <circle cx="304" cy="232" r="9.5"/><circle cx="328" cy="232" r="9.5"/><circle cx="376" cy="232" r="9.5"/><circle cx="400" cy="232" r="9.5"/><circle cx="424" cy="232" r="9.5"/>
+    <!-- Row 8 -->
+    <circle cx="208" cy="256" r="9.5"/><circle cx="232" cy="256" r="9.5"/><circle cx="280" cy="256" r="9.5"/><circle cx="304" cy="256" r="9.5"/><circle cx="328" cy="256" r="9.5"/>
+    <!-- Row 9 -->
+    <circle cx="208" cy="280" r="9.5"/><circle cx="232" cy="280" r="9.5"/><circle cx="256" cy="280" r="9.5"/><circle cx="280" cy="280" r="9.5"/>
+    <!-- Row 10 -->
+    <circle cx="184" cy="304" r="9.5"/><circle cx="208" cy="304" r="9.5"/><circle cx="232" cy="304" r="9.5"/><circle cx="256" cy="304" r="9.5"/>
+    <!-- Row 11 -->
+    <circle cx="184" cy="328" r="9.5"/><circle cx="208" cy="328" r="9.5"/><circle cx="232" cy="328" r="9.5"/>
+    <!-- Row 12 (tail + upper legs) -->
+    <circle cx="160" cy="352" r="9.5"/><circle cx="184" cy="352" r="9.5"/><circle cx="280" cy="352" r="9.5"/><circle cx="352" cy="352" r="9.5"/>
+    <!-- Row 13 (tail + mid legs) -->
+    <circle cx="136" cy="376" r="9.5"/><circle cx="160" cy="376" r="9.5"/><circle cx="280" cy="376" r="9.5"/><circle cx="352" cy="376" r="9.5"/>
+    <!-- Row 14 (tail + 1-grid curved lower legs) -->
+    <circle cx="112" cy="400" r="9.5"/><circle cx="136" cy="400" r="9.5"/><circle cx="304" cy="400" r="9.5"/><circle cx="376" cy="400" r="9.5"/>
+    <!-- Row 15 (tail + 7-dot feet) -->
+    <circle cx="88" cy="424" r="9.5"/><circle cx="112" cy="424" r="9.5"/>
+    <circle cx="280" cy="424" r="9.5"/><circle cx="304" cy="424" r="9.5"/><circle cx="328" cy="424" r="9.5"/><circle cx="352" cy="424" r="9.5"/><circle cx="376" cy="424" r="9.5"/><circle cx="400" cy="424" r="9.5"/><circle cx="424" cy="424" r="9.5"/>
+    <!-- Row 16 (tail tip) -->
+    <circle cx="64" cy="448" r="9.5"/><circle cx="88" cy="448" r="9.5"/>
+  </g>
+
+  <!-- White eye, wing patch, and belly -->
+  <g fill="#F5F5F7">
+    <!-- Eye -->
+    <circle cx="352" cy="88" r="9.5"/>
+    <!-- Row 5 -->
+    <circle cx="280" cy="184" r="9.5"/><circle cx="304" cy="184" r="9.5"/><circle cx="328" cy="184" r="9.5"/>
+    <!-- Row 6 -->
+    <circle cx="256" cy="208" r="9.5"/><circle cx="280" cy="208" r="9.5"/><circle cx="304" cy="208" r="9.5"/>
+    <!-- Row 7 -->
+    <circle cx="232" cy="232" r="9.5"/><circle cx="256" cy="232" r="9.5"/><circle cx="280" cy="232" r="9.5"/><circle cx="352" cy="232" r="9.5"/><circle cx="448" cy="232" r="9.5"/>
+    <!-- Row 8 -->
+    <circle cx="256" cy="256" r="9.5"/><circle cx="352" cy="256" r="9.5"/><circle cx="376" cy="256" r="9.5"/><circle cx="400" cy="256" r="9.5"/><circle cx="424" cy="256" r="9.5"/><circle cx="448" cy="256" r="9.5"/>
+    <!-- Row 9 -->
+    <circle cx="304" cy="280" r="9.5"/><circle cx="328" cy="280" r="9.5"/><circle cx="352" cy="280" r="9.5"/><circle cx="376" cy="280" r="9.5"/><circle cx="400" cy="280" r="9.5"/><circle cx="424" cy="280" r="9.5"/>
+    <!-- Row 10 -->
+    <circle cx="280" cy="304" r="9.5"/><circle cx="304" cy="304" r="9.5"/><circle cx="328" cy="304" r="9.5"/><circle cx="352" cy="304" r="9.5"/><circle cx="376" cy="304" r="9.5"/><circle cx="400" cy="304" r="9.5"/>
+    <!-- Row 11 -->
+    <circle cx="256" cy="328" r="9.5"/><circle cx="280" cy="328" r="9.5"/><circle cx="304" cy="328" r="9.5"/><circle cx="328" cy="328" r="9.5"/><circle cx="352" cy="328" r="9.5"/><circle cx="376" cy="328" r="9.5"/>
+  </g>
+
+  <!-- Red capture dot -->
+  <circle cx="256" cy="112" r="9.5" fill="#D71921"/>
+</svg>
