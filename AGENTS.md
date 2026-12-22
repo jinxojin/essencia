@@ -84,11 +84,27 @@ capabilities — record unknowns as unknown and stop.
      process-scoped scopes when a UI exits mid-save.
    - **Caller & behavior compatibility:** unchanged callers, error contracts,
      defaults, and security boundaries remain intact.
-9. **Release tags need a passed gate (hard stop).** Never run `git tag`
-   (annotated or bare) unless `scripts/release-gate.sh --full` exits 0 for the
-   exact SHA being tagged, and Gates D/E/F in `docs/RELEASE_GATE.md` are
-   satisfied. A failed or skipped gate row is not a pass — resolve or record it
-   first. Do not weaken a gate, threshold, or safety lock to make it pass.
+9. **Release tags need a passed gate + full on-device feature verification
+   (hard stop).** Never run `git tag` or push a `vX.Y.Z` tag (which triggers
+   the CI release build) unless ALL of the following pass for the exact SHA
+   being tagged:
+   - `scripts/release-gate.sh --full --release-build --pkg dev.essencia.mobile.debug`
+     exits 0 (Gate A + strict STE100 + Gate C debug verify + R8
+     `assembleRelease` + fresh `app-debug.apk` install onto
+     `dev.essencia.mobile.debug` + Gate B `adb-smoke` C0–C6 + ProGuard parity).
+   - **On-device changed-feature verification (Gate B2):** the delegate agent
+     enumerates every user-facing feature and fix in
+     `git log <prev-tag>..HEAD` and exercises each one live on the freshly
+     installed `dev.essencia.mobile.debug` build (never `dev.essencia.mobile`)
+     with observed UI/logcat evidence — launch smoke alone is **not** enough.
+     When inference, prompts, schema, model routing, `LiteRtEngineDriver`,
+     `CaptureProcessor`, or `AskVault` changed, pass `--fixtures` (both
+     `llama` and `litert` suites) so `C3-fixtures` runs too.
+   - Any feature that cannot be exercised on the connected device stays
+     `skip`/`unverified` with a concrete reason and must be surfaced to the
+     user before tagging.
+   - Gates D/E/F in `docs/RELEASE_GATE.md` are satisfied. Never weaken a gate,
+     threshold, or safety lock to make it pass.
 
 ## Delivery lifecycle (5 mandatory stages)
 
@@ -109,9 +125,13 @@ the usual cause of a regression that green tests miss.
    both clippy passes, the test set, `python3 scripts/gen_tokens.py --check`,
    `python3 scripts/check-ste100-docs.py`, and the Android/Paparazzi gates when
    `android/` or `src/ffi.rs` changed.
-5. **Pre-tag release gate.** `scripts/release-gate.sh --full` must exit 0
-   before any tag (rule 9). Attach the `/tmp/opencode/release-gate-<sha>.md`
-   report and log the run in `docs/DEVICE_VERIFICATION.md`.
+5. **Pre-tag release gate.** Before creating or pushing any `vX.Y.Z` tag
+   (before CI builds it), `scripts/release-gate.sh --full --release-build`
+   must exit 0 AND the delegate agent must complete Gate B2 (live on-device
+   verification of every feature/fix in `git log <prev-tag>..HEAD` on the
+   freshly installed `dev.essencia.mobile.debug` build — rule 9). Attach the
+   `/tmp/opencode/release-gate-<sha>.md` report and log both the gate table
+   and the per-feature matrix in `docs/DEVICE_VERIFICATION.md`.
 
 ### The six failure/edge states
 
@@ -314,11 +334,13 @@ python3 scripts/gen_tokens.py --check          # desktop TOKENS.toml parity
 python3 scripts/check-ste100-docs.py           # user-facing copy (ASD-STE100)
 ```
 
-`scripts/check-ste100-docs.py` runs `--report-only` until the staged copy
-rewrite lands (`.agents/skills/essencia-ste100-copy/SKILL.md` §6); it becomes
-strict with `scripts/release-gate.sh --ste100-strict`.
+`scripts/check-ste100-docs.py` is strict by default inside
+`scripts/release-gate.sh` (0 findings at HEAD; pass `--ste100-report-only`
+only when diagnosing a draft).
 
-Before any `git tag`, run `scripts/release-gate.sh --full` (rule 9; contract in
+Before any `git tag` (before CI builds the release), run
+`scripts/release-gate.sh --full --release-build` and complete Gate B2
+changed-feature on-device verification (rule 9; contract in
 `docs/RELEASE_GATE.md`).
 
 When touching `ffi.rs`, UniFFI bindings, or anything under `android/`:

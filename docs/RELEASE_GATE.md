@@ -24,15 +24,17 @@ Evidence rules:
 | Gate | What it proves | Automated | Owner |
 | --- | --- | --- | --- |
 | A | Host static correctness | `scripts/release-gate.sh --host` | script |
-| B | The app runs and stays clean on a device | `scripts/adb-smoke.sh` | script |
-| C | Android build, lint, JVM tests, screenshot goldens | `scripts/release-gate.sh` (Gate C) | script |
+| B | Fresh debug install runs cleanly + every changed feature verified live | `scripts/adb-smoke.sh` + Gate B2 matrix | script + delegate agent |
+| C | Android debug verify, lint, JVM tests, goldens (+ R8 release build) | `scripts/release-gate.sh` (Gate C) | script |
 | D | Physical behaviour no tooling can reach | human finger/ear pass | maintainer |
 | E | Docs and tag integrity | partial (`--tag`) | script + maintainer |
 | F | Shipped APK survived R8 | post-CI check | maintainer |
 
-`--full` runs A, B, and C. Gates D, E, and F are not in `--full` because
-they need a human or a CI run: D needs a finger, F needs the pushed tag.
-A tag may only be cut after D, E, and F are also satisfied.
+`--full` runs A, C (debug verify + optional R8 `--release-build`), fresh
+`.debug` install, and B (`adb-smoke`). **Before creating or pushing any
+`vX.Y.Z` tag (before CI builds it), the delegate agent must also complete
+Gate B2 (live on-device verification of every feature/fix since the prior
+tag on `dev.essencia.mobile.debug`).** Gates D, E, and F finish release sign-off.
 
 ## Gate A — host static gates
 
@@ -64,16 +66,12 @@ silence a warning with `#[allow(...)]` to pass this gate (`AGENTS.md` rule 3).
 desktop `design/TOKENS.toml`. Fix it by regenerating, then mirror the
 desktop change per the parity rule in `AGENTS.md`.
 
-### STE100 gate state (read this before flipping it)
+### STE100 gate state
 
-The staged copy rewrite is **not** complete. Until it lands, the script runs
-the linter with `--report-only`: findings print, and the gate still passes.
-That is deliberate — a strict gate on an unfinished rewrite would block every
-release for a reason unrelated to code health.
-
-Pass `--ste100-strict` to make STE100 findings fail Gate A. Flip it in
-**Commit 4** of the rewrite plan (`.agents/skills/essencia-ste100-copy/SKILL.md`
-§6), when the finding count reaches zero. Do not flip it earlier.
+The staged copy rewrite landed with `0` findings (`check-ste100-docs.py`).
+`scripts/release-gate.sh` now enforces STE100 **strictly by default**
+(exits non-zero on any finding). `--ste100-report-only` exists only for
+draft diagnostics and may never be used to pass a pre-tag release gate.
 
 ## Gate B — device smoke (C1–C6)
 
@@ -102,6 +100,36 @@ C3 reuses `tools/device_bench/run_fixtures.py`; C4 reuses
 `scripts/device-perf.sh dump`. C4 skips when the app is idle (no framestats),
 which is a `skip`, not a pass — drive the UI first, then re-run.
 
+### Gate B2 — changed-feature on-device verification (mandatory pre-tag)
+
+Automated launch/tab-switch smoke (`C0`–`C6`) catches crashes, jank, and
+leaks — **not** broken buttons, wrong states, or regressions in new features.
+Before creating or pushing any `vX.Y.Z` tag (before CI builds the release),
+the delegate agent must:
+
+1. **Enumerate the delta:** run `git log --oneline <prev-tag>..HEAD` and list
+   every user-facing feature, UI flow, edge state, and bug fix added or
+   changed in this release.
+2. **Test the exact commit on `dev.essencia.mobile.debug`:** `--full` installs
+   the freshly built `app-debug.apk` onto `*.debug` before `adb-smoke.sh`
+   (never test a stale APK, and **never** uninstall, clear, or overwrite
+   `dev.essencia.mobile`).
+3. **Exercise every changed flow live on-device:** tap/drive each feature over
+   ADB (including error/empty/cancel/revisit states and copy changes), capture
+   UI dumps/screenshots or logcat lines as evidence, and record each row in
+   `docs/DEVICE_VERIFICATION.md` (`pass`, `fail`, or `skip` with the exact
+   reason). Launch smoke alone is **never** a substitute for testing changed
+   features.
+4. **Run AI harness when inference/core/routing changed:** if any commit since
+   `<prev-tag>` touched `crates/essencia-inference/`, search/schema migrations,
+   prompts, `LiteRtEngineDriver.kt`, `CaptureProcessor.kt`, `AskVault*`, or
+   model routing, run `C3-fixtures` for **both** `llama.cpp`
+   (`--full --fixtures --suite llama`) and `LiteRT-LM`
+   (`scripts/adb-smoke.sh --pkg dev.essencia.mobile.debug --suite litert`).
+5. **Stop on any `fail` or unapproved `skip`:** do **not** run `git tag` or
+   push the tag to CI until every `fail` is fixed and re-verified, and any
+   physically untestable `skip` is explicitly surfaced to the maintainer.
+
 ### Safety lock (do not weaken this)
 
 `scripts/adb-smoke.sh` **never** runs `adb uninstall`, and runs `pm clear`
@@ -120,14 +148,15 @@ Runs inside `--full` / `--release-build`. Gradle always gets
 `-PessenciaAbis=arm64-v8a`, and `-Dorg.gradle.java.home` when a JDK 21 is
 configured (`$JAVA_HOME`, else `~/opt/jdk-21`).
 
-Debug verification (default):
+Debug verification (always runs on `--full` and `--release-build`):
 
 ```sh
 cd android && ./gradlew -PessenciaAbis=arm64-v8a \
   :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :app:verifyPaparazziDebug
 ```
 
-Release assemble (`--release-build`):
+Release assemble (added when `--release-build` is passed; **never** replaces
+the debug verification above):
 
 ```sh
 cd android && ./gradlew -PessenciaAbis=arm64-v8a :app:assembleRelease

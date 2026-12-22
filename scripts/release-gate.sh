@@ -14,17 +14,21 @@
 # Usage:
 #   scripts/release-gate.sh                 # Gate A only (fast)
 #   scripts/release-gate.sh --host          # same as no flag
-#   scripts/release-gate.sh --full          # A + B + C
-#   scripts/release-gate.sh --release-build # add release APK assemble
+#   scripts/release-gate.sh --full          # A + B + C; auto-installs the
+#                                           # fresh debug APK into *.debug
+#   scripts/release-gate.sh --release-build # ADD release APK assemble on
+#                                           # top of the debug verify
 #   scripts/release-gate.sh --device        # add Gate B (needs adb)
 #   scripts/release-gate.sh --pkg PKG       # package for Gate B
 #   scripts/release-gate.sh --tag v0.x.y    # Gate E tag integrity
+#   scripts/release-gate.sh --fixtures      # run C3 AI harness inside Gate B
+#   scripts/release-gate.sh --suite SUITE   # C3 suite: llama | litert
 #   scripts/release-gate.sh --signed-smoke  # note: signed install is physical
-#   scripts/release-gate.sh --ste100-strict # enforce STE100 (from Commit 4)
+#   scripts/release-gate.sh --ste100-strict # enforce STE100 (default ON)
+#   scripts/release-gate.sh --ste100-report-only # diagnostic override only
 #
-# STE100 policy: the staged copy rewrite is not complete, so the linter
-# runs --report-only by default and never fails Gate A. Pass
-# --ste100-strict once the rewrite lands (SKILL.md §6 Commit 4).
+# STE100 policy: strict by default (0 findings at HEAD). Use
+# --ste100-report-only only for draft diagnostics, never to pass a tag gate.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,7 +38,9 @@ MODE_HOST=0
 MODE_DEVICE=0
 MODE_RELEASE_BUILD=0
 MODE_FULL=0
-STE100_STRICT=0
+STE100_STRICT=1
+RUN_FIXTURES=0
+SUITE="llama"
 PKG="dev.essencia.mobile.debug"
 TAG=""
 SIGNED_SMOKE=0
@@ -91,8 +97,11 @@ while [ $# -gt 0 ]; do
         --release-build) MODE_RELEASE_BUILD=1; shift ;;
         --pkg)           [ $# -ge 2 ] || die "--pkg needs a value"; PKG="$2"; shift 2 ;;
         --tag)           [ $# -ge 2 ] || die "--tag needs a value"; TAG="$2"; shift 2 ;;
-        --signed-smoke)  SIGNED_SMOKE=1; shift ;;
-        --ste100-strict) STE100_STRICT=1; shift ;;
+        --signed-smoke)       SIGNED_SMOKE=1; shift ;;
+        --ste100-strict)      STE100_STRICT=1; shift ;;
+        --ste100-report-only) STE100_STRICT=0; shift ;;
+        --fixtures)           RUN_FIXTURES=1; shift ;;
+        --suite)              [ $# -ge 2 ] || die "--suite needs a value"; RUN_FIXTURES=1; SUITE="$2"; shift 2 ;;
         -h|--help)       sed -n '2,32p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *)               die "unknown argument: $1" ;;
     esac
@@ -105,7 +114,7 @@ if [ "$MODE_HOST" -eq 0 ] && [ "$MODE_DEVICE" -eq 0 ] && [ "$MODE_RELEASE_BUILD"
 fi
 
 printf 'release-gate: sha=%s pkg=%s\n' "$SHA" "$PKG"
-[ "$STE100_STRICT" -eq 1 ] && log "STE100: strict" || log "STE100: report-only (rewrite pending)"
+[ "$STE100_STRICT" -eq 1 ] && log "STE100: strict" || log "STE100: report-only (diagnostic override)"
 
 # --- Gate A: host static gates ---------------------------------------------
 
@@ -151,12 +160,14 @@ run_gate_c() {
     [ -n "$java_home_arg" ] && gradle_args+=("$java_home_arg")
     gradle_args+=(-PessenciaAbis=arm64-v8a)
 
+    # The debug verify always runs (Gate C contract: assembleDebug +
+    # lintDebug + testDebugUnitTest + Paparazzi). --release-build ADDS the
+    # R8 assembleRelease pass — it never replaces the debug verify.
+    run_check C "gradle-debug-verify" \
+        env bash -c "cd android && ./gradlew ${gradle_args[*]} :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :app:verifyPaparazziDebug"
     if [ "$MODE_RELEASE_BUILD" -eq 1 ]; then
         run_check C "gradle-assemble-release" \
             env bash -c "cd android && ./gradlew ${gradle_args[*]} :app:assembleRelease"
-    else
-        run_check C "gradle-debug-verify" \
-            env bash -c "cd android && ./gradlew ${gradle_args[*]} :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :app:verifyPaparazziDebug"
     fi
 }
 
@@ -202,7 +213,32 @@ run_gate_b() {
         note_row B "adb-smoke" "fail" "adb not on PATH"
         return
     fi
+    # Fresh-install guard (hard safety): only *.debug packages ever get an
+    # auto-install, so a signed dev.essencia.mobile install is never
+    # touched. Gate C just built this APK, so installing it first makes
+    # the smoke test the exact commit being gated.
+    if [ "$MODE_FULL" -eq 1 ] && [ "$MODE_DEVICE" -eq 1 ]; then
+        case "$PKG" in
+            *.debug)
+                local apk="android/app/build/outputs/apk/debug/app-debug.apk"
+                if [ -f "$apk" ] && adb install -r "$apk"; then
+                    note_row B "debug-install" "pass" \
+                        "installed $apk into $PKG"
+                else
+                    note_row B "debug-install" "fail" \
+                        "could not install $apk into $PKG"
+                fi
+                ;;
+            *)
+                note_row B "debug-install" "unverified" \
+                    "PKG is not *.debug — auto-install skipped (never touch a signed install)"
+                ;;
+        esac
+    fi
     local smoke_args=(--pkg "$PKG")
+    if [ "$RUN_FIXTURES" -eq 1 ]; then
+        smoke_args+=(--suite "$SUITE")
+    fi
     if ! scripts/adb-smoke.sh "${smoke_args[@]}"; then
         note_row B "adb-smoke" "fail" "adb-smoke.sh exited non-zero"
     else
@@ -244,7 +280,11 @@ run_gate_e() {
 # --- run --------------------------------------------------------------------
 
 [ "$MODE_HOST" -eq 1 ] && run_gate_a
-[ "$MODE_RELEASE_BUILD" -eq 1 ] && run_gate_c
+# Gate C runs for --full AND --release-build alike: the debug verify is
+# the gate contract, --release-build only adds the R8 pass on top.
+if [ "$MODE_FULL" -eq 1 ] || [ "$MODE_RELEASE_BUILD" -eq 1 ]; then
+    run_gate_c
+fi
 [ "$MODE_DEVICE" -eq 1 ] && run_gate_b
 # The keep-rule parity check is cheap grep work, so it always runs — it is
 # the only automated guard against the R8 class of release regression.
