@@ -22,8 +22,9 @@ use essencia_core::domain::{Capture, CaptureKind, SyncStamp, Task, TaskStatus};
 use essencia_core::ids::{DeviceId, EntityId};
 use essencia_core::workspace::Workspace;
 use essencia_local_api::{
-    LocalApiConfig, LocalApiError, LocalApiServer,
+    ClientActivityObserver, LocalApiConfig, LocalApiError, LocalApiServer,
     mutate::{MutationKind, MutationObserver},
+    sanitize_client_label,
     scopes::LocalApiScopes,
 };
 
@@ -164,6 +165,26 @@ async fn start_scoped(
         max_inline_blob_bytes: max_inline,
         scopes,
         observer,
+        client_observer: None,
+    };
+    LocalApiServer::start(ws, config).await.unwrap()
+}
+
+/// Start a server with a client-activity observer registered (ADR-0108
+/// phase 1 tests); scopes stay at the v1 read-only default.
+async fn start_with_client_observer(
+    ws: Arc<Workspace>,
+    blob_dir: PathBuf,
+    client_observer: Arc<dyn ClientActivityObserver>,
+) -> LocalApiServer {
+    let config = LocalApiConfig {
+        bind_addr: "127.0.0.1:0".parse().unwrap(),
+        bearer_token: TOKEN.to_string(),
+        blob_dir,
+        max_inline_blob_bytes: 2 * 1024 * 1024,
+        scopes: LocalApiScopes::default(),
+        observer: None,
+        client_observer: Some(client_observer),
     };
     LocalApiServer::start(ws, config).await.unwrap()
 }
@@ -2083,4 +2104,179 @@ async fn mcp_mutation_tools_follow_the_same_scope_rules() {
         json!(["read", "write"])
     );
     server.shutdown().await.unwrap();
+}
+
+// ---------------------------------------------------------------------
+// ADR-0108 phase 1: post-auth client activity observer.
+// ---------------------------------------------------------------------
+
+/// Records every client-activity notification as `(name, surface)`.
+#[derive(Default)]
+struct ClientRecordingObserver {
+    events: std::sync::Mutex<Vec<(String, String)>>,
+}
+
+impl ClientRecordingObserver {
+    fn snapshot(&self) -> Vec<(String, String)> {
+        self.events.lock().unwrap().clone()
+    }
+}
+
+impl ClientActivityObserver for ClientRecordingObserver {
+    fn on_client_activity(&self, client_name: &str, surface: &str) {
+        self.events
+            .lock()
+            .unwrap()
+            .push((client_name.to_string(), surface.to_string()));
+    }
+}
+
+#[tokio::test]
+async fn mcp_initialize_reports_client_info_name() {
+    let ws = workspace();
+    let observer = Arc::new(ClientRecordingObserver::default());
+    let server = start_with_client_observer(
+        Arc::clone(&ws),
+        TempBlobDir::new().path(),
+        Arc::clone(&observer) as Arc<dyn ClientActivityObserver>,
+    )
+    .await;
+    let addr = server.local_addr();
+    let response = request(
+        addr,
+        hyper::Request::post("/mcp")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Full::new(Bytes::from(
+                r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"opencode"}}}"#,
+            )))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        observer.snapshot(),
+        vec![("opencode".to_string(), "mcp".to_string())]
+    );
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn mcp_methods_report_sanitized_user_agent_fallback() {
+    let ws = workspace();
+    let observer = Arc::new(ClientRecordingObserver::default());
+    let server = start_with_client_observer(
+        Arc::clone(&ws),
+        TempBlobDir::new().path(),
+        Arc::clone(&observer) as Arc<dyn ClientActivityObserver>,
+    )
+    .await;
+    let addr = server.local_addr();
+    // No `clientInfo`: the sanitized User-Agent product token wins.
+    let response = request(
+        addr,
+        hyper::Request::post("/mcp")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::USER_AGENT, "opencode 1.2.3")
+            .body(Full::new(Bytes::from(
+                r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#,
+            )))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        observer.snapshot(),
+        vec![("opencode".to_string(), "mcp".to_string())]
+    );
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn rest_success_reports_sanitized_user_agent() {
+    let ws = workspace();
+    let observer = Arc::new(ClientRecordingObserver::default());
+    let server = start_with_client_observer(
+        Arc::clone(&ws),
+        TempBlobDir::new().path(),
+        Arc::clone(&observer) as Arc<dyn ClientActivityObserver>,
+    )
+    .await;
+    let addr = server.local_addr();
+    let response = request(
+        addr,
+        hyper::Request::get("/v1/health")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::USER_AGENT, "curl/8.7.1")
+            .body(Full::new(Bytes::new()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        observer.snapshot(),
+        vec![("curl".to_string(), "rest".to_string())]
+    );
+    server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn client_observer_never_fires_on_rejected_requests() {
+    let ws = workspace();
+    let observer = Arc::new(ClientRecordingObserver::default());
+    let server = start_with_client_observer(
+        Arc::clone(&ws),
+        TempBlobDir::new().path(),
+        Arc::clone(&observer) as Arc<dyn ClientActivityObserver>,
+    )
+    .await;
+    let addr = server.local_addr();
+
+    // No Authorization header: 401, no observer event.
+    let anon = get_anon(addr, "/v1/health").await;
+    assert_eq!(anon.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(observer.snapshot().len(), 0);
+
+    // Browser Origin (even with a valid token): 403, no observer event.
+    let origin = request(
+        addr,
+        hyper::Request::get("/v1/health")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::ORIGIN, "http://localhost")
+            .body(Full::new(Bytes::new()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(origin.status(), StatusCode::FORBIDDEN);
+    assert_eq!(observer.snapshot().len(), 0);
+
+    // Authenticated non-2xx (unrouted path): 404, no observer event.
+    let missing = get(addr, "/v1/does-not-exist").await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(observer.snapshot().len(), 0);
+
+    server.shutdown().await.unwrap();
+}
+
+#[test]
+fn sanitize_client_label_strips_controls_and_caps_length() {
+    // Control characters are stripped before token extraction.
+    assert_eq!(
+        sanitize_client_label("  cu\u{7}rl/8.7.1  ", "fallback"),
+        "curl"
+    );
+    // The first product token wins: everything before `/` or whitespace.
+    assert_eq!(
+        sanitize_client_label("opencode 1.2.3", "fallback"),
+        "opencode"
+    );
+    // Hard cap of 64 chars.
+    let long = "a".repeat(100);
+    assert_eq!(sanitize_client_label(&long, "fallback").chars().count(), 64);
+    // Empty, blank, control-only, and separator-only input fall back.
+    assert_eq!(sanitize_client_label("", "fallback"), "fallback");
+    assert_eq!(sanitize_client_label("   ", "fallback"), "fallback");
+    assert_eq!(sanitize_client_label("\u{1}\u{2}", "fallback"), "fallback");
+    assert_eq!(sanitize_client_label("/8.7.1", "fallback"), "fallback");
 }

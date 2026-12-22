@@ -22,7 +22,7 @@ use essencia_core::ffi::{CoreError, CoreHandle};
 use essencia_core::workspace::Workspace;
 use essencia_local_api::mutate::{MutationKind, MutationObserver};
 use essencia_local_api::scopes::LocalApiScopes;
-use essencia_local_api::{LocalApiConfig, LocalApiServer};
+use essencia_local_api::{ClientActivityObserver, LocalApiConfig, LocalApiServer};
 use tokio::runtime::Runtime;
 
 use crate::failure;
@@ -89,6 +89,29 @@ impl MutationObserver for ObserverBridge {
             MutationKind::Collection => LocalApiMutationKindFfi::Collection,
         };
         self.0.on_mutation(kind);
+    }
+}
+
+/// Shell-side observer for authenticated client activity (ADR-0108
+/// phase 1). Fired strictly after the Bearer/Origin guards pass —
+/// never on 401/403/rejected Origin. Implementations must not block:
+/// the call runs on the local API's tokio runtime. Callbacks receive
+/// only a sanitized client label and the surface (`"mcp"`/`"rest"`) —
+/// never tokens, headers, bodies, or payloads.
+#[uniffi::export(with_foreign)]
+pub trait LocalApiClientObserver: Send + Sync {
+    /// One authenticated client request on one surface.
+    fn on_client_activity(&self, client_name: String, surface: String);
+}
+
+/// Adapts the Kotlin [`LocalApiClientObserver`] to the crate's
+/// [`ClientActivityObserver`] trait (the crate cannot depend on uniffi).
+struct ClientObserverBridge(Arc<dyn LocalApiClientObserver>);
+
+impl ClientActivityObserver for ClientObserverBridge {
+    fn on_client_activity(&self, client_name: &str, surface: &str) {
+        self.0
+            .on_client_activity(client_name.to_string(), surface.to_string());
     }
 }
 
@@ -180,13 +203,16 @@ impl LocalApiHandle {
             blob_dir,
             LocalApiScopesFfi::default(),
             None,
+            None,
         )
     }
 
     /// Like [`Self::start`] but opts into the ADR-0106 mutable scopes
     /// (each default OFF) and registers the shell's committed-mutation
-    /// observer (`None` = no observer). Scope decisions are fixed for
-    /// the server's lifetime; changing them restarts the server.
+    /// observer (`None` = no observer). `client_observer` (ADR-0108
+    /// phase 1) receives sanitized client-activity notifications after
+    /// auth (`None` = no observer). Scope decisions are fixed for the
+    /// server's lifetime; changing them restarts the server.
     pub fn start_with_scopes(
         &self,
         bind_addr: String,
@@ -194,6 +220,7 @@ impl LocalApiHandle {
         blob_dir: String,
         scopes: LocalApiScopesFfi,
         observer: Option<Arc<dyn LocalApiMutationObserver>>,
+        client_observer: Option<Arc<dyn LocalApiClientObserver>>,
     ) -> Result<(), CoreError> {
         if bearer_token.chars().count() < MIN_TOKEN_LEN {
             return Err(failure("bearer token must be at least 16 characters"));
@@ -215,6 +242,9 @@ impl LocalApiHandle {
         let config = LocalApiConfig {
             observer: observer
                 .map(|observer| Arc::new(ObserverBridge(observer)) as Arc<dyn MutationObserver>),
+            client_observer: client_observer.map(|observer| {
+                Arc::new(ClientObserverBridge(observer)) as Arc<dyn ClientActivityObserver>
+            }),
             ..LocalApiConfig::new(addr, bearer_token, blob_dir).with_scope(scopes)
         };
         let server = runtime
@@ -470,6 +500,7 @@ mod tests {
                     delete: false,
                 },
                 Some(Arc::clone(&recorder) as Arc<dyn LocalApiMutationObserver>),
+                None,
             )
             .unwrap();
         let status = handle.status();
@@ -510,6 +541,53 @@ mod tests {
         assert!(response.contains("scope_disabled"));
         assert_eq!(lock(&recorder.kinds).len(), 1);
 
+        handle.stop().unwrap();
+    }
+
+    /// Records every client-activity notification (Rust-side
+    /// implementation of the foreign callback trait).
+    #[derive(Default)]
+    struct ClientRecorder {
+        events: Mutex<Vec<(String, String)>>,
+    }
+
+    impl LocalApiClientObserver for ClientRecorder {
+        fn on_client_activity(&self, client_name: String, surface: String) {
+            lock(&self.events).push((client_name, surface));
+        }
+    }
+
+    #[test]
+    fn client_observer_fires_for_mcp_initialize_over_tcp() {
+        let handle = new_local_api_handle(core());
+        let recorder = Arc::new(ClientRecorder::default());
+        let token = generate_local_api_token();
+        handle
+            .start_with_scopes(
+                "127.0.0.1:0".to_string(),
+                token.clone(),
+                temp_blob_dir("client-observer"),
+                LocalApiScopesFfi::default(),
+                None,
+                Some(Arc::clone(&recorder) as Arc<dyn LocalApiClientObserver>),
+            )
+            .unwrap();
+        let addr = handle.local_addr();
+        let response = raw_exchange(
+            &addr,
+            &token,
+            "POST",
+            "/mcp",
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"opencode"}}}"#,
+        );
+        assert!(
+            response.starts_with("HTTP/1.1 200"),
+            "expected 200, got: {response}"
+        );
+        assert_eq!(
+            lock(&recorder.events).clone(),
+            vec![("opencode".to_string(), "mcp".to_string())]
+        );
         handle.stop().unwrap();
     }
 }

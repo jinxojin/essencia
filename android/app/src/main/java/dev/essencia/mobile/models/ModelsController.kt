@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +26,11 @@ import uniffi.essencia_mobile.TransportHandle
 /** Name of the dedicated preset carrying the active Whisper
  *  (speech) selection — the Speech card activates it internally. */
 internal const val SPEECH_PRESET_NAME = "Speech"
+
+/** Whisper base catalog id queued by [ModelsController.installStandardTier]
+ *  (ADR-0108 phase 3 onboarding entry point): the Lite pack's speech
+ *  model (ModelCatalog "whisper-base-q5"). */
+internal const val STANDARD_TIER_SPEECH_MODEL_ID = "whisper-base-q5"
 
 /** Display name for a slot ref (catalog id or `custom:<file>`), or
  *  "Not set" — shared by the speech row and file lists. */
@@ -150,7 +156,29 @@ data class ModelsUiState(
     /** Mono "Customised"/"Advanced" status for the engine Details toggle —
       *  computed on the IO dispatcher like [modelDirUsageLabel]. */
     val detailsStatusLabel: String = "Advanced",
-)
+) {
+    /** Live download readout for a single progress chrome: the built-in
+     *  LiteRT bundle download wins when both channels are somehow live,
+     *  else the queued model download. Null when nothing downloads.
+     *  Pure snapshot derivation — never disk IO. */
+    val activeDownloadProgress: Float?
+        get() = when {
+            litertDownloading -> litertProgress
+            downloadingId != null -> downloadProgress
+            else -> null
+        }
+
+    /** Display name of whatever [activeDownloadProgress] tracks (the
+     *  LiteRT bundle label, then the catalog display name with the raw
+     *  id fallback); null when nothing downloads. */
+    val activeDownloadLabel: String?
+        get() = when {
+            litertDownloading -> LiteRtPreset.LABEL
+            downloadingId != null ->
+                ModelCatalog.modelById(downloadingId)?.displayName ?: downloadingId
+            else -> null
+        }
+}
 
 /**
  * Applies a configuration switch and re-reads the per-config bench
@@ -182,7 +210,10 @@ internal fun ModelsUiState.canAutoBench(hasTransport: Boolean): Boolean =
 class ModelsController(
     context: Context,
     private val scope: CoroutineScope,
-    private val transport: TransportHandle?,
+    /** Live transport getter (the scaffold owns the null -> opened
+     *  workspace transition): read at bench time, never captured once
+     *  by a remembered controller. */
+    private val transport: () -> TransportHandle?,
     private val onActiveConfigChange: () -> Unit,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
@@ -393,11 +424,86 @@ class ModelsController(
     private fun packFileName(pack: ModelPack): String =
         pack.forTask(ModelTask.TEXT)?.fileName ?: ""
 
+    /** Activate the Lite tier from onboarding (ADR-0108 phase 4 fix):
+      *  [usePack] no-ops when pack:lite is already the fresh-install
+      *  default, which silently dropped Step 1's download — this entry
+      *  point always queues the pack's missing files. Same routing and
+      *  calibration rules as [usePack]: a real switch resets the bench
+      *  calibration, an already-active Lite tier keeps it. */
+    fun installLiteTier() {
+        val pack = ModelCatalog.packById("lite") ?: return
+        val newKey = "pack:${pack.id}"
+        val previousKey = state.value.activeTextModelKey
+        registry.selectedPackId = pack.id
+        EngineConfigStore.routeEngineForModelFile(appContext, packFileName(pack))
+        resetBenchCalibrationIfNeeded(previousKey, newKey)
+        _state.update {
+            it.withConfigRefresh(
+                activeConfigKey = registry.activeConfigKey,
+                benchSummary = registry.benchSummary,
+                selectedPackId = pack.id,
+            ).copy(activeTextModelKey = newKey)
+        }
+        onActiveConfigChange()
+        scope.launch {
+            val missing = withContext(ioDispatcher) {
+                pack.models.filter { !ModelsDiskProbe.isInstalled(it, modelsDir) }
+            }
+            if (missing.isNotEmpty()) {
+                startDownloads(missing, "${pack.displayName} pack is ready.")
+            } else {
+                maybeAutoBench()
+            }
+            refreshInstalledModels()
+        }
+    }
+
     /** Activate the Recommended tier: the built-in Gemma 4 E2B bundle.
       *  Persists the LiteRT-LM engine + built-in bundle selection via
       *  the deterministic router; the registry config (llama fallback
       *  path) stays untouched. No-op on re-select. */
     fun useRecommendedTier() = useLitertBundle(LiteRtPreset.ID)
+
+    /** One-tap Standard tier (ADR-0108 phase 3 onboarding entry point):
+     *  activates the Recommended bundle, downloads the built-in bundle
+     *  when missing, then downloads the Lite pack's Whisper base when
+     *  missing — strictly sequential (ADR-0032 one-at-a-time) so both
+     *  progress channels stay honest. An already-running download is
+     *  left intact and the remainder of the tier is skipped for this
+     *  call (the onboarding surface gates its button while busy). */
+    fun installStandardTier() {
+        useRecommendedTier()
+        scope.launch {
+            // Live probe, not the snapshot flag (ADR-0108 phase 4 fix):
+            // refreshInstalledModels is async, so the state can lag the
+            // disk — a bundle already at its exact pinned size must skip
+            // the download.
+            val bundleInstalled = withContext(ioDispatcher) {
+                val file = LiteRtPreset.modelFile(modelsDir)
+                file.isFile && file.length() == LiteRtPreset.SIZE_BYTES
+            }
+            if (!bundleInstalled) {
+                val litertJob = downloadLitertBuiltin() ?: return@launch
+                litertJob.join()
+                // Never chain Whisper (or announce "Standard tier is
+                // ready.") if the bundle download was cancelled, failed,
+                // or left anything but the exact-size bundle on disk.
+                val bundleReady = !cancelFlag.get() &&
+                    withContext(ioDispatcher) {
+                        val file = LiteRtPreset.modelFile(modelsDir)
+                        file.isFile && file.length() == LiteRtPreset.SIZE_BYTES
+                    }
+                if (!bundleReady) return@launch
+            }
+            val whisper = ModelCatalog.modelById(STANDARD_TIER_SPEECH_MODEL_ID)
+                ?: return@launch
+            val whisperInstalled = withContext(ioDispatcher) {
+                ModelsDiskProbe.isInstalled(whisper, modelsDir)
+            }
+            if (whisperInstalled) return@launch
+            startDownloads(listOf(whisper), "Standard tier is ready.")
+        }
+    }
 
     /** Activate a `.litertlm` bundle (built-in id or an imported
       *  file name) as the text model: engine routes to LiteRT-LM
@@ -593,13 +699,15 @@ class ModelsController(
 
     /** Download the built-in Gemma 4 E2B bundle: checksum-verified,
       *  `.part` + resume, honest progress (the retired experimental
-      *  card's exact download chrome). */
-    fun downloadLitertBuiltin() {
-        if (_state.value.litertDownloading) return
+      *  card's exact download chrome). Returns the download job so
+      *  sequential callers ([installStandardTier]) can join it, or
+      *  null when a bundle download is already running. */
+    fun downloadLitertBuiltin(): Job? {
+        if (_state.value.litertDownloading) return null
         cancelFlag.set(false)
         _state.update { it.copy(litertDownloading = true, litertProgress = 0f) }
         val modelFile = LiteRtPreset.modelFile(modelsDir)
-        scope.launch {
+        return scope.launch {
             try {
                 val needed = withContext(ioDispatcher) {
                     (
@@ -947,7 +1055,7 @@ class ModelsController(
 
     /** Runs the engine check against the active config's text model. */
     fun runEngineCheck() {
-        val currentTransport = transport ?: return
+        val currentTransport = transport() ?: return
         if (_state.value.benchRunning) return
         _state.update { it.copy(benchRunning = true) }
         // Global toast floats above the dock for the whole run
@@ -1004,7 +1112,7 @@ class ModelsController(
      * engine. No-op without transport or an installed text model.
      */
     private fun maybeAutoBench() {
-        if (!_state.value.canAutoBench(hasTransport = transport != null)) return
+        if (!_state.value.canAutoBench(hasTransport = transport() != null)) return
         scope.launch {
             val ready = withContext(ioDispatcher) {
                 registry.resolvedModelPath(ModelTask.TEXT) != null

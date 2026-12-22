@@ -1,0 +1,370 @@
+package dev.essencia.mobile.onboarding
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import dev.essencia.mobile.components.AppToasts
+import dev.essencia.mobile.components.EssenciaBanner
+import dev.essencia.mobile.components.EssenciaBannerTone
+import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaDivider
+import dev.essencia.mobile.components.EssenciaPill
+import dev.essencia.mobile.components.EssenciaPillRow
+import dev.essencia.mobile.components.EssenciaSectionLabel
+import dev.essencia.mobile.components.EssenciaStatusChip
+import dev.essencia.mobile.components.EssenciaSwitch
+import dev.essencia.mobile.localapi.LocalApiBindMode
+import dev.essencia.mobile.localapi.LocalApiRules
+import dev.essencia.mobile.localapi.LocalApiService
+import dev.essencia.mobile.localapi.LocalApiStateHolder
+import dev.essencia.mobile.localapi.LocalApiStore
+import dev.essencia.mobile.setup.SettingsCardDescription
+import dev.essencia.mobile.setup.SettingsCardTitle
+import dev.essencia.mobile.setup.SettingsMonoPanel
+import dev.essencia.mobile.theme.EssenciaSpacing
+import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.EssenciaTypeSizes
+
+/**
+ * Step 4 — Local API / MCP (ADR-0108 phase 4): explicitly optional. The
+ * server runs read-only — the start intent carries EXTRA_READ_ONLY, so
+ * the persisted ADR-0106 scope flags are never mutated from the tour (a
+ * revisit owner's enabled scopes stay untouched). Bind pills pick
+ * loopback vs LAN for this start only; the URL/token copy pair and the
+ * live "clients seen" badge ([LocalApiStateHolder] client activity) are
+ * the honest surface. Finish is the step's one Execute; the shell's exit
+ * safety stops a server this step started when no client ever connected.
+ */
+@Composable
+internal fun OnboardingMcpStep(
+    mcpStarted: MutableState<Boolean>,
+    onFinish: () -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val status by LocalApiStateHolder.status.collectAsState()
+    val store = remember(context) { LocalApiStore(context) }
+    // Read-only use of the persisted config: the tour never writes it.
+    val settings = remember { store.loadSettings() }
+    var bindMode by remember { mutableStateOf(settings.bindMode) }
+    var token by remember { mutableStateOf(store.loadToken()) }
+    var localAddresses by remember { mutableStateOf(emptyList<LocalApiRules.DetectedIpv4>()) }
+    var resumeTick by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Zero-permission host discovery refreshes on resume and bind-mode
+    // changes; failure degrades honestly to the clear placeholder.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(bindMode, resumeTick) {
+        localAddresses = withContext(Dispatchers.IO) {
+            LocalApiRules.detectLocalIpv4Entries()
+        }
+    }
+
+    // The service generates + persists the bearer token on first start;
+    // reload once it is running (SettingsLocalApiPage pattern).
+    LaunchedEffect(status.running) {
+        if (status.running && token == null) {
+            token = store.loadToken()
+        }
+    }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { /* no dead end: the server runs regardless */ }
+
+    fun startServer() {
+        mcpStarted.value = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        ContextCompat.startForegroundService(
+            context,
+            Intent(context, LocalApiService::class.java)
+                .putExtra(LocalApiService.EXTRA_BIND_MODE, bindMode.name)
+                .putExtra(LocalApiService.EXTRA_READ_ONLY, true),
+        )
+    }
+
+    fun stopServer() {
+        // The tour no longer owns a server once stopped (ADR-0108
+        // phase 4 fix) — the exit safety must never stop one the owner
+        // shut down here.
+        mcpStarted.value = false
+        if (status.running || status.starting) {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, LocalApiService::class.java)
+                    .setAction(LocalApiService.ACTION_STOP),
+            )
+        }
+    }
+
+    fun setBindMode(mode: LocalApiBindMode) {
+        bindMode = mode
+        // A running server restarts in place with the new bind, still
+        // read-only; the persisted config is untouched either way.
+        if (status.running || status.starting) startServer()
+    }
+
+    val isLan = bindMode == LocalApiBindMode.LAN
+    val selectedHost = LocalApiRules.snippetHostFromEntries(bindMode, localAddresses)
+    val endpointUrl = LocalApiRules.mcpEndpointUrl(selectedHost, settings.port)
+    val alternateHost = if (isLan) {
+        LocalApiRules.alternateLanHostFromEntries(localAddresses, selectedHost)
+    } else {
+        null
+    }
+    val agentPrompt = LocalApiRules.agentSetupPrompt(
+        endpointUrl = endpointUrl,
+        port = settings.port,
+        scopesLabel = LocalApiRules.scopeChipLabel(false, false, false),
+        isLan = isLan,
+    )
+
+    EssenciaSectionLabel("OPTIONAL")
+    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+    SettingsCardTitle("Local API (MCP)")
+    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+    SettingsCardDescription(
+        "Serve your vault to MCP clients and local tools. This step " +
+            "runs a read-only server — clients can read, never create, " +
+            "change, or delete.",
+    )
+    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+
+    EssenciaCard(padding = EssenciaSpacing.md) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Run read-only server",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "Foreground service with a Stop action; it " +
+                        "never starts by itself.",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                )
+            }
+            Spacer(modifier = Modifier.width(EssenciaSpacing.md))
+            EssenciaSwitch(
+                checked = status.running || status.starting,
+                enabled = !status.starting,
+                contentDescription = "Run read-only server",
+                onCheckedChange = { enabled ->
+                    if (enabled) startServer() else stopServer()
+                },
+            )
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaPillRow {
+            EssenciaPill(
+                label = "Loopback",
+                selected = bindMode == LocalApiBindMode.LOOPBACK,
+                modifier = Modifier.weight(1f),
+                onClick = { setBindMode(LocalApiBindMode.LOOPBACK) },
+            )
+            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+            EssenciaPill(
+                label = "LAN / Tailscale",
+                selected = bindMode == LocalApiBindMode.LAN,
+                modifier = Modifier.weight(1f),
+                onClick = { setBindMode(LocalApiBindMode.LAN) },
+            )
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        Text(
+            text = if (bindMode == LocalApiBindMode.LOOPBACK) {
+                "Only this phone can reach it. From a computer: " +
+                    "adb forward tcp:${settings.port} tcp:${settings.port}"
+            } else {
+                "Any device on the network can attempt a connection — " +
+                    "use only on trusted Wi-Fi or Tailscale."
+            },
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.small,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        when {
+            status.error != null -> EssenciaBanner(
+                message = status.error!!,
+                tone = EssenciaBannerTone.Error,
+                onDismiss = {
+                    LocalApiStateHolder.set(status.copy(error = null))
+                },
+            )
+            status.starting -> Text(
+                text = "Starting…",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            status.running -> Text(
+                text = "Listening on ${status.bindAddr} · " +
+                    status.scopes.joinToString(" · ") { it.uppercase() },
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+            else -> Text(
+                text = "Stopped",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+        }
+        val client = status.lastConnectedClient
+        if (client != null) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaStatusChip(
+                label = "CLIENT: ${client.clientName} · ${client.surface}",
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    EssenciaCard(padding = EssenciaSpacing.md) {
+        Text(
+            text = "MCP endpoint",
+            color = colors.textPrimary,
+            fontSize = EssenciaTypeSizes.body,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        SettingsMonoPanel(endpointUrl)
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        Text(
+            text = "Copy this setup prompt into your MCP agent. Paste the " +
+                "token separately when it asks — the prompt never contains " +
+                "the token.",
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.small,
+        )
+        if (alternateHost != null) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            Text(
+                text = "Alternate: $alternateHost",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (isLan && selectedHost == LocalApiRules.LAN_HOST_PLACEHOLDER) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            Text(
+                text = "No LAN or Tailscale address is visible yet. Connect " +
+                    "to the network, then return to this step.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        EssenciaButton(
+            label = "Copy prompt for agent",
+            modifier = Modifier.fillMaxWidth(),
+            variant = EssenciaButtonVariant.Secondary,
+            onClick = {
+                clipboard.setText(AnnotatedString(agentPrompt))
+                AppToasts.notify(context, "Agent setup prompt copied")
+            },
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        Row(horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md)) {
+            EssenciaButton(
+                label = "Copy URL",
+                modifier = Modifier.weight(1f),
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = {
+                    clipboard.setText(AnnotatedString(endpointUrl))
+                    AppToasts.notify(context, "Endpoint URL copied")
+                },
+            )
+            EssenciaButton(
+                label = "Copy token",
+                modifier = Modifier.weight(1f),
+                variant = EssenciaButtonVariant.Secondary,
+                enabled = token != null,
+                onClick = {
+                    token?.let {
+                        clipboard.setText(AnnotatedString(it))
+                        AppToasts.notify(context, "Token copied")
+                    }
+                },
+            )
+        }
+        if (token == null) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            Text(
+                text = "The token is created when the server starts.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+    EssenciaButton(
+        label = "Finish",
+        modifier = Modifier.fillMaxWidth(),
+        variant = EssenciaButtonVariant.Execute,
+        onClick = onFinish,
+    )
+}

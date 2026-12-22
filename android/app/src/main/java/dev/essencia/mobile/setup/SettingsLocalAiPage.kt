@@ -24,7 +24,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,6 +88,10 @@ import java.io.File
  */
 @Composable
 internal fun SettingsLocalAiPage(
+    // Scaffold-hoisted Local Models controller (ADR-0108 phase 2):
+    // created once at the scaffold so in-flight downloads survive
+    // page/tab/onboarding swaps; this page only renders it.
+    controller: ModelsController,
     autoProcess: Boolean,
     onAutoProcessChange: (Boolean) -> Unit,
     gesturePrewarm: Boolean,
@@ -103,20 +106,6 @@ internal fun SettingsLocalAiPage(
     onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit = {},
     onLiteRtFallbackToStable: () -> Unit = {},
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    // Bumped whenever the active model config changes, so the Details
-    // section's pack-dependent rows (Lite reasoning rule) refresh in
-    // the same frame instead of holding a stale snapshot.
-    var activeConfigTick by remember { mutableStateOf(0) }
-    val controller = remember(context, transport) {
-        ModelsController(
-            context = context,
-            scope = scope,
-            transport = transport,
-            onActiveConfigChange = { activeConfigTick += 1 },
-        )
-    }
     val state by controller.state.collectAsState()
 
     LaunchedEffect(controller) {
@@ -159,7 +148,6 @@ internal fun SettingsLocalAiPage(
             onWarmEngine = onWarmEngine,
             onProbeLiteRtEngine = onProbeLiteRtEngine,
             onLiteRtFallbackToStable = onLiteRtFallbackToStable,
-            activeConfigTick = activeConfigTick,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         CustomImportCard(controller = controller, state = state)
@@ -658,7 +646,6 @@ private fun EngineCheckCard(
     onWarmEngine: () -> Unit,
     onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit,
     onLiteRtFallbackToStable: () -> Unit,
-    activeConfigTick: Int,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current.applicationContext
@@ -833,7 +820,7 @@ private fun EngineCheckCard(
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
 
                 EngineConfigurationSection(
-                    activeConfigTick = activeConfigTick,
+                    activeConfigKey = state.activeConfigKey,
                     update = { next -> EngineConfigStore.save(context, next) },
                 )
             }
@@ -910,7 +897,7 @@ private fun DetailsToggleRow(
  */
 @Composable
 private fun EngineConfigurationSection(
-    activeConfigTick: Int,
+    activeConfigKey: String,
     update: (EngineConfig) -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -985,9 +972,10 @@ private fun EngineConfigurationSection(
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     EssenciaDivider()
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    // Re-read whenever the active model config changed (activeConfigTick):
-    // switching tiers must flip this row in the same frame.
-    val reasoningAllowed = remember(activeConfigTick) {
+    // Re-read whenever the active model config changed: switching
+    // tiers must flip this row in the same frame (the scaffold-hoisted
+    // controller moves this key on every config switch).
+    val reasoningAllowed = remember(activeConfigKey) {
         ModelRegistry(context).isReasoningAllowed()
     }
     if (!reasoningAllowed) {

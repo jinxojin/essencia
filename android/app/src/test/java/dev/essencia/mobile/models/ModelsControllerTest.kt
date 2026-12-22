@@ -15,6 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import uniffi.essencia_mobile.BenchOutcomeFfi
 import uniffi.essencia_mobile.NoHandle
@@ -155,7 +156,7 @@ class ModelsControllerTest {
             val controller = ModelsController(
                 context = context,
                 scope = CoroutineScope(job + Dispatchers.Default),
-                transport = transport,
+                transport = { transport },
                 onActiveConfigChange = {},
             )
 
@@ -213,7 +214,7 @@ class ModelsControllerTest {
             val controller = ModelsController(
                 context = context,
                 scope = CoroutineScope(Job() + Dispatchers.Default),
-                transport = null,
+                transport = { null },
                 onActiveConfigChange = {},
             )
             controller.refreshInstalledModels()
@@ -299,7 +300,7 @@ class ModelsControllerTest {
             val controller = ModelsController(
                 context = context,
                 scope = CoroutineScope(Job() + Dispatchers.Default),
-                transport = transport,
+                transport = { transport },
                 onActiveConfigChange = {},
             )
             controller.runEngineCheck()
@@ -336,7 +337,7 @@ class ModelsControllerTest {
         val controller = ModelsController(
             context = context,
             scope = CoroutineScope(Job() + Dispatchers.Default),
-            transport = null,
+            transport = { null },
             onActiveConfigChange = {},
         )
         val lite = ModelCatalog.PACKS.first { it.id == "lite" }
@@ -388,6 +389,127 @@ class ModelsControllerTest {
     }
 
     @Test
+    fun installStandardTierSkipsDownloadsWhenBundleAndWhisperInstalledAtExactSize() {
+        runBlocking {
+            val filesDir = tempDir()
+            val context = FakeModelsContext(filesDir)
+            val modelsDir = File(filesDir, "models")
+            // Both tier files present at their exact pinned sizes —
+            // sparse so the 2.5 GB bundle probe costs no real disk.
+            sparseFile(
+                LiteRtPreset.modelFile(modelsDir),
+                LiteRtPreset.SIZE_BYTES,
+            )
+            val whisper = requireNotNull(
+                ModelCatalog.modelById(STANDARD_TIER_SPEECH_MODEL_ID),
+            )
+            sparseFile(File(modelsDir, whisper.fileName), whisper.sizeBytes)
+
+            val controller = ModelsController(
+                context = context,
+                scope = CoroutineScope(Job() + Dispatchers.Default),
+                transport = { null },
+                onActiveConfigChange = {},
+            )
+            controller.installStandardTier()
+
+            // The tier activation routed the engine synchronously.
+            assertEquals(
+                InferenceEngine.LITERT_EXPERIMENTAL,
+                EngineConfigStore.load(context).engine,
+            )
+            assertEquals(
+                "litert:" + LiteRtPreset.ID,
+                controller.state.value.activeTextModelKey,
+            )
+            // The refreshed snapshot sees the exact-size bundle …
+            awaitCondition { controller.state.value.litertBuiltinInstalled }
+            // … and the live probe skips BOTH downloads: nothing may
+            // ever flip a download flag or raise a message.
+            val deadline = System.currentTimeMillis() + 1_500
+            while (System.currentTimeMillis() < deadline) {
+                val state = controller.state.value
+                assertFalse("the installed bundle must not re-download", state.litertDownloading)
+                assertNull("no model download may be queued", state.downloadingId)
+                assertNull("a fully installed tier stays quiet", state.message)
+                Thread.sleep(10)
+            }
+            filesDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun installLiteTierKeepsCalibrationOnDefaultTierAndQueuesMissingFiles() {
+        runBlocking {
+            val filesDir = tempDir()
+            val context = FakeModelsContext(filesDir)
+            val registry = ModelRegistry(context)
+            // Fresh install: pack:lite is already the active text model
+            // and no pack file exists on disk.
+            registry.benchSummary = "4 threads · cpu"
+            registry.benchBackend = "cpu"
+            registry.benchThreads = 4
+            registry.benchThreadsBatch = 2
+            // No transport: no auto-bench re-persists over the assertions.
+            val controller = ModelsController(
+                context = context,
+                scope = CoroutineScope(Job() + Dispatchers.Default),
+                transport = { null },
+                onActiveConfigChange = {},
+            )
+            assertEquals("pack:lite", controller.state.value.activeTextModelKey)
+            val firstMissing = ModelCatalog.PACKS.first { it.id == "lite" }
+                .models.first()
+
+            controller.installLiteTier()
+
+            // The already-default tier is not a real model switch: the
+            // bench calibration survives untouched (the usePack no-op
+            // semantics), routing stays Stable, and the pack activates.
+            assertEquals("4 threads · cpu", registry.benchSummary)
+            assertEquals("cpu", registry.benchBackend)
+            assertEquals(4, registry.benchThreads)
+            assertEquals(2, registry.benchThreadsBatch)
+            assertEquals("lite", registry.selectedPackId)
+            assertEquals(
+                InferenceEngine.LLAMA_STABLE,
+                EngineConfigStore.load(context).engine,
+            )
+
+            // Unlike the usePack no-op, the missing files still queue a
+            // download: catch the live queue and cancel it, or accept
+            // the fast network-failure message — both prove the queue
+            // fired (the regression queued nothing and set no message).
+            var queued = false
+            val deadline = System.currentTimeMillis() + 5_000
+            while (!queued && System.currentTimeMillis() < deadline) {
+                val state = controller.state.value
+                if (state.downloadingId != null) {
+                    assertEquals(firstMissing.id, state.downloadingId)
+                    controller.cancelDownloads()
+                    queued = true
+                } else if (state.message != null) {
+                    queued = true
+                }
+                Thread.sleep(2)
+            }
+            assertTrue(
+                "the missing Lite pack files must queue a download",
+                queued,
+            )
+            filesDir.deleteRecursively()
+        }
+    }
+
+    /** Creates [file] at [sizeBytes] without writing it — a sparse file
+      *  whose `length()` matches, so exact-size disk probes pass on any
+      *  filesystem without burning real space. */
+    private fun sparseFile(file: File, sizeBytes: Long) {
+        file.parentFile?.mkdirs()
+        RandomAccessFile(file, "rw").use { it.setLength(sizeBytes) }
+    }
+
+    @Test
     fun customTextFileSwitchResetsBenchOnlyWhenFileChanges() {
         val filesDir = tempDir()
         val customDir = File(filesDir, "models/custom").apply { mkdirs() }
@@ -415,7 +537,7 @@ class ModelsControllerTest {
         val controller = ModelsController(
             context = context,
             scope = CoroutineScope(Job() + Dispatchers.Default),
-            transport = null,
+            transport = { null },
             onActiveConfigChange = {},
         )
         // First custom selection activates a synthesized preset.

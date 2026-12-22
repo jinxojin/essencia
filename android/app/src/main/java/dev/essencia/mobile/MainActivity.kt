@@ -98,6 +98,14 @@ class MainActivity : ComponentActivity() {
         sharedTextState.value = extractSharedText(intent)
         captureModeState.value = extractMode(intent)
         pendingImageUris.value = extractImageUris(intent)
+        // Cold-launch capture payload (ADR-0108 phase 4): computed once
+        // from the launch intent and passed to the scaffold's onboarding
+        // gate — the payload states above are consumed by the capture
+        // processor, so the gate can never read them afterwards.
+        val coldLaunchPayload = intent.action == Intent.ACTION_SEND ||
+            intent.action == Intent.ACTION_SEND_MULTIPLE ||
+            intent.action == Intent.ACTION_ASSIST ||
+            intent.hasExtra(EXTRA_MODE)
         if (dev.essencia.mobile.essentialkey.CaptureAccessibles
                 .notificationEnabled(this)
         ) {
@@ -152,6 +160,7 @@ class MainActivity : ComponentActivity() {
                         sharedTextState,
                         captureModeState,
                         pendingImageUris,
+                        launchCapturePayload = coldLaunchPayload,
                         themeMode = themeModeState.value,
                         extraDark = extraDarkState.value,
                         onThemeModeChange = { mode ->

@@ -70,6 +70,14 @@ import dev.essencia.mobile.library.LibraryScreen
 import dev.essencia.mobile.library.resolvePlayableAudio
 import dev.essencia.mobile.library.taskWithClearedDue
 import dev.essencia.mobile.library.taskWithManualDue
+import dev.essencia.mobile.localapi.LocalApiService
+import dev.essencia.mobile.localapi.LocalApiStateHolder
+import dev.essencia.mobile.models.ModelsController
+import dev.essencia.mobile.onboarding.OnboardingScreen
+import dev.essencia.mobile.onboarding.OnboardingStep
+import dev.essencia.mobile.onboarding.OnboardingStore
+import dev.essencia.mobile.onboarding.shouldShowOnboarding
+import dev.essencia.mobile.onboarding.shouldStopUnusedMcpOnExit
 import dev.essencia.mobile.pairing.PairingScreen
 import dev.essencia.mobile.search.SearchScreen
 import dev.essencia.mobile.setup.SettingsScreen
@@ -103,6 +111,11 @@ internal fun EssenciaScaffoldScreen(
     sharedTextState: MutableState<String?>,
     captureModeState: MutableState<String?>,
     pendingImageUrisState: MutableState<List<Uri>>,
+    /** Cold-launch capture payload flag (ADR-0108 phase 4), computed once
+      *  by MainActivity from the launch intent — the onboarding gate must
+      *  never be fooled by the scaffold's later consumption of the
+      *  payload states above. */
+    launchCapturePayload: Boolean,
     themeMode: String,
     extraDark: Boolean,
     onThemeModeChange: (String) -> Unit,
@@ -156,6 +169,15 @@ internal fun EssenciaScaffoldScreen(
         }
     }
     var showTrash by remember { mutableStateOf(false) }
+    // First-install onboarding (ADR-0108 phase 4): the gate is decided
+    // once, right after the workspace opens. Step/revisit live here (not
+    // inside the surface) so the Step 3 pairing swap — which unmounts
+    // onboarding — lands back on the same step.
+    var showOnboarding by remember { mutableStateOf(false) }
+    var onboardingRevisit by remember { mutableStateOf(false) }
+    var onboardingStep by remember { mutableStateOf(OnboardingStep.MODEL) }
+    var onboardingGateDecided by remember { mutableStateOf(false) }
+    val mcpStartedInOnboarding = remember { mutableStateOf(false) }
     // Settings drill-down page (ADR-0035): hoisted here so the Trash /
     // Pairing full-screen swaps — which unmount SettingsScreen — return
     // to the detail page the user came from.
@@ -252,6 +274,61 @@ internal fun EssenciaScaffoldScreen(
         InspectorState(scope, context, session, processor)
     }
 
+    // Scaffold-owned Local Models controller (ADR-0108 phase 2): lives
+    // as long as the scaffold, so in-flight downloads survive tab /
+    // settings-page / onboarding swaps instead of dying with the page's
+    // composition. The transport getter follows the workspace's null ->
+    // opened transition at bench time; a model config change unloads
+    // the resident engine before the next capture.
+    val modelsTransport by rememberUpdatedState(transport)
+    val modelsController = remember(context, scope, processor) {
+        ModelsController(
+            context = context,
+            scope = scope,
+            transport = { modelsTransport },
+            onActiveConfigChange = { processor.unloadEngine() },
+        )
+    }
+
+    // Onboarding exit (ADR-0108 phase 4): safety — a Local API this tour
+    // started with no authenticated client never survives a Skip/Close/Back
+    // exit; Finish keeps it running for the owner (they started it on
+    // purpose on Step 4). [mcpStartedInOnboarding] resets on every exit
+    // and every entry, so a stale flag can never stop a server a later
+    // session wants running.
+    fun finishOnboarding(markCompleted: Boolean, finishPreservesServer: Boolean) {
+        val apiStatus = LocalApiStateHolder.status.value
+        if (shouldStopUnusedMcpOnExit(
+                startedInOnboarding = mcpStartedInOnboarding.value,
+                clientConnected = apiStatus.lastConnectedClient != null,
+                runningOrStarting = apiStatus.running || apiStatus.starting,
+                finishPreservesServer = finishPreservesServer,
+            )
+        ) {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, LocalApiService::class.java)
+                    .setAction(LocalApiService.ACTION_STOP),
+            )
+        }
+        mcpStartedInOnboarding.value = false
+        if (markCompleted) OnboardingStore.markCompleted(context)
+        showOnboarding = false
+    }
+
+    // Workspace-mutating action refresh (backup import, onboarding
+    // restore): shared by the Settings actions and the onboarding step 3.
+    val onDataChanged: () -> Unit = {
+        AutoSync.schedule(context)
+        if (handle != null) {
+            scope.launch {
+                processor.refreshNotes()
+                session.loadCollections()
+                session.refreshDerived()
+            }
+        }
+    }
+
     // Foreground LAN listener: the first resume can precede the
     // workspace open, so (re)start it once the handle exists while
     // foreground. AutoSync tears it down on the 1 -> 0 transition.
@@ -274,6 +351,29 @@ internal fun EssenciaScaffoldScreen(
             throw e
         } catch (e: Exception) {
             processor.error = e.message ?: "could not load capture counts"
+        }
+    }
+
+    // Onboarding gate (ADR-0108 phase 4): decided once, right after the
+    // workspace opens — the completed marker, the existing-install probe,
+    // and the cold-launch capture payload all vote via
+    // [shouldShowOnboarding]. Revisit mode bypasses the gate entirely
+    // (explicit Settings > About request).
+    LaunchedEffect(handle) {
+        val current = handle ?: return@LaunchedEffect
+        if (onboardingGateDecided) return@LaunchedEffect
+        val existing = OnboardingStore.detectExistingInstall(context, current)
+        showOnboarding = shouldShowOnboarding(
+            markedCompleted = OnboardingStore.isCompleted(context),
+            hasExistingUserData = existing,
+            hasLaunchCapturePayload = launchCapturePayload,
+        )
+        onboardingGateDecided = true
+        if (showOnboarding) {
+            onboardingStep = OnboardingStep.MODEL
+            onboardingRevisit = false
+            // Fresh entry: never carry a previous session's started flag.
+            mcpStartedInOnboarding.value = false
         }
     }
 
@@ -368,6 +468,29 @@ internal fun EssenciaScaffoldScreen(
                 transport = currentTransport,
                 onSyncNow = { nodeId -> startSyncForPeer(nodeId) },
                 onBack = { showPairing = false },
+            )
+            return
+        }
+    }
+
+    // Onboarding surface (ADR-0108 phase 4): full-screen swap while
+    // active. It renders BELOW the pairing block above, so Step 3's
+    // "Pair with desktop or phone" opens PairingScreen over it and Back
+    // lands here again on the same (hoisted) step.
+    if (showOnboarding) {
+        val current = handle
+        if (current != null) {
+            OnboardingScreen(
+                revisit = onboardingRevisit,
+                step = onboardingStep,
+                onStepChange = { onboardingStep = it },
+                onExit = ::finishOnboarding,
+                mcpStarted = mcpStartedInOnboarding,
+                modelsController = modelsController,
+                core = current,
+                notesCount = notes.size,
+                onOpenPairing = { showPairing = true },
+                onDataChanged = onDataChanged,
             )
             return
         }
@@ -596,6 +719,7 @@ internal fun EssenciaScaffoldScreen(
                         core = handle,
                         deviceId = deviceId,
                         transport = transport,
+                        modelsController = modelsController,
                         trashCount = session.trashCount,
                         onSyncNow = {
                             if (needsNotifPermission) {
@@ -606,15 +730,19 @@ internal fun EssenciaScaffoldScreen(
                         },
                         onOpenPairing = { showPairing = true },
                         onOpenTrash = { showTrash = true },
-                        onDataChanged = {
-                            AutoSync.schedule(context)
-                            if (handle != null) {
-                                scope.launch {
-                                    processor.refreshNotes()
-                                    session.loadCollections()
-                                    session.refreshDerived()
-                                }
-                            }
+                        onDataChanged = onDataChanged,
+                        // Setup guide (ADR-0108 phase 4): reopen the
+                        // tour in revisit mode from Settings > About —
+                        // every step skippable, Back exits cleanly, the
+                        // persisted completion flag is never touched.
+                        onOpenSetupGuide = {
+                            onboardingRevisit = true
+                            onboardingStep = OnboardingStep.MODEL
+                            // Fresh revisit entry: a stale started flag
+                            // from a previous tour must never stop a
+                            // server this revisit did not start.
+                            mcpStartedInOnboarding.value = false
+                            showOnboarding = true
                         },
                         themeMode = themeMode,
                         extraDark = extraDark,

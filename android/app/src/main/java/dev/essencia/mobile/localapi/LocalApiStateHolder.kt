@@ -8,14 +8,29 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import uniffi.essencia_mobile.LocalApiMutationKindFfi
+
+/**
+ * One authenticated client seen on the local API (ADR-0108 phase 2):
+ * the sanitized product label + surface the Rust-side observer fired
+ * for — never tokens, headers, or payloads. [connectedAtMs] is the
+ * shell receive time (wall clock, display only).
+ */
+data class LocalApiClientConnection(
+    val clientName: String,
+    val surface: String,
+    val connectedAtMs: Long,
+)
 
 /**
  * Live local API status snapshot for the Settings screen (ADR-0105
  * phase 2c): [LocalApiService] pushes every transition, the UI collects
  * [status] — no polling loop anywhere in the shell. [scopes] carries
  * the enabled scope names of the running server (ADR-0106; empty when
- * not running).
+ * not running). [lastConnectedClient] is the most recent authenticated
+ * client signal while the server runs (ADR-0108 phase 2); start/stop
+ * status resets clear it naturally.
  */
 data class LocalApiUiStatus(
     val running: Boolean = false,
@@ -27,6 +42,9 @@ data class LocalApiUiStatus(
     val error: String? = null,
     /** Enabled scope names of the running server ("read" first). */
     val scopes: List<String> = emptyList(),
+    /** Latest authenticated client activity (ADR-0108), null when the
+     *  server is stopped or no client has been seen yet. */
+    val lastConnectedClient: LocalApiClientConnection? = null,
 )
 
 /**
@@ -64,6 +82,30 @@ object LocalApiStateHolder {
     fun recordMutation(kind: LocalApiMutationKindFfi) {
         recorded.incrementAndGet()
         _mutations.tryEmit(kind)
+    }
+
+    /**
+     * Records one authenticated client request (ADR-0108 phase 2). The
+     * FFI observer fires on the local API's tokio runtime thread after
+     * auth only, so this never blocks and never touches secrets. The
+     * signal is recorded ONLY while the server status says running —
+     * a stopped server keeps [LocalApiUiStatus.lastConnectedClient]
+     * null, and every start/stop status reset clears it.
+     */
+    fun recordClientActivity(clientName: String, surface: String) {
+        _status.update { status ->
+            if (!status.running) {
+                status
+            } else {
+                status.copy(
+                    lastConnectedClient = LocalApiClientConnection(
+                        clientName = clientName,
+                        surface = surface,
+                        connectedAtMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
     }
 
     fun set(status: LocalApiUiStatus) {

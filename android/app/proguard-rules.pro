@@ -2,21 +2,21 @@
 # UniFFI loads libessencia_core.so via JNA-style System.loadLibrary in the
 # generated bindings; keep the generated package and JNA entry points.
 # This also covers every generated `with_foreign` callback class
-# (ExternalLlmDriver, LocalApiMutationObserver + their Rust-side
-# callback wrappers), which all live under `uniffi.**`.
+# (ExternalLlmDriver, LocalApiMutationObserver, LocalApiClientObserver +
+# their Rust-side callback wrappers), which all live under `uniffi.**`.
 -keep class uniffi.** { *; }
 -dontwarn uniffi.**
 -keep class com.sun.jna.** { *; }
 -dontwarn com.sun.jna.**
-# Native bridges (ADR-0104 LiteRT-LM, ADR-0105/0106 local API): the
-# experimental engine driver implements the UniFFI `ExternalLlmDriver`
-# foreign callback — keep it by name so a future refactor can never
-# rename what the native side references through the generated
-# bindings. The `LocalApiMutationObserver` implementation is
-# interface-dispatched (R8 lambda-optimizes the anonymous object), so
-# the `uniffi.**` rule above is its full coverage; `LocalApiService`
-# is a manifest-declared component kept explicitly for the same
-# refactor-safety reason.
+# Native bridges (ADR-0104 LiteRT-LM, ADR-0105/0106 local API, ADR-0108
+# client observer): the experimental engine driver implements the UniFFI
+# `ExternalLlmDriver` foreign callback — keep it by name so a future
+# refactor can never rename what the native side references through the
+# generated bindings. The `LocalApiMutationObserver` and
+# `LocalApiClientObserver` implementations are interface-dispatched
+# (R8 lambda-optimizes the anonymous objects), so the `uniffi.**` rule
+# above is their full coverage; `LocalApiService` is a manifest-declared
+# component kept explicitly for the same refactor-safety reason.
 -keep class dev.essencia.mobile.home.LiteRtEngineDriver { *; }
 -keep class dev.essencia.mobile.localapi.LocalApiService { *; }
 # Coroutine/generic signatures must survive for exception and state

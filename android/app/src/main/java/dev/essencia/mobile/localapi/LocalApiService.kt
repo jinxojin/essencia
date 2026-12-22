@@ -23,6 +23,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import uniffi.essencia_core.CoreHandle
+import uniffi.essencia_mobile.LocalApiClientObserver
 import uniffi.essencia_mobile.LocalApiHandle
 import uniffi.essencia_mobile.LocalApiMutationKindFfi
 import uniffi.essencia_mobile.LocalApiMutationObserver
@@ -112,6 +113,19 @@ class LocalApiService : Service() {
         }
     }
 
+    /**
+     * Client-activity observer (ADR-0108 phase 2): one sanitized
+     * (client label, surface) pair per authenticated request, fired
+     * strictly post-auth on the local API's runtime thread. The shell
+     * only records it into [LocalApiStateHolder] — never blocks, never
+     * sees tokens, headers, or payloads.
+     */
+    private val clientObserver = object : LocalApiClientObserver {
+        override fun onClientActivity(clientName: String, surface: String) {
+            LocalApiStateHolder.recordClientActivity(clientName, surface)
+        }
+    }
+
     /** Drains the pending kinds: one refresh per distinct family into
      *  the scaffold collector, then widget + reminders + auto-sync once
      *  for the whole batch. */
@@ -168,7 +182,7 @@ class LocalApiService : Service() {
                         finishWith("Local API stopped", startId)
                     } else {
                         LocalApiStateHolder.set(LocalApiUiStatus(starting = true))
-                        startServer(startId)
+                        startServer(startId, intent)
                     }
                 } catch (e: Exception) {
                     LocalApiStateHolder.set(
@@ -194,11 +208,24 @@ class LocalApiService : Service() {
      * config, token, or scope change restarts in place — the FFI start
      * stops the previous listener first. On success the service keeps
      * running to host the foreground session.
+     *
+     * [intent] may carry the ADR-0108 phase 4 onboarding overrides
+     * ([EXTRA_BIND_MODE], [EXTRA_READ_ONLY]): they apply to THIS start
+     * only and are never persisted — the tour must never mutate the
+     * owner's saved scope flags.
      */
-    private fun startServer(startId: Int) {
+    private fun startServer(startId: Int, intent: Intent?) {
         if (startId != latestStartId.get()) return
         val store = LocalApiStore(applicationContext)
         val settings = store.loadSettings()
+        val bindOverride = intent?.getStringExtra(EXTRA_BIND_MODE)
+            ?.let { name -> LocalApiBindMode.entries.firstOrNull { it.name == name } }
+        val effectiveSettings = bindOverride?.let { settings.copy(bindMode = it) }
+            ?: settings
+        val readOnlyOverride = intent?.getBooleanExtra(EXTRA_READ_ONLY, false) == true
+        val write = effectiveSettings.writeEnabled && !readOnlyOverride
+        val update = effectiveSettings.updateEnabled && !readOnlyOverride
+        val delete = effectiveSettings.deleteEnabled && !readOnlyOverride
         val token = store.loadToken() ?: generateLocalApiToken().also { store.saveToken(it) }
         val core = resolveCore() ?: run {
             LocalApiStateHolder.set(
@@ -210,17 +237,20 @@ class LocalApiService : Service() {
         val current = handle ?: newLocalApiHandle(core).also { handle = it }
         val blobDir = File(filesDir, BLOB_DIR_NAME).apply { mkdirs() }
         val scopes = LocalApiScopesFfi(
-            write = settings.writeEnabled,
-            update = settings.updateEnabled,
-            delete = settings.deleteEnabled,
+            write = write,
+            update = update,
+            delete = delete,
         )
         runCatching {
             current.startWithScopes(
-                LocalApiRules.bindAddress(settings.bindMode, settings.port),
+                LocalApiRules.bindAddress(effectiveSettings.bindMode, effectiveSettings.port),
                 token,
                 blobDir.absolutePath,
                 scopes,
                 mutationObserver,
+                // ADR-0108 phase 2: post-auth client-activity signal
+                // feeds the "clients seen" onboarding state (phase 3).
+                clientObserver,
             )
         }.exceptionOrNull()?.let { error ->
             LocalApiStateHolder.set(
@@ -240,11 +270,7 @@ class LocalApiService : Service() {
         notifyNow(
             buildNotification(
                 "Listening on ${status.bindAddr} · " +
-                    LocalApiRules.scopeChipLabel(
-                        settings.writeEnabled,
-                        settings.updateEnabled,
-                        settings.deleteEnabled,
-                    ),
+                    LocalApiRules.scopeChipLabel(write, update, delete),
                 ongoing = true,
             ),
             ongoing = true,
@@ -416,6 +442,15 @@ class LocalApiService : Service() {
 
     companion object {
         const val ACTION_STOP = "dev.essencia.mobile.localapi.STOP"
+
+        /** ADR-0108 phase 4 onboarding override: bind mode name for this
+          *  start only (never persisted to LocalApiStore). */
+        const val EXTRA_BIND_MODE = "dev.essencia.mobile.localapi.BIND_MODE"
+
+        /** ADR-0108 phase 4 onboarding override: force read-only scopes
+          *  for this start only — the persisted ADR-0106 scope flags stay
+          *  exactly as the owner saved them. */
+        const val EXTRA_READ_ONLY = "dev.essencia.mobile.localapi.READ_ONLY"
 
         private const val CHANNEL_ID = "local_api"
         private const val NOTIFICATION_ID = 42

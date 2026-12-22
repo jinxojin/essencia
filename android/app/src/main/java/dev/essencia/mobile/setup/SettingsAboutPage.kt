@@ -63,7 +63,7 @@ private val UpdateEaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
  * download, and confirms the system installer dialog.
  */
 @Composable
-internal fun SettingsAboutPage() {
+internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -88,6 +88,28 @@ internal fun SettingsAboutPage() {
             "Development build. Local-first capture and sync — " +
                 "your notes stay on your devices; sync traffic " +
                 "is end-to-end encrypted.",
+        )
+    }
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+
+    // Setup guide (ADR-0108 phase 4): the first-install tour stays
+    // reachable here in revisit mode — every step skippable, nothing is
+    // re-marked completed, and the persisted Local API scopes are never
+    // touched by the guide.
+    EssenciaCard(padding = EssenciaSpacing.md) {
+        SettingsCardTitle("Setup guide")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        SettingsCardDescription(
+            "Replay the first-run tour: local models, capture setup, " +
+                "pairing, and the optional read-only Local API. Every " +
+                "step is skippable.",
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+        EssenciaButton(
+            label = "Open setup guide",
+            modifier = Modifier.fillMaxWidth(),
+            variant = EssenciaButtonVariant.Secondary,
+            onClick = onOpenSetupGuide,
         )
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))

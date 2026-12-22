@@ -1026,6 +1026,7 @@ mod tests {
                 delete: false,
             },
             None,
+            None,
         );
         let patch = |json: &str| -> UpdateCaptureInput { serde_json::from_str(json).unwrap() };
 

@@ -63,6 +63,38 @@ use crate::scopes::LocalApiScopes;
 /// Default cap for MCP `get_blob` inline base64 payloads (2 MiB).
 pub const DEFAULT_MAX_INLINE_BLOB_BYTES: usize = 2 * 1024 * 1024;
 
+/// Notified strictly **after** the Bearer check and Origin guard pass,
+/// once per client request that reaches surface dispatch (ADR-0108
+/// phase 1). Implementations must be thread-safe and must never block
+/// (the local API runs callbacks on its tokio runtime). Callbacks
+/// receive only a sanitized client label and the surface name — never
+/// tokens, headers, bodies, or any payload.
+pub trait ClientActivityObserver: Send + Sync {
+    /// One authenticated client request. `surface` is `"mcp"` or
+    /// `"rest"`; `client_name` is the sanitized label (see
+    /// [`sanitize_client_label`]).
+    fn on_client_activity(&self, client_name: &str, surface: &str);
+}
+
+/// Sanitize an attacker-controlled client label (ADR-0108 phase 1):
+/// trim, strip control characters, keep the first product token (the
+/// part before the first `/` or whitespace, e.g. `curl/8.7.1` ->
+/// `curl`), cap at 64 chars, and return `fallback` when nothing
+/// remains. The result is safe to display, log, or store.
+pub fn sanitize_client_label(raw: &str, fallback: &str) -> String {
+    let cleaned: String = raw.trim().chars().filter(|c| !c.is_control()).collect();
+    let token: String = cleaned
+        .chars()
+        .take_while(|c| *c != '/' && !c.is_whitespace())
+        .collect();
+    let capped: String = token.chars().take(64).collect();
+    if capped.is_empty() {
+        fallback.to_string()
+    } else {
+        capped
+    }
+}
+
 /// Hard cap on concurrently served connections (LAN/Tailscale
 /// hardening): excess connections wait for a permit instead of being
 /// accepted and queued unboundedly; shutdown wakes the waiter.
@@ -92,6 +124,11 @@ pub struct LocalApiConfig {
     /// Notified strictly after each committed mutation, once the
     /// workspace lock is released (ADR-0106). `None` = no observer.
     pub observer: Option<Arc<dyn MutationObserver>>,
+    /// Notified strictly after the Bearer check passes, once per client
+    /// request reaching surface dispatch (ADR-0108 phase 1). `None` =
+    /// no observer. Receives only sanitized labels — never tokens,
+    /// headers, or payloads.
+    pub client_observer: Option<Arc<dyn ClientActivityObserver>>,
 }
 
 impl LocalApiConfig {
@@ -109,6 +146,7 @@ impl LocalApiConfig {
             max_inline_blob_bytes: DEFAULT_MAX_INLINE_BLOB_BYTES,
             scopes: LocalApiScopes::default(),
             observer: None,
+            client_observer: None,
         }
     }
 
@@ -178,6 +216,7 @@ impl LocalApiServer {
                 config.max_inline_blob_bytes,
                 config.scopes,
                 config.observer,
+                config.client_observer,
             )),
             guard: BearerGuard::new(&config.bearer_token),
         };
@@ -269,6 +308,13 @@ impl Service<hyper::Request<Incoming>> for Router {
             let method = req.method().clone();
             let path = req.uri().path().to_string();
             let is_mcp = path == "/mcp";
+            // Client label source (ADR-0108 phase 1): read only after
+            // both guards passed; owned so the body read can move `req`.
+            let user_agent = req
+                .headers()
+                .get(header::USER_AGENT)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_string);
             // 3. Surface dispatch; method checks happen per surface.
             if is_mcp {
                 // Method check BEFORE reading the body: GET/DELETE/etc.
@@ -285,7 +331,14 @@ impl Service<hyper::Request<Incoming>> for Router {
                     Ok(body) => body,
                     Err(response) => return Ok(response),
                 };
-                return Ok(mcp::handle(service, &method, protocol.as_deref(), body).await);
+                return Ok(mcp::handle(
+                    service,
+                    &method,
+                    protocol.as_deref(),
+                    user_agent.as_deref(),
+                    body,
+                )
+                .await);
             }
             if path.starts_with("/v1/") {
                 // REST surface: bodies are read (under the 256 KiB cap)
@@ -300,10 +353,42 @@ impl Service<hyper::Request<Incoming>> for Router {
                     },
                     _ => Bytes::new(),
                 };
-                return Ok(rest::route(service, &method, &path, &query, body).await);
+                let response = {
+                    // The observer Arc is read before `service` moves
+                    // into `rest::route`.
+                    let client_observer = service.client_observer.clone();
+                    let response = rest::route(service, &method, &path, &query, body).await;
+                    // Only successful REST responses report client
+                    // activity (ADR-0108 phase 1); 4xx/5xx never fire.
+                    if response.status().is_success() {
+                        notify_client_activity(
+                            &client_observer,
+                            user_agent.as_deref(),
+                            "HTTP client",
+                            "rest",
+                        );
+                    }
+                    response
+                };
+                return Ok(response);
             }
             Ok(error_response(&ApiError::NotFound))
         })
+    }
+}
+
+/// Fire the optional client-activity observer with a sanitized label
+/// (ADR-0108 phase 1). `fallback` is the label used when no header
+/// value yields one; `surface` is `"mcp"` or `"rest"`.
+fn notify_client_activity(
+    observer: &Option<Arc<dyn ClientActivityObserver>>,
+    user_agent: Option<&str>,
+    fallback: &str,
+    surface: &str,
+) {
+    if let Some(observer) = observer {
+        let label = sanitize_client_label(user_agent.unwrap_or(""), fallback);
+        observer.on_client_activity(&label, surface);
     }
 }
 

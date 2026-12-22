@@ -32,6 +32,7 @@ use crate::query::{
     CapturesQuery, InlineBlob, LocalApiService, MAX_CAPTURE_LIMIT, MAX_SEARCH_LIMIT,
     MAX_TASK_LIMIT, SearchQuery, TasksQuery,
 };
+use crate::sanitize_client_label;
 use crate::scopes::Scope;
 
 /// Advertised protocol versions, newest first.
@@ -51,6 +52,10 @@ const SERVER_INFO_META_KEY: &str = "io.modelcontextprotocol/serverInfo";
 /// Version echoed by `initialize` when the client sends no supported
 /// `params.protocolVersion` (legacy 2025-* clients).
 const LEGACY_PROTOCOL_FALLBACK: &str = "2025-11-25";
+
+/// Client label used when neither `params.clientInfo.name` nor the
+/// `User-Agent` header yields one (ADR-0108 phase 1).
+const MCP_CLIENT_FALLBACK: &str = "MCP client";
 
 /// Cache freshness hint (ms) for `server/discover` and `tools/list` (MCP 2026-07-28).
 const CATALOG_CACHE_TTL_MS: u64 = 300_000;
@@ -380,11 +385,15 @@ fn tool_definitions(service: &LocalApiService) -> Value {
 }
 
 /// Handle one `POST /mcp` request. Non-POST methods are refused with
-/// `405` + `Allow: POST` before the body is even read.
+/// `405` + `Allow: POST` before the body is even read. `user_agent` is
+/// the raw request header, read by the router only after the Origin +
+/// Bearer guards passed (this function is post-auth by construction);
+/// it is sanitized at the observer fire point (ADR-0108 phase 1).
 pub async fn handle(
     service: Arc<LocalApiService>,
     method: &Method,
     protocol_header: Option<&str>,
+    user_agent: Option<&str>,
     body: Bytes,
 ) -> Response<Full<Bytes>> {
     if method != Method::POST {
@@ -447,6 +456,27 @@ pub async fn handle(
         }
         None => DEFAULT_PROTOCOL_VERSION.to_string(),
     };
+
+    // Post-auth client activity (ADR-0108 phase 1): one notification
+    // per dispatched MCP request, strictly after envelope +
+    // protocol-version validation — parse/envelope/protocol errors and
+    // all pre-auth failures never fire. `initialize` prefers the
+    // client-declared name; everything else uses the User-Agent.
+    if let Some(observer) = &service.client_observer {
+        let name = if rpc_method == "initialize" {
+            params
+                .get("clientInfo")
+                .and_then(|info| info.get("name"))
+                .and_then(Value::as_str)
+                .map(|raw| sanitize_client_label(raw, MCP_CLIENT_FALLBACK))
+                .unwrap_or_else(|| {
+                    sanitize_client_label(user_agent.unwrap_or(""), MCP_CLIENT_FALLBACK)
+                })
+        } else {
+            sanitize_client_label(user_agent.unwrap_or(""), MCP_CLIENT_FALLBACK)
+        };
+        observer.on_client_activity(&name, "mcp");
+    }
 
     match rpc_method {
         "server/discover" => rpc_result(

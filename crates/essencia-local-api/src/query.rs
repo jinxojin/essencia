@@ -21,6 +21,7 @@ use essencia_core::domain::{CaptureKind, TaskStatus};
 use essencia_core::ids::EntityId;
 use essencia_core::workspace::Workspace;
 
+use crate::ClientActivityObserver;
 use crate::dto::{
     ApiError, BlobMetaDto, CaptureDetailDto, CaptureSummaryDto, CollectionDto, StatsDto, TaskDto,
     TrashedCaptureDto,
@@ -62,6 +63,10 @@ pub struct LocalApiService {
     /// Notified strictly after each committed mutation, once the
     /// workspace lock is released (never on validation errors).
     pub(crate) observer: Option<Arc<dyn MutationObserver>>,
+    /// Notified strictly after the Bearer check passes, once per client
+    /// request reaching surface dispatch (ADR-0108 phase 1). Receives
+    /// only sanitized labels — never tokens, headers, or payloads.
+    pub(crate) client_observer: Option<Arc<dyn ClientActivityObserver>>,
 }
 
 /// Parsed `GET /v1/captures` parameters.
@@ -115,6 +120,7 @@ impl LocalApiService {
         max_inline_blob_bytes: usize,
         scopes: LocalApiScopes,
         observer: Option<Arc<dyn MutationObserver>>,
+        client_observer: Option<Arc<dyn ClientActivityObserver>>,
     ) -> Self {
         Self {
             workspace,
@@ -122,6 +128,7 @@ impl LocalApiService {
             max_inline_blob_bytes,
             scopes,
             observer,
+            client_observer,
         }
     }
 

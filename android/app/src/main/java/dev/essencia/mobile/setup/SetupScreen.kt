@@ -56,6 +56,7 @@ import dev.essencia.mobile.home.LiteRtProbeResult
 import dev.essencia.mobile.localapi.LocalApiStateHolder
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
+import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.models.NativeCpuGate
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaSwitch
@@ -87,6 +88,9 @@ fun SettingsScreen(
     core: CoreHandle?,
     deviceId: String?,
     transport: TransportHandle?,
+    // Scaffold-hoisted Local Models controller (ADR-0108 phase 2):
+    // in-flight downloads survive page/tab swaps; the page renders it.
+    modelsController: ModelsController,
     trashCount: Int,
     onSyncNow: () -> Unit,
     onOpenPairing: () -> Unit,
@@ -112,6 +116,9 @@ fun SettingsScreen(
     // probe). The fallback notice renders scaffold-wide.
     onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit = {},
     onLiteRtFallbackToStable: () -> Unit = {},
+    // Setup guide (ADR-0108 phase 4): Settings > About reopens the
+    // first-install tour in revisit mode (scaffold-owned).
+    onOpenSetupGuide: () -> Unit,
 ) {
     val context = LocalContext.current
     var peers by remember { mutableStateOf<List<PairedDeviceFfi>>(emptyList()) }
@@ -340,6 +347,7 @@ fun SettingsScreen(
                         onExtraDarkChange = onExtraDarkChange,
                     )
                     SetupPage.LocalAi -> SettingsLocalAiPage(
+                        controller = modelsController,
                         autoProcess = autoProcess,
                         onAutoProcessChange = { autoProcess = it },
                         gesturePrewarm = gesturePrewarm,
@@ -396,7 +404,9 @@ fun SettingsScreen(
                         onDataChanged = onDataChanged,
                     )
                     SetupPage.LocalApi -> SettingsLocalApiPage()
-                    SetupPage.About -> SettingsAboutPage()
+                    SetupPage.About -> SettingsAboutPage(
+                        onOpenSetupGuide = onOpenSetupGuide,
+                    )
                 }
             }
             // Bottom clearance so the last card scrolls clear above the
