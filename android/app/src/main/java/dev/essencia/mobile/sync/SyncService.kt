@@ -14,7 +14,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.identity.loadIdentityOrNull
 import java.io.File
 import java.util.Collections
 import java.util.concurrent.Executors
@@ -214,7 +214,7 @@ class SyncService : Service() {
         if (holderCore != null && holderTransport != null) {
             return holderCore to holderTransport
         }
-        val identity = DeviceIdentityStore(applicationContext).load() ?: return null
+        val identity = loadIdentityOrNull(applicationContext) ?: return null
         if (identity.endpointSecretBase64.isEmpty()) return null
         val core = CoreHandle.open(
             File(filesDir, "essencia.db").absolutePath,

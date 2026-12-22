@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import dev.essencia.mobile.capture.ClipboardWriter
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
@@ -386,10 +387,16 @@ internal fun OnboardingMcpStep(
                 variant = EssenciaButtonVariant.Secondary,
                 enabled = token != null,
                 onClick = {
-                    token?.let {
-                        clipboard.setText(AnnotatedString(it))
-                        AppToasts.notify(context, "Token copied")
-                    }
+                    // Sensitive clip (2026-12-22 security): the bearer
+                    // token grants Local API access, so the copy is
+                    // flagged IS_SENSITIVE and never lands in a preview.
+                    val copied = token?.let {
+                        ClipboardWriter.writeSensitiveText(context, it)
+                    } == true
+                    AppToasts.notify(
+                        context,
+                        if (copied) "Token copied" else "Token not copied",
+                    )
                 },
             )
         }

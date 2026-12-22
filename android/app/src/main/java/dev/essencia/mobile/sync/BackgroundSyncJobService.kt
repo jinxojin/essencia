@@ -4,7 +4,7 @@ import android.app.job.JobParameters
 import android.app.job.JobService
 import android.content.Context
 import android.net.wifi.WifiManager
-import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.identity.loadIdentityOrNull
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
@@ -104,7 +104,7 @@ class BackgroundSyncJobService : JobService() {
             return
         }
         // Cold start: open from the persisted identity, close after.
-        val identity = DeviceIdentityStore(applicationContext).load() ?: return
+        val identity = loadIdentityOrNull(applicationContext) ?: return
         if (identity.endpointSecretBase64.isEmpty()) return
         val dbPath = File(filesDir, "essencia.db").absolutePath
         val core = CoreHandle.open(dbPath, identity.deviceId, identity.vaultKeyBase64)

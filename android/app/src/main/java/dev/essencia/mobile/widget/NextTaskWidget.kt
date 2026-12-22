@@ -13,7 +13,7 @@ import dev.essencia.mobile.home.pendingTasks
 import dev.essencia.mobile.home.taskDueDateTime
 import dev.essencia.mobile.home.taskDueLabel
 import dev.essencia.mobile.home.taskIsOverdue
-import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.identity.loadIdentityOrNull
 import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import java.io.File
 import java.time.LocalDateTime
@@ -91,7 +91,7 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
 
     private fun loadNextTask(context: Context): TaskFfi? {
         val appContext = context.applicationContext
-        val identity = DeviceIdentityStore(appContext).load() ?: return null
+        val identity = loadIdentityOrNull(appContext) ?: return null
         val core = CoreHandle.open(
             File(appContext.filesDir, "essencia.db").absolutePath,
             identity.deviceId,

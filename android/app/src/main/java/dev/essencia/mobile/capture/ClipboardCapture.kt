@@ -1,8 +1,10 @@
 package dev.essencia.mobile.capture
 
+import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.PersistableBundle
 
 /**
  * Clipboard capture probe (ADR-0089), the mobile form of the
@@ -88,16 +90,20 @@ fun withHandledKey(existing: List<String>, key: String): List<String> =
     (listOf(key) + existing.filter { it != key }).take(CLIPBOARD_HANDLED_CAP)
 
 /**
+ * ClipDescription.EXTRA_IS_SENSITIVE (API 33) as a literal so both the
+ * reader check and the sensitive writer below are safe to run on every
+ * API level without a version gate. Android 13+ hides flagged clips
+ * from clipboard previews and other apps; older levels ignore the extra.
+ */
+internal const val CLIP_EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
+
+/**
  * Android clipboard reads. Every entry point stays quiet (null) on
  * failure — an unavailable/empty clipboard is not an error state.
  * Clips flagged sensitive (password managers, API 33+) are never
  * read at all: no suggestion, no preview, no capture.
  */
 object ClipboardReader {
-
-    // ClipDescription.EXTRA_IS_SENSITIVE (API 33) as a literal so the
-    // check is safe to run on every API level without a version gate.
-    private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
 
     fun probe(context: Context): ClipboardSuggestion? {
         val clip = primaryClip(context) ?: return null
@@ -160,8 +166,38 @@ object ClipboardReader {
         }
 
     private fun isSensitive(description: ClipDescription?): Boolean = try {
-        description?.extras?.getBoolean(EXTRA_IS_SENSITIVE, false) == true
+        description?.extras?.getBoolean(CLIP_EXTRA_IS_SENSITIVE, false) == true
     } catch (e: Exception) {
         false
+    }
+}
+
+/**
+ * Android clipboard writes for secrets: the Local API bearer token and
+ * the ESSA2 pairing code (which carries the vault key). The clip is
+ * flagged [CLIP_EXTRA_IS_SENSITIVE] so Android 13+ keeps it out of
+ * clipboard previews and other apps' history. The write is honest about
+ * failure: a null clipboard service returns false and the caller keeps
+ * its own "not copied" state.
+ */
+object ClipboardWriter {
+
+    /** Writes [text] as a sensitive plain-text clip. False on failure. */
+    fun writeSensitiveText(context: Context, text: String): Boolean {
+        val manager = try {
+            context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        } catch (e: Exception) {
+            null
+        } ?: return false
+        return try {
+            val clip = ClipData.newPlainText("Essencia", text)
+            val extras = PersistableBundle()
+            extras.putBoolean(CLIP_EXTRA_IS_SENSITIVE, true)
+            clip.description.extras = extras
+            manager.setPrimaryClip(clip)
+            true
+        } catch (e: Exception) {
+            false
+        }
     }
 }

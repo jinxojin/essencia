@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Network policy (2026-12-22 security hardening): Essencia makes one
+     kind of network call — HTTPS model downloads and the self-update
+     check. Cleartext HTTP is refused everywhere, and only the system
+     trust store is trusted, so no user-installed CA can MITM a
+     download. The Local API server binds loopback/LAN for other
+     devices; that is inbound traffic and this policy does not touch
+     it. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

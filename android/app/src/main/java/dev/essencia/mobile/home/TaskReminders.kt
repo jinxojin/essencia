@@ -13,7 +13,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.MainActivity
-import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.identity.loadIdentityOrNull
 import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import java.io.File
 import java.time.LocalDateTime
@@ -250,7 +250,9 @@ object TaskReminderScheduler {
     }
 
     private fun alarmPendingIntent(context: Context): PendingIntent {
-        val intent = Intent(context, TaskReminderReceiver::class.java)
+        // Explicit component (2026-12-22 security): the alarm targets the
+        // non-exported receiver, so no other app can fire a reminder.
+        val intent = Intent(context, TaskReminderAlarmReceiver::class.java)
             .setAction(ACTION_FIRE)
         return PendingIntent.getBroadcast(
             context,
@@ -267,7 +269,7 @@ object TaskReminderScheduler {
      */
     internal fun loadTasks(context: Context): List<TaskFfi>? {
         val appContext = context.applicationContext
-        val identity = DeviceIdentityStore(appContext).load() ?: return null
+        val identity = loadIdentityOrNull(appContext) ?: return null
         val core = CoreHandle.open(
             File(appContext.filesDir, "essencia.db").absolutePath,
             identity.deviceId,
@@ -289,57 +291,80 @@ object TaskReminderScheduler {
     internal const val FIRE_ACTION = ACTION_FIRE
 }
 
+/** True for our own alarm action — the only intent the alarm receiver
+ *  answers. Pure, so the split is unit-tested. */
+internal fun isReminderAlarmAction(action: String?): Boolean =
+    action == TaskReminderScheduler.FIRE_ACTION
+
+/** True for the protected system broadcasts that re-arm the chain
+ *  after a reboot or a clock/timezone change. Pure, so the split is
+ *  unit-tested: anything else is ignored by the exported receiver.
+ *  [Intent.ACTION_TIME_CHANGED] carries the value `TIME_SET`, matching
+ *  the manifest action names. */
+internal fun isReminderSystemAction(action: String?): Boolean =
+    action == Intent.ACTION_BOOT_COMPLETED ||
+        action == Intent.ACTION_TIME_CHANGED ||
+        action == Intent.ACTION_TIMEZONE_CHANGED
+
 /**
- * Alarm fires and system reschedule triggers (boot/time changes).
- * The alarm path notifies every task due inside the lead window,
- * marks them notified, then re-arms the chain; the system-broadcast
- * path only recomputes. Work runs under `goAsync` on a thread —
- * the vault read must never block the broadcast main thread.
+ * Our own AlarmManager fire (ADR-0099). Not exported (manifest), so no
+ * other app can trigger a reminder: the intent names this component
+ * explicitly. Notifies every task due inside the lead window, marks
+ * them notified, then re-arms the chain. Work runs under `goAsync` on a
+ * thread — the vault read must never block the broadcast main thread.
+ */
+class TaskReminderAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (!isReminderAlarmAction(intent?.action)) return
+        val appContext = context.applicationContext
+        val pending = goAsync()
+        Thread({
+            try {
+                if (TaskReminderScheduler.isEnabled(appContext)) {
+                    val now = LocalDateTime.now()
+                    val tasks = TaskReminderScheduler.loadTasks(appContext)
+                    if (tasks != null) {
+                        val notified = TaskReminderScheduler.notifiedKeys(appContext)
+                        for (task in dueSoonTasks(tasks, now, notified)) {
+                            TaskReminderScheduler.notifyTask(appContext, task, now)
+                            // Marked even when posting was
+                            // permission-denied: re-firing the
+                            // same alarm in a loop helps nobody.
+                            TaskReminderScheduler.markNotified(appContext, reminderKey(task))
+                        }
+                    }
+                    TaskReminderScheduler.computeAndSchedule(appContext)
+                }
+            } catch (e: Exception) {
+                // A reminder must never crash the system broadcast.
+            } finally {
+                pending.finish()
+            }
+        }, "essencia-task-reminder-fire").apply { isDaemon = true }.start()
+    }
+}
+
+/**
+ * System re-arm triggers (boot/time changes), ADR-0099. Exported for
+ * the protected system broadcasts only, and it answers just those three
+ * actions — any other intent is dropped without work. The reschedule
+ * opens the vault (blocking), so it runs under `goAsync` on a thread:
+ * the receiver must not be killed mid-recompute, and the main thread
+ * must not block on the vault open.
  */
 class TaskReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
+        if (!isReminderSystemAction(intent?.action)) return
         val appContext = context.applicationContext
-        if (intent?.action == TaskReminderScheduler.FIRE_ACTION) {
-            val pending = goAsync()
-            Thread({
-                try {
-                    if (TaskReminderScheduler.isEnabled(appContext)) {
-                        val now = LocalDateTime.now()
-                        val tasks = TaskReminderScheduler.loadTasks(appContext)
-                        if (tasks != null) {
-                            val notified = TaskReminderScheduler.notifiedKeys(appContext)
-                            for (task in dueSoonTasks(tasks, now, notified)) {
-                                TaskReminderScheduler.notifyTask(appContext, task, now)
-                                // Marked even when posting was
-                                // permission-denied: re-firing the
-                                // same alarm in a loop helps nobody.
-                                TaskReminderScheduler.markNotified(appContext, reminderKey(task))
-                            }
-                        }
-                        TaskReminderScheduler.computeAndSchedule(appContext)
-                    }
-                } catch (e: Exception) {
-                    // A reminder must never crash the system broadcast.
-                } finally {
-                    pending.finish()
-                }
-            }, "essencia-task-reminder-fire").apply { isDaemon = true }.start()
-        } else {
-            // BOOT_COMPLETED / TIME_SET / TIMEZONE_CHANGED. The
-            // reschedule opens the vault (blocking), so it runs under
-            // goAsync on a thread too — the broadcast receiver must
-            // not be killed mid-recompute, and the main thread must
-            // not block on the vault open.
-            val pending = goAsync()
-            Thread({
-                try {
-                    TaskReminderScheduler.computeAndSchedule(appContext)
-                } catch (e: Exception) {
-                    // A reminder reschedule must never crash the broadcast.
-                } finally {
-                    pending.finish()
-                }
-            }, "essencia-task-reminder-reschedule").apply { isDaemon = true }.start()
-        }
+        val pending = goAsync()
+        Thread({
+            try {
+                TaskReminderScheduler.computeAndSchedule(appContext)
+            } catch (e: Exception) {
+                // A reminder reschedule must never crash the broadcast.
+            } finally {
+                pending.finish()
+            }
+        }, "essencia-task-reminder-reschedule").apply { isDaemon = true }.start()
     }
 }

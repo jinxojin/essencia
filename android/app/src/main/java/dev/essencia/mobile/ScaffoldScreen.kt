@@ -729,6 +729,36 @@ internal fun EssenciaScaffoldScreen(
         return
     }
 
+    // Identity recovery (2026-12-22 security): the stored vault key will
+    // not decrypt. This blocking panel replaces the workspace instead of
+    // an empty Library — an empty list would read as "no captures", while
+    // the encrypted files are still on this phone. Essencia never mints a
+    // replacement key over them.
+    if (session.identityBlocked) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(EssenciaSpacing.md),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            EssenciaBanner(
+                message = "Essencia cannot read the vault key on this phone. " +
+                    "Your captures stay encrypted and untouched.",
+                tone = EssenciaBannerTone.Error,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            EssenciaButton(
+                label = "Try again",
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = {
+                    scope.launch { session.openWorkspace() }
+                },
+            )
+        }
+        return
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         // Content carries the side margins + IME padding (fields stay
         // above the keyboard). The floating dock overlays this box pinned

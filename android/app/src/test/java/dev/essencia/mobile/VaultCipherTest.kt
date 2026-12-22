@@ -39,6 +39,20 @@ class VaultCipherTest {
     }
 
     @Test
+    fun wrongKeyFailureIsGeneralSecurityException() {
+        // DeviceIdentityStore.load() catches exactly GeneralSecurityException
+        // to fail closed (2026-12-22 security). A wrong or rotated Keystore
+        // key must land in that catch, never escape as an unrelated type
+        // and never read as "first run" (which would mint a replacement
+        // key over captures sealed under the old one).
+        val stored = VaultCipher(testKey()).encrypt("vault-key-material".toByteArray())
+        val other = VaultCipher(SecretKeySpec(ByteArray(32) { 9 }, "AES"))
+        assertThrows(java.security.GeneralSecurityException::class.java) {
+            other.decrypt(stored)
+        }
+    }
+
+    @Test
     fun tamperedCiphertextFailsAuthentication() {
         val cipher = VaultCipher(testKey())
         val stored = cipher.encrypt("secret".toByteArray(Charsets.UTF_8))

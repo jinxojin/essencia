@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.ui.text.style.TextOverflow
+import dev.essencia.mobile.capture.ClipboardWriter
 import dev.essencia.mobile.components.EssenciaBackHeader
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
@@ -53,6 +54,7 @@ import dev.essencia.mobile.components.EssenciaFingerprintBadge
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaTextField
+import dev.essencia.mobile.components.SecureScreenEffect
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -561,6 +563,10 @@ fun PairingScreen(
     // Reveal modals (2026-12-14 rework): the QR and the
     // fingerprint/pairing code are hidden behind their Show
     // buttons; nothing sensitive sits inline on the screen.
+    // While a reveal modal is up the window carries FLAG_SECURE
+    // (2026-12-22 security): the ESSA2 code holds the vault key, so a
+    // screenshot or the recents thumbnail must never capture it.
+    SecureScreenEffect(showQrModal || showFingerprintModal)
     if (showQrModal) {
         EssenciaModalSheet(onDismiss = { showQrModal = false }) {
             Text(
@@ -666,9 +672,16 @@ fun PairingScreen(
                     modifier = Modifier.fillMaxWidth(),
                     variant = EssenciaButtonVariant.Secondary,
                     onClick = {
-                        clipboard.setText(AnnotatedString(code))
-                        message = "Pairing code copied — compare fingerprints on both devices before trusting the pair."
-                        messageIsError = false
+                        // Sensitive clip (2026-12-22 security): the ESSA2
+                        // code carries the vault key, so the copy is
+                        // flagged IS_SENSITIVE and never lands in a preview.
+                        val copied = ClipboardWriter.writeSensitiveText(context, code)
+                        message = if (copied) {
+                            "Pairing code copied — compare fingerprints on both devices before trusting the pair."
+                        } else {
+                            "Pairing code not copied. Compare fingerprints on both devices before trusting the pair."
+                        }
+                        messageIsError = !copied
                     },
                 )
             } else {

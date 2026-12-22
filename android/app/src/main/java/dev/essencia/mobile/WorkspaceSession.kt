@@ -10,6 +10,7 @@ import dev.essencia.mobile.home.CAPTURE_PAGE_SIZE
 import dev.essencia.mobile.home.CaptureProcessor
 import dev.essencia.mobile.home.TaskReminderScheduler
 import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.identity.DeviceIdentityUnrecoverableException
 import dev.essencia.mobile.identity.StoredIdentity
 import dev.essencia.mobile.localapi.LocalApiService
 import dev.essencia.mobile.localapi.LocalApiStateHolder
@@ -92,8 +93,19 @@ internal class WorkspaceSession(
         private set
     var startupError by mutableStateOf<String?>(null)
 
-    /** First-run workspace open: identity, core, transport, initial page. */
+    /** True when the stored identity exists but will not decrypt
+     *  ([DeviceIdentityUnrecoverableException]): the vault key is gone or
+     *  no longer matches its ciphertext. The scaffold shows the blocking
+     *  recovery panel instead of an empty workspace — Essencia never
+     *  mints a replacement key over captures sealed under the old one. */
+    var identityBlocked by mutableStateOf(false)
+        private set
+
+    /** First-run workspace open: identity, core, transport, initial page.
+     *  Also the recovery retry: a successful open clears a previous
+     *  [identityBlocked] so the panel cannot stick over a live vault. */
     suspend fun openWorkspace() {
+        identityBlocked = false
         try {
             val result = withContext(Dispatchers.IO) {
                 val store = DeviceIdentityStore(context)
@@ -157,6 +169,12 @@ internal class WorkspaceSession(
             refreshDerived()
         } catch (e: CancellationException) {
             throw e
+        } catch (e: DeviceIdentityUnrecoverableException) {
+            // Fail closed (2026-12-22 security): the encrypted files stay
+            // untouched and the scaffold shows the recovery panel. A
+            // fresh identity here would orphan every capture. The panel
+            // owns the copy, so no startupError toast stacks on it.
+            identityBlocked = true
         } catch (e: Exception) {
             startupError = e.message ?: "core failed to open"
         }
@@ -237,10 +255,19 @@ internal class WorkspaceSession(
     fun persistVaultKey(newVault: String) {
         vaultKeyBase64 = newVault
         scope.launch {
-            withContext(Dispatchers.IO) {
-                val store = DeviceIdentityStore(context)
-                val current = store.load() ?: return@withContext
-                store.save(current.copy(vaultKeyBase64 = newVault))
+            try {
+                withContext(Dispatchers.IO) {
+                    val store = DeviceIdentityStore(context)
+                    val current = store.load() ?: return@withContext
+                    store.save(current.copy(vaultKeyBase64 = newVault))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: DeviceIdentityUnrecoverableException) {
+                // The session already holds the new vault key in memory;
+                // only the on-disk copy is missing. Never overwrite the
+                // unreadable identity with a fresh one.
+                startupError = e.message
             }
         }
     }

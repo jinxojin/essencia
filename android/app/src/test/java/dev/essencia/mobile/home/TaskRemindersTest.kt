@@ -2,6 +2,7 @@ package dev.essencia.mobile.home
 
 import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -121,5 +122,30 @@ class TaskRemindersTest {
         assertTrue(ids.none { it == 4711 })
         assertTrue(ids.none { it == 41 })
         assertTrue(ids.all { it in 10_000..11_023 })
+    }
+
+    @Test
+    fun receiverSplitAnswersOnlyItsOwnIntents() {
+        // 2026-12-22 security split: the non-exported alarm receiver
+        // answers only our own fire action, and the exported receiver
+        // answers only the three protected system broadcasts. Neither
+        // may act on the other's intent — an exported receiver that ran
+        // arbitrary actions would be a remote trigger for vault work.
+        val alarm = TaskReminderScheduler.FIRE_ACTION
+        assertTrue(isReminderAlarmAction(alarm))
+        assertFalse(isReminderAlarmAction(android.content.Intent.ACTION_BOOT_COMPLETED))
+        assertFalse(isReminderAlarmAction(null))
+        assertFalse(isReminderAlarmAction("dev.essencia.mobileDEBUG"))
+
+        assertTrue(
+            isReminderSystemAction(android.content.Intent.ACTION_BOOT_COMPLETED),
+        )
+        assertTrue(isReminderSystemAction(android.content.Intent.ACTION_TIME_CHANGED))
+        assertTrue(
+            isReminderSystemAction(android.content.Intent.ACTION_TIMEZONE_CHANGED),
+        )
+        assertFalse(isReminderSystemAction(alarm))
+        assertFalse(isReminderSystemAction(null))
+        assertFalse(isReminderSystemAction("android.intent.action.PACKAGE_REPLACED"))
     }
 }

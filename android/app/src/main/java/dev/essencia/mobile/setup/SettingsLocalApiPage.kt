@@ -38,6 +38,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import dev.essencia.mobile.capture.ClipboardWriter
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
@@ -49,6 +50,7 @@ import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaPillRow
 import dev.essencia.mobile.components.EssenciaStatusChip
+import dev.essencia.mobile.components.SecureScreenEffect
 import dev.essencia.mobile.localapi.LocalApiBindMode
 import dev.essencia.mobile.localapi.LocalApiRules
 import dev.essencia.mobile.localapi.LocalApiService
@@ -86,6 +88,11 @@ internal fun SettingsLocalApiPage() {
     var localAddresses by remember { mutableStateOf(emptyList<LocalApiRules.DetectedIpv4>()) }
     var resumeTick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    // The revealed bearer token grants Local API access, so the window
+    // carries FLAG_SECURE while it is on screen (2026-12-22 security):
+    // a screenshot or the recents thumbnail must never capture it.
+    SecureScreenEffect(revealed && token != null)
 
     // Zero-permission host discovery refreshes when the page resumes and
     // when the user changes bind mode. Enumeration is defensive and off
@@ -370,8 +377,14 @@ internal fun SettingsLocalApiPage() {
                     modifier = Modifier.weight(1f),
                     variant = EssenciaButtonVariant.Secondary,
                     onClick = {
-                        clipboard.setText(AnnotatedString(currentToken))
-                        AppToasts.notify(context, "Token copied")
+                        // Sensitive clip (2026-12-22 security): the bearer
+                        // token grants Local API access, so the copy is
+                        // flagged IS_SENSITIVE and never lands in a preview.
+                        val copied = ClipboardWriter.writeSensitiveText(context, currentToken)
+                        AppToasts.notify(
+                            context,
+                            if (copied) "Token copied" else "Token not copied",
+                        )
                     },
                 )
             }

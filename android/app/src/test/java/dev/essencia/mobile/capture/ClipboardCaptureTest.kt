@@ -84,4 +84,15 @@ class ClipboardCaptureTest {
         )
         assertEquals(60, sharedTextTitle("x".repeat(120)).length)
     }
+
+    @Test
+    fun sensitiveExtraKeyMatchesPlatformLiteral() {
+        // The writer and the reader must share one key, and it must be
+        // the platform literal (API 33+), spelled as a string so both
+        // run on every API level without a version gate.
+        assertEquals(
+            "android.content.extra.IS_SENSITIVE",
+            CLIP_EXTRA_IS_SENSITIVE,
+        )
+    }
 }

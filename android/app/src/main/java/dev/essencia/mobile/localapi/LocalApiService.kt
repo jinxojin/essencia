@@ -13,7 +13,7 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.home.TaskReminderScheduler
-import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.identity.loadIdentityOrNull
 import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.sync.SyncStateHolder
 import dev.essencia.mobile.widget.NextTaskWidgetRefresher
@@ -317,7 +317,7 @@ class LocalApiService : Service() {
     private fun resolveCore(): CoreHandle? {
         SyncStateHolder.core?.let { return it }
         ownedCore?.let { return it }
-        val identity = DeviceIdentityStore(applicationContext).load() ?: return null
+        val identity = loadIdentityOrNull(applicationContext) ?: return null
         val core = CoreHandle.open(
             File(filesDir, "essencia.db").absolutePath,
             identity.deviceId,

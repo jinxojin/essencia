@@ -67,7 +67,7 @@ import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaTextField
-import dev.essencia.mobile.identity.DeviceIdentityStore
+import dev.essencia.mobile.identity.loadIdentityOrNull
 import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.theme.EssenciaTokens
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -336,7 +336,7 @@ internal suspend fun cropScreenshotFile(
 internal suspend fun withCore(context: Context, block: (CoreHandle) -> Unit): Boolean =
     withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
-        val stored = DeviceIdentityStore(appContext).load()
+        val stored = loadIdentityOrNull(appContext)
             ?: return@withContext false
         val core = CoreHandle.open(
             File(appContext.filesDir, "essencia.db").absolutePath,

@@ -110,4 +110,101 @@ class ArchitectureRulesTest {
             mainEntries == debugEntries,
         )
     }
+
+    private fun locateManifest(): File {
+        val sourcesDir = locateSourcesDir()
+            ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
+        // Walk up from .../app/src/main/java/dev/essencia/mobile to .../app.
+        val appRoot = generateSequence(sourcesDir) { it.parentFile }
+            .firstOrNull { it.name == "app" && File(it, "src/main/AndroidManifest.xml").isFile }
+            ?: error("could not locate app/ from $sourcesDir")
+        return File(appRoot, "src/main/AndroidManifest.xml")
+    }
+
+    /** One `<receiver ...>` block from the manifest text: a self-closing
+     *  tag, or the full element up to its `</receiver>`. */
+    private fun receiverBlock(manifest: String, className: String): String? {
+        val open = Regex("""<receiver\b[^>]*?>""")
+        return open.findAll(manifest)
+            .map { start ->
+                val head = start.value
+                if (head.endsWith("/>")) {
+                    head
+                } else {
+                    val end = manifest.indexOf("</receiver>", start.range.last)
+                    if (end < 0) head else manifest.substring(start.range.first, end + "</receiver>".length)
+                }
+            }
+            .firstOrNull { it.contains(className) }
+    }
+
+    @Test
+    fun reminderAlarmReceiverStaysNonExported() {
+        // 2026-12-22 security split (ADR-0099): the alarm receiver is
+        // targeted explicitly by TaskReminderScheduler, so exporting it
+        // would let any app fire vault work. The exported receiver keeps
+        // only the protected boot/time broadcasts.
+        val manifest = locateManifest().readText()
+        val alarm = receiverBlock(manifest, "TaskReminderAlarmReceiver")
+        assertTrue("missing TaskReminderAlarmReceiver receiver block", alarm != null)
+        assertTrue(
+            "TaskReminderAlarmReceiver must be exported=\"false\"\n$alarm",
+            alarm!!.contains("""android:exported="false""""),
+        )
+        assertTrue(
+            "TaskReminderAlarmReceiver must carry no intent-filter\n$alarm",
+            !alarm.contains("<intent-filter>"),
+        )
+
+        val system = receiverBlock(manifest, "TaskReminderReceiver")
+        assertTrue("missing TaskReminderReceiver receiver block", system != null)
+        assertTrue(
+            "TaskReminderReceiver must stay exported=\"true\" for system broadcasts\n$system",
+            system!!.contains("""android:exported="true""""),
+        )
+        val actions = Regex("""android.intent.action\.(\w+)""")
+            .findAll(system).map { it.groupValues[1] }.toSet()
+        assertTrue(
+            "TaskReminderReceiver must answer only BOOT_COMPLETED, TIME_SET and " +
+                "TIMEZONE_CHANGED, found: $actions",
+            actions == setOf("BOOT_COMPLETED", "TIME_SET", "TIMEZONE_CHANGED"),
+        )
+    }
+
+    @Test
+    fun networkPolicyForbidsCleartextAndUserCas() {
+        // 2026-12-22 security: Essencia makes HTTPS-only calls, so a
+        // cleartext allowance or a user-installed CA would widen the
+        // download surface for no product reason.
+        val manifest = locateManifest().readText()
+        assertTrue(
+            "manifest must set android:usesCleartextTraffic=\"false\"",
+            manifest.contains("""android:usesCleartextTraffic="false""""),
+        )
+        assertTrue(
+            "manifest must reference android:networkSecurityConfig",
+            manifest.contains("android:networkSecurityConfig="),
+        )
+
+        val sourcesDir = locateSourcesDir()
+            ?: error("could not locate android sources")
+        val appRoot = generateSequence(sourcesDir) { it.parentFile }
+            .firstOrNull { it.name == "app" }
+            ?: error("could not locate app/")
+        val config = File(appRoot, "src/main/res/xml/network_security_config.xml")
+        assertTrue("missing network_security_config.xml at $config", config.isFile)
+        val text = config.readText()
+        assertTrue(
+            "base-config must forbid cleartext traffic",
+            text.contains("""cleartextTrafficPermitted="false""""),
+        )
+        assertTrue(
+            "trust anchors must include the system store",
+            text.contains("""<certificates src="system" />"""),
+        )
+        assertTrue(
+            "no user CA trust anchor may ship in the release config",
+            !text.contains("""src="user""""),
+        )
+    }
 }
