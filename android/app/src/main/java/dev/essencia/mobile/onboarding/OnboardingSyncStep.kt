@@ -42,17 +42,19 @@ import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.PairedDeviceFfi
 
 /**
- * Step 3 — Sync (ADR-0108 phase 4): the one Primary action is pairing
- * ("Pair with desktop or phone" opens the scaffold's PairingScreen above
- * this surface; Back lands here again on the same step). The live status
- * card reads only real state — the core's paired-device list (re-probed
- * on ON_RESUME and after the pairing swap) and the workspace capture
- * count — flipping the CTA to Continue once a peer exists. No invented
- * syncing phase: the sync service publishes progress to its notification
- * only, so the card honestly shows Waiting / Connected. "Restore from
- * backup file" reuses the existing SAF backup import (Ghost when paired,
- * Secondary while unpaired), and a quiet Ghost "Skip for now" keeps Step
- * 4 reachable without a peer.
+ * Step 3 — Sync or Backup (ADR-0108 phase 4, renamed 2026-12-22 polish):
+ * the one Primary action is pairing ("Pair with desktop or phone" opens
+ * the scaffold's PairingScreen above this surface; Back lands here again
+ * on the same step). The live status card reads only real state — the
+ * core's paired-device list (re-probed on ON_RESUME and after the
+ * pairing swap) and the workspace capture count — flipping the CTA to
+ * Continue once a peer exists. No invented syncing phase: the sync
+ * service publishes progress to its notification only, so the card
+ * honestly shows Waiting / Connected. "Restore from backup file" reuses
+ * the existing SAF backup import as a Secondary alternate in BOTH
+ * states (2026-12-22 polish — backup is a real path, not a paired-only
+ * afterthought), and a quiet Ghost "Skip for now" keeps Step 4 reachable
+ * without a peer.
  */
 @Composable
 internal fun OnboardingSyncStep(
@@ -129,7 +131,7 @@ internal fun OnboardingSyncStep(
         importError?.let { AppToasts.notify(context, it) }
     }
 
-    SettingsCardTitle("Sync")
+    SettingsCardTitle("Sync or Backup")
     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
     SettingsCardDescription(
         "Pair your desktop or another phone — captures and finished " +
@@ -175,26 +177,16 @@ internal fun OnboardingSyncStep(
         )
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-    // Backup restore is a quiet alternate path — promoted to Secondary
-    // while unpaired so it reads as a real option next to Pair.
+    // Backup restore is a real alternate path in both states
+    // (2026-12-22 polish): Secondary always — never demoted to Ghost
+    // once paired, so it reads as a first-class option next to Pair.
     EssenciaButton(
         label = if (importing) "Importing…" else "Restore from backup file",
         modifier = Modifier.fillMaxWidth(),
-        variant = if (paired) EssenciaButtonVariant.Ghost else EssenciaButtonVariant.Secondary,
+        variant = EssenciaButtonVariant.Secondary,
         enabled = !importing,
         onClick = { importLauncher.launch(null) },
     )
-    // Step 4 must stay reachable without pairing (ADR-0108 phase 4 fix):
-    // the quiet escape hatch only appears while no peer exists.
-    if (!paired) {
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-        EssenciaButton(
-            label = "Skip for now",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Ghost,
-            onClick = onContinue,
-        )
-    }
     importResult?.let { result ->
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsMonoPanel(result)

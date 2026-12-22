@@ -25,14 +25,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import dev.essencia.mobile.R
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaProgressBar
 import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -100,7 +106,6 @@ internal fun OnboardingScreen(
     onOpenPairing: () -> Unit,
     onDataChanged: () -> Unit,
 ) {
-    val colors = EssenciaTheme.colors
     val context = LocalContext.current
     val models by modelsController.state.collectAsState()
     val stepIndex = step.ordinal
@@ -129,10 +134,10 @@ internal fun OnboardingScreen(
             .fillMaxSize()
             .padding(horizontal = EssenciaSpacing.md),
     ) {
-        // Step bar: 4-segment indicator + Skip (first launch, steps 2-4)
-        // / Close (revisit mode). Step 1 has neither — Back exits. The
-        // Row is pinned at the 48.dp touch-target height so the bar
-        // never stretches or collapses around its buttons.
+        // Step bar: 4-segment indicator + Skip (first launch, all steps)
+        // / Close (revisit mode). The Row is pinned at the 48.dp
+        // touch-target height so the bar never stretches or collapses
+        // around its buttons.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -141,13 +146,14 @@ internal fun OnboardingScreen(
         ) {
             StepSegmentIndicator(stepIndex = stepIndex, modifier = Modifier.weight(1f))
             Spacer(modifier = Modifier.width(EssenciaSpacing.md))
-            when {
-                revisit -> EssenciaButton(
+            if (revisit) {
+                EssenciaButton(
                     label = "Close",
                     variant = EssenciaButtonVariant.Ghost,
                     onClick = { onExit(false, false) },
                 )
-                stepIndex > 0 -> EssenciaButton(
+            } else {
+                EssenciaButton(
                     label = "Skip",
                     variant = EssenciaButtonVariant.Ghost,
                     onClick = {
@@ -165,28 +171,17 @@ internal fun OnboardingScreen(
             }
         }
 
-        // Background download bar: live readout of whatever the hoisted
-        // controller downloads (built-in bundle, then the Whisper step).
+        // Background download bar: centered, stretched Doto label that
+        // fills left-to-right in true Essential Yellow across all themes
+        // (no separate progress bar beside it).
         val downloadProgress = models.activeDownloadProgress
         if (downloadProgress != null) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "${models.activeDownloadLabel ?: "Downloading"} · " +
-                        "${(downloadProgress * 100).toInt()}%",
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
-                    fontFamily = FontFamily.Monospace,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                Box(modifier = Modifier.weight(1f)) {
-                    EssenciaProgressBar(progress = downloadProgress)
-                }
-            }
+            DownloadFillLabel(
+                text = "Downloading model",
+                progress = downloadProgress,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -250,6 +245,63 @@ private fun StepSegmentIndicator(
                             EssenciaTheme.colors.dividerSubtle
                         },
                     ),
+            )
+        }
+    }
+}
+
+/** Centered, stretched "Downloading model" label that fills
+ *  left-to-right in true Essential Yellow ([colors.essentialYellow],
+ *  since `highlightFill` is white in Dark/ExtraDark) as [progress]
+ *  advances: a muted base Text with an `essentialYellow` duplicate
+ *  clipped in the draw phase over the exact glyph width — never in
+ *  composition, never re-measuring. Doto Medium (OFL-1.1). */
+@Composable
+private fun DownloadFillLabel(
+    text: String,
+    progress: Float,
+    modifier: Modifier = Modifier,
+) {
+    val colors = EssenciaTheme.colors
+    val style = TextStyle(
+        fontSize = EssenciaTypeSizes.lg,
+        letterSpacing = 1.5.sp,
+        fontFamily = FontFamily(Font(R.font.doto_medium)),
+    )
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        Box {
+            Text(
+                text = text,
+                color = colors.textMuted,
+                style = style,
+                maxLines = 1,
+                overflow = TextOverflow.Clip,
+            )
+            Text(
+                text = text,
+                color = colors.essentialYellow,
+                style = style,
+                maxLines = 1,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier.drawWithContent {
+                    drawIntoCanvas { canvas ->
+                        canvas.save()
+                        canvas.clipRect(
+                            Rect(
+                                left = 0f,
+                                top = 0f,
+                                right = size.width * progress.coerceIn(0f, 1f),
+                                bottom = size.height,
+                            ),
+                            ClipOp.Intersect,
+                        )
+                        drawContent()
+                        canvas.restore()
+                    }
+                },
             )
         }
     }

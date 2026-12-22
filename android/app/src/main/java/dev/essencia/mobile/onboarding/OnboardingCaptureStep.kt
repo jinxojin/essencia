@@ -33,12 +33,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,11 +49,13 @@ import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.setup.SettingsCardDescription
 import dev.essencia.mobile.setup.SettingsCardTitle
+import dev.essencia.mobile.setup.SettingsMonoPanel
 import dev.essencia.mobile.setup.isEssentialKeyServiceEnabled
 import dev.essencia.mobile.setup.nothingPackageStates
 import dev.essencia.mobile.theme.EssenciaRadius
@@ -60,20 +64,30 @@ import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import dev.essencia.mobile.widget.CaptureShortcutsWidgetProvider
 
+/** One-time ADB disable for the official Nothing Space/Recorder
+ *  handlers (mirrors Settings > Capture's advanced section,
+ *  2026-12-22 polish): copyable, restore is `pm enable <package>`. */
+private const val NOTHING_ADB_DISABLE_COMMAND =
+    "adb shell pm disable-user --user 0 com.nothing.ntessentialspace\n" +
+        "adb shell pm disable-user --user 0 com.nothing.ntessentialrecorder"
+
 /**
  * Step 2 — Capture setup (ADR-0108 phase 4): adaptive on the live
  * [nothingPackageStates] probe — Nothing phones get the Essential Key
- * accessibility card (+ the Android 13+ restricted-settings explainer),
- * everyone else gets the default-assistant card (+ the optional Quick
- * Capture widget pin when the launcher supports it). A microphone
- * permission card sits below; every live state re-probes on ON_RESUME so
- * returning from system settings reflects reality. Capture works without
- * any of it — Continue is always available.
+ * accessibility card (+ the Android 13+ restricted-settings explainer
+ * and the optional ADB free-Essential-Space/Recorder section,
+ * 2026-12-22 polish), everyone else gets the default-assistant card
+ * (+ the optional Quick Capture widget pin when the launcher supports
+ * it). A microphone permission card sits below; every live state
+ * re-probes on ON_RESUME so returning from system settings reflects
+ * reality. Capture works without any of it — Continue is always
+ * available.
  */
 @Composable
 internal fun OnboardingCaptureStep(onContinue: () -> Unit) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
 
     // ON_RESUME re-probe (SetupScreen pattern): every probe below is
     // keyed on this tick, so returning from any system surface re-reads
@@ -148,6 +162,44 @@ internal fun OnboardingCaptureStep(onContinue: () -> Unit) {
                     RestrictedSettingsSection()
                 }
             }
+            // Official Nothing Space / Recorder free section
+            // (2026-12-22 polish): Essential Key presses collide with
+            // the stock handlers, so highlight the one-time ADB disable
+            // (nothing is deleted; 'pm enable' restores either app),
+            // with a copyable command + toast. Shown on every Nothing
+            // phone — the disable command is idempotent, so it stays an
+            // honest one-tap escape hatch even after a partial free.
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Text(
+                text = "Free Essential Space & Recorder (optional)",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            Text(
+                text = "Essencia's Essential Key replaces the official " +
+                    "Nothing Space and Recorder shortcuts. To free the " +
+                    "key from them, disable both apps for this user from " +
+                    "a computer (USB debugging on; nothing is deleted, " +
+                    "and 'pm enable' restores either app):",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            SettingsMonoPanel(
+                NOTHING_ADB_DISABLE_COMMAND + "\nRestore: adb shell pm enable <package>",
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaButton(
+                label = "Copy ADB command",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = {
+                    clipboard.setText(AnnotatedString(NOTHING_ADB_DISABLE_COMMAND))
+                    AppToasts.notify(context, "ADB command copied")
+                },
+            )
         }
     } else {
         EssenciaCard(padding = EssenciaSpacing.md) {
@@ -280,10 +332,10 @@ private fun RestrictedSettingsSection() {
     if (expanded) {
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         Text(
-            text = "Installed outside Google Play? If Essencia is greyed " +
-                "out as a restricted setting, open App info, enable " +
-                "Allow restricted settings (in the ⋮ menu or at the bottom " +
-                "of App info), then return to Accessibility settings.",
+            text = "Sideloaded this APK? If Essencia is greyed out as a " +
+                "restricted setting, open App info, enable Allow restricted " +
+                "settings (in the ⋮ menu or at the bottom of App info), " +
+                "then return to Accessibility settings.",
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.caption,
         )

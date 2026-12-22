@@ -181,6 +181,34 @@ class OnboardingLogicTest {
         )
     }
 
+    @Test
+    fun mcpAutoFinishOnlyOnFreshClientWhenTourStartedServer() {
+        // 2026-12-22 polish: auto-finish fires only when this step
+        // started the server and the current connection is strictly new
+        // relative to the mount baseline — a stale lastConnectedClient
+        // on a revisit must never exit the tour immediately.
+        assertTrue(
+            "no client at mount, a fresh one connects",
+            shouldAutoFinishMcp(startedInOnboarding = true, initialClientAtMs = null, currentClientAtMs = 123L),
+        )
+        assertTrue(
+            "a client newer than the mount baseline",
+            shouldAutoFinishMcp(startedInOnboarding = true, initialClientAtMs = 100L, currentClientAtMs = 200L),
+        )
+        assertFalse(
+            "a stale client from mount never exits a revisit",
+            shouldAutoFinishMcp(startedInOnboarding = true, initialClientAtMs = 100L, currentClientAtMs = 100L),
+        )
+        assertFalse(
+            "a server this step never started belongs to the owner",
+            shouldAutoFinishMcp(startedInOnboarding = false, initialClientAtMs = null, currentClientAtMs = 123L),
+        )
+        assertFalse(
+            "no current client means nothing to finish on",
+            shouldAutoFinishMcp(startedInOnboarding = true, initialClientAtMs = null, currentClientAtMs = null),
+        )
+    }
+
     private companion object {
         const val DEFAULT_STORAGE_BYTES = 64L * 1024L * 1024L * 1024L
     }

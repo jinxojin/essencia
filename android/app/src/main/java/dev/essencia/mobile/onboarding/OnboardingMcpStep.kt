@@ -38,6 +38,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaBanner
@@ -63,6 +64,21 @@ import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 
+/** Pure auto-finish rule (2026-12-22 polish): fires only when this step
+ *  started the server AND a client that was not already connected at
+ *  mount connects. The mount baseline [initialClientAtMs] (null when no
+ *  client was seen yet) guarantees a stale [lastConnectedClient] in
+ *  revisit mode never triggers an immediate exit — only a strictly new
+ *  connection timestamp counts. */
+internal fun shouldAutoFinishMcp(
+    startedInOnboarding: Boolean,
+    initialClientAtMs: Long?,
+    currentClientAtMs: Long?,
+): Boolean {
+    if (!startedInOnboarding || currentClientAtMs == null) return false
+    return initialClientAtMs == null || currentClientAtMs != initialClientAtMs
+}
+
 /**
  * Step 4 — Local API / MCP (ADR-0108 phase 4): explicitly optional. The
  * server runs read-only — the start intent carries EXTRA_READ_ONLY, so
@@ -72,6 +88,9 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
  * live "clients seen" badge ([LocalApiStateHolder] client activity) are
  * the honest surface. Finish is the step's one Execute; the shell's exit
  * safety stops a server this step started when no client ever connected.
+ * A fresh authenticated client on a server this step started auto-finishes
+ * the tour ~1.5 s after a confirmation toast (2026-12-22 polish, see
+ * [shouldAutoFinishMcp]).
  */
 @Composable
 internal fun OnboardingMcpStep(
@@ -112,6 +131,31 @@ internal fun OnboardingMcpStep(
         if (status.running && token == null) {
             token = store.loadToken()
         }
+    }
+
+    // Auto-finish on a fresh client (2026-12-22 polish): the baseline is
+    // captured once at mount, so a stale lastConnectedClient on a revisit
+    // never exits immediately ([shouldAutoFinishMcp]). The delay runs in
+    // its own LaunchedEffect(autoFinished) so follow-up MCP calls
+    // (tools/list right after initialize) cannot cancel the 1.5 s timer.
+    val initialClientAtMs = remember { status.lastConnectedClient?.connectedAtMs }
+    var autoFinished by remember { mutableStateOf(false) }
+    LaunchedEffect(status.lastConnectedClient) {
+        if (!autoFinished &&
+            shouldAutoFinishMcp(
+                mcpStarted.value,
+                initialClientAtMs,
+                status.lastConnectedClient?.connectedAtMs,
+            )
+        ) {
+            autoFinished = true
+        }
+    }
+    LaunchedEffect(autoFinished) {
+        if (!autoFinished) return@LaunchedEffect
+        AppToasts.notify(context, "Client connected — finishing setup")
+        delay(1_500)
+        onFinish()
     }
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),

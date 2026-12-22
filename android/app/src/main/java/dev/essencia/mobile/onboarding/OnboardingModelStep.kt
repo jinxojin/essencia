@@ -2,12 +2,20 @@ package dev.essencia.mobile.onboarding
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -18,14 +26,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
@@ -35,6 +49,7 @@ import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.models.LiteRtImport
 import dev.essencia.mobile.models.LiteRtPreset
 import dev.essencia.mobile.models.ModelCatalog
+import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.models.STANDARD_TIER_SPEECH_MODEL_ID
 import dev.essencia.mobile.models.formatModelSize
@@ -42,22 +57,25 @@ import dev.essencia.mobile.openableDisplayName
 import dev.essencia.mobile.setup.SettingsCardDescription
 import dev.essencia.mobile.setup.SettingsCardTitle
 import dev.essencia.mobile.setup.formatBytes
+import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 
 /**
  * Step 1 — Local Models (ADR-0108 phase 4): Lite vs Standard tier cards
- * with the [recommendOnboardingTier] badge, honest size copy computed
- * from the real catalog/preset constants, a metered-network / free-space
- * callout from [OnboardingHardware.probeHardwareProfile], an "import own
- * model" SAF path reusing the controller's importers, and the one Primary
- * CTA — "Download & continue" starts the tier install on the
- * scaffold-hoisted controller (non-blocking) and the tour advances
- * immediately; the shell bar carries progress from there. When every
- * file of the selected tier is already on disk the CTA flips to a plain
- * "Continue" (and the free-space warning hides). "Set up AI later" is the
- * quiet Ghost.
+ * with the [recommendOnboardingTier] badge and an equal-height
+ * "Import your own model" card (2026-12-22 polish): collapsed, each box
+ * shows only name + size (+ the RECOMMENDED chip) with a 48.dp chevron
+ * dropdown revealing every model in the pack (name · task · size). A
+ * metered-network / free-space callout comes from
+ * [OnboardingHardware.probeHardwareProfile]; the SAF import path reuses
+ * the controller's importers, and the one Primary CTA — "Download &
+ * continue" starts the tier install on the scaffold-hoisted controller
+ * (non-blocking) and the tour advances immediately; the shell bar
+ * carries progress from there. When every file of the selected tier is
+ * already on disk the CTA flips to a plain "Continue" (and the
+ * free-space warning hides). "Set up models later" is the quiet Ghost.
  */
 @Composable
 internal fun OnboardingModelStep(
@@ -81,6 +99,20 @@ internal fun OnboardingModelStep(
     val litePack = ModelCatalog.packById("lite")
     val standardBytes = LiteRtPreset.SIZE_BYTES +
         (ModelCatalog.modelById(STANDARD_TIER_SPEECH_MODEL_ID)?.sizeBytes ?: 0L)
+
+    // Expandable model-list rows (2026-12-22 polish): Lite lists every
+    // pack ingredient; Standard lists the LiteRT-LM bundle + the catalog
+    // speech model — the exact files each tier installs.
+    val liteRows = litePack?.models.orEmpty().map {
+        TierModelRow(it.displayName, it.task.rowLabel, formatModelSize(it.sizeBytes))
+    }
+    val standardRows = buildList {
+        add(TierModelRow(LiteRtPreset.LABEL, ModelTask.TEXT.rowLabel,
+            formatModelSize(LiteRtPreset.SIZE_BYTES)))
+        ModelCatalog.modelById(STANDARD_TIER_SPEECH_MODEL_ID)?.let {
+            add(TierModelRow(it.displayName, it.task.rowLabel, formatModelSize(it.sizeBytes)))
+        }
+    }
 
     var selectedTier by remember { mutableStateOf<OnboardingTier?>(null) }
     val tier = selectedTier ?: recommended
@@ -125,8 +157,8 @@ internal fun OnboardingModelStep(
         name = "Lite",
         recommended = recommended == OnboardingTier.LITE,
         selected = tier == OnboardingTier.LITE,
-        meta = litePack?.let { "${formatModelSize(it.totalSizeBytes)} · Whisper base included · Runs on modest phones" }
-            ?: "Whisper base included",
+        meta = litePack?.let { formatModelSize(it.totalSizeBytes) }.orEmpty(),
+        modelRows = liteRows,
         onClick = { selectedTier = OnboardingTier.LITE },
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -134,8 +166,14 @@ internal fun OnboardingModelStep(
         name = "Standard",
         recommended = recommended == OnboardingTier.STANDARD,
         selected = tier == OnboardingTier.STANDARD,
-        meta = "${formatModelSize(standardBytes)} · Gemma 4 E2B + Whisper base · 8 GB+ RAM recommended",
+        meta = formatModelSize(standardBytes),
+        modelRows = standardRows,
         onClick = { selectedTier = OnboardingTier.STANDARD },
+    )
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    ImportCard(
+        enabled = !downloadBusy,
+        onClick = { importLauncher.launch(arrayOf("*/*")) },
     )
 
     hardware?.let { profile ->
@@ -165,14 +203,6 @@ internal fun OnboardingModelStep(
         }
     }
 
-    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-    EssenciaButton(
-        label = "Import your own model file",
-        modifier = Modifier.fillMaxWidth(),
-        variant = EssenciaButtonVariant.Secondary,
-        enabled = !downloadBusy,
-        onClick = { importLauncher.launch(arrayOf("*/*")) },
-    )
     Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
     EssenciaButton(
         label = if (tierAlreadyInstalled) "Continue" else "Download & continue",
@@ -191,27 +221,38 @@ internal fun OnboardingModelStep(
             onContinue()
         },
     )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-    EssenciaButton(
-        label = "Set up AI later",
-        modifier = Modifier.fillMaxWidth(),
-        variant = EssenciaButtonVariant.Ghost,
-        onClick = onContinue,
-    )
 }
 
-/** Selectable tier card: body SemiBold name + RECOMMENDED mono chip on
- *  the title row, one bounded meta line under it. The selection shows as
- *  a `highlightFill` hairline border (tokens only) + selected semantics. */
+/** One expandable model-list row: display name left, tabular-mono
+ *  "task · size" readout flush right (2026-12-22 polish). */
+private data class TierModelRow(val name: String, val task: String, val size: String)
+
+/** UI label for a [ModelTask] in the expanded model list. */
+private val ModelTask.rowLabel: String
+    get() = when (this) {
+        ModelTask.TEXT -> "Text"
+        ModelTask.SPEECH -> "Speech"
+        ModelTask.VISION -> "Vision"
+        ModelTask.EMBEDDING -> "Embedding"
+    }
+
+/** Selectable tier card: title row (SemiBold name + RECOMMENDED mono
+ *  chip + 48.dp chevron dropdown toggle) + one bounded size meta line,
+ *  all pinned to the same collapsed height as [ImportCard]. Expanding
+ *  reveals every model in the pack below the meta line. Selection shows
+ *  as a `highlightFill` hairline border (tokens only) + selected
+ *  semantics; card tap selects the tier, chevron tap only expands. */
 @Composable
 private fun TierCard(
     name: String,
     recommended: Boolean,
     selected: Boolean,
     meta: String,
+    modelRows: List<TierModelRow>,
     onClick: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
+    var expanded by remember { mutableStateOf(false) }
     EssenciaCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -223,7 +264,10 @@ private fun TierCard(
             },
         borderColor = if (selected) colors.highlightFill else null,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.heightIn(min = EssenciaSpacing.xxl),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 text = name,
                 color = colors.textPrimary,
@@ -237,14 +281,128 @@ private fun TierCard(
                 Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
                 EssenciaStatusChip(label = "RECOMMENDED")
             }
+            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+            ChevronToggle(
+                expanded = expanded,
+                contentDescription = if (expanded) {
+                    "Hide $name models"
+                } else {
+                    "Show $name models"
+                },
+                onToggle = { expanded = !expanded },
+            )
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
             text = meta,
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
-            maxLines = 2,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+        )
+        if (expanded && modelRows.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Column(verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs)) {
+                modelRows.forEach { row ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = row.name,
+                            color = colors.textSecondary,
+                            fontSize = EssenciaTypeSizes.small,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                        Text(
+                            text = "${row.task} · ${row.size}",
+                            color = colors.textMuted,
+                            fontSize = EssenciaTypeSizes.small,
+                            fontFamily = FontFamily.Monospace,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Equal-height import card (2026-12-22 polish): same collapsed box as
+ *  the tier cards — title row pinned to 48.dp + one meta line — opening
+ *  the SAF picker on tap. Gated while a download is busy, matching the
+ *  old Secondary button's `enabled` contract. */
+@Composable
+private fun ImportCard(
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    EssenciaCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics {
+                role = Role.Button
+                contentDescription = "Import your own model file"
+            }
+            .clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.heightIn(min = EssenciaSpacing.xxl),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Import your own model",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        Text(
+            text = "GGUF or LiteRT-LM file from this device",
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.small,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 48.dp chevron dropdown toggle (SettingsLocalAiPage DetailsToggleRow
+ *  pattern): raised rounded square, 24.dp chevron rotating 180° when
+ *  expanded. Consumes its own taps — the enclosing card's selection tap
+ *  never fires from it. */
+@Composable
+private fun ChevronToggle(
+    expanded: Boolean,
+    contentDescription: String,
+    onToggle: () -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    Box(
+        modifier = Modifier
+            .size(EssenciaSpacing.xxl)
+            .semantics {
+                role = Role.Button
+                this.contentDescription = contentDescription
+            }
+            .clip(RoundedCornerShape(EssenciaRadius.medium))
+            .background(colors.surfaceRaised)
+            .clickable(onClick = onToggle),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(dev.essencia.mobile.R.drawable.ic_chevron_down),
+            contentDescription = null,
+            tint = colors.textMuted,
+            modifier = Modifier
+                .size(24.dp)
+                .graphicsLayer { rotationZ = if (expanded) 180f else 0f },
         )
     }
 }
