@@ -1020,3 +1020,99 @@ fn ffi_search_tasks_matches_title_due_label_and_excludes_deleted() {
     // Blank query returns empty.
     assert!(handle.search_tasks("   ".into(), 10).unwrap().is_empty());
 }
+
+/// ADR-0109 Phase 2: the embedding staleness queue, defensive upsert,
+/// index stats, and hybrid search work end-to-end over the FFI surface.
+#[test]
+fn ffi_embedding_queue_stats_and_hybrid_search() {
+    let device = generate_device_identity();
+    let vault = generate_vault_key();
+    let handle = CoreHandle::open_in_memory(device.device_id.clone(), vault.clone()).unwrap();
+    let saved = handle
+        .save_note(
+            "Dentist".to_string(),
+            "root canal filling".to_string(),
+            None,
+        )
+        .unwrap();
+
+    // The saved capture sits in the staleness queue (no embedding row yet).
+    let needed = handle
+        .list_captures_needing_embedding("model-a".to_string(), 10)
+        .unwrap();
+    assert_eq!(needed.len(), 1);
+    assert_eq!(needed[0].id, saved.id);
+
+    // Honest stats: one embeddable capture, none indexed yet.
+    let stats = handle.embedding_index_stats("model-a".to_string()).unwrap();
+    assert_eq!(stats.indexed_count, 0);
+    assert_eq!(stats.total_active_count, 1);
+
+    // Upsert a vector under the capture's real canonical-text hash; the
+    // core normalizes defensively, so the queue clears.
+    let hash = {
+        let capture = saved.clone().into_capture().unwrap();
+        crate::search_hybrid::embedding_content_hash(&crate::search_hybrid::embedding_source_text(
+            &capture,
+        ))
+    };
+    handle
+        .upsert_capture_embedding(
+            saved.id.clone(),
+            "model-a".to_string(),
+            hash,
+            vec![0.6, 0.8],
+        )
+        .unwrap();
+    assert!(
+        handle
+            .list_captures_needing_embedding("model-a".to_string(), 10)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Hybrid search: an aligned query vector (cosine 1.0) finds the capture
+    // even with a non-matching text query; an orthogonal one hits the noise
+    // floor and returns nothing.
+    let aligned = handle
+        .search_captures_hybrid("zzz".to_string(), vec![0.6, 0.8], "model-a".to_string(), 10)
+        .unwrap();
+    assert_eq!(aligned.len(), 1);
+    assert_eq!(aligned[0].id, saved.id);
+    let orthogonal = handle
+        .search_captures_hybrid(
+            "zzz".to_string(),
+            vec![0.8, -0.6],
+            "model-a".to_string(),
+            10,
+        )
+        .unwrap();
+    assert!(orthogonal.is_empty());
+
+    // Empty query vector delegates to plain FTS5 (text match, no embeddings).
+    let lexical = handle
+        .search_captures_hybrid("canal".to_string(), vec![], "model-a".to_string(), 10)
+        .unwrap();
+    assert_eq!(lexical.len(), 1);
+    assert_eq!(lexical[0].id, saved.id);
+
+    // Candidates expose the raw cosine score (stored vector normalized to
+    // [0.6, 0.8] → cosine 1.0 against the aligned query).
+    let candidates = handle
+        .search_embedding_candidates(vec![0.6, 0.8], "model-a".to_string(), 10)
+        .unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert!((candidates[0].score - 1.0).abs() < 1e-6);
+
+    // An unknown capture id fails honestly (foreign key), never fabricates.
+    assert!(
+        handle
+            .upsert_capture_embedding(
+                EntityId::new().to_string(),
+                "model-a".to_string(),
+                "hash".to_string(),
+                vec![1.0],
+            )
+            .is_err()
+    );
+}

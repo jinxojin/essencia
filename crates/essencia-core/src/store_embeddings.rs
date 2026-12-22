@@ -1,0 +1,447 @@
+//! Local-only capture embeddings persistence (ADR-0109).
+//!
+//! Phase 1 landed the schema only: migration `0009_local_search_index.sql`
+//! creates the `capture_embeddings` table (L2-normalized f32 vectors in
+//! little-endian bytes, plus a `content_hash` staleness marker) and
+//! `idx_capture_embeddings_model`. Phase 2 adds the CRUD, the staleness
+//! queue, index stats, exact-cosine candidate scan, and the RRF hybrid
+//! search on top of this module.
+//!
+//! Embeddings are model-specific derived artifacts: never synced, never
+//! exported in `backup.json`, and recomputed lazily when a capture's
+//! canonical embedding text no longer matches its stored `content_hash`.
+//! Hard deletes (trash purge / unpair GC) cascade away the row via the
+//! table's `ON DELETE CASCADE` foreign key.
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+
+use rusqlite::params;
+
+use crate::domain::Capture;
+use crate::ids::EntityId;
+use crate::search_hybrid::{
+    dot_f32_le, embedding_content_hash, embedding_source_text, encode_f32_le, l2_normalize,
+    rrf_fuse,
+};
+use crate::store::{Database, StoreError, row_to_capture};
+
+/// Candidates pulled per retrieval leg before fusion (ADR-0109 §3).
+const K_CANDIDATES: usize = 40;
+/// Semantic noise floor (ADR-0109 §3): calibrated on real
+/// `TwinSunsLLC/multilingual-e5-small-gguf` query-vs-passage cosines
+/// (anisotropic E5 space sits around 0.75–0.87): English paraphrases
+/// score ~0.826–0.869 and Mongolian cross-lingual `"шүдний эмч"` scores
+/// 0.7901 vs Clinic visit, while `"dentist"` negatives cap at 0.7883.
+/// Anything below this never contributes to the semantic leg.
+const MIN_COSINE: f32 = 0.79;
+/// Reciprocal Rank Fusion constant (ADR-0109 §3).
+const RRF_K: f32 = 60.0;
+
+/// Embedding index freshness for one model, for the Settings > Local
+/// Models progress UI.
+///
+/// - `indexed_count`: active, non-blank captures whose stored `content_hash`
+///   matches the current canonical embedding text for `model_id` — i.e.
+///   vectors that are fresh and usable right now.
+/// - `total_active_count`: active, non-trashed captures with non-blank
+///   canonical embedding text — the denominator of what is actually worth
+///   embedding (blank captures and Trash are excluded, matching the
+///   staleness queue).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EmbeddingIndexStats {
+    pub indexed_count: usize,
+    pub total_active_count: usize,
+}
+
+impl Database {
+    /// Active, non-trashed captures with non-blank canonical embedding text
+    /// that lack a `model_id` row or whose stored `model_id`/`content_hash`
+    /// mismatch the current text — oldest first, at most `limit`. The
+    /// staleness queue drives lazy background re-embedding (ADR-0109 §4):
+    /// callers embed in small batches and re-call.
+    ///
+    /// Blankness and hash comparison run in Rust (the canonical text is a
+    /// Rust-side derivation, not a SQL expression), so the scan walks the
+    /// active captures once per call — cheap at personal-vault scale
+    /// (<= 10k captures) and correct under concurrent edits.
+    pub fn list_captures_needing_embedding(
+        &self,
+        model_id: &str,
+        limit: usize,
+    ) -> Result<Vec<Capture>, StoreError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let stored = self.stored_embedding_hashes(model_id)?;
+        let mut needed = Vec::new();
+        for capture in self.active_captures_ordered()? {
+            let text = embedding_source_text(&capture);
+            if text.trim().is_empty() {
+                continue;
+            }
+            let fresh = stored
+                .get(capture.id.as_str())
+                .is_some_and(|hash| *hash == embedding_content_hash(&text));
+            if !fresh {
+                needed.push(capture);
+                if needed.len() >= limit {
+                    break;
+                }
+            }
+        }
+        Ok(needed)
+    }
+
+    /// Stores (or replaces) one capture's embedding. Defensively
+    /// L2-normalizes `vec` before encoding so callers can never persist a
+    /// non-unit vector that would distort cosine ranking; the stored blob
+    /// is f32 little-endian with `dims = vec.len()`. A foreign-key
+    /// violation (unknown `capture_id`) surfaces as a SQLite error — the
+    /// row is never written for a capture that does not exist.
+    pub fn upsert_capture_embedding(
+        &mut self,
+        capture_id: &EntityId,
+        model_id: &str,
+        content_hash: &str,
+        vec: &[f32],
+    ) -> Result<(), StoreError> {
+        let mut normalized = vec.to_vec();
+        l2_normalize(&mut normalized);
+        self.conn.execute(
+            "INSERT INTO capture_embeddings (capture_id, model_id, content_hash, dims, vec)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(capture_id) DO UPDATE SET
+                model_id = excluded.model_id,
+                content_hash = excluded.content_hash,
+                dims = excluded.dims,
+                vec = excluded.vec,
+                updated_at = datetime('now')",
+            params![
+                capture_id.to_string(),
+                model_id,
+                content_hash,
+                normalized.len() as i64,
+                encode_f32_le(&normalized),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Index freshness stats for `model_id` (see [`EmbeddingIndexStats`]).
+    /// One pass over the active captures plus the model's embedding rows.
+    pub fn embedding_index_stats(&self, model_id: &str) -> Result<EmbeddingIndexStats, StoreError> {
+        let stored = self.stored_embedding_hashes(model_id)?;
+        let mut indexed_count = 0;
+        let mut total_active_count = 0;
+        for capture in self.active_captures_ordered()? {
+            let text = embedding_source_text(&capture);
+            if text.trim().is_empty() {
+                continue;
+            }
+            total_active_count += 1;
+            if stored
+                .get(capture.id.as_str())
+                .is_some_and(|hash| *hash == embedding_content_hash(&text))
+            {
+                indexed_count += 1;
+            }
+        }
+        Ok(EmbeddingIndexStats {
+            indexed_count,
+            total_active_count,
+        })
+    }
+
+    /// Semantic-leg candidates: active, non-trashed captures with a
+    /// `model_id` embedding whose cosine against `query_vec` is at least
+    /// [`MIN_COSINE`], best cosine first (ties by id ascending), at most
+    /// `limit`. Exact brute-force dot product over stored L2-normalized
+    /// vectors (ADR-0109 §2: < 3 ms for 5k × 256 dims on arm64, zero C
+    /// extensions). An empty `query_vec` yields no candidates.
+    pub fn embedding_candidates(
+        &self,
+        query_vec: &[f32],
+        model_id: &str,
+        limit: usize,
+    ) -> Result<Vec<(EntityId, f32)>, StoreError> {
+        if query_vec.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT e.capture_id, e.vec
+             FROM capture_embeddings e
+             JOIN captures c ON c.capture_id = e.capture_id
+             WHERE e.model_id = ?1 AND c.deleted = 0 AND c.deleted_at IS NULL",
+        )?;
+        let rows = stmt.query_map(params![model_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+        })?;
+        let mut scored: Vec<(EntityId, f32)> = Vec::new();
+        for row in rows {
+            let (capture_id, blob) = row?;
+            let Ok(id) = EntityId::parse(capture_id) else {
+                continue;
+            };
+            // Length-mismatched blobs (a different model/dims) never compare.
+            let Some(cosine) = dot_f32_le(query_vec, &blob) else {
+                continue;
+            };
+            if cosine >= MIN_COSINE {
+                scored.push((id, cosine));
+            }
+        }
+        scored.sort_by(|a, b| {
+            b.1.partial_cmp(&a.1)
+                .unwrap_or(Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        scored.truncate(limit);
+        Ok(scored)
+    }
+
+    /// Hybrid search (ADR-0109 §3): FTS5 BM25 top [`K_CANDIDATES`] fused
+    /// with the exact-cosine semantic leg (top [`K_CANDIDATES`] above
+    /// [`MIN_COSINE`]) by RRF (`k = [`RRF_K`]) — `search_captures_hybrid`
+    /// on `CoreHandle`. An empty `query_vec` (no embedding model installed
+    /// or no query vector yet) delegates directly to expanded FTS5, so
+    /// hybrid search degrades cleanly to lexical search.
+    pub fn search_hybrid(
+        &self,
+        query: &str,
+        query_vec: &[f32],
+        model_id: &str,
+        limit: usize,
+    ) -> Result<Vec<Capture>, StoreError> {
+        if query_vec.is_empty() {
+            return self.search(query, limit);
+        }
+        let fts_ids: Vec<EntityId> = self
+            .search(query, K_CANDIDATES)?
+            .iter()
+            .map(|capture| capture.id.clone())
+            .collect();
+        let vec_scored = self.embedding_candidates(query_vec, model_id, K_CANDIDATES)?;
+        let fused = rrf_fuse(&fts_ids, &vec_scored, RRF_K, MIN_COSINE, limit);
+        let mut results = Vec::with_capacity(fused.len());
+        for id in fused {
+            // Re-read through the store filters so a capture trashed or
+            // tombstoned between legs can never leak into results.
+            let Some(capture) = self.capture(&id)? else {
+                continue;
+            };
+            if capture.trashed_at.is_none() {
+                results.push(capture);
+            }
+        }
+        Ok(results)
+    }
+
+    /// `capture_id -> content_hash` for every embedding row of `model_id`.
+    fn stored_embedding_hashes(
+        &self,
+        model_id: &str,
+    ) -> Result<HashMap<String, String>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT capture_id, content_hash FROM capture_embeddings WHERE model_id = ?1",
+        )?;
+        let rows = stmt.query_map(params![model_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<HashMap<String, String>>>()?)
+    }
+
+    /// Active, non-trashed captures oldest first (hydration included).
+    fn active_captures_ordered(&self) -> Result<Vec<Capture>, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT capture_id, source_id, kind, title, summary, body, audio_duration,
+                    image_caption, image_asset, created_at, audio_path, transcript,
+                    ai_status, ai_discarded_image, hlc, origin_device, deleted,
+                    deleted_at, ai_hlc, ai_origin_device, audio_asset
+             FROM captures
+             WHERE deleted = 0 AND deleted_at IS NULL
+             ORDER BY rowid ASC",
+        )?;
+        let rows = stmt.query_map([], row_to_capture)?;
+        let mut captures = rows.collect::<Result<Vec<_>, _>>()?;
+        for capture in &mut captures {
+            self.hydrate(capture)?;
+        }
+        Ok(captures)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::SyncStamp;
+    use crate::search_hybrid::{embedding_content_hash, embedding_source_text};
+
+    fn db() -> Database {
+        Database::open_in_memory().unwrap()
+    }
+
+    fn note(title: &str, body: &str) -> Capture {
+        Capture::note(title, body, SyncStamp::legacy())
+    }
+
+    fn hash_of(capture: &Capture) -> String {
+        embedding_content_hash(&embedding_source_text(capture))
+    }
+
+    #[test]
+    fn staleness_queue_lists_missing_model_and_hash_mismatches() {
+        let mut db = db();
+        let capture = note("Idea", "body text");
+        db.upsert_capture(&capture).unwrap();
+        // Blank captures are never queued (nothing worth embedding).
+        db.upsert_capture(&note("   ", "  ")).unwrap();
+        // Trashed captures are never queued.
+        let mut trashed = note("Trash", "gone");
+        trashed.trashed_at = Some("2026-12-22T10:00:00".to_string());
+        db.upsert_capture(&trashed).unwrap();
+
+        let needed = db.list_captures_needing_embedding("model-a", 10).unwrap();
+        assert_eq!(needed.len(), 1);
+        assert_eq!(needed[0].id, capture.id);
+
+        // A fresh row for model-a satisfies the queue...
+        db.upsert_capture_embedding(&capture.id, "model-a", &hash_of(&capture), &[0.6, 0.8])
+            .unwrap();
+        assert!(
+            db.list_captures_needing_embedding("model-a", 10)
+                .unwrap()
+                .is_empty()
+        );
+        // ...a different model does not (model-specific vectors).
+        assert_eq!(
+            db.list_captures_needing_embedding("model-b", 10)
+                .unwrap()
+                .len(),
+            1
+        );
+        // An edit invalidates the stored hash → stale again.
+        let mut edited = capture.clone();
+        edited.body = "edited body".to_string();
+        db.upsert_capture(&edited).unwrap();
+        assert_eq!(
+            db.list_captures_needing_embedding("model-a", 10)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn upsert_normalizes_defensively_and_replaces_rows() {
+        let mut db = db();
+        let a = note("A", "alpha");
+        let b = note("B", "beta");
+        db.upsert_capture(&a).unwrap();
+        db.upsert_capture(&b).unwrap();
+        // Store raw [3, 4] for `a` (defensive L2 normalization → [0.6, 0.8])
+        // and already-normalized [1, 0] for `b` with its real hash.
+        db.upsert_capture_embedding(&a.id, "m", "h-a", &[3.0, 4.0])
+            .unwrap();
+        db.upsert_capture_embedding(&b.id, "m", &hash_of(&b), &[1.0, 0.0])
+            .unwrap();
+        // Query [1, 0]: without defensive normalization `a` would score
+        // 3.0 and rank first; once normalized to [0.6, 0.8], `a` scores
+        // 0.6 (below MIN_COSINE = 0.79) while `b` scores 1.0 and wins.
+        let candidates = db.embedding_candidates(&[1.0, 0.0], "m", 10).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].0, b.id);
+        assert!((candidates[0].1 - 1.0).abs() < 1e-6);
+        // Replace (ON CONFLICT) keeps one row per capture.
+        db.upsert_capture_embedding(&a.id, "m2", "h-a2", &[0.0, 1.0])
+            .unwrap();
+        let stats = db.embedding_index_stats("m").unwrap();
+        assert_eq!(stats.total_active_count, 2);
+        assert_eq!(stats.indexed_count, 1); // only `b` (hashes here are placeholders)
+    }
+
+    #[test]
+    fn index_stats_count_embeddable_and_fresh_captures() {
+        let mut db = db();
+        let a = note("A", "aaa body");
+        db.upsert_capture(&a).unwrap();
+        db.upsert_capture(&note(" ", " ")).unwrap(); // blank → not embeddable
+        let mut trashed = note("T", "trash body");
+        trashed.trashed_at = Some("2026-12-22T10:00:00".to_string());
+        db.upsert_capture(&trashed).unwrap();
+
+        let stats = db.embedding_index_stats("m").unwrap();
+        assert_eq!(
+            stats,
+            EmbeddingIndexStats {
+                indexed_count: 0,
+                total_active_count: 1
+            }
+        );
+
+        db.upsert_capture_embedding(&a.id, "m", &hash_of(&a), &[1.0])
+            .unwrap();
+        let stats = db.embedding_index_stats("m").unwrap();
+        assert_eq!(stats.indexed_count, 1);
+        // A stale hash never counts as indexed.
+        db.upsert_capture_embedding(&a.id, "m", "wrong-hash", &[1.0])
+            .unwrap();
+        assert_eq!(db.embedding_index_stats("m").unwrap().indexed_count, 0);
+    }
+
+    #[test]
+    fn hybrid_search_fuses_legs_and_applies_noise_floor() {
+        let mut db = db();
+        let lexical = note("Meeting notes", "discuss roadmap");
+        let semantic = note("Note", "root canal filling");
+        let unrelated = note("Other", "groceries");
+        for capture in [&lexical, &semantic, &unrelated] {
+            db.upsert_capture(capture).unwrap();
+        }
+        // Query direction is [1, 0, 0]: `semantic` aligns exactly (cosine
+        // 1.0), `lexical` clears MIN_COSINE (0.85), `unrelated` is
+        // orthogonal (0.0 — below the floor, so it never enters the
+        // semantic leg).
+        db.upsert_capture_embedding(&semantic.id, "m", &hash_of(&semantic), &[1.0, 0.0, 0.0])
+            .unwrap();
+        db.upsert_capture_embedding(&lexical.id, "m", &hash_of(&lexical), &[0.85, 0.5268, 0.0])
+            .unwrap();
+        db.upsert_capture_embedding(&unrelated.id, "m", &hash_of(&unrelated), &[0.0, 0.0, 1.0])
+            .unwrap();
+
+        // Query "roadmap" + vec [1, 0, 0]: FTS leg = [lexical]; semantic leg
+        // = semantic (rank 0), lexical (rank 1). RRF: lexical appears in BOTH
+        // legs (1/61 + 1/62) → first; semantic is single-leg (1/61) → second;
+        // `unrelated` is excluded by the noise floor.
+        let results = db
+            .search_hybrid("roadmap", &[1.0, 0.0, 0.0], "m", 10)
+            .unwrap();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].id, lexical.id);
+        assert_eq!(results[1].id, semantic.id);
+
+        // Noise floor: vec [0, 0, 1] gives `semantic`/`lexical` cosine 0.0 <
+        // 0.35, so they drop out; with no FTS match the only result is the
+        // one capture above the floor.
+        let results = db
+            .search_hybrid("zzznomatch", &[0.0, 0.0, 1.0], "m", 10)
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].id, unrelated.id);
+    }
+
+    #[test]
+    fn hybrid_search_empty_query_vec_delegates_to_fts() {
+        let mut db = db();
+        let a = note("Alpha", "alpha body");
+        let b = note("Beta", "beta body");
+        db.upsert_capture(&a).unwrap();
+        db.upsert_capture(&b).unwrap();
+        db.upsert_capture_embedding(&b.id, "m", "h", &[1.0, 0.0])
+            .unwrap();
+        // No query vector → expanded FTS5 only; embeddings are never read.
+        let results = db.search_hybrid("alpha", &[], "m", 10).unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].id, a.id);
+    }
+}

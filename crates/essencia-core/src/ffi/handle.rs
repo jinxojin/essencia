@@ -593,6 +593,120 @@ impl CoreHandle {
             .collect())
     }
 
+    /// Active captures awaiting (re-)embedding for `model_id` (ADR-0109
+    /// Phase 2 staleness queue): active, non-blank captures that lack a
+    /// row for the model or whose stored `content_hash` no longer matches
+    /// their canonical embedding text. Oldest first, at most `limit`.
+    pub fn list_captures_needing_embedding(
+        &self,
+        model_id: String,
+        limit: u32,
+    ) -> Result<Vec<CaptureFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_captures_needing_embedding(&model_id, clamp_limit(limit))?
+            .iter()
+            .map(CaptureFfi::from)
+            .collect())
+    }
+
+    /// Ready-to-embed `(capture_id, content_hash, text)` payloads for
+    /// `model_id` (ADR-0109): keeps canonical text and BLAKE3 hashing in
+    /// Rust so the shell never drifts from `embedding_index_stats`.
+    pub fn list_embed_inputs(
+        &self,
+        model_id: String,
+        limit: u32,
+    ) -> Result<Vec<EmbedInputFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_captures_needing_embedding(&model_id, clamp_limit(limit))?
+            .into_iter()
+            .map(|capture| {
+                let text = crate::search_hybrid::embedding_source_text(&capture);
+                let content_hash = crate::search_hybrid::embedding_content_hash(&text);
+                EmbedInputFfi {
+                    capture_id: capture.id.to_string(),
+                    content_hash,
+                    text,
+                }
+            })
+            .collect())
+    }
+
+    /// Stores one capture's embedding vector for `model_id` (ADR-0109
+    /// Phase 2). The core L2-normalizes defensively before persisting;
+    /// `content_hash` must be the hash of the canonical embedding text
+    /// the vector was computed from, so later edits mark it stale.
+    pub fn upsert_capture_embedding(
+        &self,
+        capture_id: String,
+        model_id: String,
+        content_hash: String,
+        vec: Vec<f32>,
+    ) -> Result<(), CoreError> {
+        let id = EntityId::parse(capture_id)?;
+        let mut inner = self.lock()?;
+        inner
+            .db
+            .upsert_capture_embedding(&id, &model_id, &content_hash, &vec)?;
+        Ok(())
+    }
+
+    /// Embedding-index freshness for `model_id` (Settings > Local Models
+    /// progress). Honest counts only — no fabricated progress.
+    pub fn embedding_index_stats(&self, model_id: String) -> Result<EmbeddingStatsFfi, CoreError> {
+        let inner = self.lock()?;
+        let stats = inner.db.embedding_index_stats(&model_id)?;
+        Ok(EmbeddingStatsFfi {
+            indexed_count: stats.indexed_count as i64,
+            total_active_count: stats.total_active_count as i64,
+        })
+    }
+
+    /// Hybrid search (ADR-0109 §3): FTS5 BM25 fused with the exact-cosine
+    /// semantic leg over `model_id` embeddings by Reciprocal Rank Fusion.
+    /// An empty `query_vec` (no embedding model installed / no query
+    /// vector yet) falls back transparently to plain FTS5.
+    pub fn search_captures_hybrid(
+        &self,
+        query: String,
+        query_vec: Vec<f32>,
+        model_id: String,
+        limit: u32,
+    ) -> Result<Vec<CaptureFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .search_hybrid(&query, &query_vec, &model_id, clamp_limit(limit))?
+            .iter()
+            .map(CaptureFfi::from)
+            .collect())
+    }
+
+    /// Semantic-leg candidates with their raw cosine scores (ADR-0109
+    /// Phase 2): active captures with a `model_id` embedding above the
+    /// noise floor, best first. Exposed for grounding/debug surfaces.
+    pub fn search_embedding_candidates(
+        &self,
+        query_vec: Vec<f32>,
+        model_id: String,
+        limit: u32,
+    ) -> Result<Vec<EmbedCandidateFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .embedding_candidates(&query_vec, &model_id, clamp_limit(limit))?
+            .into_iter()
+            .map(|(id, score)| EmbedCandidateFfi {
+                capture_id: id.to_string(),
+                score,
+            })
+            .collect())
+    }
+
     /// Case-insensitive multi-token search over active tasks (`title` / `due_label`).
     pub fn search_tasks(&self, query: String, limit: u32) -> Result<Vec<TaskFfi>, CoreError> {
         let inner = self.lock()?;

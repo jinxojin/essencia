@@ -461,7 +461,7 @@ async fn health_and_stats_reflect_the_workspace() {
     assert_eq!(stats.status(), StatusCode::OK);
     let stats = body_json(&stats);
     assert_eq!(stats["core_version"], essencia_core::CORE_VERSION);
-    assert_eq!(stats["schema_version"], 8);
+    assert_eq!(stats["schema_version"], 9);
     assert_eq!(stats["captures_total"], 2);
     assert_eq!(stats["captures_by_kind"]["note"], 1);
     assert_eq!(stats["captures_by_kind"]["screenshot"], 1);

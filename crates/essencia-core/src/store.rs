@@ -1,10 +1,12 @@
 //! SQLite storage for one Essencia workspace.
 //!
 //! The schema is the desktop schema (`open-essential/migrations/0001..0007`)
-//! applied verbatim, plus `0008_sync_columns.sql` which adds the HLC tombstone
-//! triple to every synced table and the append-only `sync_events` log. Using
-//! the same .sql files on both sides keeps `essencia-core` honest: a schema
-//! change is a shared migration, not a mobile-only dialect.
+//! applied verbatim, plus `0008_sync_columns.sql` (HLC tombstone triple +
+//! `sync_events` log) and `0009_local_search_index.sql` (ADR-0109 Phase 1:
+//! expanded `captures_fts` + local-only `capture_embeddings`, zero synced
+//! column or wire-format changes). Using the same .sql files on both sides
+//! keeps `essencia-core` honest: a schema change is a shared migration, not
+//! a mobile-only dialect.
 //!
 //! `rusqlite` (bundled SQLite) is used here rather than the desktop's `sqlx`
 //! so Android gets a synchronous, runtime-free storage layer that works
@@ -44,6 +46,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0007_drop_seeded_smart_collections.sql"),
     ),
     (8, include_str!("../migrations/0008_sync_columns.sql")),
+    (9, include_str!("../migrations/0009_local_search_index.sql")),
 ];
 
 /// A paired peer device (public addressing only — never key material).
@@ -61,7 +64,9 @@ pub struct PairedDevice {
 
 /// An open workspace database.
 pub struct Database {
-    conn: Connection,
+    // Crate-internal: `store_embeddings` (ADR-0109 Phase 2) issues its own
+    // statements over the same connection; still private outside the crate.
+    pub(crate) conn: Connection,
 }
 
 impl Database {
@@ -248,6 +253,9 @@ impl Database {
                 ],
             )?;
         }
+        // ADR-0109 Phase 1: the expanded FTS5 row mirrors the final
+        // tags/links state, rebuilt inside this same transaction.
+        Self::rebuild_fts_row_on(conn, capture)?;
         conn.execute(
             "DELETE FROM collection_captures WHERE capture_id = ?1",
             params![capture_id],
@@ -259,6 +267,48 @@ impl Database {
                 params![collection_id.to_string(), capture_id],
             )?;
         }
+        Ok(())
+    }
+
+    /// Rebuilds one capture's expanded FTS5 row inside the caller's
+    /// transaction (ADR-0109 Phase 1; migration `0009` dropped the old
+    /// six-trigger set). Called by [`Self::upsert_capture_on`] after
+    /// `capture_tags` and `capture_links` are rewritten, so the indexed
+    /// row always mirrors the final state. Tombstoned (`stamp.deleted`)
+    /// and trashed (`trashed_at`) captures get their row removed —
+    /// matching the `captures.deleted`/`captures.deleted_at` search
+    /// filters — and a restore/edit re-inserts it.
+    fn rebuild_fts_row_on(conn: &Connection, capture: &Capture) -> Result<(), StoreError> {
+        let capture_id = capture.id.to_string();
+        conn.execute(
+            "DELETE FROM captures_fts WHERE capture_id = ?1",
+            params![capture_id],
+        )?;
+        if capture.stamp.deleted || capture.trashed_at.is_some() {
+            return Ok(());
+        }
+        let tags = normalize_tags(capture.tags.iter()).join(" ");
+        let links = capture
+            .links
+            .iter()
+            .map(|link| format!("{} {} {}", link.url, link.title, link.domain))
+            .collect::<Vec<_>>()
+            .join(" ");
+        conn.execute(
+            "INSERT INTO captures_fts (capture_id, title, summary, body, transcript,
+                                        image_caption, tags, links)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                capture_id,
+                capture.title,
+                capture.summary,
+                capture.body,
+                capture.transcript.as_deref().unwrap_or(""),
+                capture.image_caption.as_deref().unwrap_or(""),
+                tags,
+                links,
+            ],
+        )?;
         Ok(())
     }
 
@@ -337,7 +387,7 @@ impl Database {
 
     /// Fills tags, links, and manual collection memberships from their
     /// tables (row mappers leave them empty for `query_map` efficiency).
-    fn hydrate(&self, capture: &mut Capture) -> Result<(), StoreError> {
+    pub(crate) fn hydrate(&self, capture: &mut Capture) -> Result<(), StoreError> {
         capture.tags = self.tags(&capture.id)?;
         capture.links = self.links(&capture.id)?;
         capture.collection_ids = self.collection_ids(&capture.id)?;
@@ -1330,7 +1380,7 @@ fn row_to_space_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<SpaceEvent> {
     })
 }
 
-fn row_to_capture(row: &rusqlite::Row<'_>) -> rusqlite::Result<Capture> {
+pub(crate) fn row_to_capture(row: &rusqlite::Row<'_>) -> rusqlite::Result<Capture> {
     let kind: String = row.get(2)?;
     let hlc: Option<String> = row.get(14)?;
     let device: Option<String> = row.get(15)?;
@@ -1426,6 +1476,12 @@ mod tests {
         Database::open_in_memory().unwrap()
     }
 
+    fn fts_row_count(db: &Database) -> i64 {
+        db.conn
+            .query_row("SELECT COUNT(*) FROM captures_fts", [], |row| row.get(0))
+            .unwrap()
+    }
+
     #[test]
     fn capture_round_trips_links_collections_trash_and_ai_stamp() {
         let device = DeviceId::generate();
@@ -1465,7 +1521,7 @@ mod tests {
     #[test]
     fn migrations_apply_to_latest_version_and_are_idempotent() {
         let db = db();
-        assert_eq!(db.schema_version().unwrap(), 8);
+        assert_eq!(db.schema_version().unwrap(), 9);
         assert!(db.meta("device_id").unwrap().is_none());
     }
 
@@ -1574,6 +1630,187 @@ mod tests {
         assert_eq!(db.search("street", 10).unwrap().len(), 1);
         assert!(db.search("   ", 10).unwrap().is_empty());
         assert!(db.search("zzz", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn v8_migration_backfills_expanded_fts_and_is_idempotent() {
+        // Build a populated v8 database on a raw connection (migrations
+        // 1..8 only), then migrate up through the store's own path.
+        let conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        for (version, sql) in MIGRATIONS.iter().take(8) {
+            conn.execute_batch(sql).unwrap();
+            conn.pragma_update(None, "user_version", *version).unwrap();
+        }
+        let active = EntityId::new();
+        let trashed = EntityId::new();
+        let tombstoned = EntityId::new();
+        conn.execute(
+            "INSERT INTO captures (capture_id, source_id, kind, title, summary, body,
+                                   transcript, image_caption, created_at, deleted, deleted_at)
+             VALUES (?1, 'local', 'voice', 'Café plan', 'summary', 'body',
+                     'espresso machine', 'lighthouse', '2026-12-01T10:00:00', 0, NULL)",
+            params![active.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO captures (capture_id, source_id, kind, title, summary, body,
+                                   created_at, deleted, deleted_at)
+             VALUES (?1, 'local', 'note', 'gone soon', '', '',
+                     '2026-12-02T10:00:00', 0, '2026-12-03T10:00:00')",
+            params![trashed.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO captures (capture_id, source_id, kind, title, summary, body,
+                                   created_at, deleted, deleted_at)
+             VALUES (?1, 'local', 'note', 'dead row', '', '',
+                     '2026-12-04T10:00:00', 1, NULL)",
+            params![tombstoned.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO capture_tags (capture_id, tag) VALUES (?1, 'gear')",
+            params![active.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO capture_tags (capture_id, tag) VALUES (?1, 'Crème')",
+            params![active.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO capture_links (capture_id, url, title, domain, position)
+             VALUES (?1, 'https://docs.example.org/pipeline', 'Pipeline',
+                     'docs.example.org', 0)",
+            params![active.to_string()],
+        )
+        .unwrap();
+
+        let db = Database::from_connection(conn).unwrap();
+        assert_eq!(db.schema_version().unwrap(), 9);
+        // Backfill covers active captures only: trashed/tombstoned stay out.
+        let indexed: Vec<String> = {
+            let mut stmt = db
+                .conn
+                .prepare("SELECT capture_id FROM captures_fts ORDER BY capture_id")
+                .unwrap();
+            stmt.query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert_eq!(indexed, vec![active.to_string()]);
+        // Expanded columns match: transcript, tags, image_caption, links.
+        assert_eq!(db.search("espresso", 10).unwrap().len(), 1, "transcript");
+        assert_eq!(db.search("gear", 10).unwrap().len(), 1, "tags");
+        assert_eq!(
+            db.search("lighthouse", 10).unwrap().len(),
+            1,
+            "image_caption"
+        );
+        assert_eq!(db.search("docs", 10).unwrap().len(), 1, "link domain");
+        assert_eq!(db.search("pipeline", 10).unwrap().len(), 1, "link url");
+        // Diacritic folding: "cafe" matches "Café" (title) and "Crème" (tag).
+        assert_eq!(db.search("cafe", 10).unwrap().len(), 1);
+        assert_eq!(db.search("creme", 10).unwrap().len(), 1);
+        // Trashed/tombstoned rows never match.
+        assert!(db.search("soon", 10).unwrap().is_empty());
+        assert!(db.search("dead", 10).unwrap().is_empty());
+
+        // Re-running the batch is idempotent, and reopening migrates
+        // nothing while keeping the index intact.
+        let migration9 = MIGRATIONS
+            .iter()
+            .find(|(version, _)| *version == 9)
+            .unwrap()
+            .1;
+        db.conn.execute_batch(migration9).unwrap();
+        assert_eq!(fts_row_count(&db), 1);
+        let db = Database::from_connection(db.conn).unwrap();
+        assert_eq!(db.schema_version().unwrap(), 9);
+        assert_eq!(fts_row_count(&db), 1);
+        assert_eq!(db.search("espresso", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn fts_rows_track_trash_and_tombstone_transitions() {
+        let device = DeviceId::generate();
+        let mut db = db();
+        let mut capture = Capture::note("Trail mix", "recipe", stamp(&device));
+        db.upsert_capture(&capture).unwrap();
+        assert_eq!(db.search("trail", 10).unwrap().len(), 1);
+
+        // Trashed: the FTS row is removed until restore.
+        capture.trashed_at = Some("2026-12-20T10:00:00".to_string());
+        db.upsert_capture(&capture).unwrap();
+        assert!(db.search("trail", 10).unwrap().is_empty());
+        assert_eq!(fts_row_count(&db), 0);
+        capture.trashed_at = None;
+        db.upsert_capture(&capture).unwrap();
+        assert_eq!(db.search("trail", 10).unwrap().len(), 1);
+
+        // Tombstoned: same exclusion; clearing the stamp re-inserts.
+        capture.stamp.deleted = true;
+        db.upsert_capture(&capture).unwrap();
+        assert!(db.search("trail", 10).unwrap().is_empty());
+        assert_eq!(fts_row_count(&db), 0);
+        capture.stamp.deleted = false;
+        db.upsert_capture(&capture).unwrap();
+        assert_eq!(db.search("trail", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn capture_embeddings_cascade_and_delete_trigger_cleans_fts() {
+        let device = DeviceId::generate();
+        let mut db = db();
+        let capture = Capture::note("blob", "body", stamp(&device));
+        db.upsert_capture(&capture).unwrap();
+        // Migration 0009 created the table (FK cascade) and its index.
+        let table_sql: String = db
+            .conn
+            .query_row(
+                "SELECT sql FROM sqlite_master
+                  WHERE type = 'table' AND name = 'capture_embeddings'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(table_sql.contains("ON DELETE CASCADE"));
+        assert_eq!(
+            db.conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master
+                      WHERE type = 'index' AND name = 'idx_capture_embeddings_model'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1
+        );
+        db.conn
+            .execute(
+                "INSERT INTO capture_embeddings (capture_id, model_id, content_hash, dims, vec)
+                 VALUES (?1, 'embed-test', 'hash', 2, ?2)",
+                params![capture.id.to_string(), vec![0u8; 8]],
+            )
+            .unwrap();
+        // Hard delete cascades the embedding row away, and the surviving
+        // AFTER DELETE trigger cleans the FTS row.
+        db.conn
+            .execute(
+                "DELETE FROM captures WHERE capture_id = ?1",
+                params![capture.id.to_string()],
+            )
+            .unwrap();
+        assert_eq!(
+            db.conn
+                .query_row("SELECT COUNT(*) FROM capture_embeddings", [], |row| row
+                    .get::<_, i64>(0),)
+                .unwrap(),
+            0
+        );
+        assert_eq!(fts_row_count(&db), 0);
     }
 
     #[test]

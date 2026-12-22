@@ -34,8 +34,11 @@ pub mod ffi;
 pub mod hlc;
 pub mod ids;
 pub mod pairing;
+pub mod search_hybrid;
 #[cfg(feature = "store")]
 pub mod store;
+#[cfg(feature = "store")]
+pub mod store_embeddings;
 pub mod sync;
 #[cfg(feature = "store")]
 pub mod workspace;

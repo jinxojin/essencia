@@ -459,6 +459,35 @@ pub struct BatchOutcomeFfi {
     pub failed: Vec<String>,
 }
 
+/// One semantic-leg candidate of the hybrid search (ADR-0109 Phase 2):
+/// a capture and its raw cosine score against the query vector (already
+/// above the noise floor). Powers grounding/debug surfaces that want the
+/// score next to the hit.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct EmbedCandidateFfi {
+    pub capture_id: String,
+    pub score: f32,
+}
+
+/// Ready-to-embed capture payload produced by Rust so the shell never
+/// duplicates `embedding_source_text` or BLAKE3 `content_hash` (ADR-0109).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct EmbedInputFfi {
+    pub capture_id: String,
+    pub content_hash: String,
+    pub text: String,
+}
+
+/// Embedding-index freshness for one model (ADR-0109 Phase 2), for the
+/// Settings > Local Models progress UI. `indexed_count` counts captures
+/// whose stored vector is fresh for `model_id`; `total_active_count`
+/// counts the active, non-blank captures that are worth embedding.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct EmbeddingStatsFfi {
+    pub indexed_count: i64,
+    pub total_active_count: i64,
+}
+
 pub(crate) fn failure(message: &str) -> CoreError {
     CoreError::Failure {
         text: message.to_string(),
