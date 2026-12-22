@@ -18,9 +18,11 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -97,6 +99,7 @@ fun EssenciaSectionLabel(
 fun EssenciaModalSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    secure: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -104,6 +107,9 @@ fun EssenciaModalSheet(
         onDismissRequest = onDismiss,
         modifier = modifier,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        properties = ModalBottomSheetProperties(
+            securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
+        ),
         containerColor = colors.surfaceRaised,
         contentColor = colors.textPrimary,
         shape = RoundedCornerShape(

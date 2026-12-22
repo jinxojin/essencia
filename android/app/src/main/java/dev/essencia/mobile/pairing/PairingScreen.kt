@@ -568,7 +568,7 @@ fun PairingScreen(
     // screenshot or the recents thumbnail must never capture it.
     SecureScreenEffect(showQrModal || showFingerprintModal)
     if (showQrModal) {
-        EssenciaModalSheet(onDismiss = { showQrModal = false }) {
+        EssenciaModalSheet(onDismiss = { showQrModal = false }, secure = true) {
             Text(
                 "Your pairing QR code",
                 color = colors.textPrimary,
@@ -601,7 +601,7 @@ fun PairingScreen(
     }
 
     if (showFingerprintModal) {
-        EssenciaModalSheet(onDismiss = { showFingerprintModal = false }) {
+        EssenciaModalSheet(onDismiss = { showFingerprintModal = false }, secure = true) {
             Text(
                 "Fingerprint and pairing code",
                 color = colors.textPrimary,

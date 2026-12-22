@@ -207,4 +207,20 @@ class ArchitectureRulesTest {
             !text.contains("""src="user""""),
         )
     }
+
+    @Test
+    fun pairingSecretSheetsSetSecureFlagOnDialogWindow() {
+        val sourcesDir = locateSourcesDir()
+            ?: error("could not locate android sources")
+        val pairing = File(sourcesDir, "pairing/PairingScreen.kt")
+        val text = pairing.readText()
+        assertTrue(
+            "QR reveal sheet must set secure = true so FLAG_SECURE applies to its Dialog window",
+            text.contains("""EssenciaModalSheet(onDismiss = { showQrModal = false }, secure = true)"""),
+        )
+        assertTrue(
+            "Fingerprint/ESSA2 reveal sheet must set secure = true so FLAG_SECURE applies to its Dialog window",
+            text.contains("""EssenciaModalSheet(onDismiss = { showFingerprintModal = false }, secure = true)"""),
+        )
+    }
 }
