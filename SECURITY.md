@@ -6,9 +6,9 @@ Security fixes target the latest `0.3.x` release line on `master`. Older tags do
 
 ## Reporting a Vulnerability
 
-Please **do not** open a public GitHub issue for security vulnerabilities (especially anything involving key storage, encrypted pairing/sync, backup import parsing, model downloads, or APK self-updates).
+Do **not** open a public GitHub issue for a security vulnerability. This covers key storage, encrypted pairing/sync, backup import parsing, model downloads, and APK self-updates.
 
-Report vulnerabilities privately using [GitHub Security Advisories](https://github.com/jinxojin/essencia/security/advisories/new). Include:
+Report vulnerabilities privately with [GitHub Security Advisories](https://github.com/jinxojin/essencia/security/advisories/new). Include:
 
 - Affected version/tag (or commit SHA) and device/OS version
 - Clear reproduction steps or proof of concept
@@ -18,6 +18,6 @@ Do **not** include personal captures, vault keys, pairing codes, or keystore cre
 
 ## Security Model Overview
 
-- **Identity & keys:** Device secret, vault key, and endpoint secret are AES-GCM-wrapped under an Android Keystore key (`DeviceIdentityStore.kt`).
-- **Peer Sync:** End-to-end encrypted (`X25519` + `ChaCha20-Poly1305`) over `iroh` QUIC; LAN-only by default unless the user opts into relay.
-- **Media & downloads:** Synced blobs are BLAKE3 content-addressed and verified on arrival. Curated model downloads and self-update APKs are verified against pinned SHA-256 digests before use/install.
+- **Identity & keys:** Essencia wraps the device secret, vault key, and endpoint secret in AES-GCM under an Android Keystore key (`DeviceIdentityStore.kt`).
+- **Peer Sync:** Essencia encrypts end to end (`X25519` + `ChaCha20-Poly1305`) over `iroh` QUIC. Sync stays LAN-only unless the user opts into relay.
+- **Media & downloads:** Essencia checks synced blobs against their BLAKE3 content address on arrival. Essencia checks curated model downloads and self-update APKs against pinned SHA-256 digests before use or install.

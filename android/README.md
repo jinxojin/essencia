@@ -30,9 +30,9 @@ overlay (ADR-0039).
 **Real-device verification:** performed repeatedly on the
 maintainer's Nothing phone since 2026-12-11 (launch/persistence,
 capture accessibles, composer motion, on-device processing, pairing
-UI, and LAN phone↔desktop sync since 2026-12-13). Rows that physically
-cannot be automated are tracked in `docs/DEVICE_VERIFICATION.md`;
-there is no KVM on this machine, so no emulator verification. For
+UI, and LAN phone↔desktop sync since 2026-12-13). Track rows that a
+machine cannot automate in `docs/DEVICE_VERIFICATION.md`;
+this machine has no KVM, so no emulator verification exists. For
 release signing secrets and tag-driven builds, see
 [`../CONTRIBUTING.md`](../CONTRIBUTING.md).
 
@@ -61,11 +61,11 @@ export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
 export PATH="$HOME/.cargo/bin:$PATH"         # rustup cargo + cargo-ndk
 ```
 
-Install sketch (user-local): Temurin JDK 21 tarball → `~/opt/jdk-21`;
-Android cmdline-tools → `$ANDROID_HOME/cmdline-tools/latest`, then
+Install sketch (user-local): unpack the Temurin JDK 21 tarball into `~/opt/jdk-21`.
+Put Android cmdline-tools in `$ANDROID_HOME/cmdline-tools/latest`, then run
 `sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
-"ndk;28.2.13676358" "cmake;3.22.1"`; `rustup` stable + Android targets;
-`cargo install cargo-ndk --locked`.
+"ndk;28.2.13676358" "cmake;3.22.1"`. Install `rustup` stable with the Android targets,
+and run `cargo install cargo-ndk --locked`.
 
 ## Build
 
@@ -79,10 +79,9 @@ cd android
 ## Developing on a physical device (side-by-side dev build)
 
 Debug builds configure `applicationIdSuffix = ".debug"` (`dev.essencia.mobile.debug`,
-labeled **Essencia Dev** in `app/src/debug/res/values/strings.xml`) so
-contributors and maintainers can test dev builds alongside an installed
-release APK (`dev.essencia.mobile`) without release signing keys or wiping
-their daily-driver vault:
+labeled **Essencia Dev** in `app/src/debug/res/values/strings.xml`), so contributors
+and maintainers test dev builds alongside an installed release APK (`dev.essencia.mobile`)
+without release signing keys and without losing their daily-driver vault:
 
 ```sh
 # 1. Connect over USB or Wireless debugging (Android Developer options):
@@ -104,12 +103,11 @@ Notes for physical-device testing:
   testing Essential Key / Power-button triggers on `Essencia Dev`, temporarily
   switch the active Accessibility service (**Essencia Dev Essential Key**) or
   default Assistant in Android Settings.
-- **Static shortcuts parity:** Static launcher shortcuts are mirrored in
+- **Static shortcuts parity:** mirror static launcher shortcuts in
   `app/src/debug/res/xml/shortcuts.xml` with `targetPackage="dev.essencia.mobile.debug"`
-  (enforced by `ArchitectureRulesTest`).
-- **Restricted Settings on fresh dev installs (Android 13+):** Sideloaded APKs
-  require unlocking Restricted Settings once before Accessibility can be
-  enabled. Over ADB:
+  (`ArchitectureRulesTest` enforces this).
+- **Restricted Settings on fresh dev installs (Android 13+):** a sideloaded APK
+  unlocks Restricted Settings once before you enable Accessibility. Over ADB, run:
   `adb shell appops set dev.essencia.mobile.debug ACCESS_RESTRICTED_SETTINGS allow`
   (use `dev.essencia.mobile` for the release build).
 
@@ -118,32 +116,32 @@ whisper facade; wired in
 `app/build.gradle.kts`, see the comments there):
 
 1. `cargo ndk -t arm64-v8a -t x86_64 -o app/src/main/jniLibs build -p essencia-mobile-ffi`
-   (extra dep-graph `.so` copies are deleted afterwards — the bridge
-   library is self-contained)
+   (the build deletes the extra dep-graph `.so` copies afterwards — the bridge
+   library stays self-contained)
 2. `uniffi-bindgen generate --library target/debug/libessencia_mobile.so
    --language kotlin --out-dir app/src/main/java`
-   (generates both `essencia_core` and `essencia_mobile` bindings)
+   (this generates both `essencia_core` and `essencia_mobile` bindings)
 
-Both output trees are git-ignored and regenerated — never hand-edit
+Git ignores both output trees, and the build regenerates them — never hand-edit
 `app/src/main/java/uniffi/**` or anything under `jniLibs/`.
 
 ## Notes / known scaffold specifics
 
-- **JNA** is required by the UniFFI Kotlin bindings
+- The UniFFI Kotlin bindings need **JNA**
   (`net.java.dev.jna:jna:5.14.0@aar` in `app/build.gradle.kts`).
 - **Lint:** `app/lint.xml` suppresses `NewApi` *only* for the generated
-  `uniffi/**` tree — the bindings probe `java.lang.ref.Cleaner` via
-  `Class.forName` with a JNA fallback, so the API-33 calls are guarded.
+  `uniffi/**` tree — the bindings probe `java.lang.ref.Cleaner` with
+  `Class.forName` and a JNA fallback, so the guards cover the API-33 calls.
   Do not broaden the suppression.
-- **Kotlin 2.2 + UniFFI:** the Rust error field is named `text` (not
-  `message`) because generated `val message` collides with
+- **Kotlin 2.2 + UniFFI:** the Rust error field carries the name `text` (not
+  `message`), because generated `val message` collides with
   `Throwable.message` — see `crates/essencia-core/src/ffi/`.
 - **Privacy:** `allowBackup=false`, `fullBackupContent` +
   `dataExtractionRules` exclude everything (see `res/xml/`), no
-  analytics/telemetry SDKs. Release signing is optional-by-secret
+  analytics/telemetry SDKs. Release signing depends on secrets
   (ADR-0077): with all four `ESSENCIA_*` CI secrets (or a local
-  `keystore.properties`) the release APK is signed, otherwise it
-  is unsigned and uninstallable — configure secrets before tagging.
+  `keystore.properties`) the build signs the release APK, otherwise the
+  APK stays unsigned and uninstallable — configure secrets before tagging.
 - **Colors** come from `theme/Tokens.kt`, parity-tested against
   desktop `TOKENS.toml` (see `../docs/PRINCIPLES.md` §8); never
   hand-mirror hex in screens.

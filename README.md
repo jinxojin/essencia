@@ -1,47 +1,47 @@
 # Essencia Mobile
 
-**Essencia Mobile** is a local-first, open-source capture, task, and sync client for Android inspired by Nothing's Essential Space. It runs **fully on-device** with local LLMs/Whisper and pairs directly with **Essencia Desktop** (`open-essential`, Rust + Iced) over encrypted P2P LAN sync — no account, no cloud, no telemetry.
+**Essencia Mobile** is a local-first, open-source capture, task, and sync client for Android inspired by Nothing's Essential Space. It runs **fully on-device** with local LLMs and Whisper. It pairs directly with **Essencia Desktop** (`open-essential`, Rust + Iced) over encrypted P2P LAN sync. No account, no cloud, no telemetry.
 
 > Independent project inspired by the design language of Nothing OS. Not affiliated with, endorsed by, or sponsored by Nothing Technology Ltd.
 > License: **GPL-3.0-or-later**.
 
 ## Highlights
 
-- **Fast capture anywhere:** Essential Key press patterns (single, double, triple, press-and-hold), volume-down shortcut, assistant action, Quick Settings tile, launcher shortcuts, share-sheet intake (`text/plain` & images), clipboard suggestions, and a **native system overlay composer** — screenshot/crop/voice over whatever is on screen, hosted in a `TYPE_ACCESSIBILITY_OVERLAY` window or the assistant's `TYPE_VOICE_INTERACTION` session with zero-copy in-memory bitmap handoff (ADR-0103; the standalone composer activity remains the fallback for tiles/widgets/share intents).
-- **On-device local AI (Prompt v9c + 2-stage vision gate + dual engine):** Automatic foreground processing queue with atomic claim-before-inference, deterministic offline fallback when no model is installed, GGUF v2/v3 & `.litertlm` custom model import, an on-device **Engine check** benchmark that calibrates split decode/prefill thread counts per model config, and in-memory `SYSTEM_PROMPT` state-snapshot caching for `llama.cpp` (preserving KV cache and Qwen 3.5 recurrent state).
-  - **Settings → Local Models** four cards: **Active model** tiers — **Lite** (`Qwen3.5-0.8B-Q6_K.gguf` + fp16 vision projector on `llama.cpp`) and **Recommended** (`Gemma 4 E2B` `.litertlm` on **LiteRT-LM**, GPU + MTP speculative decoding) plus any imported custom file — **Speech recognition** (Whisper), **Engine check & diagnostics**, and **Custom import & storage** (`.gguf`/`.litertlm`/`.bin`, engine routed automatically by extension). The **Standard** 2B pack definition remains in `ModelCatalog` for Desktop parity but is no longer a Settings card.
-  - Reasoning is **off by default** on mobile (configurable under *Settings → Local Models → Engine check & diagnostics → Details* for custom models; always disabled for Lite).
-- **Desktop-parity organization:** Four-tab swipeable shell (**For You**, **Library**, **Search**, **Settings**) with overdue/today/tomorrow/future task buckets, manual task due-date/time editing (`TaskDueSheet`), 30-minute opt-in task reminder alarms, **expanded FTS5 + optional hybrid semantic search** (`0009_local_search_index.sql`, opt-in `multilingual-e5-small-gguf` Q8_0 384-dim embedder, RRF ranking with FTS5 fallback), grounded **Ask Vault** Q&A from the Search dock (ephemeral 3-turn streaming session with `[n]`/`[Tn]` source citations, ADR-0109), collections (manual + smart, live counts, swipe rename/delete, and shared-core Markdown **Collection Share**), inline editing, Trash with 30-day retention & restore, and home-screen widgets.
-- **Compact first-install onboarding (ADR-0108):** Four-step tour (Local Models tier pick → Capture → Sync → Local API) with step-by-step Skip and a revisit entry under *Settings → About*.
-- **Encrypted Peer Sync (`ESSA2:`):** Direct device-to-device `iroh` QUIC sync with mDNS LAN discovery, QR pairing (`ESSA2:`, legacy `ESSA1:` still decodes), vault-conflict resolution (merge or wipe), BLAKE3 content-addressed media blobs, synced image/audio/relay preferences, foreground `SyncService` with cancelable notification, and opt-in periodic background Wi-Fi sync (`JobScheduler`, persisted across reboot). Real phone↔desktop LAN pairing + sync convergence verified 2026-12-13 (108 captures / 37 tasks on the maintainer network).
-- **Local API for agents (ADR-0105 + ADR-0106):** an opt-in HTTP + MCP endpoint served on-device from the phone (`crates/essencia-local-api`, hyper, zero new dependencies) — read-only by default (REST `/v1/{health,stats,captures,tasks,collections,trash,search,blobs}` + MCP Streamable HTTP `POST /mcp`, eight read tools), with three opt-in Permissions scopes in Settings → Local API (**write** / **update** / **delete**, all default OFF) that unlock create/patch/restore/trash/delete tools on both surfaces (up to 18) — bearer-token auth, structured `scope_disabled` denials, and a copyable MCP endpoint URL. Loopback-only or reachable on the LAN; live-verified with an MCP agent over Tailscale and a 12/12 wireless ADB scope smoke test (see `docs/DEVICE_VERIFICATION.md`).
-- **Portable Backup & Self-Updater:** Export/import-merge folders containing Markdown notes, lossless `backup.json`, and optional `media/<hash>` sidecars; manual checksum-verified APK updates from GitHub Releases.
+- **Fast capture anywhere:** Essential Key press patterns (single, double, triple, press-and-hold), volume-down shortcut, assistant action, Quick Settings tile, launcher shortcuts, and share-sheet intake (`text/plain` & images). Clipboard suggestions add a **native system overlay composer** for screenshot, crop, and voice over whatever is on screen. Essencia hosts it in a `TYPE_ACCESSIBILITY_OVERLAY` window or the assistant's `TYPE_VOICE_INTERACTION` session, with zero-copy in-memory bitmap handoff (ADR-0103). The standalone composer activity stays the fallback for tiles, widgets, and share intents.
+- **On-device local AI (Prompt v9c + 2-stage vision gate + dual engine):** An automatic foreground processing queue claims each capture before inference. Essencia falls back offline when no model exists. It imports GGUF v2/v3 and `.litertlm` custom models. The on-device **Engine check** benchmark calibrates split decode and prefill thread counts per model config. In-memory `SYSTEM_PROMPT` state-snapshot caching keeps the `llama.cpp` KV cache and Qwen 3.5 recurrent state.
+  - **Settings → Local Models** shows four cards. **Active model** offers two tiers. **Lite** runs `Qwen3.5-0.8B-Q6_K.gguf` with an fp16 vision projector on `llama.cpp`. **Recommended** runs `Gemma 4 E2B` `.litertlm` on **LiteRT-LM** with GPU + MTP speculative decoding. Any imported custom file joins the list. **Speech recognition** runs Whisper. **Engine check & diagnostics** and **Custom import & storage** (`.gguf`/`.litertlm`/`.bin`) route the engine by extension. `ModelCatalog` still defines the **Standard** 2B pack for Desktop parity, and Settings no longer shows it as a card.
+  - Mobile turns reasoning **off by default**. Configure it under *Settings → Local Models → Engine check & diagnostics → Details* for custom models, and Lite always stays off.
+- **Desktop-parity organization:** Four-tab swipeable shell (**For You**, **Library**, **Search**, **Settings**) with overdue, today, tomorrow, and future task buckets. Edit task due-date and time by hand (`TaskDueSheet`), and opt in to 30-minute reminder alarms. Search runs expanded FTS5 plus optional hybrid semantic search (`0009_local_search_index.sql`), with an opt-in `multilingual-e5-small-gguf` Q8_0 384-dim embedder and RRF ranking over the FTS5 fallback. **Ask Vault** answers from the Search dock as an ephemeral 3-turn streaming session with `[n]`/`[Tn]` source citations (ADR-0109). Collections stay manual or smart, show live counts, and support swipe rename/delete plus shared-core Markdown **Collection Share**. Inline editing, Trash with 30-day retention and restore, and home-screen widgets round out the shell.
+- **Compact first-install onboarding (ADR-0108):** The four-step tour covers Local Models tier pick, Capture, Sync, and Local API. Skip any step, or reopen the tour under *Settings → About*.
+- **Encrypted Peer Sync (`ESSA2:`):** Direct device-to-device `iroh` QUIC sync with mDNS LAN discovery. QR pairing accepts `ESSA2:` and still decodes legacy `ESSA1:`. Resolve vault conflicts by merge or delete. Media blobs stay BLAKE3 content-addressed, and image, audio, and relay settings sync too. The foreground `SyncService` shows a cancelable notification, and opt-in background Wi-Fi sync runs through `JobScheduler` across reboot. Essencia verified real phone↔desktop LAN pairing and sync convergence on 2026-12-13 (108 captures / 37 tasks on the maintainer network).
+- **Local API for agents (ADR-0105 + ADR-0106):** `crates/essencia-local-api` serves an opt-in HTTP + MCP endpoint on-device from the phone (hyper, zero new dependencies). Read-only mode exposes REST `/v1/{health,stats,captures,tasks,collections,trash,search,blobs}` and MCP Streamable HTTP `POST /mcp` with eight read tools. Three opt-in Permissions scopes live in Settings → Local API: **write**, **update**, and **delete** (all default OFF). They unlock create, patch, restore, trash, and delete tools on both surfaces, up to 18 tools. Bearer-token auth returns structured `scope_disabled` denials, and Settings shows a copyable MCP endpoint URL. The endpoint stays loopback-only or reaches the LAN. Essencia live-verified it with an MCP agent over Tailscale and a 12/12 wireless ADB scope smoke test (see `docs/DEVICE_VERIFICATION.md`).
+- **Portable Backup & Self-Updater:** Export an import-merge directory with Markdown notes, lossless `backup.json`, and optional `media/<hash>` sidecars. Manual APK updates from GitHub Releases check the checksum first.
 
-> **Vault-key lifecycle (ADR-0107):** the vault key lives only in Android Keystore-wrapped on-device storage; platform backup and device transfer are fully excluded. Unpairing does **not** revoke a device's key, and a reinstall recovers the key only by re-pairing with a paired device. The `backup.json` export is records-only — not key recovery. Encrypted recovery export + rotation UX are proposed in ADR-0107 and pending maintainer approval.
+> **Vault-key lifecycle (ADR-0107):** The vault key lives only in Android Keystore-wrapped on-device storage. Platform backup and device transfer exclude it. Unpairing does **not** revoke a device's key. A reinstall recovers the key only by re-pairing with a paired device. The `backup.json` export carries captures only, not key recovery. ADR-0107 proposes encrypted recovery export and rotation UX, and the maintainer has not approved it yet.
 
 ## On-Device Models (Settings → Local Models)
 
-Downloaded on demand from *Settings → Local Models* (with HTTP `Range` resume and SHA-256 verification):
+Essencia downloads models on demand from *Settings → Local Models*, with HTTP `Range` resume and SHA-256 verification:
 
 | Tier / card | Text / Vision LLM | Vision Projector | Speech-to-Text | Reasoning |
 | :--- | :--- | :--- | :--- | :--- |
 | **Lite** (`llama.cpp`) | `Qwen3.5-0.8B-Q6_K.gguf` | `mmproj-Qwen3.5-0.8B-F16.gguf` | `ggml-base-q5_1.bin` | Always off |
 | **Recommended** (`LiteRT-LM`, GPU + MTP) | `gemma-4-E2B-it.litertlm` (UI copy: best accuracy & OCR) | — | — | — |
 
-Custom `.gguf` LLMs, vision projectors, Whisper `.bin`, and LiteRT-LM `.litertlm` files can also be imported (GGUF v2/v3 headers probed) — the engine routes automatically by extension: `.gguf` → `llama.cpp`, `.litertlm` → `LiteRT-LM`. The **Standard** 2B pack (`Qwen3.5-2B-Q4_K_M.gguf` + `mmproj-Qwen3.5-2B-F16.gguf` + `ggml-small-q5_1.bin`) remains defined in `ModelCatalog` for Desktop parity but is not a Settings card.
+You can import custom `.gguf` LLMs, vision projectors, Whisper `.bin`, and LiteRT-LM `.litertlm` files, and the tool probes GGUF v2/v3 headers. The engine routes by extension: `.gguf` goes to `llama.cpp`, `.litertlm` goes to `LiteRT-LM`. `ModelCatalog` still defines the **Standard** 2B pack (`Qwen3.5-2B-Q4_K_M.gguf` + `mmproj-Qwen3.5-2B-F16.gguf` + `ggml-small-q5_1.bin`) for Desktop parity, and Settings does not show it as a card.
 
 *(For comparison, **Essencia Desktop** shares Lite and Standard and upgrades Quality to `Qwen3.5-4B-Q4_K_M.gguf` + `mmproj-Qwen3.5-4B-F16.gguf` + `ggml-large-v3-turbo-q8_0.bin`.)*
 
 ## Download & Install
 
-Signed APKs are published on [GitHub Releases](https://github.com/jinxojin/essencia/releases) from tag-driven builds (ADR-0077). See `docs/DEVICE_VERIFICATION.md` for hardware-only verification items.
+Essencia publishes signed APKs on [GitHub Releases](https://github.com/jinxojin/essencia/releases) from tag-driven builds (ADR-0077). Read `docs/DEVICE_VERIFICATION.md` for hardware-only verification items.
 
-**Android 13+ sideloading note:** Android locks Accessibility (needed for Essential Key and volume shortcuts) on any sideloaded APK. If Essencia is greyed out in Accessibility settings, open **Settings → Apps → Essencia** (or tap **Open Essencia App info** in *Settings → Capture*), enable **Allow restricted settings** (in the **⋮** menu or at the bottom of App info), then return to Accessibility settings. This is a one-time unlock that persists across updates.
+**Android 13+ sideloading note:** Android locks Accessibility for any sideloaded APK, so Essential Key and volume shortcuts stay off. If the Accessibility row for Essencia appears grey, open **Settings → Apps → Essencia**, or tap **Open Essencia App info** in *Settings → Capture*. Then enable **Allow restricted settings** in the **⋮** menu or at the bottom of App info, and return to Accessibility settings. The unlock is one-time and survives updates.
 
 <details>
 <summary><strong>Connecting MCP clients to Local API (ADR-0105/0106)</strong></summary>
 
-Copy the endpoint URL (`http://127.0.0.1:8765/mcp` for `adb forward tcp:8765 tcp:8765`, or your phone's LAN/Tailscale IP) and bearer token from **Settings → Local API**, then send `Authorization: Bearer <token>` over Streamable HTTP. The tool catalog follows the enabled Permissions scopes (read-only by default; `write`/`update`/`delete` toggles unlock create/patch/restore/trash/delete tools):
+Copy the endpoint URL and bearer token from **Settings → Local API**, then send `Authorization: Bearer <token>` over Streamable HTTP. For `adb forward tcp:8765 tcp:8765`, use `http://127.0.0.1:8765/mcp`, or use your phone's LAN/Tailscale IP. The tool catalog follows the enabled Permissions scopes, read-only by default. The `write`, `update`, and `delete` toggles unlock create, patch, restore, trash, and delete tools:
 
 - **OpenCode** (`opencode.json`):
   ```json
@@ -116,7 +116,7 @@ cd android
 ./gradlew :app:assembleDebug -PessenciaAbis=arm64-v8a
 ```
 
-Debug builds install side-by-side as **`dev.essencia.mobile.debug` (Essencia Dev)** alongside the signed release app (`dev.essencia.mobile`), so you can test local builds over ADB without uninstalling or wiping your daily data. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full contributor guide and [`android/README.md`](android/README.md) for toolchain details and ADB commands.
+Debug builds install side by side as **`dev.essencia.mobile.debug` (Essencia Dev)** next to the signed release app (`dev.essencia.mobile`). Test local builds over ADB without removing your daily data. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for the contributor guide and [`android/README.md`](android/README.md) for toolchain details and ADB commands.
 
 ## Verify
 
@@ -145,7 +145,7 @@ python3 tools/device_bench/run_fixtures.py --suite litert  # LiteRT-LM suite (fi
 python3 tools/device_bench/run_fixtures.py --self-test  # offline assertion check, no device required
 ```
 
-See [`tools/device_bench/README.md`](tools/device_bench/README.md) for fixture format, telemetry fields, and assertions.
+Read [`tools/device_bench/README.md`](tools/device_bench/README.md) for fixture format, telemetry fields, and assertions.
 
 Manual UniFFI binding generation (if inspecting generated Kotlin outside Gradle):
 
@@ -156,4 +156,4 @@ cargo run -p essencia-mobile-ffi --bin uniffi-bindgen -- generate \
   --language kotlin --out-dir /tmp/essencia-bindings
 ```
 
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) (compiling, PR checks, releases & signing), [`CHANGELOG.md`](CHANGELOG.md), [`SECURITY.md`](SECURITY.md), `TASKS.md` for milestone history, `docs/decisions/README.md` for ADRs, and `AGENTS.md` for repository conventions.
+Read [`CONTRIBUTING.md`](CONTRIBUTING.md) (compiling, PR checks, releases & signing), [`CHANGELOG.md`](CHANGELOG.md), [`SECURITY.md`](SECURITY.md), `TASKS.md` for milestone history, `docs/decisions/README.md` for ADRs, and `AGENTS.md` for project conventions.
