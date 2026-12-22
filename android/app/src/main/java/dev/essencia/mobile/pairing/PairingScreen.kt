@@ -46,8 +46,6 @@ import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.ui.text.style.TextOverflow
 import dev.essencia.mobile.components.EssenciaBackHeader
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaBanner
-import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
@@ -144,6 +142,10 @@ fun PairingScreen(
     // Tri-state: null until sync prefs load, so the banner never
     // claims "relay disabled" before the setting is actually known.
     var allowRelay by remember { mutableStateOf<Boolean?>(null) }
+    // 2026-12-22 polish: the Wi-Fi/relay warning rides the floating
+    // AppToasts pill (matching this screen's message toast) instead of
+    // an inline banner; a dismiss hides it until the condition changes.
+    var wifiWarningDismissed by remember { mutableStateOf(false) }
 
     // Relay opt-in (ADR-0003, default off) decides whether a 5G/VPN
     // phone has any path to Desktop; a read failure shows the honest
@@ -180,6 +182,25 @@ fun PairingScreen(
         onDispose {
             callback?.let { cb -> runCatching { cm?.unregisterNetworkCallback(cb) } }
         }
+    }
+
+    // Floating Wi-Fi relay banner (2026-12-22 polish): shown while the
+    // honest pairing-path warning holds (5G/VPN, relay off — the pair
+    // request cannot reach Desktop), cleared the moment Wi-Fi connects
+    // or the relay enables, and re-armable after a user dismiss.
+    LaunchedEffect(wifiConnected, allowRelay, wifiWarningDismissed) {
+        val warning = allowRelay?.let { relay ->
+            pairingWifiWarning(wifiConnected, relay)
+        }
+        if (warning == null) {
+            if (wifiWarningDismissed) wifiWarningDismissed = false
+            AppToasts.hide(WIFI_PAIRING_WARNING)
+        } else if (!wifiWarningDismissed) {
+            AppToasts.show(warning) { wifiWarningDismissed = true }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { AppToasts.hide(WIFI_PAIRING_WARNING) }
     }
 
     fun reloadPeers() {
@@ -376,18 +397,9 @@ fun PairingScreen(
         EssenciaBackHeader(groupLabel = "Sync", onBack = onBack)
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
-        // Honest pairing path warning (5G/VPN with relay off): the
-        // pair request will not reach Desktop, so say why up front.
-        val relayPref = allowRelay
-        if (relayPref != null) {
-            pairingWifiWarning(wifiConnected, relayPref)?.let { warning ->
-                EssenciaBanner(
-                    message = warning,
-                    tone = EssenciaBannerTone.Warning,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-            }
-        }
+        // The Wi-Fi/relay warning lives in the floating AppToasts pill
+        // now (2026-12-22 polish) — see the LaunchedEffect above; no
+        // inline banner here.
 
         EssenciaSectionLabel("QR")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
