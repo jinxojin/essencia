@@ -1,0 +1,33 @@
+# Weekly grouped dependency PRs (2026-12-22 maintainer policy):
+# one PR per ecosystem per week so patch/minor bumps never flood the
+# queue. Engine and crypto/Keystore bumps stay manual-review-only —
+# never auto-merge; see docs/DEPENDENCY_WATCH.md before merging any
+# engine, transport, or Keystore change.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      cargo-weekly:
+        patterns: ["*"]
+
+  - package-ecosystem: gradle
+    directory: /android
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      gradle-weekly:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      actions-weekly:
+        patterns: ["*"]

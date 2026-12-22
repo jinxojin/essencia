@@ -1,0 +1,76 @@
+# Model & engine watch (2026-12-22 maintainer policy): weekly, read-only
+# fetch of latest release tags for the inference engines and the curated
+# sub-4B model repos; opens or updates ONE tracking issue
+# (label: model-engine-watch) only when a new tag appears. Never writes
+# to main, never swaps bundled models — see docs/DEPENDENCY_WATCH.md.
+
+name: Model & engine watch
+
+on:
+  schedule:
+    - cron: "30 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  WATCH_REPOS: >-
+    ggml-org/llama.cpp
+    google-ai-edge/LiteRT-LM
+    QwenLM/Qwen3
+    google/gemma-3n
+
+jobs:
+  watch:
+    name: latest tags vs tracking issue
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch latest tags and sync the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          new_tags=""
+          for repo in $WATCH_REPOS; do
+            tag=$(gh api "repos/$repo/releases/latest" --jq '.tag_name' 2>/dev/null \
+              || gh api "repos/$repo/tags?per_page=1" --jq '.[0].name' 2>/dev/null \
+              || true)
+            [ -n "${tag:-}" ] && new_tags="${new_tags}${repo} ${tag}\n"
+          done
+          issue=$(gh issue list --label model-engine-watch --state open \
+            --json number,body --jq '.[0] // empty')
+          if [ -z "$issue" ]; then
+            if [ -z "$new_tags" ]; then
+              gh label create model-engine-watch --color B0C4DE 2>/dev/null || true
+              gh issue create --label model-engine-watch \
+                --title "chore: model & engine watch" \
+                --body "Tracking issue for inference-engine and sub-4B model release tags. Updated weekly by the model-engine-watch workflow."
+              echo "created tracking issue"
+              exit 0
+            fi
+            body="Tracking issue for inference-engine and sub-4B model release tags. Updated weekly by the model-engine-watch workflow.\n\n## Known tags\n"
+            while IFS= read -r line; do
+              [ -n "$line" ] && body="${body}- ${line}\n"
+            done <<< "$new_tags"
+            number=$(gh issue create --label model-engine-watch \
+              --title "chore: model & engine watch" --body "$body")
+            echo "created tracking issue $number"
+            exit 0
+          fi
+          number=$(echo "$issue" | jq -r '.number')
+          body=$(echo "$issue" | jq -r '.body')
+          added=""
+          while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            if ! echo "$body" | grep -qF "$line"; then
+              added="${added}- ${line}\n"
+            fi
+          done <<< "$new_tags"
+          if [ -z "$added" ]; then
+            echo "no new tags"
+            exit 0
+          fi
+          gh issue comment "$number" --body "New release tags detected:\n${added}"
+          echo "updated tracking issue $number"
