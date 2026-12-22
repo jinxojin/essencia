@@ -198,6 +198,23 @@ internal interface LiteRtEngineSession {
         temperature: Float,
     ): LiteRtGenerationStats
 
+    /** Streaming variant for the grounded Ask Vault (ADR-0109 §5):
+     *  same one-shot turn, but each decoded chunk goes to [onToken].
+     *  Returning `false` from [onToken], or [cancelFlag] turning true,
+     *  stops the stream early — the conversation is closed and the
+     *  partial accumulated text is returned (cancellation is never an
+     *  error). [topK] > 1 enables sampling for conversational replies;
+     *  extraction stays strictly greedy via [generate]. Text-only. */
+    fun generateStream(
+        systemPrompt: String,
+        userText: String,
+        maxTokens: Int,
+        temperature: Float,
+        topK: Int,
+        cancelFlag: () -> Boolean,
+        onToken: (String) -> Boolean,
+    ): String
+
     fun close()
 }
 
@@ -283,6 +300,45 @@ internal class LiteRtEngineDriver(
                     imagePath = imagePath,
                     maxTokens = maxTokens.toInt().coerceAtLeast(1),
                     temperature = temperature,
+                )
+            }.get()
+        } catch (e: ExecutionException) {
+            throw InferenceFfiException.Failure(
+                e.cause?.message?.takeIf { it.isNotBlank() } ?: "generation failed",
+            )
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw InferenceFfiException.Failure("generation interrupted")
+        }
+    }
+
+    /** Ask Vault grounded streaming turn (ADR-0109 §5): one grounded
+      *  Q&A turn on the driver's single-thread executor with each
+      *  decoded chunk pushed through [onToken]; [cancelFlag]/`false`
+      *  from [onToken] stop the stream early and the partial text is
+      *  returned. Same executor serialization as [generate] — the
+      *  caller runs this off the main thread. */
+    fun generateStream(
+        systemPrompt: String,
+        userText: String,
+        maxTokens: Int,
+        temperature: Float,
+        topK: Int,
+        cancelFlag: () -> Boolean,
+        onToken: (String) -> Boolean,
+    ): String {
+        if (closed) throw InferenceFfiException.Failure("LiteRT-LM engine is closed")
+        return try {
+            executor.submit<String> {
+                val active = ensureReady()
+                active.generateStream(
+                    systemPrompt = systemPrompt,
+                    userText = userText,
+                    maxTokens = maxTokens.coerceAtLeast(1),
+                    temperature = temperature,
+                    topK = topK,
+                    cancelFlag = cancelFlag,
+                    onToken = onToken,
                 )
             }.get()
         } catch (e: ExecutionException) {
@@ -698,6 +754,85 @@ internal class AndroidLiteRtSession(
         )
     }
 
+    /** Ask Vault grounded streaming (ADR-0109 §5): one conversation,
+      *  streamed turn. Each content chunk is appended to the accumulator
+      *  and pushed through [onToken]; a `false` return or a true
+      *  [cancelFlag] closes the conversation early (best-effort from the
+      *  callback thread; the finally close is the safety net) and the
+      *  partial text is returned — a stop is never an error, but a genuine
+      *  stream failure still throws. The stop releases the wait latch
+      *  immediately, so a stream ending without a final callback never
+      *  blocks for the full timeout. Sampling: [topK] > 1 steers the
+      *  conversational reply; extraction never comes through here. */
+    @OptIn(ExperimentalApi::class)
+    override fun generateStream(
+        systemPrompt: String,
+        userText: String,
+        maxTokens: Int,
+        temperature: Float,
+        topK: Int,
+        cancelFlag: () -> Boolean,
+        onToken: (String) -> Boolean,
+    ): String {
+        val conversation = newConversation(systemPrompt, maxTokens, temperature, topK)
+        val accumulated = StringBuilder()
+        val done = CountDownLatch(1)
+        val streamError = arrayOfNulls<Throwable>(1)
+        var stopped = false
+        try {
+            conversation.sendMessageStream(
+                Contents.of(userText),
+                object : MessageCallback {
+                    override fun onMessage(message: Message) {
+                        if (stopped) return
+                        // End-of-turn messages carry a finishReason
+                        // and no content — never tokens.
+                        if (message.finishReason != null) return
+                        val chunk = message.contents.contents
+                            .mapNotNull { content -> (content as? Content.Text)?.text }
+                            .joinToString("")
+                        if (chunk.isEmpty()) return
+                        accumulated.append(chunk)
+                        if (cancelFlag() || !onToken(chunk)) {
+                            // Mid-stream stop: close early (best effort
+                            // from this callback thread) and keep the
+                            // partial text; the finally close is the
+                            // deterministic fallback.
+                            stopped = true
+                            // Review bug 2: a stopped stream never gets
+                            // a final onDone/onError — release the
+                            // waiting thread now so Stop can never block
+                            // the engine executor for the full timeout.
+                            done.countDown()
+                            runCatching { if (conversation.isAlive) conversation.close() }
+                        }
+                    }
+
+                    override fun onDone() {
+                        done.countDown()
+                    }
+
+                    override fun onError(throwable: Throwable) {
+                        streamError[0] = throwable
+                        done.countDown()
+                    }
+                },
+            )
+            val timedOut = !done.await(LITERT_ASK_STREAM_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            if (timedOut && !stopped) {
+                throw IllegalStateException(
+                    "ask stream timed out after ${LITERT_ASK_STREAM_TIMEOUT_SECONDS}s",
+                )
+            }
+            // A cancel race may surface as a stream error after the
+            // stop — the partial text stays honest, the error does not.
+            streamError[0]?.let { if (!stopped) throw it }
+        } finally {
+            closeQuietly(conversation)
+        }
+        return accumulated.toString()
+    }
+
     override fun close() {
         engine.close()
     }
@@ -707,6 +842,17 @@ internal class AndroidLiteRtSession(
         systemPrompt: String,
         maxTokens: Int,
         temperature: Float,
+    ) = newConversation(systemPrompt, maxTokens, temperature, topK = 1)
+
+    /** One-shot conversation; [topK] 1 is the greedy extraction pin
+      *  (deterministic JSON), > 1 enables the Ask Vault's sampled
+      *  conversational decode. Thinking stays pinned off everywhere —
+      *  the prompts own the answer contract, not the runtime. */
+    private fun newConversation(
+        systemPrompt: String,
+        maxTokens: Int,
+        temperature: Float,
+        topK: Int,
     ) = engine.createConversation(
         ConversationConfig(
             systemInstruction = Contents.of(systemPrompt),
@@ -714,7 +860,7 @@ internal class AndroidLiteRtSession(
             // deterministic; temperature only steers any fallback
             // sampling the runtime applies.
             samplerConfig = SamplerConfig(
-                topK = 1,
+                topK = topK.coerceAtLeast(1),
                 topP = 1.0,
                 temperature = temperature.coerceIn(0f, 2f).toDouble(),
             ),
@@ -754,6 +900,11 @@ internal const val LITERT_PROBE_PROMPT =
         "Count from 1 to 60, one number per line."
 internal const val LITERT_PROBE_MAX_TOKENS = 96
 internal const val LITERT_PROBE_TIMEOUT_SECONDS = 120L
+
+/** Wall-clock cap for one Ask Vault streamed turn (ADR-0109 §5): a
+ *  grounded 1–3 sentence answer at the ask token cap cannot approach
+ *  this; exceeding it is an honest stream failure, never a hang. */
+internal const val LITERT_ASK_STREAM_TIMEOUT_SECONDS = 120L
 
 /** Decode [imagePath] (extension-independent), downscale so the
  *  longest side is <= [maxDim], and return PNG bytes for

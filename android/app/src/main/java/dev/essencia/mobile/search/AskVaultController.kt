@@ -1,0 +1,453 @@
+package dev.essencia.mobile.search
+
+import dev.essencia.mobile.home.taskDueDateTime
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import uniffi.essencia_core.CaptureFfi
+import uniffi.essencia_core.TaskFfi
+
+/**
+ * ADR-0109 §5 grounded Ask Vault session (phase 4): an ephemeral,
+ * local-only Q&A over the vault — retrieved sources in, one streamed
+ * grounded answer out. No synced table, no sync events, no schema
+ * coupling: [turns] live in memory for the session and die with the
+ * process or [reset] (the dock's "New question").
+ *
+ * Threading: [ask] hops onto [scope] (the scaffold/main scope from the
+ * UI); every blocking backend call runs on [ioDispatcher]; [onToken]
+ * fires from the engine thread, so the accumulator is lock-guarded and
+ * state flows through the thread-safe [MutableStateFlow] (never Compose
+ * `mutableStateOf` off-main). One session at a time: a second [ask]
+ * while [AskVaultPhase.Generating] is ignored; [stop] keeps the partial
+ * text, [reset] clears the session and epochs out any in-flight stream.
+ *
+ * Honesty: with no text model installed the session reports
+ * [AskVaultPhase.NoModel] and calls nothing; an empty retrieval refuses
+ * with a fixed "couldn't find" line and never touches the engine; a
+ * failed retrieval/generation surfaces [AskVaultPhase.Failed] with the
+ * engine's message — an answer is never fabricated.
+ */
+enum class AskVaultPhase {
+    /** Fresh session or after [reset]. */
+    Idle,
+
+    /** No text model installed — calm empty state, nothing retrieved. */
+    NoModel,
+
+    /** Retrieval and/or generation in flight. */
+    Generating,
+
+    /** A grounded answer (or the empty-retrieval refusal) landed. */
+    Answered,
+
+    /** [stop] landed mid-stream; [AskVaultUiState.answer] is partial. */
+    Stopped,
+
+    /** Retrieval or generation failed; [AskVaultUiState.error] explains. */
+    Failed,
+}
+
+/** One prior question/answer pair of the ephemeral session (never synced). */
+data class AskTurn(val question: String, val answer: String)
+
+/** Immutable snapshot of the Ask Vault session for the Search tab UI. */
+data class AskVaultUiState(
+    val phase: AskVaultPhase = AskVaultPhase.Idle,
+    val question: String = "",
+    val answer: String = "",
+    /** Session memory, oldest first, capped at the controller's limit. */
+    val turns: List<AskTurn> = emptyList(),
+    /** Retrieved sources behind the current answer (Sources chips). */
+    val captureSources: List<CaptureFfi> = emptyList(),
+    val taskSources: List<TaskFfi> = emptyList(),
+    /** Inline `[n]` citations in [answer], unique ascending, in range. */
+    val citedIndices: List<Int> = emptyList(),
+    /** Inline `[Tn]` task citations in [answer], unique ascending. */
+    val citedTaskIndices: List<Int> = emptyList(),
+    /** True while the backend waits behind in-flight capture processing
+      *  (ADR-0109 §4, review bug 4): the turn card shows the honest
+      *  "Waiting for capture processing…" line instead of a blank
+      *  answer while the generation engine is unavailable. */
+    val waitingForProcessing: Boolean = false,
+    val error: String? = null,
+)
+
+/** Top-N retrieval cap per source family (ADR-0109 §5: top 5 captures
+ *  plus top 5 tasks). */
+const val ASK_MAX_SOURCES = 5
+
+/** Fixed refusal for the empty-retrieval short-circuit: the model is
+ *  never called to invent an answer the vault cannot ground. */
+const val ASK_NO_MATCH_ANSWER =
+    "I couldn't find anything in your vault that matches this question."
+
+/** Temporal/due words that merge upcoming tasks into the retrieval
+ *  (ADR-0109 §5). Kept in sync with the Rust `has_temporal_hint` in
+ *  `essencia-inference/src/ask.rs` — change both together. The
+ *  production wiring may instead inject the FFI-backed detector. */
+internal val ASK_TEMPORAL_HINTS: List<String> = listOf(
+    "today",
+    "tonight",
+    "tomorrow",
+    "yesterday",
+    "weekend",
+    "week",
+    "month",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "due",
+    "deadline",
+    "scheduled",
+    "upcoming",
+    "overdue",
+    "when",
+    "date",
+    "soon",
+    "morning",
+    "afternoon",
+    "evening",
+    "night",
+    "reminder",
+    "noon",
+)
+
+/** Word-boundary temporal hint (mirror of the Rust detector): "validate"
+ *  never trips "date", "update" never trips "date". */
+internal fun hasTemporalHint(question: String): Boolean {
+    val lowered = question.lowercase()
+    return ASK_TEMPORAL_HINTS.any { hint -> containsWord(lowered, hint) }
+}
+
+/** Substring [needle] in [haystack] at a non-alphanumeric boundary. */
+private fun containsWord(haystack: String, needle: String): Boolean {
+    var searchFrom = 0
+    while (true) {
+        val index = haystack.indexOf(needle, searchFrom)
+        if (index < 0) return false
+        val beforeOk = index == 0 || !haystack[index - 1].isLetterOrDigit()
+        val end = index + needle.length
+        val afterOk = end >= haystack.length || !haystack[end].isLetterOrDigit()
+        if (beforeOk && afterOk) return true
+        searchFrom = index + 1
+    }
+}
+
+/** Grounded capture excerpt handed to Ask Vault's prompt builder
+ *  (ADR-0109 §5): joins distinct non-blank `summary`, `body`,
+ *  `transcript`, and `imageCaption` lines instead of `capturePreview`,
+ *  which stops at `summary` and drops dates/times/details in `body` or
+ *  voice transcripts. Rust's `build_ask_prompt` handles char budgeting. */
+internal fun askCaptureContextText(capture: CaptureFfi): String =
+    listOfNotNull(
+        capture.summary.trim().ifEmpty { null },
+        capture.body.trim().ifEmpty { null },
+        capture.transcript?.trim()?.ifEmpty { null },
+        capture.imageCaption?.trim()?.ifEmpty { null },
+    )
+        .distinct()
+        .joinToString("\n")
+
+// STRICT + absolute year (`uuuu`), matching TaskDueEditor's stamp
+// format: the all-day date and the timed `YYYY-MM-DD HH:mm` renders
+// of [askTaskDueText].
+private val askDueDateFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("uuuu-MM-dd", Locale.ENGLISH)
+private val askDueStampFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm", Locale.ENGLISH)
+
+/** Due text for a task's prompt context block (review bug 3): the
+ *  structured `dueAt` rendered as `YYYY-MM-DD HH:mm` for a timed due
+ *  and date-only `YYYY-MM-DD` for an all-day (midnight `T00:00:00` or
+ *  bare-date) due — the extraction-time `dueLabel` snapshot is only
+ *  the fallback when no structured stamp exists, and the pipeline's
+ *  case-insensitive "No due date" sentinel ([taskHasAnyDue]'s no-due
+ *  rule) never counts. Mirrors the `(due ...)` parenthetical Rust's
+ *  `build_ask_prompt` renders. */
+internal fun askTaskDueText(task: TaskFfi): String {
+    val due = taskDueDateTime(task)
+    if (due != null) {
+        return if (due.toLocalTime() == LocalTime.MIDNIGHT) {
+            due.toLocalDate().format(askDueDateFormatter)
+        } else {
+            due.format(askDueStampFormatter)
+        }
+    }
+    val label = task.dueLabel.trim()
+    return if (label.isEmpty() || label.equals("No due date", ignoreCase = true)) {
+        ""
+    } else {
+        label
+    }
+}
+
+/** Inline `[n]` capture citations of [answer]: unique, ascending, only
+ *  `1..maxIndex` — mirrors the Rust `extract_cited_indices` so the UI
+ *  chips and any native-side parsing never drift. */
+internal fun parseCitedIndices(answer: String, maxIndex: Int): List<Int> =
+    Regex("""\[(\d{1,9})\]""")
+        .findAll(answer)
+        .mapNotNull { match -> match.groupValues[1].toIntOrNull() }
+        .filter { it in 1..maxIndex }
+        .toSortedSet()
+        .toList()
+
+/** Inline `[Tn]` task citations of [answer]: unique, ascending, only
+ *  `1..maxIndex` (mirrors the capture parser for task Sources chips). */
+internal fun parseCitedTaskIndices(answer: String, maxIndex: Int): List<Int> =
+    Regex("""\[T(\d{1,9})\]""")
+        .findAll(answer)
+        .mapNotNull { match -> match.groupValues[1].toIntOrNull() }
+        .filter { it in 1..maxIndex }
+        .toSortedSet()
+        .toList()
+
+/**
+ * The narrow engine + store surface [AskVaultController] drives. Every
+ * method is blocking and runs on the controller's IO dispatcher; the
+ * seam keeps the whole session unit-testable on the JVM (no Android, no
+ * native libs). The production adapter (phase 5) resolves the prompt
+ * with the pure Rust `build_ask_prompt` FFI bridge and streams through
+ * the resident engine (LiteRT-LM via `CaptureProcessor.streamAskTurn`,
+ * or llama.cpp via `stream_ask_llama`).
+ */
+interface AskVaultBackend {
+    /** True when a text model is installed for grounded generation. */
+    val hasModel: Boolean
+
+    /** Hybrid (or FTS5 fallback) capture search for [question], best first. */
+    fun searchCaptures(question: String, limit: Int): List<CaptureFfi>
+
+    /** Keyword task search for [question]. */
+    fun searchTasks(question: String, limit: Int): List<TaskFfi>
+
+    /** Active upcoming tasks — merged into the retrieval on temporal hints. */
+    fun listUpcomingTasks(limit: Int): List<TaskFfi>
+
+    /** RAM handoff (ADR-0011/0109 §4): drop the resident embedder before
+     *  generation loads the text engine. Never fails. */
+    fun unloadEmbeddingEngine()
+
+    /** One grounded streaming turn. The backend renders the prompt from
+     *  the retrieved items + [turns] and pushes each decoded chunk
+     *  through [onToken]; a `false` return or a true [cancelFlag] stops
+     *  the stream and the partial text is returned (never an error).
+     *  [onBusyWait] reports the ADR-0109 §4 engine-busy gate: `true`
+     *  while the backend waits behind in-flight capture processing,
+     *  `false` when it proceeds (or gives up). */
+    fun generateStream(
+        question: String,
+        captures: List<CaptureFfi>,
+        tasks: List<TaskFfi>,
+        turns: List<AskTurn>,
+        cancelFlag: () -> Boolean,
+        onToken: (String) -> Boolean,
+        onBusyWait: (Boolean) -> Unit = {},
+    ): String
+}
+
+/** Scaffold-owned ephemeral Ask Vault session controller (ADR-0109 §5). */
+class AskVaultController(
+    private val scope: CoroutineScope,
+    private val backend: AskVaultBackend,
+    /** Temporal-hint detector (injectable; defaults to the Kotlin mirror
+     *  of the Rust `has_temporal_hint`). */
+    private val temporalHint: (String) -> Boolean = ::hasTemporalHint,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** Session memory cap (ADR-0109 §5: last 3 turns; the prompt budget
+     *  in Rust keeps the newest 2). */
+    private val maxTurns: Int = 3,
+) {
+    private val _state = MutableStateFlow(AskVaultUiState())
+
+    /** Session snapshot for the Search tab (thread-safe reads). */
+    val state: StateFlow<AskVaultUiState> = _state.asStateFlow()
+
+    private val stopRequested = AtomicBoolean(false)
+
+    /** Bumped by every [runAsk]/[reset]: a stream finalizing under an
+     *  older epoch writes nothing, so a reset can never be resurrected
+     *  by the turn it cancelled. */
+    @Volatile
+    private var sessionEpoch = 0
+
+    /** Lock-guarded accumulator: [onToken] fires on the engine thread. */
+    private val answerLock = Any()
+
+    /** Submits one question; ignored while blank or while a generation
+     *  is in flight (one session at a time). */
+    fun ask(question: String) {
+        val trimmed = question.trim()
+        if (trimmed.isEmpty()) return
+        if (_state.value.phase == AskVaultPhase.Generating) return
+        scope.launch { runAsk(trimmed) }
+    }
+
+    /** Requests a mid-stream stop: the next token boundary halts the
+     *  stream and the partial text stays as the answer ([AskVaultPhase.Stopped]). */
+    fun stop() {
+        stopRequested.set(true)
+    }
+
+    /** "New question" reset: epochs out and stops any in-flight stream,
+     *  then clears the whole ephemeral session (turns, sources, answer). */
+    fun reset() {
+        sessionEpoch += 1
+        stopRequested.set(true)
+        _state.value = AskVaultUiState()
+    }
+
+    /** One grounded turn: retrieve (hybrid/FTS + tasks), short-circuit an
+     *  empty vault, hand RAM over, stream the answer, parse citations.
+     *  Suspending so tests drive it deterministically; [ask] launches it. */
+    suspend fun runAsk(question: String) {
+        val trimmed = question.trim()
+        if (trimmed.isEmpty()) return
+        val epoch = ++sessionEpoch
+        stopRequested.set(false)
+        _state.value = _state.value.copy(
+            phase = AskVaultPhase.Generating,
+            question = trimmed,
+            answer = "",
+            error = null,
+            // Review nit 6: the previous turn's sources/citations must
+            // never hang under the new question while it generates —
+            // cleared here, re-set by this turn's retrieval.
+            captureSources = emptyList(),
+            taskSources = emptyList(),
+            citedIndices = emptyList(),
+            citedTaskIndices = emptyList(),
+            waitingForProcessing = false,
+        )
+        // Honest no-model state: nothing is retrieved or generated.
+        if (!backend.hasModel) {
+            _state.value = _state.value.copy(phase = AskVaultPhase.NoModel)
+            return
+        }
+        try {
+            val (captures, tasks) = withContext(ioDispatcher) { retrieve(trimmed) }
+            if (epoch != sessionEpoch) return
+            if (captures.isEmpty() && tasks.isEmpty()) {
+                // Empty-retrieval short-circuit: a fixed refusal, never
+                // a model call that could invent grounding.
+                _state.value = _state.value.copy(
+                    phase = AskVaultPhase.Answered,
+                    answer = ASK_NO_MATCH_ANSWER,
+                    captureSources = emptyList(),
+                    taskSources = emptyList(),
+                    citedIndices = emptyList(),
+                    citedTaskIndices = emptyList(),
+                    waitingForProcessing = false,
+                )
+                return
+            }
+            _state.value = _state.value.copy(
+                captureSources = captures,
+                taskSources = tasks,
+            )
+            // RAM handoff (ADR-0011/0109 §4): the embedder must not
+            // co-reside with the generation engine.
+            withContext(ioDispatcher) { backend.unloadEmbeddingEngine() }
+            if (epoch != sessionEpoch) return
+            val accumulated = StringBuilder()
+            val full = withContext(ioDispatcher) {
+                backend.generateStream(
+                    question = trimmed,
+                    captures = captures,
+                    tasks = tasks,
+                    turns = _state.value.turns,
+                    cancelFlag = { stopRequested.get() },
+                    onToken = { piece ->
+                        if (stopRequested.get() || epoch != sessionEpoch) {
+                            false
+                        } else {
+                            val snapshot = synchronized(answerLock) {
+                                accumulated.append(piece)
+                                accumulated.toString()
+                            }
+                            _state.value = _state.value.copy(answer = snapshot)
+                            true
+                        }
+                    },
+                    // ADR-0109 §4 busy gate: the backend reports the
+                    // capture-processing wait so the turn card shows the
+                    // honest status line instead of a blank answer.
+                    onBusyWait = { busy ->
+                        if (epoch == sessionEpoch) {
+                            _state.value = _state.value.copy(
+                                waitingForProcessing = busy,
+                            )
+                        }
+                    },
+                )
+            }
+            if (epoch != sessionEpoch) return
+            // The backend's return value is authoritative; the guarded
+            // accumulator is the fallback if a backend streams but
+            // returns empty.
+            val finalAnswer = if (full.isEmpty()) {
+                synchronized(answerLock) { accumulated.toString() }
+            } else {
+                full
+            }
+            _state.value = _state.value.copy(
+                phase = if (stopRequested.get()) {
+                    AskVaultPhase.Stopped
+                } else {
+                    AskVaultPhase.Answered
+                },
+                answer = finalAnswer,
+                citedIndices = parseCitedIndices(finalAnswer, captures.size),
+                citedTaskIndices = parseCitedTaskIndices(finalAnswer, tasks.size),
+                waitingForProcessing = false,
+                turns = (_state.value.turns + AskTurn(trimmed, finalAnswer)).takeLast(maxTurns),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (epoch == sessionEpoch) {
+                _state.value = _state.value.copy(
+                    phase = AskVaultPhase.Failed,
+                    error = e.message ?: "ask failed",
+                    // A wait that gave up (or any failure) must never
+                    // leave the busy line stuck under the banner.
+                    waitingForProcessing = false,
+                )
+            }
+        } finally {
+            stopRequested.set(false)
+        }
+    }
+
+    /** Top-5 hybrid/FTS captures + top-5 tasks, merging upcoming tasks
+     *  in only when the question carries a temporal hint (ADR-0109 §5). */
+    private fun retrieve(question: String): Pair<List<CaptureFfi>, List<TaskFfi>> {
+        val captures = backend.searchCaptures(question, ASK_MAX_SOURCES)
+            .distinctBy { it.id }
+            .take(ASK_MAX_SOURCES)
+        val matched = backend.searchTasks(question, ASK_MAX_SOURCES)
+        val tasks = if (temporalHint(question)) {
+            (matched + backend.listUpcomingTasks(ASK_MAX_SOURCES))
+        } else {
+            matched
+        }
+            .distinctBy { it.id }
+            .take(ASK_MAX_SOURCES)
+        return captures to tasks
+    }
+}

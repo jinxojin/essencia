@@ -20,7 +20,7 @@ package dev.essencia.mobile.models
  * guessed. Files download from the model's public host at user
  * request; no model bytes ship inside our APK or releases.
  */
-enum class ModelTask { TEXT, SPEECH, VISION }
+enum class ModelTask { TEXT, SPEECH, VISION, EMBEDDING }
 
 data class CatalogModel(
     val id: String,
@@ -48,6 +48,29 @@ data class ModelPack(
 
 object ModelCatalog {
     const val CATALOG_VERSION = 3
+
+    /** Standalone opt-in embedding model (ADR-0109 phase 3) — not a
+      *  pack ingredient: semantic search downloads it on request, and
+      *  it never participates in pack sizing or presets. Metadata is
+      *  the verified HF API record for
+      *  `TwinSunsLLC/multilingual-e5-small-gguf` (Q8_0, 384 dims, E5
+      *  profile, non-causal BERT with `token_type_count = 2` verified
+      *  against llama-cpp-2 0.1.161). */
+    val EMBEDDING_MODEL = CatalogModel(
+        id = "multilingual-e5-small-q8",
+        task = ModelTask.EMBEDDING,
+        displayName = "multilingual-e5-small Q8_0 (GGUF)",
+        downloadUrl = "https://huggingface.co/TwinSunsLLC/multilingual-e5-small-gguf" +
+            "/resolve/main/multilingual-e5-small-q8_0.gguf",
+        sourceUrl = "https://huggingface.co/TwinSunsLLC/multilingual-e5-small-gguf",
+        sha256 = "e011debc1208e31bf7b6aebee2d9fc8bd2ca11694a77ed66ac9d0c9d0a877c93",
+        sizeBytes = 132_439_008L,
+        licenseLabel = "MIT",
+        fileName = "multilingual-e5-small-q8_0.gguf",
+    )
+
+    /** Vector width of [EMBEDDING_MODEL] (pinned to the GGUF's output). */
+    const val EMBEDDING_DIMS = 384
 
     // Desktop Lite preset's Whisper model (Lite pack only).
     private val whisperBaseQ5 = CatalogModel(
@@ -144,8 +167,12 @@ object ModelCatalog {
 
     fun packById(id: String): ModelPack? = PACKS.firstOrNull { it.id == id }
 
+    /** Catalog model by id — pack ingredients plus the standalone
+      *  [EMBEDDING_MODEL] (ADR-0109 phase 3; not a pack member). */
     fun modelById(id: String): CatalogModel? =
-        PACKS.asSequence().flatMap { it.models.asSequence() }.firstOrNull { it.id == id }
+        PACKS.asSequence().flatMap { it.models.asSequence() }
+            .firstOrNull { it.id == id }
+            ?: EMBEDDING_MODEL.takeIf { it.id == id }
 
     /** Pack owning [modelId], or null — the text/vision pairing key:
      *  a pack's projector only matches that pack's text model. */

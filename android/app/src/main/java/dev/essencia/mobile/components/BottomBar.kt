@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +40,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -73,7 +76,15 @@ enum class EssenciaDestination(val label: String, val iconRes: Int) {
  *  ignores the IME, exactly as before. The scaffold owns the query: this
  *  composable only renders/edits it via [onSearchQueryChange];
  *  [onCloseSearch] concludes search (the scaffold restores the tab row
- *  and clears the query). */
+ *  and clears the query).
+ *
+ *  Ask Vault mode (ADR-0109 §5, phase 5): [askMode] swaps the dock's
+ *  trailing affordances — Find mode trails the Ask bubble ([ic_ask],
+ *  [onToggleAskMode]); Ask mode swaps the field to the "Ask your vault…"
+ *  question input (IME Send) and trails one Send/Stop slot
+ *  ([onSubmitAsk]/[onStopAsk], [askGenerating] selects the icon). The
+ *  scaffold owns the ask session; the inner dock height stays locked at
+ *  64.dp in both modes (ADR-0019). */
 @Composable
 fun EssenciaBottomBar(
     destination: EssenciaDestination,
@@ -99,6 +110,15 @@ fun EssenciaBottomBar(
     // input pipeline — see BottomBarScreenshotTest). Always true on
     // device.
     searchFieldCanFocus: Boolean = true,
+    // Ask Vault dock mode (ADR-0109 §5, phase 5): all defaulted so
+    // existing callers (tab dock, search goldens) are untouched.
+    askMode: Boolean = false,
+    /** True while a grounded answer streams — selects the dock's Stop
+      *  affordance in Ask mode. */
+    askGenerating: Boolean = false,
+    onToggleAskMode: () -> Unit = {},
+    onSubmitAsk: () -> Unit = {},
+    onStopAsk: () -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
     // Drag-to-select reads the latest values without restarting the gesture
@@ -127,6 +147,11 @@ fun EssenciaBottomBar(
                 onClose = onCloseSearch,
                 focusRequester = searchFocusRequester,
                 canFocus = searchFieldCanFocus,
+                askMode = askMode,
+                askGenerating = askGenerating,
+                onToggleAskMode = onToggleAskMode,
+                onSubmitAsk = onSubmitAsk,
+                onStopAsk = onStopAsk,
             )
             return@Column
         }
@@ -243,7 +268,15 @@ fun EssenciaBottomBar(
  *  field ([EssenciaTextField] — the one search field, bound to the
  *  scaffold-owned query), and a clear affordance while the query is
  *  non-empty. The back arrow concludes search ([onClose]); clearing
- *  the text does not. */
+ *  the text does not.
+ *
+ *  Ask mode (ADR-0109 §5, phase 5): [askMode] keeps the same 64.dp row
+ *  (ADR-0019) but swaps the field to the "Ask your vault…" question
+ *  input (IME Send submits via [onSubmitAsk]) and replaces the clear
+ *  slot + Ask bubble with one Send/Stop slot — Stop while
+ *  [askGenerating], Send otherwise (highlightFill/highlightInk when
+ *  actionable). The back arrow hands the mode decision to the
+ *  scaffold's [onClose] (Ask mode returns to Find). */
 @Composable
 private fun SearchDockInput(
     query: String,
@@ -251,6 +284,11 @@ private fun SearchDockInput(
     onClose: () -> Unit,
     focusRequester: FocusRequester,
     canFocus: Boolean,
+    askMode: Boolean = false,
+    askGenerating: Boolean = false,
+    onToggleAskMode: () -> Unit = {},
+    onSubmitAsk: () -> Unit = {},
+    onStopAsk: () -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
     Row(
@@ -273,7 +311,11 @@ private fun SearchDockInput(
                 .size(48.dp)
                 .clip(CircleShape)
                 .clickable { onClose() }
-                .semantics { contentDescription = "Close search" },
+                .semantics {
+                    // Ask mode returns to Find (the scaffold's mode-aware
+                    // onClose); Find mode concludes search (ADR-0016).
+                    contentDescription = if (askMode) "Back to search" else "Close search"
+                },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -286,8 +328,20 @@ private fun SearchDockInput(
         EssenciaTextField(
             value = query,
             onValueChange = onQueryChange,
-            placeholder = "Search captures & tasks…",
+            placeholder = if (askMode) "Ask your vault…" else "Search captures & tasks…",
             singleLine = true,
+            // Ask mode submits through the IME send key (ADR-0109 §5);
+            // Find mode keeps the plain search keyboard.
+            keyboardOptions = if (askMode) {
+                KeyboardOptions.Default.copy(imeAction = ImeAction.Send)
+            } else {
+                KeyboardOptions.Default
+            },
+            keyboardActions = if (askMode) {
+                KeyboardActions(onSend = { onSubmitAsk() })
+            } else {
+                KeyboardActions.Default
+            },
             // Blend into the dock: same fill as the tab bar surface and
             // borderless — no focus-ring outline around the search input;
             // the dock's own hairline is the only chrome.
@@ -305,29 +359,90 @@ private fun SearchDockInput(
                 .heightIn(max = 56.dp)
                 .focusRequester(focusRequester)
                 .focusProperties { this.canFocus = canFocus }
-                .semantics { contentDescription = "Search captures and tasks" },
+                .semantics {
+                    contentDescription = if (askMode) "Ask your vault" else "Search captures and tasks"
+                },
         )
-        // The 48.dp slot is always reserved (icon + tap only while the
-        // query is non-empty) so the weighted field never resizes — and
-        // its text/placeholder never shifts — as typing starts/clears.
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .then(
-                    if (query.isNotEmpty()) {
-                        Modifier
-                            .clickable { onQueryChange("") }
-                            .semantics { contentDescription = "Clear search" }
-                    } else {
-                        Modifier
+        if (askMode) {
+            // One Send/Stop slot (ADR-0109 §5): Stop while the answer
+            // streams, Send otherwise — highlightFill/highlightInk when
+            // actionable, muted chrome (no fill) when the question is
+            // blank and nothing is generating. Always a 48.dp circle so
+            // the weighted field never resizes between modes.
+            val sendEnabled = !askGenerating && query.isNotBlank()
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (askGenerating || sendEnabled) colors.highlightFill else Color.Transparent,
+                        CircleShape,
+                    )
+                    .then(
+                        if (askGenerating || sendEnabled) {
+                            Modifier.clickable {
+                                if (askGenerating) onStopAsk() else onSubmitAsk()
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .semantics {
+                        contentDescription = if (askGenerating) "Stop generating" else "Send question"
                     },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (query.isNotEmpty()) {
+                contentAlignment = Alignment.Center,
+            ) {
                 Icon(
-                    painter = painterResource(dev.essencia.mobile.R.drawable.ic_close),
+                    painter = painterResource(
+                        if (askGenerating) {
+                            dev.essencia.mobile.R.drawable.ic_close
+                        } else {
+                            // The composer's send glyph (ADR-0094).
+                            dev.essencia.mobile.R.drawable.ic_arrow_forward
+                        },
+                    ),
+                    contentDescription = null,
+                    tint = if (askGenerating || sendEnabled) colors.highlightInk else colors.textMuted,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        } else {
+            // The Clear slot appears only while the query is non-empty:
+            // the always-reserved 48.dp box squeezed "Search captures &
+            // tasks…" into ellipsis beside the Ask bubble on a real phone
+            // (ADR-0109 polish, USB test). The dock's locked 64.dp inner
+            // height is untouched — it comes from the field's 56.dp cap +
+            // the xs vertical row padding (ADR-0019), not these fixed
+            // 48.dp slots.
+            if (query.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable { onQueryChange("") }
+                        .semantics { contentDescription = "Clear search" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(dev.essencia.mobile.R.drawable.ic_close),
+                        contentDescription = null,
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
+            // Ask bubble (ADR-0109 §5): carries the typed query into Ask
+            // mode (the scaffold submits + clears on toggle).
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable { onToggleAskMode() }
+                    .semantics { contentDescription = "Ask your vault" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(dev.essencia.mobile.R.drawable.ic_ask),
                     contentDescription = null,
                     tint = colors.textMuted,
                     modifier = Modifier.size(24.dp),

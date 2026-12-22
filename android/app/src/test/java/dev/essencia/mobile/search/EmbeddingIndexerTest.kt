@@ -1,0 +1,352 @@
+package dev.essencia.mobile.search
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import uniffi.essencia_core.CaptureFfi
+import uniffi.essencia_core.EmbedInputFfi
+
+/**
+ * JVM coverage for the ADR-0109 phase 3 indexer seams: the background
+ * gate ([canRunBackgroundIndex]), the query-vector LRU
+ * ([QueryVectorCache]), and the hybrid/FTS fallback plus batch loop of
+ * [EmbeddingIndexer] driven through [FakeBackend] — no Android or
+ * native libs required.
+ */
+class EmbeddingIndexerTest {
+
+    private fun capture(id: String) = CaptureFfi(
+        id = id,
+        sourceId = "mobile",
+        kind = "note",
+        title = id,
+        summary = "",
+        body = "",
+        createdAt = null,
+        audioPath = null,
+        audioAsset = null,
+        audioDuration = null,
+        transcript = null,
+        imageCaption = null,
+        imageAsset = null,
+        aiStatus = "",
+        aiDiscardedImage = false,
+        tags = emptyList(),
+        aiHlc = "",
+        aiOriginDevice = "",
+        links = emptyList(),
+        collectionIds = emptyList(),
+        trashedAt = null,
+        hlc = "",
+        originDevice = "dev",
+        deleted = false,
+    )
+
+    /** In-memory [EmbeddingIndexBackend]: serves scripted staleness
+     *  batches and records every call for assertions. */
+    private inner class FakeBackend(
+        private var inputsRemaining: Int = 0,
+        private val embedFails: Boolean = false,
+    ) : EmbeddingIndexBackend {
+        val upserts = mutableListOf<Triple<String, String, String>>()
+        var listCalls = 0
+        var ftsCalls = 0
+        var hybridCalls = 0
+        var embedCalls = 0
+        var releaseCalls = 0
+        var unloadCalls = 0
+        var lastHybridVector: List<Float>? = null
+
+        override fun listEmbedInputs(modelId: String, limit: UInt): List<EmbedInputFfi> {
+            listCalls++
+            val batch = (1..inputsRemaining.coerceAtMost(limit.toInt())).map { index ->
+                EmbedInputFfi(
+                    captureId = "cap-$index",
+                    contentHash = "hash-$index",
+                    text = "text-$index",
+                )
+            }
+            inputsRemaining -= batch.size
+            return batch
+        }
+
+        override fun upsertCaptureEmbedding(
+            captureId: String,
+            modelId: String,
+            contentHash: String,
+            vector: List<Float>,
+        ) {
+            upserts += Triple(captureId, modelId, contentHash)
+        }
+
+        override fun hybridSearch(
+            query: String,
+            queryVector: List<Float>,
+            modelId: String,
+            limit: UInt,
+        ): List<CaptureFfi> {
+            hybridCalls++
+            lastHybridVector = queryVector
+            return listOf(capture("cap-hybrid"))
+        }
+
+        override fun ftsSearch(query: String, limit: UInt): List<CaptureFfi> {
+            ftsCalls++
+            return listOf(capture("cap-fts"))
+        }
+
+        override fun embedText(isQuery: Boolean, text: String): List<Float> {
+            if (embedFails) throw IllegalStateException("embedding engine unavailable")
+            embedCalls++
+            return listOf(0.25f, 0.75f)
+        }
+    }
+
+    private fun testIndexer(
+        scope: CoroutineScope,
+        backend: FakeBackend,
+        installed: Boolean = true,
+        processing: Boolean = false,
+        recording: Boolean = false,
+    ) = EmbeddingIndexer(
+        scope = scope,
+        backend = backend,
+        isModelInstalled = { installed },
+        isForeground = { true },
+        isProcessing = { processing },
+        isRecording = { recording },
+        isAskBusy = { false },
+        releaseCompetingEngine = { backend.releaseCalls++ },
+        unloadEmbeddingEngine = { backend.unloadCalls++ },
+        ioDispatcher = Dispatchers.Default,
+        // Long idle window: these tests never wait for the 45 s timer.
+        idleUnloadDelayMs = 60_000L,
+    )
+
+    // -- canRunBackgroundIndex gating ------------------------------------
+
+    @Test
+    fun backgroundIndexRunsOnlyWhenForegroundAndIdle() {
+        assertTrue(canRunBackgroundIndex(true, false, false, false))
+        assertFalse("background blocks indexing", canRunBackgroundIndex(false, false, false, false))
+        assertFalse("capture processing blocks indexing", canRunBackgroundIndex(true, true, false, false))
+        assertFalse("recording blocks indexing", canRunBackgroundIndex(true, false, true, false))
+        assertFalse("an ask session blocks indexing", canRunBackgroundIndex(true, false, false, true))
+        assertFalse("every competitor still blocks", canRunBackgroundIndex(false, true, true, true))
+    }
+
+    // -- QueryVectorCache --------------------------------------------------
+
+    @Test
+    fun queryCacheEvictsLeastRecentlyUsedEntry() {
+        val cache = QueryVectorCache(maxEntries = 2)
+        assertTrue(cache.put("e5", "first", listOf(1f)))
+        assertTrue(cache.put("e5", "second", listOf(2f)))
+        assertTrue(cache.put("e5", "third", listOf(3f)))
+        assertNull("the eldest entry is evicted", cache.get("e5", "first"))
+        assertEquals(listOf(2f), cache.get("e5", "second"))
+        assertEquals(listOf(3f), cache.get("e5", "third"))
+        assertEquals(2, cache.size)
+    }
+
+    @Test
+    fun queryCacheReadRefreshesRecency() {
+        val cache = QueryVectorCache(maxEntries = 2)
+        cache.put("e5", "older", listOf(1f))
+        cache.put("e5", "newer", listOf(2f))
+        assertNotNull("hit refreshes recency", cache.get("e5", "older"))
+        cache.put("e5", "newest", listOf(3f))
+        assertEquals(listOf(1f), cache.get("e5", "older"))
+        assertNull("the truly least-recent entry goes", cache.get("e5", "newer"))
+        assertEquals(2, cache.size)
+    }
+
+    @Test
+    fun queryCacheKeysAreIsolatedPerModel() {
+        val cache = QueryVectorCache()
+        cache.put("e5", "same query", listOf(1f))
+        cache.put("gemma", "same query", listOf(2f))
+        assertEquals(listOf(1f), cache.get("e5", "same query"))
+        assertEquals(listOf(2f), cache.get("gemma", "same query"))
+        assertEquals(2, cache.size)
+    }
+
+    @Test
+    fun queryCacheRejectsBlankQueriesAndNormalizesKey() {
+        val cache = QueryVectorCache()
+        assertFalse(cache.put("e5", "   ", listOf(1f)))
+        assertFalse(cache.put("e5", "", listOf(1f)))
+        assertNull(cache.get("e5", "  "))
+        assertEquals(0, cache.size)
+        // Trimmed + lowercase keys match regardless of typing case.
+        assertTrue(cache.put("e5", "  Hello World  ", listOf(1f)))
+        assertEquals(listOf(1f), cache.get("e5", "hello world"))
+        assertEquals(1, cache.size)
+    }
+
+    // -- EmbeddingIndexer: hybrid search + fallbacks -----------------------
+
+    @Test
+    fun searchFallsBackToFTSWhenModelNotInstalled() {
+        runBlocking {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.Default + job)
+            val backend = FakeBackend()
+            val indexer = testIndexer(scope, backend, installed = false)
+            val results = indexer.searchHybridOrFts("hello", 100u)
+            assertEquals(listOf("cap-fts"), results.map { it.id })
+            assertEquals(1, backend.ftsCalls)
+            assertEquals(0, backend.hybridCalls)
+            assertEquals(0, backend.embedCalls)
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun searchFallsBackToFTSWhileCaptureWorkIsBusy() {
+        runBlocking {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.Default + job)
+            val backend = FakeBackend()
+            val indexer = testIndexer(scope, backend, installed = true, processing = true)
+            val results = indexer.searchHybridOrFts("hello", 100u)
+            assertEquals(listOf("cap-fts"), results.map { it.id })
+            assertEquals(1, backend.ftsCalls)
+            assertEquals(0, backend.hybridCalls)
+            assertEquals(0, backend.embedCalls)
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun searchEmbedsOnceThenReusesTheCachedQueryVector() {
+        runBlocking {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.Default + job)
+            val backend = FakeBackend()
+            val indexer = testIndexer(scope, backend)
+            val first = indexer.searchHybridOrFts("Hello", 100u)
+            assertEquals(listOf("cap-hybrid"), first.map { it.id })
+            assertEquals(1, backend.embedCalls)
+            assertEquals(1, backend.hybridCalls)
+            assertEquals(listOf(0.25f, 0.75f), backend.lastHybridVector)
+            // Same query (any case/whitespace): cache hit, no re-embed.
+            val second = indexer.searchHybridOrFts("  hello ", 100u)
+            assertEquals(listOf("cap-hybrid"), second.map { it.id })
+            assertEquals(1, backend.embedCalls)
+            assertEquals(2, backend.hybridCalls)
+            assertEquals(1, indexer.queryCache.size)
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun searchFallsBackToFTSWhenEmbeddingFails() {
+        runBlocking {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.Default + job)
+            val backend = FakeBackend(embedFails = true)
+            val indexer = testIndexer(scope, backend)
+            val results = indexer.searchHybridOrFts("hello", 100u)
+            assertEquals(listOf("cap-fts"), results.map { it.id })
+            assertEquals(1, backend.ftsCalls)
+            assertEquals(0, backend.hybridCalls)
+            assertEquals(0, indexer.queryCache.size)
+            job.cancel()
+        }
+    }
+
+    // -- EmbeddingIndexer: backfill loop -----------------------------------
+
+    @Test
+    fun backfillReleasesCompetingEngineAndUpsertsEveryInput() {
+        runBlocking {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.Default + job)
+            val backend = FakeBackend(inputsRemaining = 2)
+            val indexer = testIndexer(scope, backend)
+            indexer.runBackfill()
+            assertEquals(1, backend.releaseCalls)
+            assertEquals(2, backend.listCalls)
+            assertEquals(2, backend.embedCalls)
+            assertEquals(
+                listOf(
+                    Triple("cap-1", indexer.modelId, "hash-1"),
+                    Triple("cap-2", indexer.modelId, "hash-2"),
+                ),
+                backend.upserts,
+            )
+            assertEquals(0, backend.unloadCalls)
+            // Disposal releases the resident embedder once.
+            indexer.dispose()
+            assertEquals(1, backend.unloadCalls)
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun backfillDoesNotReleaseCompetingEngineWhenIndexIsFresh() {
+        runBlocking {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.Default + job)
+            val backend = FakeBackend(inputsRemaining = 0)
+            val indexer = testIndexer(scope, backend)
+            indexer.runBackfill()
+            assertEquals(1, backend.listCalls)
+            assertEquals(0, backend.releaseCalls)
+            assertEquals(0, backend.embedCalls)
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun searchAllowsHybridRetrievalDuringAskOnlyWhenOptedIn() {
+        runBlocking {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.Default + job)
+            val backend = FakeBackend()
+            val indexer = EmbeddingIndexer(
+                scope = scope,
+                backend = backend,
+                isModelInstalled = { true },
+                isForeground = { true },
+                isProcessing = { false },
+                isRecording = { false },
+                isAskBusy = { true },
+                releaseCompetingEngine = {},
+                unloadEmbeddingEngine = {},
+                ioDispatcher = Dispatchers.Default,
+                idleUnloadDelayMs = 60_000L,
+            )
+            val duringFind = indexer.searchHybridOrFts("dentist", 10u)
+            assertEquals(listOf("cap-fts"), duringFind.map { it.id })
+            assertEquals(1, backend.ftsCalls)
+            assertEquals(0, backend.hybridCalls)
+            val duringAsk = indexer.searchHybridOrFts("dentist", 10u, allowDuringAsk = true)
+            assertEquals(listOf("cap-hybrid"), duringAsk.map { it.id })
+            assertEquals(1, backend.hybridCalls)
+            assertEquals(1, backend.embedCalls)
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun maybeBackfillNoopsWithoutModelOrWhileBusy() {
+        val job = Job()
+        val scope = CoroutineScope(Dispatchers.Default + job)
+        val noModel = FakeBackend(inputsRemaining = 3)
+        testIndexer(scope, noModel, installed = false).maybeBackfill()
+        assertEquals(0, noModel.listCalls)
+        val busy = FakeBackend(inputsRemaining = 3)
+        testIndexer(scope, busy, installed = true, recording = true).maybeBackfill()
+        assertEquals(0, busy.listCalls)
+        job.cancel()
+    }
+}

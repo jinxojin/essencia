@@ -56,6 +56,7 @@ import uniffi.essencia_mobile.EngineConfigFfi
 import uniffi.essencia_mobile.ProcessCaptureRequestFfi
 import uniffi.essencia_mobile.TransportHandle
 import uniffi.essencia_mobile.setPrefixCacheDir
+import uniffi.essencia_mobile.unloadEmbeddingEngine
 
 /** Recording timer label, e.g. "1:05" (minutes not wrapped). */
 fun formatElapsed(ms: Long): String {
@@ -560,6 +561,11 @@ class CaptureProcessor(
                     // engine once per run; save/restore happen under the
                     // hood (fail-open, no UI, no capture-logic change).
                     setPrefixCacheDir(File(context.cacheDir, "prefix_cache").apply { mkdirs() }.absolutePath)
+                    // RAM honesty (ADR-0011/0109 §4): the embedder and the
+                    // text/vision engine must never hold model RAM at once —
+                    // drop the resident embedding engine before native
+                    // inference loads its model (no-op in pure builds).
+                    unloadEmbeddingEngine()
                     val request = ProcessCaptureRequestFfi(
                         captureId = note.id,
                         blobDir = blobDir,
@@ -709,6 +715,10 @@ class CaptureProcessor(
             storage = AutoProcessQueue.storageFor(context),
             canDrain = {
                 processingNoteId == null &&
+                    // A generating Ask turn holds the engine
+                    // (ADR-0109 §4): the queue waits and re-drains
+                    // when the turn ends ([endAskTurn]).
+                    !askActive &&
                     getHandle() != null &&
                     getTransport() != null &&
                     notesLoaded &&
@@ -785,6 +795,45 @@ class CaptureProcessor(
         }
     }
 
+    // -- Ask Vault turn gate (ADR-0109 §4, review bug 4) ------------------
+
+    /** A generating Ask turn holds the generation engine: the auto-process
+      *  queue waits behind it ([drainQueue] gate) and the 120 s idle
+      *  unload never drops a streaming engine. Plain volatile (NOT Compose
+      *  state): the Ask backend sets it from its IO worker while the drain
+      *  gate and the idle effect read it on main. */
+    @Volatile
+    var askActive: Boolean = false
+        private set
+
+    /** Bumped by [scheduleIdleUnload] to restart the 120 s idle timer;
+      *  read as the idle effect's key. Compose state — mutated on the
+      *  scaffold (main) scope only. */
+    var idleRearmEpoch by mutableStateOf(0)
+        private set
+
+    /** A grounded Ask turn is about to load the generation engine
+      *  (ADR-0109 §4): gate the queue and the idle unload behind it. */
+    internal fun beginAskTurn() {
+        askActive = true
+    }
+
+    /** The Ask turn ended: release the gate, re-arm the 120 s idle unload
+      *  from now, and hand the auto-process queue its drain back
+      *  (captures enqueued behind a generating turn process now). */
+    internal fun endAskTurn() {
+        askActive = false
+        scheduleIdleUnload()
+        drainQueue()
+    }
+
+    /** Restart the 120 s idle unload from now (ADR-0011): the bump is
+      *  Compose state read by the idle effect, so it is marshalled to the
+      *  scaffold (main) scope even when called from a worker. */
+    fun scheduleIdleUnload() {
+        scope.launch { idleRearmEpoch += 1 }
+    }
+
     // -- Experimental LiteRT-LM driver lifecycle ------------------------
 
     /** Lazy driver for [activeFile] via the process-scoped
@@ -802,6 +851,14 @@ class CaptureProcessor(
       *  on the unload worker — never on the caller's (main) thread. */
     private fun closeLiteRtDriver() {
         LiteRtDriverHolder.release(unloadExecutor)
+    }
+
+    /** RAM handoff hook for the Ask Vault backend (ADR-0011/0109 §4):
+      *  release the experimental engine before a competing llama.cpp
+      *  load. Idempotent; same unload-worker path as [closeLiteRtDriver]
+      *  (never the caller's thread). */
+    internal fun releaseLiteRtDriver() {
+        closeLiteRtDriver()
     }
 
     /** Scaffold-owned "Test engine" probe (Settings > Local Models): runs
@@ -829,6 +886,7 @@ class CaptureProcessor(
         scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
+                    unloadEmbeddingEngine()
                     liteRtDriverOrCreate(activeFile)?.probe()
                         ?: LiteRtProbeResult.Failure("probe failed")
                 }.getOrElse {
@@ -837,6 +895,47 @@ class CaptureProcessor(
             }
             onResult(result)
         }
+    }
+
+    /** Ask Vault grounded streaming turn (ADR-0109 §4/§5): self-contained
+      *  RAM handoff — drops the resident embedder and the llama.cpp
+      *  engines (idempotent, same ordering as [probeLiteRtEngine]), then
+      *  acquires the process-scoped [LiteRtDriverHolder] driver (reused
+      *  while the active bundle is unchanged, never double-loaded) and
+      *  streams one turn on the driver's executor. Call off the main
+      *  thread (the native stream blocks the calling worker). A missing
+      *  bundle throws an honest [IllegalStateException] — no answer is
+      *  fabricated. */
+    fun streamAskTurn(
+        systemPrompt: String,
+        userText: String,
+        maxTokens: Int,
+        temperature: Float,
+        topK: Int,
+        cancelFlag: () -> Boolean,
+        onToken: (String) -> Boolean,
+    ): String {
+        val config = EngineConfigStore.load(context)
+        val activeFile = LiteRtImport.activeModelFile(
+            File(context.filesDir, "models"),
+            config.activeLiteRtPresetId,
+        ) ?: throw IllegalStateException("The selected LiteRT-LM model is missing.")
+        // RAM honesty (ADR-0011/0109 §4), same ordering as
+        // [probeLiteRtEngine]: drop the resident embedder, then the
+        // llama.cpp engines, before LiteRT-LM holds model memory (the
+        // unloads are idempotent no-ops when nothing is resident).
+        unloadEmbeddingEngine()
+        getTransport()?.let { runCatching { it.unloadProcessingEngine() } }
+        val driver = LiteRtDriverHolder.acquire(context, activeFile)
+        return driver.generateStream(
+            systemPrompt = systemPrompt,
+            userText = userText,
+            maxTokens = maxTokens,
+            temperature = temperature,
+            topK = topK,
+            cancelFlag = cancelFlag,
+            onToken = onToken,
+        )
     }
 
     /** One-tap fallback (notice action): persist llama.cpp (Stable),
@@ -1014,12 +1113,19 @@ fun rememberCaptureProcessor(
             delay(200)
         }
     }
-    LaunchedEffect(processor.processingNoteId, processor.recording) {
+    LaunchedEffect(
+        processor.processingNoteId,
+        processor.recording,
+        processor.idleRearmEpoch,
+    ) {
         delay(120_000)
         // "Keep AI engine always on" (ADR-0034) disables the idle
-        // unload entirely while the process lives.
+        // unload entirely while the process lives. A streaming Ask
+        // turn (ADR-0109 §4) holds its engine too — the turn-end
+        // re-arm ([CaptureProcessor.scheduleIdleUnload]) restarts
+        // this timer.
         if (processor.processingNoteId == null && !processor.recording &&
-            !EngineAlwaysOn.isEnabled(context)
+            !processor.askActive && !EngineAlwaysOn.isEnabled(context)
         ) {
             processor.unloadEngine()
         }

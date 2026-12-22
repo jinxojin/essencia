@@ -29,6 +29,7 @@ class LiteRtEngineDriverTest {
         ),
         override val supportsVision: Boolean = true,
         override val speculativeActive: Boolean = true,
+        private val streamChunks: List<String> = listOf("Hello", " vault"),
     ) : LiteRtEngineSession {
         override fun generate(
             systemPrompt: String,
@@ -53,6 +54,28 @@ class LiteRtEngineDriverTest {
             return timedStats
         }
 
+        override fun generateStream(
+            systemPrompt: String,
+            userText: String,
+            maxTokens: Int,
+            temperature: Float,
+            topK: Int,
+            cancelFlag: () -> Boolean,
+            onToken: (String) -> Boolean,
+        ): String {
+            events += "generateStream:$backendLabel:$topK"
+            // Mirrors the real session's stop semantics: append, then
+            // hand the chunk to onToken; a true cancelFlag or a false
+            // onToken return halts with the partial text kept.
+            val accumulated = StringBuilder()
+            for (chunk in streamChunks) {
+                if (cancelFlag()) break
+                accumulated.append(chunk)
+                if (!onToken(chunk)) break
+            }
+            return accumulated.toString()
+        }
+
         override fun close() {
             events += "close:$backendLabel"
         }
@@ -70,6 +93,7 @@ class LiteRtEngineDriverTest {
         ),
         val supportsVision: Boolean = true,
         val speculativeActive: Boolean = true,
+        val streamChunks: List<String> = listOf("Hello", " vault"),
     ) : LiteRtSessionFactory {
         override fun create(
             modelPath: String,
@@ -86,6 +110,7 @@ class LiteRtEngineDriverTest {
                 timedStats = timedStats,
                 supportsVision = supportsVision,
                 speculativeActive = speculativeActive,
+                streamChunks = streamChunks,
             )
         }
     }
@@ -99,6 +124,7 @@ class LiteRtEngineDriverTest {
         ),
         supportsVision: Boolean = true,
         speculativeActive: Boolean = true,
+        streamChunks: List<String> = listOf("Hello", " vault"),
     ): Pair<LiteRtEngineDriver, MutableList<String>> {
         val events = mutableListOf<String>()
         val driver = LiteRtEngineDriver(
@@ -110,6 +136,7 @@ class LiteRtEngineDriverTest {
                 timedStats,
                 supportsVision,
                 speculativeActive,
+                streamChunks,
             ),
         )
         return driver to events
@@ -471,6 +498,60 @@ class LiteRtEngineDriverTest {
         try {
             drv.generate("SYS", "USER", null, 512u, 0.1f, false)
             throw AssertionError("generate after close must fail")
+        } catch (e: InferenceFfiException.Failure) {
+            assertTrue(e.message.contains("closed"))
+        }
+    }
+
+    // -- Ask Vault streaming (ADR-0109 phase 4) ---------------------------
+
+    @Test
+    fun generateStreamDelegatesWithTopKAndAccumulatesEveryChunk() {
+        val (drv, events) = driver()
+        val pieces = mutableListOf<String>()
+        val text = drv.generateStream("SYS", "USER", 512, 0.1f, 40, { false }) { piece ->
+            pieces += piece
+            true
+        }
+        assertEquals("Hello vault", text)
+        assertEquals(listOf("Hello", " vault"), pieces)
+        // Lazy init + the sampled stream turn on the ladder's first rung.
+        assertEquals(listOf("init:GPU", "generateStream:GPU:40"), events)
+    }
+
+    @Test
+    fun generateStreamStopsEarlyWhenCallbackReturnsFalse() {
+        val (drv, _) = driver(streamChunks = listOf("Hello", " vault", "!"))
+        val pieces = mutableListOf<String>()
+        val text = drv.generateStream("SYS", "USER", 512, 0.1f, 1, { false }) { piece ->
+            pieces += piece
+            pieces.size < 2
+        }
+        // The partial text is kept (cancellation is never an error) and
+        // the third chunk is never decoded.
+        assertEquals("Hello vault", text)
+        assertEquals(listOf("Hello", " vault"), pieces)
+    }
+
+    @Test
+    fun generateStreamRespectsCancelFlagFromTheFirstChunk() {
+        val (drv, _) = driver()
+        val pieces = mutableListOf<String>()
+        val text = drv.generateStream("SYS", "USER", 512, 0.1f, 40, { true }) { piece ->
+            pieces += piece
+            true
+        }
+        assertEquals("", text)
+        assertTrue(pieces.isEmpty())
+    }
+
+    @Test
+    fun generateStreamAfterCloseIsAnHonestFailure() {
+        val (drv, _) = driver()
+        drv.close()
+        try {
+            drv.generateStream("SYS", "USER", 512, 0.1f, 40, { false }) { true }
+            throw AssertionError("generateStream after close must fail")
         } catch (e: InferenceFfiException.Failure) {
             assertTrue(e.message.contains("closed"))
         }

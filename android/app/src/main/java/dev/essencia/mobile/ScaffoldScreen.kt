@@ -1,6 +1,7 @@
 package dev.essencia.mobile
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.net.Uri
@@ -28,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -44,6 +46,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.components.AppToasts
@@ -61,6 +66,7 @@ import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.capture.ClipboardKind
 import dev.essencia.mobile.capture.clipboardPreviewDisplay
+import dev.essencia.mobile.home.CaptureProcessor
 import dev.essencia.mobile.home.DiscardedImageStore
 import dev.essencia.mobile.home.ForYouScreen
 import dev.essencia.mobile.home.formatElapsed
@@ -72,26 +78,57 @@ import dev.essencia.mobile.library.taskWithClearedDue
 import dev.essencia.mobile.library.taskWithManualDue
 import dev.essencia.mobile.localapi.LocalApiService
 import dev.essencia.mobile.localapi.LocalApiStateHolder
+import dev.essencia.mobile.models.EngineConfig
+import dev.essencia.mobile.models.EngineConfigStore
+import dev.essencia.mobile.models.InferenceEngine
+import dev.essencia.mobile.models.LiteRtImport
+import dev.essencia.mobile.models.ModelCatalog
+import dev.essencia.mobile.models.ModelRegistry
+import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.ModelsController
+import dev.essencia.mobile.models.NativeCpuGate
 import dev.essencia.mobile.onboarding.OnboardingScreen
 import dev.essencia.mobile.onboarding.OnboardingStep
 import dev.essencia.mobile.onboarding.OnboardingStore
 import dev.essencia.mobile.onboarding.shouldShowOnboarding
 import dev.essencia.mobile.onboarding.shouldStopUnusedMcpOnExit
 import dev.essencia.mobile.pairing.PairingScreen
+import dev.essencia.mobile.search.AskVaultBackend
+import dev.essencia.mobile.search.AskVaultController
+import dev.essencia.mobile.search.AskVaultPhase
+import dev.essencia.mobile.search.AskVaultView
+import dev.essencia.mobile.search.AskTurn
+import dev.essencia.mobile.search.askCaptureContextText
+import dev.essencia.mobile.search.askTaskDueText
+import dev.essencia.mobile.search.CoreEmbeddingBackend
+import dev.essencia.mobile.search.EmbeddingIndexer
 import dev.essencia.mobile.search.SearchScreen
 import dev.essencia.mobile.setup.SettingsScreen
+import dev.essencia.mobile.setup.SetupPage
 import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.sync.SyncService
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import dev.essencia.mobile.trash.TrashScreen
+import uniffi.essencia_core.CaptureFfi
+import uniffi.essencia_core.CoreHandle
+import uniffi.essencia_core.TaskFfi
+import uniffi.essencia_mobile.AskCaptureContextFfi
+import uniffi.essencia_mobile.AskRuntimeConfigFfi
+import uniffi.essencia_mobile.AskTaskContextFfi
+import uniffi.essencia_mobile.AskTokenCallback
+import uniffi.essencia_mobile.AskTurnFfi
+import uniffi.essencia_mobile.buildAskPrompt
+import uniffi.essencia_mobile.hasTemporalHint
+import uniffi.essencia_mobile.streamAskLlama
+import uniffi.essencia_mobile.unloadEmbeddingEngine
 import java.io.File
 import java.time.LocalDateTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /**
@@ -143,9 +180,14 @@ internal fun EssenciaScaffoldScreen(
     // arrow / system back), never merely on query submit.
     var searchQuery by remember { mutableStateOf("") }
     var searchActive by remember { mutableStateOf(false) }
+    // Ask Vault dock mode (ADR-0109 §5, phase 5): while true the Search
+    // tab renders the grounded Q&A view and the dock holds the Ask
+    // field; reset by concludeSearch (leaving the tab / closing search).
+    var askMode by remember { mutableStateOf(false) }
     val concludeSearch: () -> Unit = {
         searchActive = false
         searchQuery = ""
+        askMode = false
     }
     // Shared tab-select semantics (dock tap and content swipe):
     // leaving the Search tab concludes search (ADR-0016).
@@ -281,14 +323,106 @@ internal fun EssenciaScaffoldScreen(
     // opened transition at bench time; a model config change unloads
     // the resident engine before the next capture.
     val modelsTransport by rememberUpdatedState(transport)
+    val modelsHandle by rememberUpdatedState(handle)
+    // Ask Vault session (ADR-0109 §5, phase 5): scaffold-owned ephemeral
+    // controller over the grounded search + generation backend below.
+    // The backend retrieves through [EmbeddingIndexer] while the
+    // indexer's busy gate reads this controller — the construction cycle
+    // is broken by the single-slot holder: both are wired in this frame
+    // and retrieval only ever runs on a user action. Declared before the
+    // models controller so the embedding-delete hook below can reach it.
+    val askIndexerHolder = remember { AskIndexerHolder() }
     val modelsController = remember(context, scope, processor) {
         ModelsController(
             context = context,
             scope = scope,
             transport = { modelsTransport },
+            core = { modelsHandle },
             onActiveConfigChange = { processor.unloadEngine() },
+            // Review nit 8: a deleted embedding model must not keep
+            // serving cached query vectors — clear the indexer's LRU
+            // when the delete lands (ADR-0109 §3).
+            onEmbeddingDeleted = {
+                askIndexerHolder.indexer?.let { indexer -> indexer.queryCache.clear() }
+            },
         )
     }
+
+    val askHandle by rememberUpdatedState(handle)
+    val askVaultController = remember(scope) {
+        AskVaultController(
+            scope = scope,
+            backend = CoreAskVaultBackend(
+                context = context,
+                getHandle = { askHandle },
+                processor = processor,
+                indexer = { askIndexerHolder.indexer },
+                getTrashedCaptureIds = { session.trashedCaptureIds },
+            ),
+            // FFI-backed temporal detector: the Rust word-boundary
+            // mirror (pure on every build), not the Kotlin fallback.
+            temporalHint = { question -> hasTemporalHint(question) },
+        )
+    }
+    val askState by askVaultController.state.collectAsState()
+
+    // Ask-mode submit (ADR-0109 §5): carries the dock field into the
+    // session and clears it for the follow-up question. Never clears
+    // (the controller ignores a second ask while generating, so the
+    // typed question must survive that) — the guard mirrors the
+    // controller's one-session-at-a-time rule.
+    val submitSearchAsAsk: () -> Unit = {
+        val question = searchQuery.trim()
+        if (question.isNotEmpty() &&
+            askVaultController.state.value.phase != AskVaultPhase.Generating
+        ) {
+            askVaultController.ask(question)
+            searchQuery = ""
+        }
+    }
+
+    // Embedding indexer (ADR-0109 phase 3): scaffold-owned. Backfill
+    // only runs while foreground and idle (capture processing,
+    // recording, an Ask session, and engine RAM are mutually exclusive —
+    // the indexer releases the resident engines before its burst, and
+    // CaptureProcessor drops the embedder before inference). Hybrid
+    // search feeds the Search tab below.
+    val scaffoldLifecycleOwner = LocalLifecycleOwner.current
+    val appForeground = remember(scaffoldLifecycleOwner) {
+        // Seed from the real lifecycle state: a background cold start
+        // must never look foreground to the indexer gate.
+        mutableStateOf(
+            scaffoldLifecycleOwner.lifecycle.currentState
+                .isAtLeast(Lifecycle.State.RESUMED),
+        )
+    }
+    val embeddingIndexer = remember(scope) {
+        EmbeddingIndexer(
+            scope = scope,
+            backend = CoreEmbeddingBackend(
+                handleProvider = { modelsHandle },
+                modelPathProvider = {
+                    File(context.filesDir, "models")
+                        .resolve(ModelCatalog.EMBEDDING_MODEL.fileName)
+                        .absolutePath
+                },
+            ),
+            isModelInstalled = { modelsController.state.value.embeddingInstalled },
+            isForeground = { appForeground.value },
+            isProcessing = { processor.processingNoteId != null },
+            isRecording = { processor.recording },
+            // A generating Ask session holds the generation engine (the
+            // embedder is unloaded for its RAM handoff): backfill and
+            // hybrid query embedding stay out of the way (ADR-0109 §4).
+            isAskBusy = {
+                askVaultController.state.value.phase == AskVaultPhase.Generating
+            },
+            releaseCompetingEngine = { processor.unloadEngine() },
+            unloadEmbeddingEngine = { unloadEmbeddingEngine() },
+            onIndexUpdated = { modelsController.refreshInstalledModels() },
+        )
+    }
+    askIndexerHolder.indexer = embeddingIndexer
 
     // Onboarding exit (ADR-0108 phase 4): safety — a Local API this tour
     // started with no authenticated client never survives a Skip/Close/Back
@@ -326,6 +460,60 @@ internal fun EssenciaScaffoldScreen(
                 session.loadCollections()
                 session.refreshDerived()
             }
+        }
+    }
+
+    // Embedding backfill triggers (ADR-0109 phase 3): foreground resume,
+    // workspace open, capture saves / enrichment completion / sync-driven
+    // refreshes (all land as notes updates), and the embedding model
+    // install itself. The indexer re-checks its own gate on every
+    // trigger, so competing work simply defers the burst.
+    DisposableEffect(scaffoldLifecycleOwner, embeddingIndexer) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    appForeground.value = true
+                    embeddingIndexer.maybeBackfill()
+                }
+                Lifecycle.Event.ON_PAUSE -> appForeground.value = false
+                else -> Unit
+            }
+        }
+        scaffoldLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            scaffoldLifecycleOwner.lifecycle.removeObserver(observer)
+            embeddingIndexer.dispose()
+        }
+    }
+    LaunchedEffect(handle, embeddingIndexer, modelsController) {
+        if (handle != null) {
+            // Probe installed models on cold start so hybrid search and
+            // background backfill know about an installed embedder
+            // without waiting for the user to open Settings > Local Models.
+            modelsController.refreshInstalledModels()
+            embeddingIndexer.maybeBackfill()
+        }
+    }
+    LaunchedEffect(processor.processingNoteId, embeddingIndexer) {
+        // Enrichment finished (queue drained) — or first composition:
+        // catch the index up on anything just written/processed.
+        if (processor.processingNoteId == null) embeddingIndexer.maybeBackfill()
+    }
+    LaunchedEffect(session.notes, embeddingIndexer) {
+        // Capture save, inbound sync, backup import, local-API writes.
+        embeddingIndexer.maybeBackfill()
+    }
+    LaunchedEffect(embeddingIndexer) {
+        // Fresh install transition (false -> true) re-arms the index;
+        // collecting inside the effect keeps download-tick emissions
+        // from recomposing the scaffold. The gate still decides when
+        // the burst may run.
+        var wasInstalled = false
+        modelsController.state.collect { state ->
+            if (state.embeddingInstalled && !wasInstalled) {
+                embeddingIndexer.maybeBackfill()
+            }
+            wasInstalled = state.embeddingInstalled
         }
     }
 
@@ -682,37 +870,67 @@ internal fun EssenciaScaffoldScreen(
                     )
                 }
                 EssenciaDestination.Search -> {
-                    // System back dismisses search first (tabs restored,
-                    // query cleared) instead of exiting the app (ADR-0016);
-                    // while the keyboard is up the IME consumes the first
-                    // back press itself, so this catches the next one.
-                    BackHandler(enabled = searchActive) { concludeSearch() }
-                    SearchScreen(
-                        notes = notes,
-                        onOpenNote = { inspectorId = it.id },
-                        query = searchQuery,
-                        onSearchFts = { q ->
-                            val current = handle
-                            if (current == null) {
-                                emptyList()
-                            } else {
-                                withContext(Dispatchers.IO) {
-                                    current.searchCaptures(q, 100u)
-                                }
-                            }
-                        },
-                        trashedCaptureIds = session.trashedCaptureIds,
-                        taskRefreshKey = session.tasks,
-                        onSearchTasks = { q ->
-                            handle?.let { current ->
-                                withContext(Dispatchers.IO) {
-                                    current.searchTasks(q, 100u)
-                                }
-                            } ?: emptyList()
-                        },
-                        onToggleTask = { session.toggleTask(it, processor) },
-                        onOpenCaptureId = { inspectorId = it },
-                    )
+                    // System back: in Ask mode it returns to Find first
+                    // (the dock's Ask field/session stay untouched); the
+                    // next back concludes search (tabs restored, query
+                    // cleared) instead of exiting the app (ADR-0016).
+                    // While the keyboard is up the IME consumes the first
+                    // back press itself, so these catch the next one.
+                    BackHandler(enabled = searchActive && !askMode) { concludeSearch() }
+                    BackHandler(enabled = searchActive && askMode) { askMode = false }
+                    if (askMode) {
+                        // Grounded Ask Vault session (ADR-0109 §5): the
+                        // ephemeral conversation replaces the Find
+                        // results while the dock holds the Ask field.
+                        AskVaultView(
+                            state = askState,
+                            onExampleQuestion = { question ->
+                                askVaultController.ask(question)
+                            },
+                            onNewQuestion = { askVaultController.reset() },
+                            onBackToFind = { askMode = false },
+                            onOpenSourceCapture = { capture ->
+                                inspectorId = capture.id
+                            },
+                            onOpenSourceTask = { task ->
+                                // Tasks have no inspector of their own:
+                                // open the capture the task came from.
+                                task.captureId?.let { inspectorId = it }
+                            },
+                            onOpenLocalModels = {
+                                // Settings > Local Models (ADR-0109 §5
+                                // no-model CTA): leaving Search concludes
+                                // it (askMode/query reset with it).
+                                concludeSearch()
+                                destination = EssenciaDestination.Settings
+                                settingsPageName = SetupPage.LocalAi.name
+                            },
+                        )
+                    } else {
+                        SearchScreen(
+                            notes = notes,
+                            onOpenNote = { inspectorId = it.id },
+                            query = searchQuery,
+                            // Hybrid search (ADR-0109 phase 3): semantic RRF
+                            // fusion when the embedding model is installed
+                            // and idle, clean expanded-FTS5 fallback
+                            // otherwise. Debounced 150 ms inside the screen.
+                            onSearchFts = { q ->
+                                embeddingIndexer.searchHybridOrFts(q, 100u)
+                            },
+                            trashedCaptureIds = session.trashedCaptureIds,
+                            taskRefreshKey = session.tasks,
+                            onSearchTasks = { q ->
+                                handle?.let { current ->
+                                    withContext(Dispatchers.IO) {
+                                        current.searchTasks(q, 100u)
+                                    }
+                                } ?: emptyList()
+                            },
+                            onToggleTask = { session.toggleTask(it, processor) },
+                            onOpenCaptureId = { inspectorId = it },
+                        )
+                    }
                 }
                 EssenciaDestination.Settings -> {
                     SettingsScreen(
@@ -795,7 +1013,10 @@ internal fun EssenciaScaffoldScreen(
                 note = inspectorNote,
                 processing = processor.processingNoteId == inspectorNote.id,
                 processEnabled = transport != null &&
-                    processor.processingNoteId == null,
+                    processor.processingNoteId == null &&
+                    // A generating Ask turn holds the engine
+                    // (ADR-0109 §4): manual Process waits too.
+                    askState.phase != AskVaultPhase.Generating,
                 imageFile = inspectorNote.imageAsset?.let {
                     File(context.filesDir, "blobs/$it")
                 },
@@ -891,6 +1112,9 @@ internal fun EssenciaScaffoldScreen(
                     searchQuery = tag
                     destination = EssenciaDestination.Search
                     searchActive = true
+                    // A tag is a Find query: never carry an Ask-mode
+                    // dock session into it.
+                    askMode = false
                 },
             )
         }
@@ -918,9 +1142,26 @@ internal fun EssenciaScaffoldScreen(
             searchActive = searchActive && destination == EssenciaDestination.Search,
             searchQuery = searchQuery,
             onSearchQueryChange = { searchQuery = it },
-            onCloseSearch = concludeSearch,
+            // Ask mode: the dock back arrow returns to Find (the query
+            // survives for follow-up); Find mode concludes search
+            // (ADR-0016) and clears it.
+            onCloseSearch = {
+                if (askMode) askMode = false else concludeSearch()
+            },
             onActivateSearch = { searchActive = true },
             searchFocusRequester = searchFocusRequester,
+            // Ask Vault dock mode (ADR-0109 §5): toggling with a
+            // non-empty query carries it straight into the session and
+            // clears the field for the follow-up. `askState` is the
+            // collectAsState read (composition-safe StateFlow access).
+            askMode = askMode,
+            askGenerating = askState.phase == AskVaultPhase.Generating,
+            onToggleAskMode = {
+                askMode = true
+                submitSearchAsAsk()
+            },
+            onSubmitAsk = submitSearchAsAsk,
+            onStopAsk = { askVaultController.stop() },
         )
         // Floating bottom overlay (2026-12-15): clipboard card +
         // global toast stacked just above the dock — every banner/
@@ -985,5 +1226,274 @@ internal fun EssenciaScaffoldScreen(
             }
             AppToastHost()
         }
+    }
+}
+
+/** Single-slot holder breaking the scaffold's Ask controller ↔ indexer
+ *  construction cycle: the indexer's busy gate reads the controller
+ *  (created first), the Ask backend's retrieval reads the indexer
+ *  (wired immediately after). Retrieval only ever runs on a user
+ *  action, long after both are set. */
+private class AskIndexerHolder {
+    @Volatile
+    var indexer: EmbeddingIndexer? = null
+}
+
+/** Prompt-budget mirror of the Rust `essencia_inference::ask`
+ *  `ASK_CONTEXT_CHARS_LITE` / `ASK_CONTEXT_CHARS_STANDARD` (3,600 /
+ *  6,400 chars ≈ the 900 / 1,600 context-token budgets of ADR-0109 §5)
+ *  — change both together. */
+private const val ASK_CONTEXT_CHARS_LITE = 3_600
+private const val ASK_CONTEXT_CHARS_STANDARD = 6_400
+
+/** Review bug 4 (ADR-0109 §4): bounded honest wait behind in-flight
+ *  capture processing — 60 s ceiling, 250 ms poll. */
+private const val ASK_PROCESSING_WAIT_NANOS = 60_000_000_000L
+private const val ASK_PROCESSING_WAIT_POLL_MS = 250L
+
+/** Production [AskVaultBackend] (ADR-0109 §5, phase 5): hybrid/FTS
+ *  retrieval through [EmbeddingIndexer] plus core task search, the pure
+ *  Rust prompt budgeter ([buildAskPrompt]), calibrated llama.cpp
+ *  streaming ([streamAskLlama] with bench-derived [AskRuntimeConfigFfi]
+ *  threads), and the process-scoped LiteRT-LM driver
+ *  ([CaptureProcessor.streamAskTurn]) for the experimental engine. Every
+ *  method is blocking and runs on the controller's IO dispatcher;
+ *  failures propagate honestly (never a fabricated answer) into the
+ *  controller's Failed phase. */
+class CoreAskVaultBackend(
+    private val context: Context,
+    private val getHandle: () -> CoreHandle?,
+    private val processor: CaptureProcessor,
+    private val indexer: () -> EmbeddingIndexer?,
+    /** Trashed capture ids (review bug 3): tasks whose source capture
+      *  is in Trash never surface in Ask retrieval — the same rule as
+      *  the Search TASKS list. Read from the backend's IO worker (the
+      *  scaffold wires the live session set; snapshot reads are
+      *  thread-safe, like the indexer's busy gates). */
+    private val getTrashedCaptureIds: () -> Set<String>,
+) : AskVaultBackend {
+
+    private val modelsDir: File get() = File(context.filesDir, "models")
+
+    /** True when a text model is installed for grounded generation: the
+     *  active LiteRT bundle on disk for the experimental engine, else a
+     *  resolved (CPU-gate-accepted) GGUF text model — the same
+     *  resolution rules [CaptureProcessor.resolveSelection] applies. */
+    override val hasModel: Boolean
+        get() {
+            val engineConfig = EngineConfigStore.load(context)
+            return if (engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL) {
+                LiteRtImport.activeModelFile(
+                    modelsDir,
+                    engineConfig.activeLiteRtPresetId,
+                ) != null
+            } else {
+                ModelRegistry(context).resolvedModelPath(ModelTask.TEXT) != null &&
+                    NativeCpuGate.deviceSupported()
+            }
+        }
+
+    /** Hybrid retrieval with the indexer's own idle/busy gating: the
+     *  embedder never competes with the generation engine this same turn
+     *  is about to load (ADR-0109 §4 RAM handoff). */
+    override fun searchCaptures(question: String, limit: Int): List<CaptureFfi> {
+        val indexer = indexer() ?: error("ask indexer is not wired")
+        // The controller invokes backends on its IO dispatcher; bridging
+        // the suspend search here blocks only that worker (the indexer's
+        // blocking legs hop to the shared IO pool on their own).
+        // `allowDuringAsk = true`: retrieval runs BEFORE generation and
+        // `unloadEmbeddingEngine()`, so the controller's Generating phase
+        // must not downgrade its own hybrid search to plain FTS5.
+        return runBlocking {
+            indexer.searchHybridOrFts(question, limit.toUInt(), allowDuringAsk = true)
+        }
+    }
+
+    override fun searchTasks(question: String, limit: Int): List<TaskFfi> {
+        val trashed = getTrashedCaptureIds()
+        return requireNotNull(getHandle()) { "workspace is not open" }
+            .searchTasks(question, limit.toUInt())
+            // Review bug 3: a task whose source capture is trashed is
+            // hidden everywhere else — Ask retrieval hides it too.
+            .filter { it.captureId == null || it.captureId !in trashed }
+    }
+
+    override fun listUpcomingTasks(limit: Int): List<TaskFfi> {
+        val trashed = getTrashedCaptureIds()
+        return requireNotNull(getHandle()) { "workspace is not open" }
+            .listTasks((limit * 10).coerceAtLeast(50).toUInt())
+            .filter { it.status != "completed" }
+            .filter { it.captureId == null || it.captureId !in trashed }
+            .sortedWith(
+                compareBy<TaskFfi>(
+                    { it.dueAt == null },
+                    { it.dueAt ?: "" },
+                ),
+            )
+            .take(limit)
+    }
+
+    /** RAM handoff (ADR-0011/0109 §4): drop the resident embedder before
+     *  the generation engine loads. Never fails (no-op in pure builds). */
+    override fun unloadEmbeddingEngine() {
+        // Fully qualified: the unqualified name would resolve to this
+        // very member (infinite recursion).
+        uniffi.essencia_mobile.unloadEmbeddingEngine()
+    }
+
+    override fun generateStream(
+        question: String,
+        captures: List<CaptureFfi>,
+        tasks: List<TaskFfi>,
+        turns: List<AskTurn>,
+        cancelFlag: () -> Boolean,
+        onToken: (String) -> Boolean,
+        onBusyWait: (Boolean) -> Unit,
+    ): String {
+        val registry = ModelRegistry(context)
+        val engineConfig = EngineConfigStore.load(context)
+        val prompt = buildAskPrompt(
+            question = question,
+            captures = captures.map { capture ->
+                AskCaptureContextFfi(
+                    title = capture.title,
+                    // Created-at stamp, date only — the block's
+                    // "(date)" parenthetical (ADR-0109 §5).
+                    date = capture.createdAt?.take(10),
+                    // Full distinct summary/body/transcript/caption text
+                    // (Rust caps each block inside build_ask_prompt) so
+                    // dates/times/details aren't dropped behind summary.
+                    text = askCaptureContextText(capture),
+                )
+            },
+            tasks = tasks.map { task ->
+                AskTaskContextFfi(
+                    title = task.title,
+                    // Review bug 3: the full due stamp (date + time for
+                    // timed dues, date-only for all-day) — the date-only
+                    // `dueAt?.take(10)` dropped the time of day.
+                    due = askTaskDueText(task).ifEmpty { null },
+                )
+            },
+            turns = turns.map { turn ->
+                AskTurnFfi(question = turn.question, answer = turn.answer)
+            },
+            maxContextChars = askContextBudget(engineConfig, registry).toUInt(),
+        )
+        // One engine at a time (ADR-0109 §4, review bug 4): a capture
+        // process owns the llama.cpp engines while it runs — wait it out
+        // honestly (bounded + cancellable; the turn card shows the busy
+        // line) instead of stacking a second context on the same
+        // RAM/CPU.
+        awaitCaptureProcessingIdle(cancelFlag, onBusyWait)
+        // From here the turn holds the generation engine: the
+        // auto-process queue waits behind it and the 120 s idle unload
+        // never drops a streaming engine.
+        processor.beginAskTurn()
+        try {
+            return if (engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL) {
+                // Experimental engine: the process-scoped LiteRT-LM driver
+                // (self-contained RAM handoff inside the processor).
+                processor.streamAskTurn(
+                    systemPrompt = prompt.systemPrompt,
+                    userText = prompt.userPrompt,
+                    maxTokens = engineConfig.maxTokens,
+                    temperature = engineConfig.temperature,
+                    // llama.cpp's default sampling top-k: the driver enables
+                    // sampling only when topK > 1 (extraction stays greedy).
+                    topK = 40,
+                    cancelFlag = cancelFlag,
+                    onToken = onToken,
+                )
+            } else {
+                val textModelPath = registry.resolvedModelPath(ModelTask.TEXT)
+                    ?: error("text model file is missing")
+                // RAM honesty (ADR-0011/0109 §4): drop the experimental
+                // engine before the llama.cpp context loads — the two
+                // engines never hold model RAM at once (idempotent no-op
+                // when nothing is resident).
+                processor.releaseLiteRtDriver()
+                // Renamed local: inside the callback object an unqualified
+                // `onToken(piece)` would resolve to the member itself
+                // (members shadow the enclosing parameter) and recurse.
+                val pushToken: (String) -> Boolean = onToken
+                streamAskLlama(
+                    modelPath = textModelPath,
+                    systemPrompt = prompt.systemPrompt,
+                    userPrompt = prompt.userPrompt,
+                    config = AskRuntimeConfigFfi(
+                        // Bench-calibrated thread counts (0 falls back to
+                        // the engine defaults inside Rust).
+                        threads = registry.benchThreads.toUInt(),
+                        threadsBatch = ModelRegistry.effectiveThreadsBatch(
+                            registry.benchThreads,
+                            registry.benchThreadsBatch,
+                        ).toUInt(),
+                        nCtx = engineConfig.contextTokens.toUInt(),
+                        maxTokens = engineConfig.maxTokens.toUInt(),
+                        temperature = engineConfig.temperature,
+                    ),
+                    callback = object : AskTokenCallback {
+                        // Engine thread → the controller's lock-guarded
+                        // accumulator; never block inside.
+                        override fun onToken(piece: String): Boolean = pushToken(piece)
+                    },
+                )
+            }
+        } finally {
+            // Review bug 4 (c): re-arm the 120 s idle unload after the
+            // turn and hand the auto-process queue its drain back.
+            processor.endAskTurn()
+        }
+    }
+
+    /** Bounded honest wait behind in-flight capture processing
+      *  (ADR-0109 §4, review bug 4): polls the processor's gate every
+      *  [ASK_PROCESSING_WAIT_POLL_MS] up to [ASK_PROCESSING_WAIT_NANOS],
+      *  reporting the busy state through [onBusyWait] and honouring
+      *  [cancelFlag]; an exhausted wait throws an honest error instead
+      *  of stacking a second engine on the same RAM/CPU.
+      *  [CaptureProcessor.processingNoteId] is Compose state — read from
+      *  this worker exactly like the indexer's busy gates (snapshot
+      *  reads are thread-safe). */
+    private fun awaitCaptureProcessingIdle(
+        cancelFlag: () -> Boolean,
+        onBusyWait: (Boolean) -> Unit,
+    ) {
+        val deadline = System.nanoTime() + ASK_PROCESSING_WAIT_NANOS
+        var waiting = false
+        while (processor.processingNoteId != null) {
+            if (cancelFlag()) return
+            if (!waiting) {
+                waiting = true
+                onBusyWait(true)
+            }
+            if (System.nanoTime() >= deadline) {
+                onBusyWait(false)
+                throw IllegalStateException(
+                    "Capture processing is still running — ask again once it finishes.",
+                )
+            }
+            Thread.sleep(ASK_PROCESSING_WAIT_POLL_MS)
+        }
+        if (waiting) onBusyWait(false)
+        // A stop that landed during the wait must not load an engine
+        // for an answer that is already cancelled.
+        if (cancelFlag()) return
+    }
+
+    /** ADR-0109 §5 budget: the Lite pack gets the Lite budget;
+     *  Standard and the experimental Gemma bundle get the Standard one.
+     *  The Lite gate rides [ModelRegistry.isReasoningAllowed] — the
+     *  architecture rule forbids direct Lite-pack checks outside the
+     *  registry. */
+    private fun askContextBudget(
+        engineConfig: EngineConfig,
+        registry: ModelRegistry,
+    ): Int = when {
+        engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL ->
+            ASK_CONTEXT_CHARS_STANDARD
+        !registry.isReasoningAllowed() -> ASK_CONTEXT_CHARS_LITE
+        else -> ASK_CONTEXT_CHARS_STANDARD
     }
 }

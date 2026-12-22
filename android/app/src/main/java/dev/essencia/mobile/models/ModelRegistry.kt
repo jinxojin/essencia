@@ -30,12 +30,21 @@ data class ModelPreset(
         ModelTask.TEXT -> textRef
         ModelTask.SPEECH -> speechRef
         ModelTask.VISION -> visionRef
+        // Presets carry no embedding slot (ADR-0109 phase 3): the
+        // embedding model is a standalone opt-in download, never a
+        // preset selection.
+        ModelTask.EMBEDDING -> null
     }
 
     fun withRef(task: ModelTask, ref: String?): ModelPreset = when (task) {
         ModelTask.TEXT -> copy(textRef = ref)
         ModelTask.SPEECH -> copy(speechRef = ref)
         ModelTask.VISION -> copy(visionRef = ref)
+        // Unreachable from production callers (they only write a ref
+        // that [refFor] reported non-null); honest failure beats a
+        // silently dropped write.
+        ModelTask.EMBEDDING ->
+            throw IllegalArgumentException("presets have no embedding slot")
     }
 }
 
@@ -328,11 +337,15 @@ class ModelRegistry(context: Context) {
      * Legacy per-task override ref (pre-ADR-0081; migrated once at
      * construction, kept readable for the migration itself).
      */
-    fun taskOverride(task: ModelTask): String? = prefs.getString(overrideKey(task), null)
+    fun taskOverride(task: ModelTask): String? =
+        overrideKey(task)?.let { prefs.getString(it, null) }
 
     fun setTaskOverride(task: ModelTask, ref: String?) {
+        // Embeddings have no legacy override slot (ADR-0109): nothing
+        // to read or write for them.
+        val key = overrideKey(task) ?: return
         val editor = prefs.edit()
-        if (ref == null) editor.remove(overrideKey(task)) else editor.putString(overrideKey(task), ref)
+        if (ref == null) editor.remove(key) else editor.putString(key, ref)
         editor.commit()
     }
 
@@ -472,10 +485,13 @@ class ModelRegistry(context: Context) {
             }
         }
 
-        fun overrideKey(task: ModelTask): String = when (task) {
+        fun overrideKey(task: ModelTask): String? = when (task) {
             ModelTask.TEXT -> KEY_OVERRIDE_TEXT
             ModelTask.SPEECH -> KEY_OVERRIDE_SPEECH
             ModelTask.VISION -> KEY_OVERRIDE_VISION
+            // Legacy per-task overrides predate embeddings (ADR-0109);
+            // the migration map simply carries no embedding override.
+            ModelTask.EMBEDDING -> null
         }
 
         /** Trims, collapses line breaks/unit separators, caps length. */

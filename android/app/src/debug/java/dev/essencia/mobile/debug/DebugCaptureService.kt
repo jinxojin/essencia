@@ -231,6 +231,10 @@ class DebugCaptureService : Service() {
                         ModelTask.TEXT -> textModelPath = file.absolutePath
                         ModelTask.SPEECH -> speechModelPath = file.absolutePath
                         ModelTask.VISION -> visionProjectorPath = file.absolutePath
+                        // Embeddings (ADR-0109 phase 3) serve hybrid
+                        // search, never a capture slot — the override
+                        // resolves to a file that routes nowhere.
+                        ModelTask.EMBEDDING -> Unit
                     }
                     overrideResolved = true
                     overrideRoutingName = catalog.fileName

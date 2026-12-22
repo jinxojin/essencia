@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Hollow speech bubble ring (system tints the fill): outer rounded
+         rect with an evenOdd inner cutout, mirroring ic_search's ring
+         construction. The 2.dp band reads as a stroke at 24dp. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M6,3 L18,3 A3,3 0 0,1 21,6 L21,13 A3,3 0 0,1 18,16 L6,16 A3,3 0 0,1 3,13 L3,6 A3,3 0 0,1 6,3 Z M6.6,5 L17.4,5 A1.6,1.6 0 0,1 19,6.6 L19,12.4 A1.6,1.6 0 0,1 17.4,14 L6.6,14 A1.6,1.6 0 0,1 5,12.4 L5,6.6 A1.6,1.6 0 0,1 6.6,5 Z" />
+    <!-- Tail: filled triangle anchored under the bubble's bottom band
+         (top edge at y=15.2 sits inside the ring band), pointing
+         down-left like a conversation bubble. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M6,15.2 L6,21 L11.6,15.2 Z" />
+</vector>

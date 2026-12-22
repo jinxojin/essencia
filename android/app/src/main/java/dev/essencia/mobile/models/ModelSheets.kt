@@ -18,7 +18,7 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
 /** Modal sheets owned by the Local Models cards: the two-tier custom
  *  model removal (Remove from app / Delete from phone, 2026-12-15).
  *  The preset sheets of the former Models screen are gone — the
- *  4-card Local Models page synthesizes its custom-tier presets
+ *  5-card Local Models page synthesizes its custom-tier presets
  *  internally and never presents them. */
 @Composable
 internal fun ModelSheets(

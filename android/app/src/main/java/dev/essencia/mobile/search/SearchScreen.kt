@@ -38,6 +38,7 @@ import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import java.time.LocalDateTime
 import java.time.ZoneId
+import kotlinx.coroutines.delay
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.TaskFfi
 
@@ -55,6 +56,12 @@ fun captureMatchesQuery(note: CaptureFfi, query: String): Boolean {
     return haystacks.any { it.lowercase().contains(q) }
 }
 
+/** Debounce for the capture search call (ADR-0109 phase 3): hybrid
+ *  search embeds the query once per settled keystroke burst, not once
+ *  per keystroke. [kotlinx.coroutines.LaunchedEffect] cancellation
+ *  drops superseded queries, so no trailing dead delays remain. */
+private const val SEARCH_DEBOUNCE_MS = 150L
+
 /**
  * Search tab (desktop `Search` view): result rows under the shared
  * [query]; tapping a row opens the inspector sheet. The query field
@@ -68,9 +75,12 @@ fun SearchScreen(
     onOpenNote: (CaptureFfi) -> Unit,
     query: String,
     now: java.time.Instant = java.time.Instant.now(),
-    // Whole-workspace FTS (title/summary/body/caption/kind/links);
-    // merged ahead of the in-memory loaded-page filter, which also
-    // covers transcript/tags the FTS index does not carry (ADR-0076).
+    // Whole-workspace semantic + keyword search (ADR-0109 phase 3):
+    // hybrid RRF fusion when the embedding model is installed and idle,
+    // expanded FTS5 (title/summary/body/transcript/image_caption/tags/
+    // links) as the clean fallback otherwise. Merged ahead of the
+    // in-memory loaded-page filter, which stays as a safety net
+    // (ADR-0076). Debounced 150 ms by the caller's query effect.
     onSearchFts: suspend (String) -> List<CaptureFfi> = { emptyList() },
     trashedCaptureIds: Set<String> = emptySet(),
     taskRefreshKey: Any? = Unit,
@@ -83,6 +93,9 @@ fun SearchScreen(
         if (query.isBlank()) {
             ftsResults = emptyList()
         } else {
+            // 150 ms debounce (ADR-0109 phase 3): one hybrid search per
+            // settled burst; a new keystroke cancels this effect first.
+            delay(SEARCH_DEBOUNCE_MS)
             try {
                 ftsResults = onSearchFts(query.trim())
             } catch (e: kotlinx.coroutines.CancellationException) {

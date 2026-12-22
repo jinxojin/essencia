@@ -75,8 +75,9 @@ import java.io.File
 
 /**
  * Settings > Local Models (renamed from "Local AI", internal names
- * unchanged): exactly four top-level cards — Active model (Lite /
+ * unchanged): exactly five top-level cards — Active model (Lite /
  * Recommended / Custom tier picker), Speech recognition (Whisper),
+ * Semantic search (opt-in embedding model, ADR-0109 phase 3),
  * Engine check & diagnostics (Run check + expandable Details holding
  * the processing switches and the advanced engine configuration), and
  * Custom import & storage (unified .gguf/.litertlm/.bin import, disk
@@ -134,6 +135,8 @@ internal fun SettingsLocalAiPage(
         ActiveModelCard(controller = controller, state = state)
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         SpeechRecognitionCard(controller = controller, state = state)
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        SemanticSearchCard(controller = controller, state = state)
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         EngineCheckCard(
             controller = controller,
@@ -373,7 +376,8 @@ private fun ActiveModelCard(
                 selected = liteActive,
                 actionLabel = if (liteMissing.isNotEmpty()) "Download" else "Use",
                 actionVariant = EssenciaButtonVariant.Primary,
-                actionEnabled = state.downloadingId == null,
+                actionEnabled = state.downloadingId == null &&
+                    !state.embeddingDownloading,
                 onAction = {
                     if (liteMissing.isNotEmpty()) {
                         controller.startDownloads(liteMissing, "Lite pack is ready.")
@@ -411,7 +415,8 @@ private fun ActiveModelCard(
                 selected = recommendedActive,
                 actionLabel = if (!state.litertBuiltinInstalled) "Download" else "Use",
                 actionVariant = EssenciaButtonVariant.Primary,
-                actionEnabled = state.downloadingId == null,
+                actionEnabled = state.downloadingId == null &&
+                    !state.embeddingDownloading,
                 onAction = {
                     if (!state.litertBuiltinInstalled) {
                         controller.downloadLitertBuiltin()
@@ -606,6 +611,98 @@ private fun SpeechRecognitionCard(
     }
 }
 
+// ---------------------------------------------------------------------
+// Card 3 — Semantic search (opt-in embeddings, ADR-0109 phase 3)
+// ---------------------------------------------------------------------
+
+/** Opt-in multilingual embedding model for hybrid search: the verified
+ *  standalone GGUF's Download/Cancel/Delete on one honest channel, plus
+ *  the core's live "Indexed X / Y captures" counts when installed.
+ *  Never a pack ingredient — the user opts in from here. */
+@Composable
+private fun SemanticSearchCard(
+    controller: ModelsController,
+    state: ModelsUiState,
+) {
+    val colors = EssenciaTheme.colors
+    val embedding = ModelCatalog.EMBEDDING_MODEL
+    EssenciaCard(padding = EssenciaSpacing.md) {
+        SettingsCardTitle("Semantic search")
+        SettingsCardDescription(
+            "Opt-in on-device embeddings rank search by meaning, not " +
+                "just keywords. The index builds while the app is open.",
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+        if (state.embeddingDownloading) {
+            DownloadProgressRow(
+                progress = state.embeddingProgress,
+                onCancel = controller::cancelDownloads,
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        // Concise UI title: the catalog's full name
+                        // ("multilingual-e5-small Q8_0 (GGUF)") ellipsized
+                        // beside the Download button on a phone.
+                        text = "Multilingual E5 Small",
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        // Quantization of the pinned q8_0 GGUF (catalog id
+                        // "multilingual-e5-small-q8") + size + license; the
+                        // card title already reads "Semantic search".
+                        text = "Q8_0 · " + formatModelSize(embedding.sizeBytes) +
+                            " · " + embedding.licenseLabel,
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    // Live index freshness (ADR-0109 phase 3): honest
+                    // core counts, mono/tnum per the token rules; the
+                    // line stays hidden until the stats resolve.
+                    val indexed = state.embeddingIndexedCount
+                    val total = state.embeddingTotalCount
+                    if (state.embeddingInstalled && indexed != null && total != null) {
+                        Text(
+                            text = "Indexed $indexed / $total captures",
+                            color = colors.textSecondary,
+                            fontSize = EssenciaTypeSizes.small,
+                            fontFamily = FontFamily.Monospace,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(EssenciaSpacing.md))
+                if (state.embeddingInstalled) {
+                    EssenciaButton(
+                        label = "Delete",
+                        variant = EssenciaButtonVariant.Ghost,
+                        onClick = controller::deleteEmbedding,
+                    )
+                } else {
+                    EssenciaButton(
+                        label = "Download",
+                        variant = EssenciaButtonVariant.Primary,
+                        enabled = state.downloadingId == null &&
+                            !state.litertDownloading,
+                        onClick = controller::downloadEmbedding,
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** Splits a catalog Whisper display name into the short title and an
  *  optional note: "Whisper small Q5_1, multilingual (ggml)" →
  *  ("Whisper small Q5_1", "Multilingual"). The "(ggml)" format suffix
@@ -629,7 +726,7 @@ private data class SpeechOptionRow(
 )
 
 // ---------------------------------------------------------------------
-// Card 3 — Engine check & diagnostics
+// Card 4 — Engine check & diagnostics
 // ---------------------------------------------------------------------
 
 @Composable
@@ -1063,7 +1160,7 @@ private fun <T> EngineChoiceRow(
 }
 
 // ---------------------------------------------------------------------
-// Card 4 — Custom import & storage
+// Card 5 — Custom import & storage
 // ---------------------------------------------------------------------
 
 /** Imported-file row for the expandable list: name + mono meta left,

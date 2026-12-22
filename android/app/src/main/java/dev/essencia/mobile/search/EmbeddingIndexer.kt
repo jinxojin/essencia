@@ -1,0 +1,343 @@
+package dev.essencia.mobile.search
+
+import dev.essencia.mobile.models.ModelCatalog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.essencia_core.CaptureFfi
+import uniffi.essencia_core.CoreHandle
+import uniffi.essencia_core.EmbedInputFfi
+import uniffi.essencia_mobile.EmbeddingProfileFfi
+
+/**
+ * ADR-0109 phase 3: the opt-in embedding index behind hybrid search.
+ *
+ * RAM rules (ADR-0011/0109 §4): the embedder and the capture text/
+ * vision engines never hold model RAM at once — [EmbeddingIndexer.
+ * releaseCompetingEngine] drops the resident processing engines before
+ * a backfill burst, and the embedder itself is unloaded after
+ * [idleUnloadDelayMs] without work. Backfill only runs while the app is
+ * foreground and nothing else is busy ([canRunBackgroundIndex]); every
+ * blocking FFI call happens on [ioDispatcher], never on the caller's
+ * (main) thread.
+ *
+ * Honesty rules: canonical embedding text and BLAKE3 content hashes
+ * come from the core's `listEmbedInputs` (never recomputed here), and a
+ * failed embed/search never fabricates vectors or results — it yields
+ * the semantic leg and lets plain FTS5 answer (ADR-0109 §3 fallback).
+ */
+
+/** Pure background-index gate: indexing may run only while the app is
+ *  foreground and no capture processing, recording, or ask session
+ *  competes for the engine/RAM. Unit-tested without Android. */
+fun canRunBackgroundIndex(
+    isForeground: Boolean,
+    isProcessing: Boolean,
+    isRecording: Boolean,
+    isAskBusy: Boolean,
+): Boolean = isForeground && !isProcessing && !isRecording && !isAskBusy
+
+/**
+ * LRU cache of query vectors (ADR-0109 §3): keyed by model id plus the
+ * normalized (trimmed, lowercase) query, capped at [maxEntries] —
+ * typing the same query twice embeds it once. Pure JVM state; blank
+ * queries are rejected (never cached, never looked up).
+ */
+class QueryVectorCache(val maxEntries: Int = 8) {
+    private val entries = object : LinkedHashMap<String, List<Float>>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, List<Float>>,
+        ): Boolean = size > maxEntries
+    }
+
+    private fun cacheKey(modelId: String, query: String): String? {
+        val normalized = query.trim().lowercase()
+        if (normalized.isEmpty()) return null
+        return "$modelId\u0001$normalized"
+    }
+
+    fun get(modelId: String, query: String): List<Float>? =
+        cacheKey(modelId, query)?.let { entries[it] }
+
+    /** Stores [vector]; returns false (stores nothing) for a blank
+     *  query. */
+    fun put(modelId: String, query: String, vector: List<Float>): Boolean {
+        val key = cacheKey(modelId, query) ?: return false
+        entries[key] = vector
+        return true
+    }
+
+    val size: Int get() = entries.size
+
+    fun clear() {
+        entries.clear()
+    }
+}
+
+/**
+ * The narrow core + embedder surface [EmbeddingIndexer] drives. All
+ * methods are blocking and run on the indexer's IO dispatcher; the
+ * seam keeps the orchestration unit-testable on the JVM (no Android,
+ * no native libs) — [CoreEmbeddingBackend] is the production adapter.
+ */
+interface EmbeddingIndexBackend {
+    /** Ready-to-embed payloads for [modelId] (canonical text + BLAKE3
+     *  content hashes, oldest first, at most [limit]). */
+    fun listEmbedInputs(modelId: String, limit: UInt): List<EmbedInputFfi>
+
+    fun upsertCaptureEmbedding(
+        captureId: String,
+        modelId: String,
+        contentHash: String,
+        vector: List<Float>,
+    )
+
+    /** FTS5 + semantic RRF fusion over [modelId] embeddings. */
+    fun hybridSearch(
+        query: String,
+        queryVector: List<Float>,
+        modelId: String,
+        limit: UInt,
+    ): List<CaptureFfi>
+
+    /** Plain expanded FTS5 — the honest fallback leg. */
+    fun ftsSearch(query: String, limit: UInt): List<CaptureFfi>
+
+    /** One embedding via the resident GGUF embedder ([isQuery] selects
+     *  the profile's query vs passage prefix). */
+    fun embedText(isQuery: Boolean, text: String): List<Float>
+}
+
+/** Production [EmbeddingIndexBackend] over the open workspace handle and
+ *  the downloaded E5 GGUF (ADR-0109 §2). Both providers are read per
+ *  call (the scaffold wires the live handle); a missing handle or model
+ *  file throws so the indexer falls back / yields instead of inventing
+ *  results. */
+class CoreEmbeddingBackend(
+    private val handleProvider: () -> CoreHandle?,
+    private val modelPathProvider: () -> String?,
+    private val threadsProvider: () -> Int = { Runtime.getRuntime().availableProcessors() },
+) : EmbeddingIndexBackend {
+
+    private fun requireHandle(): CoreHandle =
+        handleProvider() ?: error("workspace is not open")
+
+    override fun listEmbedInputs(modelId: String, limit: UInt): List<EmbedInputFfi> =
+        requireHandle().listEmbedInputs(modelId, limit)
+
+    override fun upsertCaptureEmbedding(
+        captureId: String,
+        modelId: String,
+        contentHash: String,
+        vector: List<Float>,
+    ) {
+        requireHandle().upsertCaptureEmbedding(captureId, modelId, contentHash, vector)
+    }
+
+    override fun hybridSearch(
+        query: String,
+        queryVector: List<Float>,
+        modelId: String,
+        limit: UInt,
+    ): List<CaptureFfi> =
+        requireHandle().searchCapturesHybrid(query, queryVector, modelId, limit)
+
+    override fun ftsSearch(query: String, limit: UInt): List<CaptureFfi> =
+        requireHandle().searchCaptures(query, limit)
+
+    override fun embedText(isQuery: Boolean, text: String): List<Float> {
+        val modelPath = modelPathProvider() ?: error("embedding model file is missing")
+        return uniffi.essencia_mobile.embedText(
+            modelPath = modelPath,
+            profile = EmbeddingProfileFfi.E5,
+            isQuery = isQuery,
+            text = text,
+            targetDims = ModelCatalog.EMBEDDING_DIMS.toUInt(),
+            threads = threadsProvider().coerceIn(1, 16).toUInt(),
+        )
+    }
+}
+
+/**
+ * Scaffold-owned indexer (ADR-0109 phase 3): background backfill of the
+ * embedding index and hybrid search with a clean FTS5 fallback. Holds
+ * no Compose state — every state read arrives through the injected
+ * lambdas (snapshot reads are thread-safe; the indexer itself only
+ * touches them from coroutines), and every blocking call runs on
+ * [ioDispatcher].
+ */
+class EmbeddingIndexer(
+    private val scope: CoroutineScope,
+    private val backend: EmbeddingIndexBackend,
+    private val isModelInstalled: () -> Boolean,
+    private val isForeground: () -> Boolean,
+    private val isProcessing: () -> Boolean,
+    private val isRecording: () -> Boolean,
+    private val isAskBusy: () -> Boolean,
+    /** RAM handoff (ADR-0011/0109 §4): drops the resident capture
+     *  engines before a backfill burst loads the embedder. */
+    private val releaseCompetingEngine: () -> Unit,
+    /** Drops the resident embedder (never fails; no-op in pure
+     *  builds). */
+    private val unloadEmbeddingEngine: () -> Unit,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val idleUnloadDelayMs: Long = 45_000L,
+    private val batchSize: UInt = 8u,
+    /** Invoked after a backfill writes at least one embedding so the
+     *  Settings > Local Models index counter refreshes immediately. */
+    private val onIndexUpdated: () -> Unit = {},
+) {
+    /** The only embedding model this phase ships (ADR-0109). */
+    val modelId: String = ModelCatalog.EMBEDDING_MODEL.id
+
+    /** Query-vector LRU (model id + normalized query keyed). */
+    val queryCache = QueryVectorCache(maxEntries = 8)
+
+    @Volatile
+    private var engineResident = false
+    private var backfillJob: Job? = null
+    private var idleJob: Job? = null
+
+    private fun gateOpen(): Boolean =
+        canRunBackgroundIndex(isForeground(), isProcessing(), isRecording(), isAskBusy())
+
+    /** Schedules a backfill when the model is installed and the gate is
+     *  open; a no-op otherwise (competing work, background, or already
+     *  running). Called on foreground resume, capture saves, enrichment
+     *  completion, and sync-driven refreshes by the scaffold. */
+    fun maybeBackfill() {
+        if (!isModelInstalled()) return
+        if (backfillJob?.isActive == true) return
+        if (!gateOpen()) return
+        backfillJob = scope.launch { runBackfill() }
+    }
+
+    /**
+     * One backfill pass: release the competing engines, then embed in
+     * batches of [batchSize] via the core's `listEmbedInputs` payloads,
+     * yielding the moment competing work arrives (background, capture
+     * processing, recording). Always ends by arming the idle unload.
+     */
+    suspend fun runBackfill() {
+        var didWork = false
+        try {
+            while (gateOpen()) {
+                // Check SQLite staleness BEFORE releasing the resident
+                // LLM (ADR-0011): an already-fresh index must never evict
+                // a warm capture engine on resume or note refresh.
+                val inputs = withContext(ioDispatcher) {
+                    backend.listEmbedInputs(modelId, batchSize)
+                }
+                if (inputs.isEmpty()) break
+                if (!didWork) {
+                    idleJob?.cancel()
+                    releaseCompetingEngine()
+                    engineResident = true
+                    didWork = true
+                }
+                for (input in inputs) {
+                    // Competing work arrived mid-batch: stop now, the
+                    // next trigger resumes from the staleness queue.
+                    if (!gateOpen()) return
+                    val vector = withContext(ioDispatcher) {
+                        backend.embedText(isQuery = false, text = input.text)
+                    }
+                    withContext(ioDispatcher) {
+                        backend.upsertCaptureEmbedding(
+                            captureId = input.captureId,
+                            modelId = modelId,
+                            contentHash = input.contentHash,
+                            vector = vector,
+                        )
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Honest stop: engine or store failure leaves the index as
+            // it is — never a fabricated vector or progress.
+        } finally {
+            if (didWork) {
+                onIndexUpdated()
+                scheduleIdleUnload()
+            }
+        }
+    }
+
+    /**
+     * Hybrid search with the ADR-0109 §3 fallback: uses the cached or
+     * freshly computed query embedding when the model is installed and
+     * no capture work is busy; any gap (not installed, busy, embed
+     * failure, hybrid query failure) falls back cleanly to plain FTS5.
+     * Pass [allowDuringAsk] = true ONLY from Ask Vault's own retrieval
+     * step (which runs before `unloadEmbeddingEngine()` and generation).
+     */
+    suspend fun searchHybridOrFts(
+        query: String,
+        limit: UInt,
+        allowDuringAsk: Boolean = false,
+    ): List<CaptureFfi> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val searchIdle = !isProcessing() && !isRecording() && (allowDuringAsk || !isAskBusy())
+        if (!isModelInstalled() || !searchIdle) {
+            return withContext(ioDispatcher) { backend.ftsSearch(trimmed, limit) }
+        }
+        val cached = queryCache.get(modelId, trimmed)
+        val vector = if (cached != null) {
+            cached
+        } else {
+            val computed = runCatching {
+                idleJob?.cancel()
+                withContext(ioDispatcher) {
+                    backend.embedText(isQuery = true, text = trimmed)
+                }
+            }.getOrNull() ?: return withContext(ioDispatcher) {
+                backend.ftsSearch(trimmed, limit)
+            }
+            engineResident = true
+            queryCache.put(modelId, trimmed, computed)
+            scheduleIdleUnload()
+            computed
+        }
+        val hybrid = runCatching {
+            withContext(ioDispatcher) {
+                backend.hybridSearch(trimmed, vector, modelId, limit)
+            }
+        }.getOrNull() ?: return withContext(ioDispatcher) {
+            backend.ftsSearch(trimmed, limit)
+        }
+        return hybrid
+    }
+
+    /** Arms (or re-arms) the 45 s idle unload of the resident embedder. */
+    private fun scheduleIdleUnload() {
+        idleJob?.cancel()
+        idleJob = scope.launch {
+            delay(idleUnloadDelayMs)
+            // A backfill that started in the window keeps the engine
+            // loaded; its own finally re-arms this timer.
+            if (backfillJob?.isActive != true) {
+                unloadEmbeddingEngine()
+                engineResident = false
+            }
+        }
+    }
+
+    /** Scaffold disposal: stop both jobs and release the embedder so no
+     *  engine outlives the screen that owns it. */
+    fun dispose() {
+        backfillJob?.cancel()
+        idleJob?.cancel()
+        if (engineResident) {
+            unloadEmbeddingEngine()
+            engineResident = false
+        }
+    }
+}

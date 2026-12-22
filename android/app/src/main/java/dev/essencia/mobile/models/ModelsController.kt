@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_mobile.TransportHandle
 
 /** Name of the dedicated preset carrying the active Whisper
@@ -141,6 +142,15 @@ data class ModelsUiState(
     val litertBuiltinInstalled: Boolean = false,
     val litertDownloading: Boolean = false,
     val litertProgress: Float = 0f,
+    /** Standalone embedding model (ADR-0109 phase 3): the verified
+      *  file is installed, its own download channel, and honest index
+      *  counts from the core (null when the workspace is closed or the
+      *  stats probe failed — never fabricated). */
+    val embeddingInstalled: Boolean = false,
+    val embeddingDownloading: Boolean = false,
+    val embeddingProgress: Float = 0f,
+    val embeddingIndexedCount: Long? = null,
+    val embeddingTotalCount: Long? = null,
     val pendingDeleteCustom: CustomModel? = null,
     val pendingConsentCustom: CustomModel? = null,
     val downloadingId: String? = null,
@@ -158,22 +168,25 @@ data class ModelsUiState(
     val detailsStatusLabel: String = "Advanced",
 ) {
     /** Live download readout for a single progress chrome: the built-in
-     *  LiteRT bundle download wins when both channels are somehow live,
-     *  else the queued model download. Null when nothing downloads.
+     *  LiteRT bundle download wins when multiple channels are somehow
+     *  live, then the embedding model, else the queued model download. Null when nothing downloads.
      *  Pure snapshot derivation — never disk IO. */
     val activeDownloadProgress: Float?
         get() = when {
             litertDownloading -> litertProgress
+            embeddingDownloading -> embeddingProgress
             downloadingId != null -> downloadProgress
             else -> null
         }
 
     /** Display name of whatever [activeDownloadProgress] tracks (the
-     *  LiteRT bundle label, then the catalog display name with the raw
-     *  id fallback); null when nothing downloads. */
+     *  LiteRT bundle label, the embedding model's display name, then
+     *  the catalog display name with the raw id fallback); null when
+     *  nothing downloads. */
     val activeDownloadLabel: String?
         get() = when {
             litertDownloading -> LiteRtPreset.LABEL
+            embeddingDownloading -> ModelCatalog.EMBEDDING_MODEL.displayName
             downloadingId != null ->
                 ModelCatalog.modelById(downloadingId)?.displayName ?: downloadingId
             else -> null
@@ -214,7 +227,15 @@ class ModelsController(
      *  workspace transition): read at bench time, never captured once
      *  by a remembered controller. */
     private val transport: () -> TransportHandle?,
+    /** Live core handle getter for the embedding-index stats
+      *  (ADR-0109 phase 3): read on [ioDispatcher] during refresh; a
+      *  null handle keeps the counts honestly unset. */
+    private val core: () -> CoreHandle? = { null },
     private val onActiveConfigChange: () -> Unit,
+    /** Embedding-model delete landed (review nit 8, ADR-0109 §3): the
+      *  scaffold clears the indexer's query-vector LRU so stale vectors
+      *  never serve a re-downloaded model's queries. */
+    private val onEmbeddingDeleted: () -> Unit = {},
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val appContext = context.applicationContext
@@ -290,6 +311,22 @@ class ModelsController(
                     registry.slotRef(ModelTask.SPEECH),
                 )
             }
+            // Embedding model (ADR-0109 phase 3): exact-size file probe
+            // plus honest index counts from the core — both off the
+            // composition thread. A closed workspace keeps the counts
+            // null; nothing is ever fabricated.
+            val embedding = withContext(ioDispatcher) {
+                val installed =
+                    ModelsDiskProbe.isInstalled(ModelCatalog.EMBEDDING_MODEL, modelsDir)
+                val stats = if (installed) {
+                    runCatching {
+                        core()?.embeddingIndexStats(ModelCatalog.EMBEDDING_MODEL.id)
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                installed to stats
+            }
             // Storage + engine-detail labels: filesystem walk and
             // SharedPreferences read, off the composition thread.
             val labels = withContext(ioDispatcher) {
@@ -304,6 +341,9 @@ class ModelsController(
                     presets = registry.presets(),
                     litertImports = litert.first,
                     litertBuiltinInstalled = litert.second,
+                    embeddingInstalled = embedding.first,
+                    embeddingIndexedCount = embedding.second?.indexedCount,
+                    embeddingTotalCount = embedding.second?.totalActiveCount,
                     activeSpeechRef = litert.third,
                     activeSpeechModelName = litert.third?.let {
                         slotDisplayName(it, registry.customs())
@@ -622,7 +662,11 @@ class ModelsController(
      * cancel stops the rest of the queue.
      */
     fun startDownloads(queue: List<CatalogModel>, completionMessage: String?) {
-        if (_state.value.downloadingId != null || queue.isEmpty()) return
+        if (_state.value.downloadingId != null || _state.value.embeddingDownloading ||
+            queue.isEmpty()
+        ) {
+            return
+        }
         cancelFlag.set(false)
         _state.update {
             it.copy(downloadingId = queue.first().id, downloadProgress = 0f)
@@ -703,7 +747,7 @@ class ModelsController(
       *  sequential callers ([installStandardTier]) can join it, or
       *  null when a bundle download is already running. */
     fun downloadLitertBuiltin(): Job? {
-        if (_state.value.litertDownloading) return null
+        if (_state.value.litertDownloading || _state.value.embeddingDownloading) return null
         cancelFlag.set(false)
         _state.update { it.copy(litertDownloading = true, litertProgress = 0f) }
         val modelFile = LiteRtPreset.modelFile(modelsDir)
@@ -766,6 +810,94 @@ class ModelsController(
         scope.launch {
             withContext(ioDispatcher) { LiteRtPreset.modelFile(modelsDir).delete() }
             setMessage("Deleted ${LiteRtPreset.LABEL}.")
+            refreshInstalledModels()
+        }
+    }
+
+    /** Download the standalone embedding model (ADR-0109 phase 3):
+      *  the same checksum-verified `.part` + resume path as every other
+      *  catalog file, on its own progress channel (LiteRT-style). The
+      *  shared [cancelFlag] cancels it via [cancelDownloads]; a queued
+      *  pack download or a live bundle download blocks the start so the
+      *  ADR-0032 one-at-a-time invariant holds across all three
+      *  channels. */
+    fun downloadEmbedding() {
+        if (_state.value.embeddingDownloading || _state.value.downloadingId != null ||
+            _state.value.litertDownloading
+        ) {
+            return
+        }
+        val model = ModelCatalog.EMBEDDING_MODEL
+        cancelFlag.set(false)
+        _state.update { it.copy(embeddingDownloading = true, embeddingProgress = 0f) }
+        scope.launch {
+            try {
+                val needed = withContext(ioDispatcher) {
+                    (
+                        model.sizeBytes -
+                            File(modelsDir, model.fileName + ".part").length()
+                        ).coerceAtLeast(0L)
+                }
+                val usable = withContext(ioDispatcher) {
+                    ModelsDiskProbe.availableStorageBytes(modelsDir)
+                }
+                if (usable < needed + 50_000_000L) {
+                    setMessage(
+                        "Not enough free space on this phone for ${model.displayName}.",
+                        isError = true,
+                    )
+                    return@launch
+                }
+                withContext(ioDispatcher) {
+                    ModelDownloader.download(
+                        url = model.downloadUrl,
+                        dest = File(modelsDir, model.fileName),
+                        expectedSha256 = model.sha256,
+                        expectedSizeBytes = model.sizeBytes,
+                        isCancelled = { cancelFlag.get() },
+                        onProgress = { downloadedBytes, total ->
+                            if (total > 0) {
+                                _state.update {
+                                    it.copy(
+                                        embeddingProgress = (downloadedBytes.toFloat() /
+                                            total.toFloat()).coerceIn(0f, 1f),
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
+                setMessage("Installed ${model.displayName}.")
+            } catch (e: CancellationException) {
+                setMessage("Download cancelled.")
+            } catch (e: Exception) {
+                setMessage(e.message ?: "download failed", isError = true)
+            } finally {
+                _state.update { it.copy(embeddingDownloading = false) }
+                refreshInstalledModels()
+            }
+        }
+    }
+
+    /** Delete the embedding model file. Stored vectors stay in the DB
+      *  (no core delete API); search falls back to FTS while the model
+      *  is absent, and a re-download revalidates every row by content
+      *  hash, so the leftovers are inert. The resident embedder is
+      *  dropped with the file (ADR-0011/0109 §4 RAM honesty) and the
+      *  scaffold's query-vector LRU is cleared via [onEmbeddingDeleted]
+      *  (review nit 8). */
+    fun deleteEmbedding() {
+        val model = ModelCatalog.EMBEDDING_MODEL
+        scope.launch {
+            withContext(ioDispatcher) { File(modelsDir, model.fileName).delete() }
+            // Never fails (no-op in pure builds): a deleted model file
+            // must not keep the resident embedding engine loaded.
+            uniffi.essencia_mobile.unloadEmbeddingEngine()
+            onEmbeddingDeleted()
+            _state.update {
+                it.copy(embeddingIndexedCount = null, embeddingTotalCount = null)
+            }
+            setMessage("Deleted ${model.displayName}.")
             refreshInstalledModels()
         }
     }
@@ -1005,7 +1137,7 @@ class ModelsController(
         }
     }
 
-    /** Safe unused-file cleanup (Card 4): deletes only `.part` temp
+    /** Safe unused-file cleanup (Card 5): deletes only `.part` temp
       *  files and unreferenced custom/imported files — never the
       *  built-in Gemma 4 E2B bundle, the active LiteRT selection, or
       *  any file the active/preset slots reference. */

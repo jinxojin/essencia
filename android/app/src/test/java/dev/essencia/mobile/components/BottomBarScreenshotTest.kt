@@ -96,6 +96,53 @@ class BottomBarScreenshotTest {
     }
 
     @Test
+    fun searchInputDockAskMode() {
+        // ADR-0109 §5 phase 5: Ask mode swaps the trailing clear slot +
+        // Ask bubble for the Send/Stop slot (highlightFill here — the
+        // typed question makes Send actionable); the inner row keeps the
+        // 64.dp locked height (ADR-0019).
+        paparazzi.snapshot {
+            EssenciaTheme(EssenciaPalette.Dark) {
+                Box(modifier = Modifier.width(360.dp)) {
+                    EssenciaBottomBar(
+                        destination = EssenciaDestination.Search,
+                        onSelect = {},
+                        searchActive = true,
+                        searchQuery = "dentist appointment",
+                        onSearchQueryChange = {},
+                        onCloseSearch = {},
+                        askMode = true,
+                        searchFieldCanFocus = false,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun searchInputDockAskGenerating() {
+        // Same row while the answer streams: the slot turns into Stop
+        // (still highlightFill/highlightInk), field stays focused-able.
+        paparazzi.snapshot {
+            EssenciaTheme(EssenciaPalette.Dark) {
+                Box(modifier = Modifier.width(360.dp)) {
+                    EssenciaBottomBar(
+                        destination = EssenciaDestination.Search,
+                        onSelect = {},
+                        searchActive = true,
+                        searchQuery = "dentist appointment",
+                        onSearchQueryChange = {},
+                        onCloseSearch = {},
+                        askMode = true,
+                        askGenerating = true,
+                        searchFieldCanFocus = false,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
     fun progressBar() {
         paparazzi.snapshot {
             EssenciaTheme(EssenciaPalette.Dark) {
