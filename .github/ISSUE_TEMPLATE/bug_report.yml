@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting an issue. Please redact personal notes, pairing codes, and keys before pasting logs.
+        Thanks for reporting an issue. Please redact personal notes, pairing codes, keys, and Local API bearer tokens before pasting logs.
   - type: textarea
     id: summary
     attributes:
@@ -18,7 +18,7 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. Open Settings -> Local AI...
+        1. Open Settings > Local Models...
         2. Trigger a quick capture...
         3. Observe...
     validations:
@@ -27,7 +27,7 @@ body:
     id: app_version
     attributes:
       label: App version & build
-      placeholder: e.g. v0.3.1 (dev.essencia.mobile) or 0.1.0-debug (Essencia Dev)
+      placeholder: e.g. v0.6.x (dev.essencia.mobile) or v0.6.x-debug (Essencia Dev)
     validations:
       required: true
   - type: input
@@ -45,8 +45,9 @@ body:
         - Not applicable
         - None installed (fallback)
         - Lite (Qwen 3.5 0.8B Q6_K)
-        - Standard (Qwen 3.5 2B Q4_K_M)
+        - Standard (Gemma 4 E2B — LiteRT-LM)
         - Custom GGUF
+        - Custom .litertlm
   - type: textarea
     id: logs
     attributes:

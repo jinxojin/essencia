@@ -8,6 +8,8 @@
 
 <h3>Capture screenshots, voice, text, and links. Run AI on-device.</h3>
 
+<p>Built-in Essential Key remapper for captures, flashlight, sound mode, camera, Do not disturb, and any app.</p>
+
 <p>No account. No cloud. No telemetry. Free and open source under GPL-3.0.</p>
 
 <p>
@@ -19,6 +21,7 @@
 
 <p>
   <a href="#download--install"><strong>Download APK</strong></a> ·
+  <a href="#essential-key-remapper">Essential Key</a> ·
   <a href="#what-essencia-does">Features</a> ·
   <a href="#on-device-models">Local Models</a> ·
   <a href="#connect-ai-agents-mcp">MCP Agents</a> ·
@@ -29,6 +32,14 @@
 
 > Independent open-source app inspired by Nothing OS. Nothing Technology Ltd does not endorse, sponsor, or build Essencia.
 
+## Screenshots
+
+Four core screens. Every capture stays on your phone.
+
+| Composer | For You | Ask Vault | Local Models |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/assets/screen-composer.png" width="200" alt="Capture composer with screenshot and text"> | <img src="docs/assets/screen-foryou.png" width="200" alt="For You task list with Today and Upcoming tasks"> | <img src="docs/assets/screen-ask.png" width="200" alt="Ask Vault answer with numbered source citations"> | <img src="docs/assets/screen-models.png" width="200" alt="Local Models settings with semantic search status"> |
+
 ---
 
 ## Download & Install
@@ -38,7 +49,18 @@
 3. Follow the 4-step tour to pick a model pack, capture trigger, sync, and Local API.
 4. Check for future updates inside **Settings > About**. Essencia checks the SHA-256 checksum before installing.
 
-> **Track releases with Obtainium:** Add `https://github.com/jinxojin/essencia` in Obtainium to receive signed APK updates automatically.
+### If Google Play Services blocks the APK
+
+Some devices restrict direct APK installs downloaded from a browser through Google Play Services or Play Protect.
+
+**Recommended: Install with Obtainium**
+
+1. Install [Obtainium](https://github.com/ImranR98/Obtainium) on your phone.
+2. Add this GitHub URL: `https://github.com/jinxojin/essencia`.
+3. Download and install the signed APK from Obtainium.
+4. Use Obtainium to receive signed APK updates automatically.
+
+If Play Protect still shows a warning dialog, tap **More details**, then tap **Install anyway**. You can also verify the release SHA-256 checksum and install with `adb install essencia.apk`.
 
 <details>
 <summary><strong>Android 13+ sideloading note (Essential Key &amp; volume shortcut)</strong></summary>
@@ -59,12 +81,44 @@ You unlock this once. Future updates keep the permission.
 
 | Capability | How It Works |
 | :--- | :--- |
-| **Capture anywhere** | Trigger a system overlay over any app using Essential Key presses (Nothing phones), volume-down, Default Assistant, Quick Settings tile, widgets, or Android Share. Crop screenshots, add text, or hold to talk. |
+| **Capture anywhere** | Open a capture overlay over any app with the Essential Key (Nothing phones), volume-down, Default Assistant, Quick Settings tile, widgets, or Android Share. Crop screenshots, add text, or hold to talk. |
+| **Essential Key remapper** | Remap single, hold, double, and triple presses to captures or system shortcuts. Toggle flashlight, cycle sound mode, toggle Do not disturb, open the camera, or open any app. |
 | **On-device AI** | Extracts titles, summaries, tags, OCR text, and dated tasks completely offline. Runs `llama.cpp` + `whisper.cpp` or `LiteRT-LM` (GPU + MTP) with zero cloud calls. |
 | **Hybrid Search & Ask Vault** | Searches titles, notes, transcripts, tags, captions, and links via FTS5. Add the optional multilingual embedding model for semantic search and 3-turn **Ask Vault** Q&A with tappable `[1]` source citations. |
-| **Tasks & Collections** | Groups tasks into Overdue, Today, Tomorrow, and Upcoming with manual due dates (`TaskDueSheet`) and 30-minute reminders. Organize captures in manual or rule-based Collections and export clean Markdown. |
-| **Encrypted P2P Sync** | Pair with **Essencia Desktop** (`open-essential`) or another phone via `ESSA2:` QR code. Syncs directly over encrypted `iroh` QUIC on LAN or Tailscale with no central server. |
+| **Tasks & Collections** | Groups tasks into Overdue, Today, Tomorrow, and Upcoming with manual due dates, times, and 30-minute reminders. Organize captures in manual or rule-based Collections and export clean Markdown. |
+| **Encrypted P2P Sync** | Pair with **Essencia Desktop** (`open-essential`, companion repo, release soon) or another phone via `ESSA2:` QR code. Syncs directly over encrypted `iroh` QUIC on LAN or Tailscale with no central server. |
 | **Local API & MCP** | Expose your phone's vault to desktop AI agents (`OpenCode`, `Claude Code`, `Hermes`, `Antigravity`) over Streamable HTTP or REST. Read-only by default, with opt-in `write`, `update`, and `delete` scopes. |
+
+---
+
+## Essential Key Remapper
+
+On Nothing phones, Essencia includes a built-in Essential Key remapper in **Settings > Capture**. Assign any press pattern to a capture action or a system shortcut with no capture.
+
+<p align="center"><img src="docs/assets/screen-essential-key.png" width="300" alt="Essential Key remapper settings screen"></p>
+
+On non-Nothing phones, trigger captures with Volume-down, Default Assistant, the Quick Settings tile, or homescreen widgets.
+
+| Press pattern | Default action | Works without disabling Nothing apps |
+| :--- | :--- | :--- |
+| **Single press** | Assistant action | No (optional ADB step in **Settings > Capture**) |
+| **Press and hold** | Screenshot + voice | Yes |
+| **Double press** | Screenshot + text | Yes |
+| **Triple press** | Open Essencia | Yes |
+
+**Available shortcut actions:**
+
+- **Flashlight:** Toggle the camera torch.
+- **Sound mode:** Cycle normal, vibrate, and silent.
+- **Do not disturb:** Toggle Do not disturb.
+- **Camera:** Open the camera app.
+- **Open app:** Pick any installed app to launch.
+- **Screenshot + text / voice:** Open the composer with a screenshot.
+- **Open Essencia:** Jump straight to the app.
+- **Assistant:** Follow your configured Default Assistant action (single press only).
+- **None:** Ignore the press silently.
+
+Changes apply immediately. You do not need an extra remapper app.
 
 ---
 
@@ -166,7 +220,7 @@ Read [`SECURITY.md`](SECURITY.md) for the full threat model and reporting proces
 
 ## Companion App & Roadmap
 
-- **Essencia Desktop** (`open-essential`, Rust + Iced): Pairs with Essencia Mobile over encrypted LAN or Tailscale sync and shares the same Rust core and database schema.
+- **Essencia Desktop** (`open-essential`, Rust + Iced, companion repo, release soon): Pairs with Essencia Mobile over encrypted LAN or Tailscale sync. It shares the same Rust core and database schema.
 - **Planned post-1.0:** Self-hosted `essencia-node` encrypted mailbox for offline async sync, and long-form Meeting Mode transcription.
 
 ---
@@ -186,6 +240,9 @@ cd android
 ```
 
 Debug builds install side by side as **`dev.essencia.mobile.debug` (Essencia Dev)** next to the signed release app (`dev.essencia.mobile`).
+
+<details>
+<summary><strong>Workspace tree &amp; host/device checks</strong></summary>
 
 ```text
 Cargo.toml                     Rust workspace (crates/*)
@@ -209,6 +266,8 @@ python3 scripts/check-ste100-docs.py
 python3 tools/device_bench/run_fixtures.py            # llama.cpp suite (debug build)
 python3 tools/device_bench/run_fixtures.py --suite litert
 ```
+
+</details>
 
 ---
 
