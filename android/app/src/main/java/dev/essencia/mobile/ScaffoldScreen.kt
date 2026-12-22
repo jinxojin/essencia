@@ -1216,7 +1216,7 @@ internal fun EssenciaScaffoldScreen(
                                 onClick = { processor.captureClipboardSuggestion() },
                             )
                             EssenciaButton(
-                                label = "Dismiss",
+                                label = "Close",
                                 modifier = Modifier.weight(1f),
                                 variant = EssenciaButtonVariant.Ghost,
                                 onClick = { processor.dismissClipboardSuggestion() },

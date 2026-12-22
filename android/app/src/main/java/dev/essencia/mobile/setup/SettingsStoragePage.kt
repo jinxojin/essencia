@@ -112,7 +112,7 @@ internal fun SettingsStoragePage(
                         }
                         val media = run.media
                         if (!media.folderFound) {
-                            append("\nNo media folder — records only.")
+                            append("\nNo media folder — captures only.")
                         } else {
                             append("\nMedia: ${media.imported} files imported")
                             if (media.alreadyPresent > 0) {

@@ -256,7 +256,7 @@ internal fun OnboardingCaptureStep(onContinue: () -> Unit) {
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
             if (micGranted) {
-                "Allowed — voice notes and transcription can record."
+                "Allowed — voice notes and transcription record audio."
             } else {
                 "Voice notes and transcription need microphone access. " +
                     "Everything else captures without it."
@@ -332,10 +332,11 @@ private fun RestrictedSettingsSection() {
     if (expanded) {
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         Text(
-            text = "Sideloaded this APK? If Essencia is greyed out as a " +
-                "restricted setting, open App info, enable Allow restricted " +
-                "settings (in the ⋮ menu or at the bottom of App info), " +
-                "then return to Accessibility settings.",
+            text = "Sideloaded this APK? Android shows Essencia as a " +
+                "restricted setting and greys it out. Open App info, " +
+                "enable Allow restricted settings (in the ⋮ menu or at " +
+                "the bottom of App info), then return to Accessibility " +
+                "settings.",
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.caption,
         )

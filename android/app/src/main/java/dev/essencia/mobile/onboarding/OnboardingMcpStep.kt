@@ -397,7 +397,7 @@ internal fun OnboardingMcpStep(
         if (token == null) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
-                text = "The token is created when the server starts.",
+                text = "Essencia creates the token when the server starts.",
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
             )

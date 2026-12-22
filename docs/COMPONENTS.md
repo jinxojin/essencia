@@ -99,7 +99,7 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
     `weight(1f)` per button when they should share the width — e.g. the
     inspector's Share/Edit/Trash `Secondary` row). **Sweep
     (2026-12-15): every action pair/modal row is equal-weight
-    full-width (Cancel/Dismiss + confirming action, Copy/Dismiss,
+    full-width (Cancel/Close + confirming action, Copy/Close,
     Rename/Delete), and standalone block buttons are `fillMaxWidth`
     (Reset to defaults, Load more, banner Copy) — hug-width
     end-aligned pairs are a visual mismatch and banned. Exceptions
@@ -108,7 +108,7 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
     AlertDialog slots in pairing, which hug by convention. One
     unequal-pair exception (maintainer spec 2026-12-15): the
     floating clipboard card's **Capture & Process** (Execute
-    yellow, weight 1.5) vs **Dismiss** (Ghost, weight 1.0).** Labels
+    yellow, weight 1.5) vs **Close** (Ghost, weight 1.0).** Labels
     never wrap (`maxLines = 1` + ellipsis in the primitive).
     Vertically stacked
     full-width buttons are separated by `EssenciaSpacing.lg` (Settings →
@@ -176,20 +176,20 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   blocking full-screen state, not a toast). Body wrapped
   in `SelectionContainer` with an optional one-tap Copy button so users can
   always copy errors or pairing fingerprints. When `onDismiss` is set, a
-  muted close × (48dp hit area, "Dismiss" semantics) renders at the
+  muted close × (48dp hit area, "Close" semantics) renders at the
   message row's right end — wired only on the scaffold banner, whose
   notices are never auto-cleared (ADR-0068); in-screen banners omit it
   and leave with their screen. Processing completion never uses this
   banner (silent, ADR-0067).
 - **`AppToasts` / `AppToastHost()`** — Global floating toast
   (2026-12-15): one card just above the dock in the scaffold —
-  message (selectable) over equal full-width **Copy**/**Dismiss**
+  message (selectable) over equal full-width **Copy**/**Close**
   buttons, no close icon. `show()` pins until `hide()`;
   `notify()` is the one-shot form (~3 s auto-hide) and falls back
   to a system Toast when no app UI is composed (service/receiver
   contexts). The single entry point for every toast in the app
   (engine-check running state, gesture feedback, fallbacks).
-  Dismiss hides the pill only — it never cancels running work.
+  Close hides the pill only — it never cancels running work.
 - **`EssenciaStatusChip(label, activeDotColor?)`** — Compact tabular-mono
   status pill (`"LOCAL"`, `"SYNCING"`, `"PAIRED"`). Peer-sync status stays
   visually distinct from local capture state.

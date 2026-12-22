@@ -121,7 +121,7 @@ fun EssenciaBanner(
                         .size(EssenciaSpacing.xxl)
                         .clip(CircleShape)
                         .clickable { onDismiss() }
-                        .semantics { contentDescription = "Dismiss" },
+                        .semantics { contentDescription = "Close" },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -352,9 +352,9 @@ object AppToasts {
 
 /**
  * Floating toast card just above the dock (2026-12-15 maintainer
- * spec): message on top, Copy/Dismiss as equal full-width buttons
+ * spec): message on top, Copy/Close as equal full-width buttons
  * below — no close icon. Copy puts the message on the clipboard
- * (honest copyable status); Dismiss hides the pill without
+ * (honest copyable status); Close hides the pill without
  * cancelling any running work behind it. Host registers UI
  * presence for [AppToasts.notify]'s system-Toast fallback.
  */
@@ -408,7 +408,7 @@ fun AppToastHost(modifier: Modifier = Modifier) {
                         },
                     )
                     EssenciaButton(
-                        label = "Dismiss",
+                        label = "Close",
                         modifier = Modifier.weight(1f),
                         variant = EssenciaButtonVariant.Secondary,
                         onClick = { AppToasts.dismissCurrent() },

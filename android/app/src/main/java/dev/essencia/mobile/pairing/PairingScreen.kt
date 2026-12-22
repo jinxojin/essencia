@@ -725,12 +725,12 @@ fun PairingScreen(
                                 "its sync history is re-sealed under " +
                                 "${candidate.label}'s vault, then sync " +
                                 "combines both histories. Erase instead " +
-                                "wipes this phone and adopts that vault."
+                                "erases this phone and adopts that vault."
                         pendingAdoptsVault ->
                             "This phone is empty, so pairing will adopt this device's vault " +
                                 "and reopen the workspace under it."
                         else ->
-                            "Same vault. Pairing records this device for sync; nothing else changes."
+                            "Same vault. Pairing adds this device to sync; nothing else changes."
                     },
                     fontSize = EssenciaTypeSizes.small,
                     color = if (blocked && pendingEraseArmed) {
