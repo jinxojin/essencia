@@ -1,5 +1,8 @@
 package dev.essencia.mobile.onboarding
 
+import dev.essencia.mobile.models.CustomModel
+import dev.essencia.mobile.models.CustomModelKind
+import dev.essencia.mobile.models.LiteRtImportedModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -26,13 +29,17 @@ class OnboardingLogicTest {
     )
 
     @Test
-    fun standardFloorIs7000Mib() {
-        assertEquals(7_000L, STANDARD_MIN_RAM_MIB)
+    fun standardFloorIs11000Mib() {
+        assertEquals(11_000L, STANDARD_MIN_RAM_MIB)
     }
 
     @Test
-    fun recommendLiteOn6GbRam() {
-        // 6 GB = 6144 MiB, below the 7,000 MiB floor.
+    fun recommendLiteOn8GbRamOrLess() {
+        // 8 GB = 8192 MiB (devices report ~7400-7800 MiB) stays on Lite.
+        assertEquals(
+            OnboardingTier.LITE,
+            recommendOnboardingTier(profile(8 * 1024L)),
+        )
         assertEquals(
             OnboardingTier.LITE,
             recommendOnboardingTier(profile(6 * 1024L)),
@@ -48,10 +55,10 @@ class OnboardingLogicTest {
     }
 
     @Test
-    fun recommendStandardOn8GbWithSupportedCpu() {
+    fun recommendStandardOn12GbWithSupportedCpu() {
         assertEquals(
             OnboardingTier.STANDARD,
-            recommendOnboardingTier(profile(8 * 1024L)),
+            recommendOnboardingTier(profile(12 * 1024L)),
         )
     }
 
@@ -64,22 +71,56 @@ class OnboardingLogicTest {
     }
 
     @Test
-    fun recommendLiteWhenCpuUnsupportedEvenWith8Gb() {
+    fun recommendLiteWhenCpuUnsupportedEvenWith12Gb() {
         // The arm64 Standard bundle cannot run without the native CPU
         // features — RAM size alone must never promote to Standard.
         assertEquals(
             OnboardingTier.LITE,
-            recommendOnboardingTier(profile(8 * 1024L, cpuSupported = false)),
+            recommendOnboardingTier(profile(12 * 1024L, cpuSupported = false)),
         )
     }
 
     @Test
     fun recommendIgnoresStorageAndMeteredNetwork() {
-        val roomy = recommendOnboardingTier(profile(8 * 1024L))
+        val roomy = recommendOnboardingTier(profile(12 * 1024L))
         val squeezed = recommendOnboardingTier(
-            profile(8 * 1024L, freeStorageBytes = 0L, meteredNetwork = true),
+            profile(12 * 1024L, freeStorageBytes = 0L, meteredNetwork = true),
         )
         assertEquals(roomy, squeezed)
+    }
+
+    @Test
+    fun customModelStatusReportsMissingAndIncompatibleRoles() {
+        val qwen08 = CustomModel("Qwen3.5 0.8B", "Qwen3.5-0.8B-Q6_K.gguf", CustomModelKind.GGUF_TEXT, 1L)
+        val mmproj2b = CustomModel("mmproj 2B", "mmproj-Qwen3.5-2B-F16.gguf", CustomModelKind.GGUF_VISION, 1L)
+        val mmproj08 = CustomModel("mmproj 0.8B", "mmproj-Qwen3.5-0.8B-F16.gguf", CustomModelKind.GGUF_VISION, 1L)
+        val whisper = CustomModel("Whisper base", "ggml-base-q5_1.bin", CustomModelKind.WHISPER_BIN, 1L)
+        val litert = LiteRtImportedModel("custom-gemma.litertlm", "Custom Gemma", 1L)
+
+        // Text only: vision and speech show missing.
+        val textOnly = summarizeCustomModels(listOf(qwen08), emptyList(), emptySet())
+        assertEquals("Qwen3.5 0.8B", textOnly.text.detectedName)
+        assertNull(textOnly.vision.detectedName)
+        assertNull(textOnly.speech.detectedName)
+        assertTrue(textOnly.warnings.isEmpty())
+
+        // Vision without text: honest warning.
+        val visionOnly = summarizeCustomModels(listOf(mmproj08), emptyList(), emptySet())
+        assertTrue(visionOnly.warnings.any { it.contains("needs a matching GGUF text model") })
+
+        // Mismatched 0.8B text + 2B projector: incompatible warning.
+        val mismatch = summarizeCustomModels(listOf(qwen08, mmproj2b, whisper), emptyList(), emptySet())
+        assertEquals("Whisper base", mismatch.speech.detectedName)
+        assertTrue(mismatch.warnings.any { it.contains("do not match") })
+
+        // Matching 0.8B text + 0.8B projector: zero warnings.
+        val matched = summarizeCustomModels(listOf(qwen08, mmproj08, whisper), emptyList(), emptySet())
+        assertTrue(matched.warnings.isEmpty())
+
+        // LiteRT bundle + GGUF vision projector: incompatible warning.
+        val mixed = summarizeCustomModels(listOf(mmproj08), listOf(litert), emptySet())
+        assertTrue(mixed.vision.detectedName!!.startsWith("Built-in"))
+        assertTrue(mixed.warnings.any { it.contains("not compatible") })
     }
 
     @Test

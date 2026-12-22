@@ -14,12 +14,11 @@ import java.io.File
 enum class OnboardingTier { LITE, STANDARD }
 
 /**
- * Total-RAM floor (MiB) for the Standard tier: the built-in Gemma 4 E2B
- * bundle recommends 8 GB+ ([dev.essencia.mobile.models.LiteRtPreset.DESCRIPTION]);
- * 7,000 MiB is the honest floor that also covers devices marketed as
- * "8 GB" reporting slightly less installed memory.
+ * Total-RAM floor (MiB) for the Standard tier: devices with 8 GB RAM or
+ * less stay on Lite; 12 GB+ devices (reporting ~11.2–11.8 GiB) get
+ * Standard. No chip-performance heuristic is used yet.
  */
-const val STANDARD_MIN_RAM_MIB = 7_000L
+const val STANDARD_MIN_RAM_MIB = 11_000L
 
 /** Device-capability snapshot for the tier recommendation. Pure data —
  *  produced by [OnboardingHardware.probeHardwareProfile], consumed by
@@ -32,12 +31,13 @@ data class HardwareProfile(
 )
 
 /**
- * Pure tier recommendation: Standard requires BOTH the RAM floor and
- * native CPU support — the arm64 engine binary is compiled for
- * armv8.2 dotprod + fp16 ([dev.essencia.mobile.models.NativeCpuGate]),
- * so an unsupported CPU can never run the Standard bundle regardless of
- * RAM. Everything else is Lite. Free storage and network metering are
- * informational only (later phase copy) and never change the verdict.
+ * Pure tier recommendation: Standard requires BOTH the 12 GB-class RAM
+ * floor ([STANDARD_MIN_RAM_MIB]) and native CPU support — the arm64
+ * engine binary is compiled for armv8.2 dotprod + fp16
+ * ([dev.essencia.mobile.models.NativeCpuGate]), so an unsupported CPU
+ * can never run the Standard bundle regardless of RAM. Devices with
+ * 8 GB RAM or less always recommend Lite. Free storage and network
+ * metering are informational only and never change the verdict.
  */
 fun recommendOnboardingTier(profile: HardwareProfile): OnboardingTier =
     if (profile.totalRamMiB >= STANDARD_MIN_RAM_MIB && profile.cpuSupported) {

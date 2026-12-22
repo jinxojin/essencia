@@ -46,7 +46,10 @@ import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaStatusChip
+import dev.essencia.mobile.models.CustomModel
+import dev.essencia.mobile.models.CustomModelKind
 import dev.essencia.mobile.models.LiteRtImport
+import dev.essencia.mobile.models.LiteRtImportedModel
 import dev.essencia.mobile.models.LiteRtPreset
 import dev.essencia.mobile.models.ModelCatalog
 import dev.essencia.mobile.models.ModelTask
@@ -171,8 +174,15 @@ internal fun OnboardingModelStep(
         onClick = { selectedTier = OnboardingTier.STANDARD },
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    val customStatus = summarizeCustomModels(
+        customs = models.customs,
+        litertImports = models.litertImports,
+        installedCatalogIds = models.installedIds,
+    )
+    val hasCustomImports = models.customs.isNotEmpty() || models.litertImports.isNotEmpty()
     ImportCard(
         enabled = !downloadBusy,
+        status = if (hasCustomImports) customStatus else null,
         onClick = { importLauncher.launch(arrayOf("*/*")) },
     )
 
@@ -236,12 +246,92 @@ private val ModelTask.rowLabel: String
         ModelTask.EMBEDDING -> "Embedding"
     }
 
-/** Selectable tier card: title row (SemiBold name + RECOMMENDED mono
- *  chip + 48.dp chevron dropdown toggle) + one bounded size meta line,
- *  all pinned to the same collapsed height as [ImportCard]. Expanding
- *  reveals every model in the pack below the meta line. Selection shows
- *  as a `highlightFill` hairline border (tokens only) + selected
- *  semantics; card tap selects the tier, chevron tap only expands. */
+/** One detected or missing model role for imported custom files. */
+internal data class CustomModelRoleStatus(
+    val label: String,
+    val detectedName: String?,
+)
+
+/** Pure summary of imported custom models (text/vision/speech) and any
+ *  honest cross-role compatibility warnings. Unit-tested on JVM. */
+internal data class CustomModelStatus(
+    val text: CustomModelRoleStatus,
+    val vision: CustomModelRoleStatus,
+    val speech: CustomModelRoleStatus,
+    val warnings: List<String>,
+)
+
+private val KNOWN_MODEL_FAMILIES = listOf(
+    "qwen3.5", "qwen3", "qwen2.5", "gemma-4", "gemma4", "gemma-3", "gemma3",
+    "llama-3", "llama3", "phi-4", "phi4", "mistral", "smolvlm",
+)
+private val MODEL_SIZE_TOKEN_REGEX = Regex("""(?<![a-z0-9])(\d+(?:\.\d+)?b)(?![a-z0-9])""")
+
+private fun modelFamilyToken(fileName: String): String? {
+    val lowered = fileName.lowercase()
+    return KNOWN_MODEL_FAMILIES.firstOrNull { lowered.contains(it) }
+        ?.replace("-", "")
+}
+
+private fun modelSizeToken(fileName: String): String? =
+    MODEL_SIZE_TOKEN_REGEX.find(fileName.lowercase())?.groupValues?.get(1)
+
+internal fun summarizeCustomModels(
+    customs: List<CustomModel>,
+    litertImports: List<LiteRtImportedModel>,
+    installedCatalogIds: Set<String>,
+): CustomModelStatus {
+    val textGgufs = customs.filter {
+        it.kind == CustomModelKind.GGUF_TEXT || it.kind == CustomModelKind.GGUF
+    }
+    val visionGgufs = customs.filter { it.kind == CustomModelKind.GGUF_VISION }
+    val speechCustoms = customs.filter { it.kind == CustomModelKind.WHISPER_BIN }
+    val litert = litertImports.firstOrNull()
+    val catalogSpeech = ModelCatalog.PACKS
+        .flatMap { it.models }
+        .firstOrNull { it.task == ModelTask.SPEECH && it.id in installedCatalogIds }
+
+    val textName = litert?.displayName ?: textGgufs.firstOrNull()?.displayName
+    val visionName = when {
+        litert != null -> "Built-in (${litert.displayName})"
+        else -> visionGgufs.firstOrNull()?.displayName
+    }
+    val speechName = speechCustoms.firstOrNull()?.displayName ?: catalogSpeech?.displayName
+
+    val warnings = buildList {
+        if (litert != null && visionGgufs.isNotEmpty()) {
+            add("LiteRT-LM uses built-in vision. GGUF projector is not compatible.")
+        } else if (litert == null && visionGgufs.isNotEmpty() && textGgufs.isEmpty()) {
+            add("Vision projector needs a matching GGUF text model.")
+        } else if (litert == null && visionGgufs.isNotEmpty() && textGgufs.isNotEmpty()) {
+            val textFile = textGgufs.first().fileName
+            val visionFile = visionGgufs.first().fileName
+            val tFamily = modelFamilyToken(textFile)
+            val vFamily = modelFamilyToken(visionFile)
+            val tSize = modelSizeToken(textFile)
+            val vSize = modelSizeToken(visionFile)
+            when {
+                (tFamily != null && vFamily != null && tFamily != vFamily) ||
+                    (tSize != null && vSize != null && tSize != vSize) ->
+                    add("Text and vision models do not match. Import a matching projector.")
+                tFamily == null || vFamily == null || tSize == null || vSize == null ->
+                    add("Check that the vision projector matches the text model.")
+            }
+        }
+    }
+
+    return CustomModelStatus(
+        text = CustomModelRoleStatus("Text", textName),
+        vision = CustomModelRoleStatus("Vision", visionName),
+        speech = CustomModelRoleStatus("Speech", speechName),
+        warnings = warnings,
+    )
+}
+
+/** Selectable tier card: single collapsed 48.dp row with title, size
+ *  label right next to it, optional RECOMMENDED chip, and the 48.dp
+ *  chevron dropdown pinned flush right. Expanding reveals every model
+ *  in the pack below the row. */
 @Composable
 private fun TierCard(
     name: String,
@@ -265,7 +355,9 @@ private fun TierCard(
         borderColor = if (selected) colors.highlightFill else null,
     ) {
         Row(
-            modifier = Modifier.heightIn(min = EssenciaSpacing.xxl),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = EssenciaSpacing.xxl),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -275,13 +367,23 @@ private fun TierCard(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
             )
+            if (meta.isNotEmpty()) {
+                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                Text(
+                    text = meta,
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                )
+            }
             if (recommended) {
                 Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
                 EssenciaStatusChip(label = "RECOMMENDED")
             }
-            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+            Spacer(modifier = Modifier.weight(1f))
             ChevronToggle(
                 expanded = expanded,
                 contentDescription = if (expanded) {
@@ -292,14 +394,6 @@ private fun TierCard(
                 onToggle = { expanded = !expanded },
             )
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        Text(
-            text = meta,
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
         if (expanded && modelRows.isNotEmpty()) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             Column(verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs)) {
@@ -329,13 +423,13 @@ private fun TierCard(
     }
 }
 
-/** Equal-height import card (2026-12-22 polish): same collapsed box as
- *  the tier cards — title row pinned to 48.dp + one meta line — opening
- *  the SAF picker on tap. Gated while a download is busy, matching the
- *  old Secondary button's `enabled` contract. */
+/** Equal-height import card: single collapsed 48.dp row matching
+ *  [TierCard], expanding automatically to show detected, missing, and
+ *  incompatible custom model roles once the user imports a file. */
 @Composable
 private fun ImportCard(
     enabled: Boolean,
+    status: CustomModelStatus?,
     onClick: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -349,7 +443,9 @@ private fun ImportCard(
             .clickable(enabled = enabled, onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.heightIn(min = EssenciaSpacing.xxl),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = EssenciaSpacing.xxl),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -359,17 +455,52 @@ private fun ImportCard(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+            Text(
+                text = "GGUF / LiteRT",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
             )
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        Text(
-            text = "GGUF or LiteRT-LM file from this device",
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (status != null) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Column(verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs)) {
+                listOf(status.text, status.vision, status.speech).forEach { role ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = role.label,
+                            color = colors.textSecondary,
+                            fontSize = EssenciaTypeSizes.small,
+                            modifier = Modifier.width(56.dp),
+                        )
+                        Text(
+                            text = role.detectedName ?: "Missing",
+                            color = if (role.detectedName != null) {
+                                colors.textPrimary
+                            } else {
+                                colors.textMuted
+                            },
+                            fontSize = EssenciaTypeSizes.small,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            status.warnings.forEach { warning ->
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                EssenciaBanner(
+                    message = warning,
+                    tone = EssenciaBannerTone.Warning,
+                )
+            }
+        }
     }
 }
 
