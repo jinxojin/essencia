@@ -226,7 +226,7 @@ fun PairingScreen(
             }
             if (outcome.accepted) {
                 reloadPeers()
-                message = "Paired with ${toPair.label} — accepted. Syncing now."
+                message = null
                 messageIsError = false
                 acceptedNodeId = nodeId
             } else {
@@ -255,6 +255,11 @@ fun PairingScreen(
         acceptedNodeId?.let { node ->
             try {
                 onSyncNow(node)
+                AppToasts.notify(
+                    context,
+                    "Paired with ${toPair.label} — syncing now.",
+                )
+                onBack()
             } catch (e: Exception) {
                 message = "Paired with ${toPair.label} — accepted, but sync " +
                     "could not start (${e.message ?: "unknown error"}). " +

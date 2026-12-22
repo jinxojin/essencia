@@ -185,6 +185,7 @@ internal fun SettingsSyncPage(
                 "only by re-pairing with a paired device.",
         )
         if (peers.isEmpty()) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             SettingsCardDescription(
                 "No paired devices yet. Pair this phone with " +
                     "your computer to sync notes and finished " +

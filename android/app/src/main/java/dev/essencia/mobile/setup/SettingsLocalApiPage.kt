@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -28,8 +30,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
@@ -75,6 +83,25 @@ internal fun SettingsLocalApiPage() {
     // Regenerate is destructive for existing clients (old tokens stop
     // working): confirm in a sheet first, never on a bare tap.
     var pendingRegenerate by remember { mutableStateOf(false) }
+    var localAddresses by remember { mutableStateOf(emptyList<LocalApiRules.DetectedIpv4>()) }
+    var resumeTick by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Zero-permission host discovery refreshes when the page resumes and
+    // when the user changes bind mode. Enumeration is defensive and off
+    // the main thread; failure degrades to the existing clear placeholder.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(settings.bindMode, resumeTick) {
+        localAddresses = withContext(Dispatchers.IO) {
+            LocalApiRules.detectLocalIpv4Entries()
+        }
+    }
 
     // The service generates + persists the bearer token on first
     // start; reload it once the server is up so the Access card
@@ -154,9 +181,23 @@ internal fun SettingsLocalApiPage() {
     }
 
     val busy = status.starting
-    val endpointUrl = LocalApiRules.mcpEndpointUrl(
-        LocalApiRules.snippetHost(settings.bindMode),
-        settings.port,
+    val isLan = settings.bindMode == LocalApiBindMode.LAN
+    val selectedHost = LocalApiRules.snippetHostFromEntries(settings.bindMode, localAddresses)
+    val endpointUrl = LocalApiRules.mcpEndpointUrl(selectedHost, settings.port)
+    val alternateHost = if (isLan) {
+        LocalApiRules.alternateLanHostFromEntries(localAddresses, selectedHost)
+    } else {
+        null
+    }
+    val agentPrompt = LocalApiRules.agentSetupPrompt(
+        endpointUrl = endpointUrl,
+        port = settings.port,
+        scopesLabel = LocalApiRules.scopeChipLabel(
+            settings.writeEnabled,
+            settings.updateEnabled,
+            settings.deleteEnabled,
+        ),
+        isLan = isLan,
     )
 
     // ── Card 1: Server ─────────────────────────────────────────────
@@ -189,7 +230,7 @@ internal fun SettingsLocalApiPage() {
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         EssenciaPillRow {
             EssenciaPill(
-                label = "Loopback / ADB",
+                label = "Loopback",
                 selected = settings.bindMode == LocalApiBindMode.LOOPBACK,
                 modifier = Modifier.weight(1f),
                 onClick = { updateSettings { it.copy(bindMode = LocalApiBindMode.LOOPBACK) } },
@@ -325,7 +366,7 @@ internal fun SettingsLocalApiPage() {
                     onClick = { revealed = !revealed },
                 )
                 EssenciaButton(
-                    label = "Copy",
+                    label = "Copy token",
                     modifier = Modifier.weight(1f),
                     variant = EssenciaButtonVariant.Secondary,
                     onClick = {
@@ -354,20 +395,44 @@ internal fun SettingsLocalApiPage() {
             SettingsMonoPanel(endpointUrl)
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
-                text = "Streamable HTTP · Header: Authorization: Bearer <token>",
+                text = "Copy this setup prompt into your MCP agent. " +
+                    "Paste the token separately when it asks — the prompt " +
+                    "never contains the token.",
                 color = EssenciaTheme.colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
             )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            if (settings.bindMode == LocalApiBindMode.LAN) {
+            if (alternateHost != null) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Text(
-                    text = "Replace the placeholder host with the " +
-                        "phone's LAN or Tailscale address.",
+                    text = "Alternate: $alternateHost",
+                    color = EssenciaTheme.colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (isLan && selectedHost == LocalApiRules.LAN_HOST_PLACEHOLDER) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Text(
+                    text = "No LAN or Tailscale address is visible yet. " +
+                        "Connect to the network, then reopen this page.",
                     color = EssenciaTheme.colors.textSecondary,
                     fontSize = EssenciaTypeSizes.small,
                 )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaButton(
+                label = "Copy prompt for agent",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = {
+                    clipboard.setText(AnnotatedString(agentPrompt))
+                    AppToasts.notify(context, "Agent setup prompt copied")
+                },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
             EssenciaButton(
                 label = "Copy URL",
                 modifier = Modifier.fillMaxWidth(),

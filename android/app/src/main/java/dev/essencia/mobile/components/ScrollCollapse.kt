@@ -105,14 +105,20 @@ fun EssenciaCollapsingSection(
     val density = LocalDensity.current
     var naturalPx by remember { mutableIntStateOf(0) }
     val clamped = fraction.coerceIn(0f, 1f)
-    val heightModifier = if (naturalPx == 0) {
-        Modifier
-    } else {
+    // Force the height ONLY while actually collapsing (clamped > 0f).
+    // Pinning the Box to naturalPx at clamped == 0f would constrain
+    // the Column to the stale measurement, so grown content (e.g. the
+    // 2-row Collections pill row) could never re-measure taller and
+    // naturalPx would latch forever, clipping the section. Free
+    // measurement while expanded keeps naturalPx tracking the content.
+    val heightModifier = if (naturalPx > 0 && clamped > 0f) {
         Modifier.height(
             with(density) {
                 (naturalPx * (1f - clamped)).toDp()
             },
         )
+    } else {
+        Modifier
     }
     Box(
         modifier = heightModifier.clipToBounds(),
