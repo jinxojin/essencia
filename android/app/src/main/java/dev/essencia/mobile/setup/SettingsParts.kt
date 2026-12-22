@@ -349,15 +349,15 @@ internal fun SettingsMonoPanel(
             )
         }
         if (onCopy != null) {
-            // Compact corner glyph (2026-12-22 field feedback): sized
-            // to the text line so the panel keeps its original height.
+            // Compact corner glyph (2026-12-22 field feedback, second
+            // pass): 24dp so the panel keeps its original height.
             Icon(
                 painter = painterResource(dev.essencia.mobile.R.drawable.ic_copy),
                 contentDescription = copyDescription,
                 tint = colors.textSecondary,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .size(EssenciaSpacing.xl)
+                    .size(EssenciaSpacing.lg)
                     .clip(RoundedCornerShape(EssenciaRadius.small))
                     .clickable(onClick = onCopy)
                     .semantics { contentDescription = copyDescription },

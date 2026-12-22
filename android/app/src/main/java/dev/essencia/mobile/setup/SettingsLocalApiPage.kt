@@ -402,8 +402,9 @@ internal fun SettingsLocalApiPage() {
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             // Reveal + Regenerate side by side (2026-12-22 field
-            // feedback): equal-weight Secondary/Ghost row per the
-            // button-pair rule.
+            // feedback): equal-weight row, both the visible Secondary
+            // pill like the other text buttons (Regenerate was Ghost —
+            // reads as plain text, not a button).
             Row(horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md)) {
                 EssenciaButton(
                     label = if (revealed) "Hide" else "Reveal",
@@ -414,7 +415,7 @@ internal fun SettingsLocalApiPage() {
                 EssenciaButton(
                     label = "Regenerate",
                     modifier = Modifier.weight(1f),
-                    variant = EssenciaButtonVariant.Ghost,
+                    variant = EssenciaButtonVariant.Secondary,
                     onClick = { pendingRegenerate = true },
                 )
             }
