@@ -29,7 +29,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -320,14 +319,13 @@ internal fun SettingsSwitchSection(
  *  ADB commands): tabular mono, never plain body text. [onCopy] (2026-12-22)
  *  renders a compact copy-glyph icon button at the box's top-right corner
  *  (24dp, sized to the text line so the panel height never grows).
- *  [centered] (2026-12-22) centers the readout — the MCP step's endpoint
- *  and token panels use it. */
+ *  The readout centers vertically in the box (2026-12-22 field request:
+ *  horizontal stays left-aligned; only the vertical axis centers). */
 @Composable
 internal fun SettingsMonoPanel(
     text: String,
     onCopy: (() -> Unit)? = null,
     copyDescription: String = "Copy",
-    centered: Boolean = false,
 ) {
     val colors = EssenciaTheme.colors
     Box(
@@ -336,6 +334,7 @@ internal fun SettingsMonoPanel(
             .clip(RoundedCornerShape(EssenciaRadius.small))
             .background(colors.surfaceRaised)
             .padding(EssenciaSpacing.md),
+        contentAlignment = Alignment.Center,
     ) {
         SelectionContainer {
             Text(
@@ -344,20 +343,17 @@ internal fun SettingsMonoPanel(
                 fontSize = EssenciaTypeSizes.small,
                 fontFamily = FontFamily.Monospace,
                 style = TextStyle(fontFeatureSettings = "tnum"),
-                textAlign = if (centered) TextAlign.Center else TextAlign.Start,
-                // Fill the panel width so [centered] actually centers
-                // (a wrapped single-line Text would align to its own
-                // content width); keep the readout clear of the corner
-                // icon button.
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (onCopy != null) {
-                            Modifier.padding(end = EssenciaSpacing.xl)
-                        } else {
-                            Modifier
-                        },
-                    ),
+                // Fill the panel width: the Box centers the filled Text
+                // vertically (horizontal alignment stays left via the
+                // default TextAlign.Start); the corner glyph keeps the
+                // readout clear of itself.
+                modifier = if (onCopy != null) {
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(end = EssenciaSpacing.xl)
+                } else {
+                    Modifier.fillMaxWidth()
+                },
             )
         }
         if (onCopy != null) {

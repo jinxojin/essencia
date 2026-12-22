@@ -490,7 +490,6 @@ internal fun OnboardingMcpStep(
                 AppToasts.notify(context, "Endpoint URL copied", showCopy = false)
             },
             copyDescription = "Copy endpoint URL",
-            centered = true,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
@@ -551,7 +550,6 @@ internal fun OnboardingMcpStep(
                     )
                 },
                 copyDescription = "Copy token",
-                centered = true,
             )
         } else {
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))

@@ -401,7 +401,6 @@ internal fun SettingsLocalApiPage() {
                     )
                 },
                 copyDescription = "Copy token",
-                centered = true,
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             // Reveal + Regenerate side by side (2026-12-22 field
@@ -441,7 +440,6 @@ internal fun SettingsLocalApiPage() {
                     AppToasts.notify(context, "Endpoint URL copied", showCopy = false)
                 },
                 copyDescription = "Copy endpoint URL",
-                centered = true,
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(

@@ -98,13 +98,12 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   and relies on the top-right Skip. Never duplicate a step CTA inline
   alongside the floating one.
 
-- **`SettingsMonoPanel(text, onCopy?, copyDescription?, centered?)`**
+- **`SettingsMonoPanel(text, onCopy?, copyDescription?)`**
   (`setup/SettingsParts.kt`) — copyable mono readout on a `surfaceRaised`
   sub-panel: tabular mono, never plain body text. The corner copy glyph
-  (24dp, `EssenciaSpacing.lg`) replaces a Copy button row; `[centered]`
-  centers the readout — the Local API endpoint/token panels use it, and
-  the text must `fillMaxWidth()` or a wrapped single line aligns to its
-  own content width (2026-12-22 field fix).
+  (24dp, `EssenciaSpacing.lg`) replaces a Copy button row; the readout
+  centers **vertically only** (2026-12-22 field request — horizontal
+  stays left-aligned), and the text fills the panel width.
 
 ## 3. Controls (`components/Controls.kt`)
 
