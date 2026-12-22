@@ -12,3 +12,5 @@ android/app/src/main/java/uniffi/
 android/keystore.properties
 *.keystore
 *.jks
+# Dated desktop-agent handouts: local snapshots, never committed.
+docs/DESKTOP_AGENT_HANDOUT_*.md

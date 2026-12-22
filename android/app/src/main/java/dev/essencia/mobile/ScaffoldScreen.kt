@@ -827,21 +827,10 @@ internal fun EssenciaScaffoldScreen(
         }
 
         // Experimental LiteRT-LM failure (2026-12-19): the notice +
-        // one-tap fallback back to llama.cpp (Stable) render right
-        // where the failure surfaced — no trip through Settings.
-        processor.engineFallbackNotice?.let { fallbackNotice ->
-            EssenciaBanner(
-                message = fallbackNotice,
-                tone = EssenciaBannerTone.Error,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaButton(
-                label = "Use llama.cpp (Stable)",
-                variant = EssenciaButtonVariant.Primary,
-                onClick = { processor.fallbackToStableEngine() },
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        }
+        // one-tap fallback back to llama.cpp (Stable) float in the
+        // bottom overlay above the dock (2026-12-22 maintainer
+        // request) — dismissible, with the fallback button inside
+        // the same banner, never inline in content.
 
         // Clipboard suggestion (ADR-0089): the foreground probe
         // found copied content on opening Essencia. Scaffold-level
@@ -1254,6 +1243,36 @@ internal fun EssenciaScaffoldScreen(
                         }
                     }
                 }
+            }
+            processor.engineFallbackNotice?.let { fallbackNotice ->
+                // Side-by-side text actions (2026-12-22 maintainer
+                // spec): llama.cpp wider (weight 1.5), the close
+                // action thinner (1.0) — the documented unequal-pair
+                // exception, mirroring the clipboard card. The
+                // banner's × is replaced by the text button.
+                EssenciaBanner(
+                    message = fallbackNotice,
+                    tone = EssenciaBannerTone.Error,
+                    action = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                        ) {
+                            EssenciaButton(
+                                label = "Use llama.cpp (Stable)",
+                                modifier = Modifier.weight(1.5f),
+                                variant = EssenciaButtonVariant.Primary,
+                                onClick = { processor.fallbackToStableEngine() },
+                            )
+                            EssenciaButton(
+                                label = "Close",
+                                modifier = Modifier.weight(1f),
+                                variant = EssenciaButtonVariant.Ghost,
+                                onClick = { processor.engineFallbackNotice = null },
+                            )
+                        }
+                    },
+                )
             }
             AppToastHost()
         }

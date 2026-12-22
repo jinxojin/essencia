@@ -253,28 +253,83 @@ class OnboardingLogicTest {
     @Test
     fun mcpAutoFinishOnlyOnFreshClientWhenTourStartedServer() {
         // 2026-12-22 polish: auto-finish fires only when this step
-        // started the server and the current connection is strictly new
-        // relative to the mount baseline — a stale lastConnectedClient
-        // on a revisit must never exit the tour immediately.
+        // started the server, the current connection is strictly new
+        // relative to the mount baseline (a stale lastConnectedClient
+        // on a revisit must never exit the tour immediately), AND the
+        // owner applied a scope selection — the Permissions box is the
+        // step's decision point, so an auto-exit never skips it.
         assertTrue(
-            "no client at mount, a fresh one connects",
-            shouldAutoFinishMcp(startedInOnboarding = true, initialClientAtMs = null, currentClientAtMs = 123L),
+            "no client at mount, a fresh one connects after scope selection",
+            shouldAutoFinishMcp(
+                startedInOnboarding = true,
+                initialClientAtMs = null,
+                currentClientAtMs = 123L,
+                scopesApplied = true,
+            ),
         )
         assertTrue(
             "a client newer than the mount baseline",
-            shouldAutoFinishMcp(startedInOnboarding = true, initialClientAtMs = 100L, currentClientAtMs = 200L),
+            shouldAutoFinishMcp(
+                startedInOnboarding = true,
+                initialClientAtMs = 100L,
+                currentClientAtMs = 200L,
+                scopesApplied = true,
+            ),
         )
         assertFalse(
             "a stale client from mount never exits a revisit",
-            shouldAutoFinishMcp(startedInOnboarding = true, initialClientAtMs = 100L, currentClientAtMs = 100L),
+            shouldAutoFinishMcp(
+                startedInOnboarding = true,
+                initialClientAtMs = 100L,
+                currentClientAtMs = 100L,
+                scopesApplied = true,
+            ),
         )
         assertFalse(
             "a server this step never started belongs to the owner",
-            shouldAutoFinishMcp(startedInOnboarding = false, initialClientAtMs = null, currentClientAtMs = 123L),
+            shouldAutoFinishMcp(
+                startedInOnboarding = false,
+                initialClientAtMs = null,
+                currentClientAtMs = 123L,
+                scopesApplied = true,
+            ),
         )
         assertFalse(
             "no current client means nothing to finish on",
-            shouldAutoFinishMcp(startedInOnboarding = true, initialClientAtMs = null, currentClientAtMs = null),
+            shouldAutoFinishMcp(
+                startedInOnboarding = true,
+                initialClientAtMs = null,
+                currentClientAtMs = null,
+                scopesApplied = true,
+            ),
+        )
+        assertFalse(
+            "no scope selection yet — auto-finish must not skip the box",
+            shouldAutoFinishMcp(
+                startedInOnboarding = true,
+                initialClientAtMs = null,
+                currentClientAtMs = 123L,
+                scopesApplied = false,
+            ),
+        )
+    }
+
+    @Test
+    fun mcpPermissionsBoxOnlyAfterSuccessfulClientConnection() {
+        // 2026-12-22 maintainer decision: the scope-selection box is
+        // invisible until the server runs AND a client connected.
+        assertTrue(shouldShowMcpPermissions(serverRunning = true, clientConnected = true))
+        assertFalse(
+            "a running server with no client keeps the initial state",
+            shouldShowMcpPermissions(serverRunning = true, clientConnected = false),
+        )
+        assertFalse(
+            "a stale client record never shows the box on a stopped server",
+            shouldShowMcpPermissions(serverRunning = false, clientConnected = true),
+        )
+        assertFalse(
+            "nothing running and nothing connected",
+            shouldShowMcpPermissions(serverRunning = false, clientConnected = false),
         )
     }
 

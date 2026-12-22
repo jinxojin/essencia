@@ -3,6 +3,8 @@ package dev.essencia.mobile.onboarding
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -50,12 +52,14 @@ import uniffi.essencia_core.PairedDeviceFfi
  * pairing swap) and the workspace capture count — flipping the CTA to
  * Continue once a peer exists. No invented syncing phase: the sync
  * service publishes progress to its notification only, so the card
- * honestly shows Waiting / Connected. "Restore from backup file" reuses
- * the existing SAF backup import as a Secondary alternate in BOTH
- * states (2026-12-22 polish — backup is a real path, not a paired-only
- * afterthought). Revisit mode with no paired device gets a quiet Ghost
- * "Continue" so Step 4 (MCP) is always reachable; first launch relies on
- * the shell's top-right Skip and gets no duplicate button here.
+ * honestly shows Waiting / Connected. "Restore backup" reuses the
+ * existing SAF backup import as the equal-weight Secondary half of
+ * the action row (2026-12-22 maintainer request — side-by-side Pair
+ * + Restore backup, shorter labels; backup is a real path, not a
+ * paired-only afterthought). Revisit mode with no paired device gets
+ * a quiet Ghost "Continue" below the row so Step 4 (MCP) is always
+ * reachable; first launch relies on the shell's top-right Skip and
+ * gets no duplicate button here.
  */
 @Composable
 internal fun OnboardingSyncStep(
@@ -177,44 +181,50 @@ internal fun OnboardingSyncStep(
     }
 
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-    if (paired) {
+    // Primary + Restore backup side by side (2026-12-22 maintainer
+    // request): equal-weight row per the button-pair rule, shorter
+    // labels ("Pair" / "Restore backup"), the usual Primary (yellow)
+    // + Secondary (white) styling. Paired swaps Pair for Continue —
+    // same slot, same weight.
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+    ) {
+        if (paired) {
+            EssenciaButton(
+                label = "Continue",
+                modifier = Modifier.weight(1f),
+                variant = EssenciaButtonVariant.Primary,
+                onClick = onContinue,
+            )
+        } else {
+            EssenciaButton(
+                label = "Pair",
+                modifier = Modifier.weight(1f),
+                variant = EssenciaButtonVariant.Primary,
+                onClick = onOpenPairing,
+            )
+        }
+        EssenciaButton(
+            label = if (importing) "Importing…" else "Restore backup",
+            modifier = Modifier.weight(1f),
+            variant = EssenciaButtonVariant.Secondary,
+            enabled = !importing,
+            onClick = { importLauncher.launch(null) },
+        )
+    }
+    // Revisit mode has no top-right Skip (only Close), so an unpaired
+    // revisit user needs a quiet in-step Continue to reach Step 4
+    // (MCP). First launch keeps the shell Skip — no duplicate here.
+    if (revisit && !paired) {
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
         EssenciaButton(
             label = "Continue",
             modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Primary,
+            variant = EssenciaButtonVariant.Ghost,
             onClick = onContinue,
         )
-    } else {
-        EssenciaButton(
-            label = "Pair with desktop or phone",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Primary,
-            onClick = onOpenPairing,
-        )
-        // Revisit mode has no top-right Skip (only Close), so an unpaired
-        // revisit user needs a quiet in-step Continue to reach Step 4
-        // (MCP). First launch keeps the shell Skip — no duplicate here.
-        if (revisit) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-            EssenciaButton(
-                label = "Continue",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Ghost,
-                onClick = onContinue,
-            )
-        }
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-    // Backup restore is a real alternate path in both states
-    // (2026-12-22 polish): Secondary always — never demoted to Ghost
-    // once paired, so it reads as a first-class option next to Pair.
-    EssenciaButton(
-        label = if (importing) "Importing…" else "Restore from backup file",
-        modifier = Modifier.fillMaxWidth(),
-        variant = EssenciaButtonVariant.Secondary,
-        enabled = !importing,
-        onClick = { importLauncher.launch(null) },
-    )
     importResult?.let { result ->
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsMonoPanel(result)

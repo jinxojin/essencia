@@ -459,6 +459,46 @@ internal fun SettingsLocalApiPage() {
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         EssenciaDivider()
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+        // Overview above the scopes (2026-12-22 maintainer request):
+        // one live at-a-glance readout — server state, reach, port,
+        // and the committed scope set — so the picture is verifiable
+        // before/after toggling scopes. Honest values only: the
+        // running server's committed scopes ride status.scopes.
+        Text(
+            text = "Overview",
+            color = EssenciaTheme.colors.textPrimary,
+            fontSize = EssenciaTypeSizes.body,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        SettingsMonoPanel(
+            buildString {
+                appendLine(
+                    "Server   " + when {
+                        status.running -> "listening"
+                        status.starting -> "starting"
+                        else -> "stopped"
+                    },
+                )
+                appendLine(
+                    "Reach    " + if (isLan) "LAN / Tailscale" else "Loopback",
+                )
+                appendLine("Port     ${settings.port}")
+                append(
+                    "Scopes   " + if (status.running) {
+                        status.scopes.joinToString(" · ") { it.uppercase() }
+                            .ifBlank { "READ" }
+                    } else {
+                        LocalApiRules.scopeChipLabel(
+                            settings.writeEnabled,
+                            settings.updateEnabled,
+                            settings.deleteEnabled,
+                        )
+                    },
+                )
+            },
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         Text(
             text = "Permissions",
             color = EssenciaTheme.colors.textPrimary,

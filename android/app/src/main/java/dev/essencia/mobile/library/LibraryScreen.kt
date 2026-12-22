@@ -1,5 +1,6 @@
 package dev.essencia.mobile.library
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -118,6 +119,19 @@ fun LibraryScreen(
     var renameName by remember { mutableStateOf("") }
     // The collection whose Markdown share sheet is open (2026-12-21).
     var shareCollection by remember { mutableStateOf<CollectionFfi?>(null) }
+    // System Back inside the Collections sub-tab (2026-12-22 bug):
+    // walking back used to exit the app because no BackHandler owned
+    // the sub-tab state. First Back leaves a picked collection (back
+    // to the list), the next Back leaves the sub-tab. Open modal
+    // sheets consume Back themselves (ModalBottomSheet), so they
+    // always win first.
+    BackHandler(enabled = showCollections && !showTrash) {
+        if (collectionId != null) {
+            collectionId = null
+        } else {
+            showCollections = false
+        }
+    }
     // Pill counts are workspace totals from the store (ADR-0076),
     // not counts of the pages loaded so far; fall back to the
     // loaded subset only before the first count load lands.
@@ -254,52 +268,27 @@ fun LibraryScreen(
                     },
                     compact = true,
                 )
-            }
-            // Collections sub-tab row (ADR-0079, moved 2026-12-14):
-            // ALL collections as toggle pills — manual filter by
-            // stored membership, smart by derived memberships
-            // (smartMembers) — name only (compact picker; live member
-            // counts live on the list rows from the workspace-wide
-            // collectionCounts), plus the create/manage pill. Shown
-            // only while the Collections sub-tab is active; hidden in
-            // Trash view.
-            if (showCollections && !showTrash) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                ) {
-                    collections.forEach { collection ->
+                // Share pill (moved 2026-12-22 from the removed
+                // second row): only while a collection is picked in
+                // the Collections sub-tab — opens its Markdown share
+                // sheet.
+                if (showCollections && !showTrash && collectionId != null) {
+                    collections.firstOrNull { it.id == collectionId }?.let { picked ->
                         EssenciaPill(
-                            label = collection.name,
-                            selected = collectionId == collection.id,
-                            onClick = {
-                                collectionId =
-                                    if (collectionId == collection.id) null else collection.id
-                            },
+                            label = "Share",
+                            selected = false,
+                            onClick = { shareCollection = picked },
                             compact = true,
                         )
                     }
-                    // Share pill (2026-12-21): only while a collection
-                    // is picked — opens its Markdown share sheet.
-                    collectionId?.let { pickedId ->
-                        collections.firstOrNull { it.id == pickedId }?.let { picked ->
-                            EssenciaPill(
-                                label = "Share",
-                                selected = false,
-                                onClick = { shareCollection = picked },
-                                compact = true,
-                            )
-                        }
-                    }
-                    EssenciaPill(
-                        label = "New collection",
-                        selected = false,
-                        onClick = { showCollectionSheet = true },
-                        compact = true,
-                    )
                 }
             }
+            // The second pill row (collection toggle pills + Share +
+            // New) was removed 2026-12-22 per maintainer request: the
+            // Collections list rows (tap = open) and the floating New
+            // button already cover browsing and creation, so the
+            // toggle row was redundant chrome. Share moved to the top
+            // row below (only while a collection is picked).
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         }
         if (showCollections && !showTrash && collectionId == null) {

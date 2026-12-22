@@ -61,37 +61,56 @@ import dev.essencia.mobile.localapi.LocalApiStore
 import dev.essencia.mobile.setup.SettingsCardDescription
 import dev.essencia.mobile.setup.SettingsCardTitle
 import dev.essencia.mobile.setup.SettingsMonoPanel
+import dev.essencia.mobile.setup.SettingsSwitchSection
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 
-/** Pure auto-finish rule (2026-12-22 polish): fires only when this step
- *  started the server AND a client that was not already connected at
- *  mount connects. The mount baseline [initialClientAtMs] (null when no
- *  client was seen yet) guarantees a stale [lastConnectedClient] in
+/** Pure auto-finish rule (2026-12-22 polish; amended same day for
+ *  onboarding scope picking): fires only when this step started the
+ *  server AND a client that was not already connected at mount
+ *  connects AND the owner applied a scope selection ([scopesApplied] —
+ *  the Permissions box is the step's decision point, so an auto-exit
+ *  never skips it). The mount baseline [initialClientAtMs] (null when
+ *  no client was seen yet) guarantees a stale [lastConnectedClient] in
  *  revisit mode never triggers an immediate exit — only a strictly new
  *  connection timestamp counts. */
 internal fun shouldAutoFinishMcp(
     startedInOnboarding: Boolean,
     initialClientAtMs: Long?,
     currentClientAtMs: Long?,
+    scopesApplied: Boolean,
 ): Boolean {
     if (!startedInOnboarding || currentClientAtMs == null) return false
+    if (!scopesApplied) return false
     return initialClientAtMs == null || currentClientAtMs != initialClientAtMs
 }
 
+/** Permissions-box visibility (2026-12-22 maintainer decision,
+ *  amends ADR-0108 phase 4): the scope-selection box appears only
+ *  once the MCP server is running AND a client has connected
+ *  successfully — never before, so the initial read-only state stays
+ *  the only surface until a real client is authenticated. */
+internal fun shouldShowMcpPermissions(
+    serverRunning: Boolean,
+    clientConnected: Boolean,
+): Boolean = serverRunning && clientConnected
+
 /**
- * Step 4 — Local API / MCP (ADR-0108 phase 4): explicitly optional. The
- * server runs read-only — the start intent carries EXTRA_READ_ONLY, so
- * the persisted ADR-0106 scope flags are never mutated from the tour (a
- * revisit owner's enabled scopes stay untouched). Bind pills pick
- * loopback vs LAN for this start only; the URL/token copy pair and the
- * live "clients seen" badge ([LocalApiStateHolder] client activity) are
- * the honest surface. Finish is the step's one Execute; the shell's exit
- * safety stops a server this step started when no client ever connected.
- * A fresh authenticated client on a server this step started auto-finishes
- * the tour ~1.5 s after a confirmation toast (2026-12-22 polish, see
- * [shouldAutoFinishMcp]).
+ * Step 4 — Local API / MCP (ADR-0108 phase 4, amended 2026-12-22):
+ * explicitly optional. The server starts read-only (EXTRA_READ_ONLY) —
+ * bind pills pick loopback vs LAN for this start only, and the URL/token
+ * copy pair plus the live "clients seen" badge ([LocalApiStateHolder]
+ * client activity) are the honest surface. Once a client has connected
+ * successfully ([shouldShowMcpPermissions]), the page refreshes: the
+ * initial read-only card is replaced by a Permissions box — the
+ * ADR-0106 scope toggles (Write/Update/Delete). Selections persist to
+ * the owner's flags and restart the server in place with the chosen
+ * scopes; until then the running server stays read-only. Finish is the
+ * step's one Execute; the shell's exit safety stops a server this step
+ * started when no client ever connected. A fresh authenticated client
+ * on a server this step started auto-finishes the tour ~1.5 s after a
+ * confirmation toast (2026-12-22 polish, see [shouldAutoFinishMcp]).
  */
 @Composable
 internal fun OnboardingMcpStep(
@@ -103,13 +122,24 @@ internal fun OnboardingMcpStep(
     val clipboard = LocalClipboardManager.current
     val status by LocalApiStateHolder.status.collectAsState()
     val store = remember(context) { LocalApiStore(context) }
-    // Read-only use of the persisted config: the tour never writes it.
+    // Read-only use of the persisted config until a scope toggle applies.
     val settings = remember { store.loadSettings() }
     var bindMode by remember { mutableStateOf(settings.bindMode) }
+    // Scope toggles in the Permissions box: seeded from the persisted
+    // ADR-0106 flags; a toggle persists the new set and restarts the
+    // server without EXTRA_READ_ONLY so the choice applies at once.
+    var scopeWrite by remember { mutableStateOf(settings.writeEnabled) }
+    var scopeUpdate by remember { mutableStateOf(settings.updateEnabled) }
+    var scopeDelete by remember { mutableStateOf(settings.deleteEnabled) }
+    var scopesApplied by remember { mutableStateOf(false) }
     var token by remember { mutableStateOf(store.loadToken()) }
     var localAddresses by remember { mutableStateOf(emptyList<LocalApiRules.DetectedIpv4>()) }
     var resumeTick by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val permissionsVisible = shouldShowMcpPermissions(
+        serverRunning = status.running || status.starting,
+        clientConnected = status.lastConnectedClient != null,
+    )
 
     // Zero-permission host discovery refreshes on resume and bind-mode
     // changes; failure degrades honestly to the clear placeholder.
@@ -141,12 +171,13 @@ internal fun OnboardingMcpStep(
     // (tools/list right after initialize) cannot cancel the 1.5 s timer.
     val initialClientAtMs = remember { status.lastConnectedClient?.connectedAtMs }
     var autoFinished by remember { mutableStateOf(false) }
-    LaunchedEffect(status.lastConnectedClient) {
+    LaunchedEffect(status.lastConnectedClient, scopesApplied) {
         if (!autoFinished &&
             shouldAutoFinishMcp(
                 mcpStarted.value,
                 initialClientAtMs,
                 status.lastConnectedClient?.connectedAtMs,
+                scopesApplied,
             )
         ) {
             autoFinished = true
@@ -162,7 +193,7 @@ internal fun OnboardingMcpStep(
         ActivityResultContracts.RequestPermission(),
     ) { /* no dead end: the server runs regardless */ }
 
-    fun startServer() {
+    fun startServer(readOnly: Boolean = true) {
         mcpStarted.value = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
@@ -176,8 +207,28 @@ internal fun OnboardingMcpStep(
             context,
             Intent(context, LocalApiService::class.java)
                 .putExtra(LocalApiService.EXTRA_BIND_MODE, bindMode.name)
-                .putExtra(LocalApiService.EXTRA_READ_ONLY, true),
+                .putExtra(LocalApiService.EXTRA_READ_ONLY, readOnly),
         )
+    }
+
+    /** Scope toggle apply (2026-12-22): persist the chosen ADR-0106
+     *  flags and restart the server without EXTRA_READ_ONLY so the
+     *  selection applies immediately. Bind mode/port stay untouched in
+     *  storage — the bind pill is a start-only override. */
+    fun setScope(write: Boolean, update: Boolean, delete: Boolean) {
+        scopeWrite = write
+        scopeUpdate = update
+        scopeDelete = delete
+        scopesApplied = true
+        store.saveSettings(
+            settings.copy(
+                writeEnabled = write,
+                updateEnabled = update,
+                deleteEnabled = delete,
+            ),
+        )
+        if (status.running || status.starting) startServer(readOnly = false)
+        AppToasts.notify(context, "Permissions updated — server restarted")
     }
 
     fun stopServer() {
@@ -196,9 +247,10 @@ internal fun OnboardingMcpStep(
 
     fun setBindMode(mode: LocalApiBindMode) {
         bindMode = mode
-        // A running server restarts in place with the new bind, still
-        // read-only; the persisted config is untouched either way.
-        if (status.running || status.starting) startServer()
+        // A running server restarts in place with the new bind; an
+        // already-applied scope selection survives the restart
+        // (readOnly flips off), otherwise the start stays read-only.
+        if (status.running || status.starting) startServer(readOnly = !scopesApplied)
     }
 
     val isLan = bindMode == LocalApiBindMode.LAN
@@ -212,7 +264,11 @@ internal fun OnboardingMcpStep(
     val agentPrompt = LocalApiRules.agentSetupPrompt(
         endpointUrl = endpointUrl,
         port = settings.port,
-        scopesLabel = LocalApiRules.scopeChipLabel(false, false, false),
+        scopesLabel = if (scopesApplied) {
+            LocalApiRules.scopeChipLabel(scopeWrite, scopeUpdate, scopeDelete)
+        } else {
+            LocalApiRules.scopeChipLabel(false, false, false)
+        },
         isLan = isLan,
     )
 
@@ -221,13 +277,87 @@ internal fun OnboardingMcpStep(
     SettingsCardTitle("Local API (MCP)")
     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
     SettingsCardDescription(
-        "Serve your vault to MCP clients and local tools. This step " +
-            "runs a read-only server — clients can read, never create, " +
-            "change, or delete.",
+        if (permissionsVisible) {
+            "A client is connected. Choose what it may do in your vault — " +
+                "the server restarts with the selected scopes."
+        } else {
+            "Serve your vault to MCP clients and local tools. This step " +
+                "runs a read-only server — clients can read, never create, " +
+                "change, or delete."
+        },
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
 
-    EssenciaCard(padding = EssenciaSpacing.md) {
+    if (permissionsVisible) {
+        // Permissions box (2026-12-22 maintainer decision, amends
+        // ADR-0108 phase 4): visible only after a client connected
+        // successfully — the initial read-only card leaves and this
+        // box takes its place. Toggles persist and restart in place.
+        EssenciaCard(padding = EssenciaSpacing.md) {
+            Text(
+                text = "Permissions",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            Text(
+                text = LocalApiRules.scopeSummary(scopeWrite, scopeUpdate, scopeDelete),
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            // ADR-0106 LAN+mutable warning, mirrored from Settings:
+            // the one combination that lets network devices act on
+            // the vault — say so while it is live.
+            if (isLan && !LocalApiRules.isReadOnly(scopeWrite, scopeUpdate, scopeDelete)) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                EssenciaBanner(
+                    message = "LAN bind with mutable scopes is on: devices " +
+                        "on the network can create, change, or delete vault " +
+                        "data with the token. Switch bind to Loopback or " +
+                        "turn a scope off to lock it down.",
+                    tone = EssenciaBannerTone.Warning,
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            SettingsSwitchSection(
+                title = "Write",
+                description = "Let clients create captures, tasks, and collections.",
+                checked = scopeWrite,
+                enabled = !status.starting,
+                onCheckedChange = { checked ->
+                    setScope(write = checked, update = scopeUpdate, delete = scopeDelete)
+                },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaDivider()
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            SettingsSwitchSection(
+                title = "Update",
+                description = "Let clients patch captures and tasks, rename " +
+                    "collections, and restore from Trash.",
+                checked = scopeUpdate,
+                enabled = !status.starting,
+                onCheckedChange = { checked ->
+                    setScope(write = scopeWrite, update = checked, delete = scopeDelete)
+                },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaDivider()
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            SettingsSwitchSection(
+                title = "Delete",
+                description = "Let clients move captures to Trash and " +
+                    "tombstone tasks and collections.",
+                checked = scopeDelete,
+                enabled = !status.starting,
+                onCheckedChange = { checked ->
+                    setScope(write = scopeWrite, update = scopeUpdate, delete = checked)
+                },
+            )
+        }
+    } else {
+        EssenciaCard(padding = EssenciaSpacing.md) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -318,6 +448,7 @@ internal fun OnboardingMcpStep(
             EssenciaStatusChip(
                 label = "CLIENT: ${client.clientName} · ${client.surface}",
             )
+        }
         }
     }
 

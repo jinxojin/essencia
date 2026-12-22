@@ -169,7 +169,7 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 
 ## 4. Feedback & sync (`components/Feedback.kt`)
 
-- **`EssenciaBanner(message, tone = Neutral, copyText?, onDismiss?)`** —
+- **`EssenciaBanner(message, tone = Neutral, copyText?, onDismiss?, action?)`** —
   Honest status/error banner (`Neutral`, `Warning`, `Error`). Since
   2026-12-15 all feedback floats via `AppToasts` below; this inline
   banner survives only for the startup/loading placeholder (a
@@ -179,7 +179,13 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   muted close × (48dp hit area, "Close" semantics) renders at the
   message row's right end — wired only on the scaffold banner, whose
   notices are never auto-cleared (ADR-0068); in-screen banners omit it
-  and leave with their screen. Processing completion never uses this
+  and leave with their screen. `action` (2026-12-22) renders a
+  caller-supplied control row between the message and Copy — the
+  floating engine-fallback banner keeps side-by-side text actions
+  inside the same banner ("Use llama.cpp (Stable)" Primary at
+  weight 1.5 + "Close" Ghost at 1.0, the documented unequal-pair
+  exception) and omits the × in favour of the text Close.
+  Processing completion never uses this
   banner (silent, ADR-0067).
 - **`AppToasts` / `AppToastHost()`** — Global floating toast
   (2026-12-15): one card just above the dock in the scaffold —

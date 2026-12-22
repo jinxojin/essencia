@@ -69,7 +69,13 @@ enum class EssenciaBannerTone {
  * the message row's right end (48dp target, "Dismiss" label); the
  * caller owns clearing the underlying state. The scaffold banner
  * passes it because its notices are never auto-cleared (ADR-0068);
- * in-screen banners omit it and leave with their screen.
+ * in-screen banners omit it and leave with their screen. [action]
+ * (2026-12-22) renders a caller-supplied control row between the
+ * message and Copy — the floating engine-fallback banner keeps its
+ * side-by-side text actions inside the same banner: "Use llama.cpp
+ * (Stable)" Primary at weight 1.5 and "Close" Ghost at 1.0 (the
+ * documented unequal-pair exception); that banner omits the × in
+ * favour of the text Close.
  */
 @Composable
 fun EssenciaBanner(
@@ -78,6 +84,7 @@ fun EssenciaBanner(
     tone: EssenciaBannerTone = EssenciaBannerTone.Neutral,
     copyText: String? = null,
     onDismiss: (() -> Unit)? = null,
+    action: (@Composable () -> Unit)? = null,
 ) {
     val colors = EssenciaTheme.colors
     val clipboard = LocalClipboardManager.current
@@ -134,6 +141,10 @@ fun EssenciaBanner(
                     )
                 }
             }
+        }
+        if (action != null) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            action()
         }
         EssenciaButton(
             label = "Copy",

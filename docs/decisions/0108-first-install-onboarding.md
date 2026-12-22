@@ -115,3 +115,20 @@ Repo facts verified while writing this ADR:
   keeps its exact signature.
 - Zero new crates.io dependencies; no secrets, private IPs, or home
   paths enter the code or tests.
+## Amendment (2026-12-22): onboarding scope selection
+
+Maintainer decision from the 2026-12-22 capture review: scope picking
+lives in this tour's MCP step, but only after the MCP server has
+connected successfully — `shouldShowMcpPermissions(serverRunning,
+clientConnected)` gates a Permissions box (the ADR-0106 write/update/
+delete toggles) behind both a running server AND an authenticated
+client. On connection the page refreshes: the initial read-only card
+leaves and the Permissions box takes its place. A selection persists
+to the owner's ADR-0106 flags and restarts the running server in place
+without `EXTRA_READ_ONLY`; until a selection is applied the server
+stays read-only. Auto-finish (`shouldAutoFinishMcp`) now also requires
+`scopesApplied`, so the automatic exit never skips the box. This
+amends the phase-4 default that the tour never mutates persisted scope
+flags: mutation now requires an explicit owner tap in that box, and
+the Settings > Local API page keeps the same toggles as the owner
+surface.
