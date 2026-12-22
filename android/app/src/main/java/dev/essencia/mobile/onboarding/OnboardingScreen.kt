@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import dev.essencia.mobile.R
+import dev.essencia.mobile.components.AppToastHost
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
@@ -129,11 +131,15 @@ internal fun OnboardingScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = EssenciaSpacing.md),
-    ) {
+    // Root Box lets the floating AppToastHost overlay the tour:
+    // ScaffoldScreen returns early for Onboarding before its own host,
+    // so without this host here AppToasts.show() would never render.
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = EssenciaSpacing.md),
+        ) {
         // Step bar: 4-segment indicator + Skip (first launch, all steps)
         // / Close (revisit mode). The Row is pinned at the 48.dp
         // touch-target height so the bar never stretches or collapses
@@ -219,6 +225,13 @@ internal fun OnboardingScreen(
             // Thumb-zone clearance below the last CTA.
             Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
         }
+        }
+        AppToastHost(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = EssenciaSpacing.md, vertical = EssenciaSpacing.md),
+        )
     }
 }
 

@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -40,8 +41,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.essencia.mobile.components.EssenciaBanner
-import dev.essencia.mobile.components.EssenciaBannerTone
+import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
@@ -203,6 +203,57 @@ internal fun OnboardingModelStep(
         litertImports = models.litertImports,
         installedCatalogIds = models.installedIds,
     )
+    // Floating dismissible warnings (2026-12-22 polish): model-role
+    // compatibility and low free-space warnings ride the floating
+    // AppToasts pill instead of clunky inline banners. Dismissing hides
+    // a warning until its condition clears and returns.
+    val lowSpaceWarning = hardware?.let { profile ->
+        val selectedBytes = when (tier) {
+            OnboardingTier.LITE -> litePack?.totalSizeBytes
+            OnboardingTier.STANDARD -> standardBytes
+            null -> null
+        }
+        if (profile.freeStorageBytes > 0 && selectedBytes != null &&
+            profile.freeStorageBytes < selectedBytes && !tierAlreadyInstalled
+        ) {
+            "Only ${formatBytes(profile.freeStorageBytes)} free — " +
+                "${formatModelSize(selectedBytes)} needed for this tier."
+        } else {
+            null
+        }
+    }
+    val activeWarnings = buildList {
+        if (hasCustomImports) addAll(customStatus.warnings)
+        if (lowSpaceWarning != null) add(lowSpaceWarning)
+    }
+    var dismissedWarnings by remember { mutableStateOf(emptySet<String>()) }
+    var lastShownWarning by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(activeWarnings, dismissedWarnings) {
+        val stillActiveDismissed = dismissedWarnings.intersect(activeWarnings.toSet())
+        if (stillActiveDismissed != dismissedWarnings) {
+            dismissedWarnings = stillActiveDismissed
+        }
+        val next = activeWarnings.firstOrNull { it !in stillActiveDismissed }
+        val prev = lastShownWarning
+        if (next == null) {
+            if (prev != null) {
+                AppToasts.hide(prev)
+                lastShownWarning = null
+            }
+        } else if (next != prev) {
+            if (prev != null) AppToasts.hide(prev)
+            lastShownWarning = next
+            AppToasts.show(next) {
+                dismissedWarnings = dismissedWarnings + next
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            lastShownWarning?.let { AppToasts.hide(it) }
+        }
+    }
+
     ImportCard(
         enabled = !downloadBusy,
         selectable = hasCustomImports,
@@ -229,21 +280,6 @@ internal fun OnboardingModelStep(
                     "downloads use mobile data.",
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
-            )
-        }
-        val selectedBytes = when (tier) {
-            OnboardingTier.LITE -> litePack?.totalSizeBytes
-            OnboardingTier.STANDARD -> standardBytes
-            null -> null
-        }
-        if (profile.freeStorageBytes > 0 && selectedBytes != null &&
-            profile.freeStorageBytes < selectedBytes && !tierAlreadyInstalled
-        ) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaBanner(
-                message = "Only ${formatBytes(profile.freeStorageBytes)} free — " +
-                    "${formatModelSize(selectedBytes)} needed for this tier.",
-                tone = EssenciaBannerTone.Warning,
             )
         }
     }
@@ -558,13 +594,6 @@ private fun ImportCard(
                         )
                     }
                 }
-            }
-            status.warnings.forEach { warning ->
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaBanner(
-                    message = warning,
-                    tone = EssenciaBannerTone.Warning,
-                )
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             EssenciaButton(
