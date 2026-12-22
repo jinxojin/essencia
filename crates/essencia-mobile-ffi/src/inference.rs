@@ -291,6 +291,307 @@ impl std::fmt::Display for InferenceFfiError {
 
 impl std::error::Error for InferenceFfiError {}
 
+/// Embedding model family for the GGUF embedder (ADR-0109 §2); mirrors
+/// `essencia_inference::EmbeddingProfile` across the UniFFI boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum EmbeddingProfileFfi {
+    /// `multilingual-e5-small` family (`query: ` / `passage: ` prefixes).
+    E5,
+    /// EmbeddingGemma family (`task: search result | query: ` /
+    /// `title: none | text: ` prefixes).
+    EmbeddingGemma,
+}
+
+impl From<EmbeddingProfileFfi> for essencia_inference::EmbeddingProfile {
+    fn from(profile: EmbeddingProfileFfi) -> Self {
+        match profile {
+            EmbeddingProfileFfi::E5 => Self::E5,
+            EmbeddingProfileFfi::EmbeddingGemma => Self::EmbeddingGemma,
+        }
+    }
+}
+
+/// Embeds one text with the optional GGUF embedder (ADR-0109 §2): applies
+/// the profile's asymmetric query/document prefix, truncates to
+/// `target_dims`, and L2-normalizes. `threads` clamps to 1..=16 inside the
+/// runner. The text never reaches logs or errors (secret-free contract);
+/// a missing model file, a pure build, or an engine panic all surface as an
+/// honest [`InferenceFfiError::Failure`] so hybrid search can fall back to
+/// expanded FTS5 — a vector is never fabricated.
+#[uniffi::export]
+pub fn embed_text(
+    model_path: String,
+    profile: EmbeddingProfileFfi,
+    is_query: bool,
+    text: String,
+    target_dims: u32,
+    threads: u32,
+) -> Result<Vec<f32>, InferenceFfiError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_embed(&model_path, profile, is_query, &text, target_dims, threads)
+    }))
+    .unwrap_or_else(|_| {
+        Err(InferenceFfiError::Failure {
+            text: "embedding engine panicked".to_string(),
+        })
+    })
+}
+
+#[cfg(feature = "native")]
+fn run_embed(
+    model_path: &str,
+    profile: EmbeddingProfileFfi,
+    is_query: bool,
+    text: &str,
+    target_dims: u32,
+    threads: u32,
+) -> Result<Vec<f32>, InferenceFfiError> {
+    essencia_inference::native_embed::embed_text(
+        model_path,
+        profile.into(),
+        is_query,
+        text,
+        target_dims as usize,
+        threads as i32,
+    )
+    .map_err(|err| InferenceFfiError::Failure {
+        text: err.to_string(),
+    })
+}
+
+#[cfg(not(feature = "native"))]
+fn run_embed(
+    model_path: &str,
+    profile: EmbeddingProfileFfi,
+    is_query: bool,
+    text: &str,
+    target_dims: u32,
+    threads: u32,
+) -> Result<Vec<f32>, InferenceFfiError> {
+    let _ = (model_path, profile, is_query, text, target_dims, threads);
+    Err(InferenceFfiError::Failure {
+        text: "native embedding engine not compiled into this build".to_string(),
+    })
+}
+
+/// Drops the resident embedding model, freeing RAM for the next engine
+/// (ADR-0109 §4 handoff). No-op in pure builds; never fails.
+#[uniffi::export]
+pub fn unload_embedding_engine() {
+    #[cfg(feature = "native")]
+    essencia_inference::native_embed::unload_embedding_engine();
+}
+
+/// One prior question/answer pair of the ephemeral Ask Vault session
+/// (ADR-0109 §5; local-only, never synced). Mirrors
+/// `essencia_inference::AskTurn` across the UniFFI boundary.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct AskTurnFfi {
+    pub question: String,
+    pub answer: String,
+}
+
+/// One retrieved capture as a grounded Ask context block: `[n] Title
+/// (date)` plus its text. Mirrors `essencia_inference::AskCaptureContext`.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct AskCaptureContextFfi {
+    pub title: String,
+    pub date: Option<String>,
+    pub text: String,
+}
+
+/// One retrieved task as a grounded Ask context block: `[Tn] Title
+/// (due ...)`. Mirrors `essencia_inference::AskTaskContext`.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct AskTaskContextFfi {
+    pub title: String,
+    pub due: Option<String>,
+}
+
+/// The rendered grounded Ask prompt (system grounding rules + the
+/// budgeted user turn). Mirrors `essencia_inference::AskPrompt`.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct AskPromptFfi {
+    pub system_prompt: String,
+    pub user_prompt: String,
+}
+
+/// Builds the grounded Ask Vault prompt (ADR-0109 §5) with the pure
+/// Rust budgeter: <= 5 captures (`[1]`..`[5]`), <= 5 tasks
+/// (`[T1]`..`[T5]`), the last 2 prior turns, UTF-8-safe truncation
+/// inside `max_context_chars` (pass [`essencia_inference`]'s Lite /
+/// Standard budgets). Pure on every build — no engine involved.
+#[uniffi::export]
+pub fn build_ask_prompt(
+    question: String,
+    captures: Vec<AskCaptureContextFfi>,
+    tasks: Vec<AskTaskContextFfi>,
+    turns: Vec<AskTurnFfi>,
+    max_context_chars: u32,
+) -> AskPromptFfi {
+    let captures: Vec<essencia_inference::AskCaptureContext> = captures
+        .into_iter()
+        .map(|capture| essencia_inference::AskCaptureContext {
+            title: capture.title,
+            date: capture.date,
+            text: capture.text,
+        })
+        .collect();
+    let tasks: Vec<essencia_inference::AskTaskContext> = tasks
+        .into_iter()
+        .map(|task| essencia_inference::AskTaskContext {
+            title: task.title,
+            due: task.due,
+        })
+        .collect();
+    let turns: Vec<essencia_inference::AskTurn> = turns
+        .into_iter()
+        .map(|turn| essencia_inference::AskTurn {
+            question: turn.question,
+            answer: turn.answer,
+        })
+        .collect();
+    let prompt = essencia_inference::build_ask_prompt(
+        &question,
+        &captures,
+        &tasks,
+        &turns,
+        max_context_chars as usize,
+    );
+    AskPromptFfi {
+        system_prompt: prompt.system_prompt,
+        user_prompt: prompt.user_prompt,
+    }
+}
+
+/// Inline `[n]` citations of one reply (ADR-0109 §5 Sources chips):
+/// unique, ascending, only `1..=max_index`; `[Tn]` task citations and
+/// out-of-range numbers never enter the list. Pure on every build.
+#[uniffi::export]
+pub fn extract_cited_indices(reply: String, max_index: u32) -> Vec<u32> {
+    essencia_inference::extract_cited_indices(&reply, max_index as usize)
+        .into_iter()
+        .map(|index| index as u32)
+        .collect()
+}
+
+/// Whether the question carries a temporal/due hint (ADR-0109 §5):
+/// the shell merges upcoming tasks into the retrieval when true. Pure
+/// on every build; word-boundary matched (no compound false positives).
+#[uniffi::export]
+pub fn has_temporal_hint(question: String) -> bool {
+    essencia_inference::has_temporal_hint(&question)
+}
+
+/// Shell-side token sink for [`stream_ask_llama`]: called per decoded
+/// text piece on the engine thread — never block inside it. Returning
+/// `false` cancels the rest of the stream; generation halts cleanly
+/// and returns the partial text (cancellation is never an error).
+#[uniffi::export(with_foreign)]
+pub trait AskTokenCallback: Send + Sync {
+    /// One decoded text piece; `false` stops the stream.
+    fn on_token(&self, piece: String) -> bool;
+}
+
+/// Streams one grounded Ask Vault turn on the linked llama.cpp engine
+/// (ADR-0109 §5): renders the ChatML prompt (thinking off, matching the
+/// LiteRT bridge's pinned `enableThinking = false`), reuses the
+/// resident engine cache, and pushes each token through [AskTokenCallback].
+/// A mid-stream `false` returns the partial text as `Ok`; engine failure
+/// and pure builds surface as an honest [`InferenceFfiError::Failure`] —
+/// an answer is never fabricated. The question/answer text never reaches
+/// logs or errors (secret-free contract).
+/// Runtime knobs for one [`stream_ask_llama`] call (`0` falls back to
+/// `LlamaConfig::default()` so calibrated split-thread configs flow
+/// cleanly across UniFFI without `too_many_arguments`).
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct AskRuntimeConfigFfi {
+    pub threads: u32,
+    pub threads_batch: u32,
+    pub n_ctx: u32,
+    pub max_tokens: u32,
+    pub temperature: f32,
+}
+
+#[uniffi::export]
+pub fn stream_ask_llama(
+    model_path: String,
+    system_prompt: String,
+    user_prompt: String,
+    config: AskRuntimeConfigFfi,
+    callback: Arc<dyn AskTokenCallback>,
+) -> Result<String, InferenceFfiError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_stream_ask(&model_path, &system_prompt, &user_prompt, config, &callback)
+    }))
+    .unwrap_or_else(|_| {
+        Err(InferenceFfiError::Failure {
+            text: "ask engine panicked".to_string(),
+        })
+    })
+}
+
+#[cfg(feature = "native")]
+fn run_stream_ask(
+    model_path: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    config: AskRuntimeConfigFfi,
+    callback: &Arc<dyn AskTokenCallback>,
+) -> Result<String, InferenceFfiError> {
+    let prompt = essencia_inference::prompt::build_chat_prompt_with_reasoning(
+        system_prompt,
+        user_prompt,
+        false,
+        false,
+    );
+    let defaults = essencia_inference::native_llama::LlamaConfig::default();
+    let llama_config = essencia_inference::native_llama::LlamaConfig {
+        threads: if config.threads == 0 {
+            defaults.threads
+        } else {
+            config.threads
+        },
+        threads_batch: if config.threads_batch == 0 {
+            defaults.threads_batch
+        } else {
+            config.threads_batch
+        },
+        n_ctx: if config.n_ctx == 0 {
+            defaults.n_ctx
+        } else {
+            config.n_ctx
+        },
+        max_tokens: config.max_tokens.max(1),
+        ..defaults
+    };
+    let mut bridge = |piece: &str| callback.on_token(piece.to_owned());
+    essencia_inference::native_llama::stream_text_with_callback(
+        model_path,
+        &prompt,
+        &llama_config,
+        config.temperature,
+        &mut bridge,
+    )
+    .map_err(|err| InferenceFfiError::Failure {
+        text: err.to_string(),
+    })
+}
+
+#[cfg(not(feature = "native"))]
+fn run_stream_ask(
+    model_path: &str,
+    system_prompt: &str,
+    user_prompt: &str,
+    config: AskRuntimeConfigFfi,
+    callback: &Arc<dyn AskTokenCallback>,
+) -> Result<String, InferenceFfiError> {
+    let _ = (model_path, system_prompt, user_prompt, config, callback);
+    Err(InferenceFfiError::Failure {
+        text: "native ask engine not compiled into this build".to_string(),
+    })
+}
+
 /// Kotlin-hosted text engine (experimental LiteRT-LM bridge): the
 /// shell implements this foreign trait over its LiteRT-LM driver.
 /// Every prompt stage (vision gate, extraction, retries) still runs
@@ -500,6 +801,102 @@ mod tests {
             "/nonexistent/speech.bin".to_string(),
         );
         warm_engine_paths("", "");
+    }
+
+    /// ADR-0109 §2: the embedding bridge fails honestly when the model
+    /// file is missing (and, in pure builds, when no native engine is
+    /// compiled) — it never fabricates a vector, so hybrid search can
+    /// fall back to expanded FTS5. Also proves the unload hook is a safe
+    /// no-op on both sides.
+    #[test]
+    fn embed_text_missing_model_fails_honestly() {
+        unload_embedding_engine();
+        let result = embed_text(
+            "/nonexistent/embedding.gguf".to_string(),
+            EmbeddingProfileFfi::E5,
+            false,
+            "root canal filling".to_string(),
+            256,
+            4,
+        );
+        assert!(result.is_err());
+        let failure = result.err().unwrap();
+        assert!(!failure.to_string().is_empty());
+    }
+
+    /// ADR-0109 §5: the grounded prompt bridge is pure — the same
+    /// budget and grounding contract on every build, no engine needed.
+    #[test]
+    fn build_ask_prompt_bridge_is_pure_and_grounded() {
+        let prompt = build_ask_prompt(
+            "What did I note about the dentist?".to_string(),
+            vec![AskCaptureContextFfi {
+                title: "Root canal".to_string(),
+                date: Some("2026-12-20".to_string()),
+                text: "Filling scheduled Tuesday".to_string(),
+            }],
+            vec![AskTaskContextFfi {
+                title: "Call clinic".to_string(),
+                due: None,
+            }],
+            vec![],
+            6_400,
+        );
+        assert!(
+            prompt
+                .system_prompt
+                .contains("ONLY the numbered vault items")
+        );
+        assert!(prompt.user_prompt.contains("[1] Root canal (2026-12-20)"));
+        assert!(prompt.user_prompt.contains("[T1] Call clinic"));
+        assert!(
+            prompt
+                .user_prompt
+                .contains("Question: What did I note about the dentist?")
+        );
+    }
+
+    /// ADR-0109 §5: the citation and temporal-hint bridges mirror the
+    /// pure Rust semantics exactly (bounds, dedupe, word boundaries).
+    #[test]
+    fn citation_and_temporal_bridges_match_pure_semantics() {
+        assert_eq!(
+            extract_cited_indices("Yes [1] and [2], again [1] and [9]".to_string(), 5),
+            vec![1, 2]
+        );
+        assert!(has_temporal_hint("what is due tomorrow".to_string()));
+        assert!(!has_temporal_hint("validate the form".to_string()));
+    }
+
+    struct NoopTokenCallback;
+
+    impl AskTokenCallback for NoopTokenCallback {
+        fn on_token(&self, _piece: String) -> bool {
+            true
+        }
+    }
+
+    /// ADR-0109 §5: the streaming bridge fails honestly without a model
+    /// file (and in pure builds without the native engine) — it never
+    /// fabricates answer text.
+    #[test]
+    fn stream_ask_llama_missing_model_fails_honestly() {
+        let result = stream_ask_llama(
+            "/nonexistent/ask.gguf".to_string(),
+            "SYS".to_string(),
+            "USER".to_string(),
+            AskRuntimeConfigFfi {
+                threads: 2,
+                threads_batch: 4,
+                n_ctx: 2048,
+                max_tokens: 64,
+                temperature: 0.1,
+            },
+            Arc::new(NoopTokenCallback),
+        );
+        assert!(result.is_err());
+        let failure = result.err().unwrap();
+        assert!(!failure.to_string().is_empty());
     }
 
     /// Slice-4 host proof: the bridge dlopens the whisper facade

@@ -11,11 +11,15 @@
 //! deterministic fallback honestly — real titles/due extraction,
 //! never fake AI output. `essencia-core` stays pure and unaffected.
 
+pub mod ask;
 pub mod bench;
 pub mod datetime;
+pub mod embed;
 pub mod extraction;
 #[cfg(any(feature = "native-llama", feature = "native-whisper"))]
 pub mod native_backend;
+#[cfg(feature = "native-llama")]
+pub mod native_embed;
 #[cfg(feature = "native-llama")]
 pub mod native_llama;
 #[cfg(feature = "native-whisper")]
@@ -25,7 +29,13 @@ mod postprocess;
 pub mod prompt;
 pub mod wav;
 
+pub use ask::{
+    ASK_CONTEXT_CHARS_LITE, ASK_CONTEXT_CHARS_STANDARD, ASK_SYSTEM_PROMPT, AskCaptureContext,
+    AskPrompt, AskTaskContext, AskTurn, build_ask_prompt, extract_cited_indices, has_temporal_hint,
+};
 pub use bench::{BackendBench, BackendKind, BenchConfig, choose_config};
+
+pub use embed::{EmbeddingProfile, finalize_embedding, format_embedding_input};
 
 pub use extraction::{
     ExtractedTaskCandidate, InferenceError, LlmExtraction, NO_SPEECH_SUMMARY, NO_SPEECH_TITLE,

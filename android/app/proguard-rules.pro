@@ -2,8 +2,9 @@
 # UniFFI loads libessencia_core.so via JNA-style System.loadLibrary in the
 # generated bindings; keep the generated package and JNA entry points.
 # This also covers every generated `with_foreign` callback class
-# (ExternalLlmDriver, LocalApiMutationObserver, LocalApiClientObserver +
-# their Rust-side callback wrappers), which all live under `uniffi.**`.
+# (ExternalLlmDriver, LocalApiMutationObserver, LocalApiClientObserver,
+# AskTokenCallback + their Rust-side callback wrappers), which all live
+# under `uniffi.**`.
 -keep class uniffi.** { *; }
 -dontwarn uniffi.**
 -keep class com.sun.jna.** { *; }

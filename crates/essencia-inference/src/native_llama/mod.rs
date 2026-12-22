@@ -801,6 +801,131 @@ pub(crate) fn rejected(message: String) -> InferenceError {
     InferenceError::Rejected(message)
 }
 
+/// Streams one grounded Ask Vault turn (ADR-0109 §5): the same cached
+/// model, context, prefill, and [`build_sampler`] sampling as
+/// [`generate_measured_with_options`], except every decoded token is
+/// handed to `on_token` as soon as it forms complete UTF-8 (incomplete
+/// multi-byte tails stay buffered for the next token). When `on_token`
+/// returns `false` (user stop / session reset), decoding halts cleanly
+/// and the partial text accumulated so far is returned as `Ok` —
+/// cancellation is never an error. Deliberately lean: no prefix-snapshot
+/// cache, no JSON tracking, no telemetry — one short conversational turn.
+pub fn stream_text_with_callback(
+    model_path: &str,
+    prompt: &str,
+    config: &LlamaConfig,
+    temperature: f32,
+    on_token: &mut dyn FnMut(&str) -> bool,
+) -> Result<String, InferenceError> {
+    if !Path::new(model_path).is_file() {
+        return Err(unavailable(format!(
+            "text model file not found: {model_path}"
+        )));
+    }
+    let backend = backend()?;
+
+    let mut model_params = LlamaModelParams::default();
+    if config.gpu_layers > 0 {
+        model_params =
+            model_params.with_n_gpu_layers(u32::try_from(config.gpu_layers).unwrap_or(u32::MAX));
+    }
+    let model = cached_model(backend, model_path, &model_params, config.gpu_layers)?;
+    let vocab = model.vocab();
+
+    let (decode, batch) = config.effective_threads();
+    let ctx_params = LlamaContextParams::default()
+        .with_n_ctx(NonZeroU32::new(config.n_ctx.max(64)))
+        .with_n_threads(decode)
+        .with_n_threads_batch(batch);
+    let mut ctx = model
+        .new_context(backend, ctx_params)
+        .map_err(|err| unavailable(format!("llama.cpp context failed: {err}")))?;
+
+    // ChatML special tokens (<|im_start|> etc.) must tokenize as
+    // specials; plain text is unaffected by parse_special.
+    let prompt_tokens = vocab.tokenize(prompt.as_bytes(), false, true);
+    if prompt_tokens.is_empty() {
+        return Err(InferenceError::Rejected(
+            "empty prompt tokenized to nothing".to_owned(),
+        ));
+    }
+    let budget = (config.n_ctx as usize).saturating_sub(prompt_tokens.len());
+    if budget == 0 {
+        return Err(InferenceError::Rejected(format!(
+            "prompt ({} tokens) does not fit the {}-token context",
+            prompt_tokens.len(),
+            config.n_ctx
+        )));
+    }
+    let max_new = (config.max_tokens as usize).min(budget);
+
+    let n_batch = usize::try_from(ctx.n_batch()).unwrap_or(1).max(1);
+    run_prefill_batches(
+        &mut ctx,
+        &prompt_tokens,
+        &prefill_batches(prompt_tokens.len(), n_batch),
+    )?;
+
+    let mut sampler = build_sampler(&model, temperature, None)?;
+    let mut accumulated = String::new();
+    // Byte buffer for token pieces: llama.cpp may split a multi-byte
+    // UTF-8 character across tokens, so only complete sequences are
+    // emitted and an incomplete tail waits for the next token.
+    let mut pending: Vec<u8> = Vec::new();
+    let mut piece_buf = Vec::with_capacity(16);
+    let mut stopped = false;
+    // One reused batch across decode steps (no per-token FFI
+    // alloc/drop), mirroring the measured path.
+    let mut next = LlamaBatch::new(1, 1);
+    for step in 0..max_new {
+        // `LlamaSampler::sample` calls `llama_sampler_accept` internally.
+        let token = sampler.sample(&ctx, -1);
+        if vocab.is_eog(token) {
+            break;
+        }
+        piece_buf.clear();
+        vocab.token_to_piece_into(token, &mut piece_buf, false, None);
+        pending.extend_from_slice(&piece_buf);
+        // Resolve the buffer to an owned piece first so the borrow ends
+        // before `pending.clear()`: complete UTF-8 emits, an incomplete
+        // multi-byte tail stays buffered for the next token, and
+        // genuinely invalid bytes flush lossily once.
+        let piece = match std::str::from_utf8(&pending) {
+            Ok(text) => Some(text.to_owned()),
+            Err(err) if err.error_len().is_none() => None,
+            Err(_) => Some(String::from_utf8_lossy(&pending).into_owned()),
+        };
+        if let Some(text) = piece {
+            pending.clear();
+            if !text.is_empty() {
+                accumulated.push_str(&text);
+                if !on_token(&text) {
+                    stopped = true;
+                    break;
+                }
+            }
+        }
+        if step + 1 >= max_new {
+            break;
+        }
+        // Generation-step tokens continue at position prompt_len + i
+        // (`add_sequence` always starts at 0, which llama.cpp rejects
+        // once the KV cache is non-empty).
+        let pos = i32::try_from(prompt_tokens.len() + step).unwrap_or(i32::MAX);
+        next.clear();
+        next.add(token, pos, &[0], true)
+            .map_err(|err| unavailable(format!("llama.cpp batch failed: {err}")))?;
+        ctx.decode(&mut next)
+            .map_err(|err| unavailable(format!("llama.cpp decode failed: {err}")))?;
+    }
+    if !stopped && !pending.is_empty() {
+        let text = String::from_utf8_lossy(&pending).into_owned();
+        accumulated.push_str(&text);
+        let _ = on_token(&text);
+    }
+    Ok(accumulated)
+}
+
 /// Serializes the synthetic-GGUF tests that share the process-wide
 /// ENGINE_CACHE (resident model, projector, prefix snapshot) so parallel
 /// cargo test threads cannot unload/reload each other's state

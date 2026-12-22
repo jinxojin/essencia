@@ -19,7 +19,7 @@ mod records;
 mod transport;
 mod whisper_dlopen;
 
-pub use inference::{ExternalLlmDriver, InferenceFfiError, warm_engine_at_paths};
+pub use inference::{AskTokenCallback, ExternalLlmDriver, InferenceFfiError, warm_engine_at_paths};
 pub use local_api::{
     LocalApiHandle, LocalApiMutationKindFfi, LocalApiMutationObserver, LocalApiScopesFfi,
     LocalApiStatusFfi, generate_local_api_token, new_local_api_handle,
