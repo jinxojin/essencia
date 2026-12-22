@@ -26,11 +26,9 @@ internal fun SettingsAppearancePage(
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Theme")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "Choose how Essencia looks. System follows your " +
-                "phone's appearance; Light and Dark are fixed.",
-        )
+        // Card description removed 2026-12-22 (maintainer request):
+        // the pills carry the choice; only Extra dark keeps a
+        // (single-sentence) explanation below.
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         EssenciaPillRow {
             listOf(
@@ -52,9 +50,7 @@ internal fun SettingsAppearancePage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Extra dark",
-            description = "Pure-black OLED variant of Dark. " +
-                "Available with Dark, or System while your phone " +
-                "is in Dark mode.",
+            description = "Use pure black for dark mode on OLED screens.",
             checked = extraDark,
             enabled = themeMode == "dark" ||
                 (themeMode == "system" && isSystemInDarkTheme()),

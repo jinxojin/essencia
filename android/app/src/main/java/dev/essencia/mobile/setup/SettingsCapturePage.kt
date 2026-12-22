@@ -144,17 +144,14 @@ internal fun SettingsCapturePage(
         Text(
             when {
                 !accessibilityOn ->
-                    "Required for Essential Key presses and the " +
-                        "volume-down shortcut. Android will ask you " +
-                        "to allow Essencia."
+                    "Enable this service to use Essential Key " +
+                        "presses and the volume-down shortcut."
                 nothingPackages.isNotEmpty() && !singlePressFreed ->
-                    "Enabled. Press-and-hold, double press, and " +
-                        "triple press work. Single press is optional " +
-                        "and still belongs to Nothing — see the last " +
-                        "section if you want to change that."
+                    "Service is active. Single press stays with " +
+                        "Nothing until you free it."
                 else ->
-                    "Enabled. Essential Key presses and the " +
-                        "volume-down shortcut are available."
+                    "Service is active. Essential Key presses and " +
+                        "the volume-down shortcut are ready."
             },
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
@@ -174,12 +171,8 @@ internal fun SettingsCapturePage(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 Text(
-                    "Sideloaded this APK? If Essencia is " +
-                        "greyed out as a restricted setting, open " +
-                        "App info below, enable Allow restricted " +
-                        "settings (in the ⋮ menu or at the bottom of " +
-                        "App info), then return to Accessibility " +
-                        "settings.",
+                    "If the option is disabled, open App info, " +
+                        "allow restricted settings, then return.",
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.caption,
                 )
@@ -209,15 +202,8 @@ internal fun SettingsCapturePage(
     // 2. Main configuration: what each Essential Key press does.
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Essential Key presses")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "Choose an action for each press pattern. Text and " +
-                "Voice open the capture composer with a screenshot; " +
-                "Open opens Essencia (or your chosen app); Camera, " +
-                "Flashlight, Sound mode, and Do not " +
-                "disturb run system actions without capturing. " +
-                "Changes apply immediately.",
-        )
+        // Card description removed 2026-12-22 (maintainer request):
+        // the gesture rows carry their own value labels.
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         EssentialGestureRow(
             label = "Single press",
@@ -230,8 +216,8 @@ internal fun SettingsCapturePage(
         if (!singleFreed) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
-                "Not available until single press is freed in the " +
-                    "last section.",
+                "Free single press in the Nothing section to " +
+                    "assign an action.",
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.caption,
             )
@@ -271,15 +257,15 @@ internal fun SettingsCapturePage(
         SettingsCardTitle("Other capture methods")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "The assistant gesture, volume keys, hold-to-talk, " +
-                "clipboard suggestions, and notification actions.",
+            "Configure assistant, volume, voice, clipboard, " +
+                "notification, and reminder captures.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         SettingsCardTitle("Assistant action")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
-            "What holding the power button does when Essencia is " +
-                "the default assistant.",
+            "Set the action for holding the power button when " +
+                "Essencia is the default assistant.",
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
         )
@@ -323,8 +309,8 @@ internal fun SettingsCapturePage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Volume-down shortcut",
-            description = "Double-press: text. Press-and-hold: " +
-                "voice. Single press still adjusts volume.",
+            description = "Double-press for text. Press and hold " +
+                "for voice.",
             checked = volumeShortcut,
             onCheckedChange = { enabled ->
                 onVolumeShortcutChange(enabled)
@@ -336,11 +322,8 @@ internal fun SettingsCapturePage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Hold to talk",
-            description = "Holding the Essential Key to start " +
-                "voice submits when you let go. Power-button " +
-                "voice always tap-sends (holding power can " +
-                "restart the phone). Off = tap send. Text " +
-                "captures are unaffected.",
+            description = "Hold to record and release to send. " +
+                "Off sends on tap.",
             checked = holdToTalk,
             onCheckedChange = { enabled ->
                 onHoldToTalkChange(enabled)
@@ -352,11 +335,8 @@ internal fun SettingsCapturePage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Clipboard suggestions",
-            description = "When you open Essencia, offer to " +
-                "capture copied text or images. Essencia reads " +
-                "the clipboard only while it is open — never in " +
-                "the background — and never reads clips marked " +
-                "sensitive.",
+            description = "Show capture prompts for copied text " +
+                "or images only inside Essencia.",
             checked = clipboardSuggest,
             onCheckedChange = { enabled ->
                 onClipboardSuggestChange(enabled)
@@ -384,10 +364,9 @@ internal fun SettingsCapturePage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Task reminders",
-            description = "Notify 30 minutes before a task's due " +
-                "time, for tasks with a due time only. Off by " +
-                "default; needs notification and exact-alarm " +
-                "permission.",
+            description = "Send an alert 30 minutes before a task " +
+                "is due. Requires notification and exact-alarm " +
+                "access.",
             checked = taskReminders,
             onCheckedChange = { enabled ->
                 taskReminders = enabled
@@ -422,15 +401,10 @@ internal fun SettingsCapturePage(
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
                 if (singlePressFreed) {
-                    "Freed — Essencia can handle single press now. " +
-                        "Re-enable a package below to give single " +
-                        "press back to Nothing."
+                    "Single press is available for Essencia."
                 } else {
-                    "Optional. By default Nothing's Essential Space " +
-                        "handles single press, and Essencia's other " +
-                        "press patterns already work. Only free " +
-                        "single press if you want Essencia to handle " +
-                        "that press too."
+                    "Optional. Other press patterns work without " +
+                        "this change."
                 },
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
@@ -476,10 +450,8 @@ internal fun SettingsCapturePage(
             }
             if (!singlePressFreed) {
                 Text(
-                    "To free single press: open App info for " +
-                        "Essential Space, then Disable it. If " +
-                        "Disable is greyed out: App info → ⋮ menu " +
-                        "→ Allow restricted settings, then Disable.",
+                    "Open App info for Essential Space, then " +
+                        "select Disable.",
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.small,
                 )
@@ -492,14 +464,8 @@ internal fun SettingsCapturePage(
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 Text(
-                    "ADB runs commands from a computer. Install " +
-                        "Android platform-tools on the computer, " +
-                        "then on this phone turn on USB debugging: " +
-                        "Settings → System → Developer options → " +
-                        "USB debugging (tap Build number seven " +
-                        "times in Settings → About phone to show " +
-                        "Developer options). Connect the phone by " +
-                        "USB, tap Allow when asked, then run:",
+                    "Disable the packages for user 0. Use enable " +
+                        "to restore them.",
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.small,
                 )

@@ -224,6 +224,9 @@ internal fun SettingsCardTitle(text: String) {
 /** Detail-card supporting copy, full width under its title. */
 @Composable
 internal fun SettingsCardDescription(text: String) {
+    // Blank guard (2026-12-22): an empty description renders nothing
+    // instead of an empty line that inflates the card.
+    if (text.isBlank()) return
     Text(
         text = text,
         color = EssenciaTheme.colors.textSecondary,

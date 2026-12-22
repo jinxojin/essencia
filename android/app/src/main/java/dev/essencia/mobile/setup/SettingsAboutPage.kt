@@ -85,9 +85,7 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         SettingsCardDescription(
-            "Development build. Local-first capture and sync — " +
-                "your notes stay on your devices; sync traffic " +
-                "is end-to-end encrypted.",
+            "Show app version, license, and build details.",
         )
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))

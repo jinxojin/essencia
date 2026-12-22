@@ -248,12 +248,8 @@ internal fun SettingsStoragePage(
         SettingsCardTitle("Backup")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "Export every capture, task, and collection to a " +
-                "folder with Markdown notes and a lossless backup.json. " +
-                "With media on below, image and voice files ride " +
-                "along under media/ so an import restores them too. " +
-                "Import merges a backup folder back in — newer local " +
-                "changes win, nothing is deleted.",
+            "Export notes, tasks, and collections to backup.json. " +
+                "Import merges changes and keeps local edits.",
         )
         if (backupExporting || backupImporting) {
             // Plain busy line only (2026-12-15): no yellow pill —
@@ -268,10 +264,8 @@ internal fun SettingsStoragePage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         SettingsSwitchSection(
             title = "Include images and voice",
-            description = "Copy image and voice files into the " +
-                "backup folder under media/. Off exports text " +
-                "only — imported notes keep transcripts and " +
-                "captions but have no pictures or playable audio." +
+            description = "Copy media files into media/. Off " +
+                "exports text only." +
                 (backupMediaSummaryText?.let { " $it" } ?: ""),
             checked = backupIncludeMedia,
             enabled = coreAvailable && !backupExporting && !backupImporting,
@@ -351,11 +345,7 @@ internal fun SettingsStoragePage(
         SettingsCardTitle("Trash")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            if (trashCount == 1) {
-                "1 deleted capture. Restore it or delete it forever."
-            } else {
-                "$trashCount deleted captures. Restore them or delete them forever."
-            },
+            "Restore deleted captures or delete them permanently.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         EssenciaButton(

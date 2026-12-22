@@ -236,9 +236,8 @@ internal fun SettingsLocalApiPage() {
         SettingsCardTitle("Local API server")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "Serves MCP and HTTP endpoints from this phone's " +
-                "vault. Off by default; nothing listens until you " +
-                "start it.",
+            "Expose vault tools over a local port. Restrict bind " +
+                "address and read/write scopes.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         SettingsSwitchSection(

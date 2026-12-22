@@ -357,8 +357,8 @@ private fun ActiveModelCard(
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Active model")
         SettingsCardDescription(
-            "The text model captures process with. Switching resets " +
-                "calibration — Engine check re-runs automatically.",
+            "Run inference on this device. Select a model before " +
+                "you start local queries.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
 
@@ -371,8 +371,9 @@ private fun ActiveModelCard(
             TierRow(
                 name = "Lite — Qwen3.5-0.8B Q6_K",
                 meta = formatModelSize(litePack.totalSizeBytes) + " · llama.cpp",
-                description = "Fast, light on RAM. Best for 8 GB phones " +
-                    "and multitasking.",
+                // Description removed 2026-12-22 (maintainer request):
+                // the row carries name + meta only.
+                description = "",
                 selected = liteActive,
                 actionLabel = if (liteMissing.isNotEmpty()) "Download" else "Use",
                 actionVariant = EssenciaButtonVariant.Primary,
@@ -410,8 +411,9 @@ private fun ActiveModelCard(
                 meta = formatModelSize(LiteRtPreset.SIZE_BYTES) +
                     " · LiteRT-LM" +
                     if (!state.litertBuiltinInstalled) " · not downloaded" else "",
-                description = "Best accuracy & OCR. Uses GPU (heavier on " +
-                    "8 GB RAM).",
+                // Description removed 2026-12-22 (maintainer request):
+                // the row carries name + meta only.
+                description = "",
                 selected = recommendedActive,
                 actionLabel = if (!state.litertBuiltinInstalled) "Download" else "Use",
                 actionVariant = EssenciaButtonVariant.Primary,
@@ -477,14 +479,8 @@ private fun ActiveModelCard(
 
         // Live experimental-engine fallback (scaffold state) renders
         // scaffold-wide where the failure surfaced — single source,
-        // never duplicated in the model cards.
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        Text(
-            "Models route automatically: .gguf runs on llama.cpp, " +
-                ".litertlm on LiteRT-LM.",
-            color = colors.textMuted,
-            fontSize = EssenciaTypeSizes.caption,
-        )
+        // never duplicated in the model cards. The auto-routing note
+        // was removed 2026-12-22 (maintainer request).
     }
 }
 
@@ -600,14 +596,7 @@ private fun SpeechRecognitionCard(
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        Text(
-            "OCR seeding from screenshot vision applies automatically " +
-                "when useful screenshot content is detected.",
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-        )
+        // OCR-seeding note removed 2026-12-22 (maintainer request).
     }
 }
 
@@ -776,8 +765,9 @@ private fun EngineCheckCard(
             SettingsMonoPanel(benchSummary)
         } else {
             Text(
-                "Not run yet for this configuration. It runs " +
-                    "automatically when you switch models, or run it now.",
+                // Second sentence (auto-run note) removed
+                // 2026-12-22 (maintainer request).
+                "Not run yet for this configuration.",
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
             )

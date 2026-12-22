@@ -180,9 +180,8 @@ internal fun SettingsSyncPage(
         SettingsCardTitle("Paired devices")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "Unpairing does not revoke a device's vault key — it keeps " +
-                "its copy. After a reinstall, this phone's key returns " +
-                "only by re-pairing with a paired device.",
+            "Sync encrypted vault changes between paired devices " +
+                "over your local network.",
         )
         if (peers.isEmpty()) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
