@@ -174,7 +174,7 @@ internal fun SettingsCapturePage(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 Text(
-                    "Installed outside Google Play? If Essencia is " +
+                    "Sideloaded this APK? If Essencia is " +
                         "greyed out as a restricted setting, open " +
                         "App info below, enable Allow restricted " +
                         "settings (in the ⋮ menu or at the bottom of " +

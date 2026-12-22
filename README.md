@@ -36,7 +36,7 @@ Custom `.gguf` LLMs, vision projectors, Whisper `.bin`, and LiteRT-LM `.litertlm
 
 Signed APKs are published on [GitHub Releases](https://github.com/jinxojin/essencia/releases) from tag-driven builds (ADR-0077). See `docs/DEVICE_VERIFICATION.md` for hardware-only verification items.
 
-**Android 13+ sideloading note:** Android locks Accessibility (needed for Essential Key and volume shortcuts) on any APK installed outside Google Play. If Essencia is greyed out in Accessibility settings, open **Settings → Apps → Essencia** (or tap **Open Essencia App info** in *Settings → Capture*), enable **Allow restricted settings** (in the **⋮** menu or at the bottom of App info), then return to Accessibility settings. This is a one-time unlock that persists across updates.
+**Android 13+ sideloading note:** Android locks Accessibility (needed for Essential Key and volume shortcuts) on any sideloaded APK. If Essencia is greyed out in Accessibility settings, open **Settings → Apps → Essencia** (or tap **Open Essencia App info** in *Settings → Capture*), enable **Allow restricted settings** (in the **⋮** menu or at the bottom of App info), then return to Accessibility settings. This is a one-time unlock that persists across updates.
 
 <details>
 <summary><strong>Connecting MCP clients to Local API (ADR-0105/0106)</strong></summary>

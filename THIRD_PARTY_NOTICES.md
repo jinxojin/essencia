@@ -121,8 +121,12 @@ dynamically on Android, and Gradle packages `libc++_shared.so`
 
 ## Fonts, assets, references
 
-- No fonts or media assets are bundled in this repo yet. The Android shell
-  must reuse the desktop's OFL-1.1 families (Geist, Geist Mono, Doto,
+- **Doto Medium** (`Doto-Medium.ttf`, bundled verbatim from the desktop's
+  `assets/fonts/doto/` at `android/app/src/main/res/font/doto_medium.ttf`)
+  is licensed under the **SIL Open Font License 1.1** (see desktop
+  `assets/fonts/doto/OFL.txt` / desktop `THIRD_PARTY_NOTICES.md`). No
+  other fonts or media assets are bundled in this repo yet; the Android
+  shell must reuse the desktop's OFL-1.1 families (Geist, Geist Mono,
   Newsreader — see desktop `THIRD_PARTY_NOTICES.md`) rather than bundling
   new copies; **never** bundle Nothing proprietary typefaces (NDot/NType/
   Lettera) or any Nothing assets/trademarks.
