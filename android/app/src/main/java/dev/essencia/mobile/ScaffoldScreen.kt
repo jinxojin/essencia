@@ -907,8 +907,6 @@ internal fun EssenciaScaffoldScreen(
                             onExampleQuestion = { question ->
                                 askVaultController.ask(question)
                             },
-                            onNewQuestion = { askVaultController.reset() },
-                            onBackToFind = { askMode = false },
                             onOpenSourceCapture = { capture ->
                                 inspectorId = capture.id
                             },

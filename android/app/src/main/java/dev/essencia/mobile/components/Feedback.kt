@@ -298,10 +298,14 @@ object AppToasts {
 
     /** One showing toast: [text] plus an optional [onDismiss] that
      *  clears the underlying state (e.g. scaffold error/notice) so
-     *  dismissing the pill also resets the source of truth. */
+     *  dismissing the pill also resets the source of truth.
+     *  [showCopy] = false hides the Copy button (2026-12-22: copy
+     *  confirmations like "Token copied" must not offer to copy the
+     *  confirmation itself); Close stays. */
     data class ToastRequest(
         val text: String,
         val onDismiss: (() -> Unit)? = null,
+        val showCopy: Boolean = true,
     )
 
     private val _current =
@@ -322,8 +326,10 @@ object AppToasts {
         uiConsumers--
     }
 
-    fun show(text: String, onDismiss: (() -> Unit)? = null) {
-        _current.value = ToastRequest(text, onDismiss)
+    // Parameter order keeps the trailing-lambda form binding to
+    // [onDismiss] (every existing caller passes it as `show(text) { … }`).
+    fun show(text: String, showCopy: Boolean = true, onDismiss: (() -> Unit)? = null) {
+        _current.value = ToastRequest(text, onDismiss, showCopy)
     }
 
     /** Hides [text] if it is still the showing message (null = any). */
@@ -349,9 +355,9 @@ object AppToasts {
      * Toast requires a main-thread Looper) with the application
      * context so a Service or Activity is never captured.
      */
-    fun notify(context: Context, text: String) {
+    fun notify(context: Context, text: String, showCopy: Boolean = true) {
         if (toastShowsInApp(AutoSync.resumedCount, uiConsumers)) {
-            show(text)
+            show(text, showCopy = showCopy)
             mainHandler.postDelayed({ hide(text) }, 3_000)
         } else {
             mainHandler.post {
@@ -410,14 +416,16 @@ fun AppToastHost(modifier: Modifier = Modifier) {
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
                 ) {
-                    EssenciaButton(
-                        label = "Copy",
-                        modifier = Modifier.weight(1f),
-                        variant = EssenciaButtonVariant.Secondary,
-                        onClick = {
-                            clipboard.setText(AnnotatedString(shown.orEmpty()))
-                        },
-                    )
+                    if (request?.showCopy != false) {
+                        EssenciaButton(
+                            label = "Copy",
+                            modifier = Modifier.weight(1f),
+                            variant = EssenciaButtonVariant.Secondary,
+                            onClick = {
+                                clipboard.setText(AnnotatedString(shown.orEmpty()))
+                            },
+                        )
+                    }
                     EssenciaButton(
                         label = "Close",
                         modifier = Modifier.weight(1f),

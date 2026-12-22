@@ -373,7 +373,9 @@ class LocalApiService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            // Branded API glyph (2026-12-22 capture): the platform
+            // upload arrow read as a placeholder in the status bar.
+            .setSmallIcon(dev.essencia.mobile.R.drawable.ic_api)
             .setContentTitle("Essencia local API")
             .setContentText(text)
             .setOngoing(ongoing)

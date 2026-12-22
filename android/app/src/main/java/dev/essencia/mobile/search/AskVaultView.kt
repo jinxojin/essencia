@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,22 +48,19 @@ private val ASK_EXAMPLE_QUESTIONS = listOf(
  * Ask Vault conversation view (ADR-0109 §5, phase 5): the ephemeral,
  * local-only grounded Q&A rendered on the Search tab while the dock is
  * in Ask mode. Monochrome token chrome only (no accent fills, no
- * effects): a quiet header (`ASK VAULT` + New + Find), honest states —
- * NoModel with the Settings > Local Models CTA, Idle with three tappable
- * example pills, streamed turn cards with prior turns, a copyable Failed
- * banner — and tappable source citation pills (compact, cited ones
- * highlighted) that open the exact capture in the inspector.
+ * effects): a quiet `ASK VAULT` label (the New/Find header buttons were
+ * removed 2026-12-22 per capture — the dock's back arrow leaves Ask
+ * mode), honest states — NoModel with the Settings > Local Models CTA,
+ * Idle with three tappable example pills, streamed turn cards with
+ * prior turns, a copyable Failed banner — and tappable source citation
+ * pills (compact, cited ones highlighted) that open the exact capture
+ * in the inspector.
  */
 @Composable
 fun AskVaultView(
     state: AskVaultUiState,
     /** Example pill tap: submits the example as the next question. */
     onExampleQuestion: (String) -> Unit,
-    /** Header "New": resets the ephemeral session (epochs out any
-      *  in-flight stream). */
-    onNewQuestion: () -> Unit,
-    /** Header "Find": leaves Ask mode back to the Find dock/results. */
-    onBackToFind: () -> Unit,
     /** Capture citation pill tap: opens that capture's inspector. */
     onOpenSourceCapture: (CaptureFfi) -> Unit,
     /** Task citation pill tap: opens the task's linked capture when it
@@ -74,26 +70,10 @@ fun AskVaultView(
     onOpenLocalModels: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // Quiet header: mono section label + two ghost actions (the
-        // screen's only buttons; no Execute yellow — this tab has no
-        // capture action to compete with).
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
-        ) {
-            EssenciaSectionLabel("ASK VAULT", modifier = Modifier.weight(1f))
-            EssenciaButton(
-                label = "New",
-                onClick = onNewQuestion,
-                variant = EssenciaButtonVariant.Ghost,
-            )
-            EssenciaButton(
-                label = "Find",
-                onClick = onBackToFind,
-                variant = EssenciaButtonVariant.Ghost,
-            )
-        }
+        // Quiet header: mono section label only (2026-12-22 capture —
+        // the New/Find ghost buttons are gone; the dock's back arrow
+        // is the way out of Ask mode).
+        EssenciaSectionLabel("ASK VAULT")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         when (state.phase) {
             // Honest no-model state: nothing retrieved, nothing

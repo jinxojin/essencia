@@ -106,10 +106,12 @@ internal fun shouldShowMcpPermissions(
  * ADR-0106 scope toggles (Write/Update/Delete). Selections persist to
  * the owner's flags and restart the server in place with the chosen
  * scopes; until then the running server stays read-only. Finish is the
- * step's one Execute; the shell's exit safety stops a server this step
- * started when no client ever connected. A fresh authenticated client
- * on a server this step started auto-finishes the tour ~1.5 s after a
- * confirmation toast (2026-12-22 polish, see [shouldAutoFinishMcp]).
+ * shell's floating bottom CTA (2026-12-22: the tour's one Execute — the
+ * step no longer renders its own); the shell's exit safety stops a
+ * server this step started when no client ever connected. A fresh
+ * authenticated client on a server this step started auto-finishes the
+ * tour ~1.5 s after a confirmation toast (2026-12-22 polish, see
+ * [shouldAutoFinishMcp]).
  */
 @Composable
 internal fun OnboardingMcpStep(
@@ -264,9 +266,10 @@ internal fun OnboardingMcpStep(
     var warningDismissed by remember { mutableStateOf(false) }
     LaunchedEffect(warningActive, warningDismissed) {
         if (warningActive && !warningDismissed) {
-            AppToasts.show(LocalApiRules.LAN_MUTABLE_WARNING) {
-                warningDismissed = true
-            }
+            AppToasts.show(
+                LocalApiRules.LAN_MUTABLE_WARNING,
+                onDismiss = { warningDismissed = true },
+            )
         } else {
             AppToasts.hide(LocalApiRules.LAN_MUTABLE_WARNING)
             if (!warningActive) warningDismissed = false
@@ -475,9 +478,10 @@ internal fun OnboardingMcpStep(
             endpointUrl,
             onCopy = {
                 clipboard.setText(AnnotatedString(endpointUrl))
-                AppToasts.notify(context, "Endpoint URL copied")
+                AppToasts.notify(context, "Endpoint URL copied", showCopy = false)
             },
             copyDescription = "Copy endpoint URL",
+            centered = true,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
@@ -515,7 +519,7 @@ internal fun OnboardingMcpStep(
             variant = EssenciaButtonVariant.Secondary,
             onClick = {
                 clipboard.setText(AnnotatedString(agentPrompt))
-                AppToasts.notify(context, "Agent setup prompt copied")
+                AppToasts.notify(context, "Agent setup prompt copied", showCopy = false)
             },
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
@@ -534,9 +538,11 @@ internal fun OnboardingMcpStep(
                     AppToasts.notify(
                         context,
                         if (copied) "Token copied" else "Token not copied",
+                        showCopy = false,
                     )
                 },
                 copyDescription = "Copy token",
+                centered = true,
             )
         } else {
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
@@ -547,12 +553,4 @@ internal fun OnboardingMcpStep(
             )
         }
     }
-
-    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-    EssenciaButton(
-        label = "Finish",
-        modifier = Modifier.fillMaxWidth(),
-        variant = EssenciaButtonVariant.Execute,
-        onClick = onFinish,
-    )
 }

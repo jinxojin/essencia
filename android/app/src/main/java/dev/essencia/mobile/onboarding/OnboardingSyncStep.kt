@@ -56,10 +56,11 @@ import uniffi.essencia_core.PairedDeviceFfi
  * existing SAF backup import as the equal-weight Secondary half of
  * the action row (2026-12-22 maintainer request — side-by-side Pair
  * + Restore backup, shorter labels; backup is a real path, not a
- * paired-only afterthought). Revisit mode with no paired device gets
- * a quiet Ghost "Continue" below the row so Step 4 (MCP) is always
- * reachable; first launch relies on the shell's top-right Skip and
- * gets no duplicate button here.
+ * paired-only afterthought). The step's Continue action floats in the
+ * shell's pinned bottom CTA (2026-12-22): published through [onCta]
+ * whenever the step can advance — once paired, or on revisit with no
+ * paired device (the shell Skip stays the first-launch path when
+ * unpaired).
  */
 @Composable
 internal fun OnboardingSyncStep(
@@ -69,6 +70,10 @@ internal fun OnboardingSyncStep(
     onOpenPairing: () -> Unit,
     onDataChanged: () -> Unit,
     onContinue: () -> Unit,
+    /** Publishes this step's floating-CTA spec (2026-12-22: the Continue
+      *  moved to the shell's pinned bottom button; the advance gate stays
+      *  here — paired, or revisit-without-pair). */
+    onCta: (OnboardingCta?) -> Unit,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -183,21 +188,14 @@ internal fun OnboardingSyncStep(
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
     // Pair + Restore backup side by side (2026-12-22 maintainer
     // request): equal-weight row, same styling on both (Primary),
-    // short labels. Paired swaps Pair for Continue — same slot, same
-    // weight. The revisit Continue below is wrapped in white
-    // (Secondary) so it reads as a real button, not ghost text.
+    // short labels. The paired-state Continue lives in the shell's
+    // floating bottom CTA (2026-12-22), so the paired row shows
+    // Restore backup alone.
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
     ) {
-        if (paired) {
-            EssenciaButton(
-                label = "Continue",
-                modifier = Modifier.weight(1f),
-                variant = EssenciaButtonVariant.Primary,
-                onClick = onContinue,
-            )
-        } else {
+        if (!paired) {
             EssenciaButton(
                 label = "Pair",
                 modifier = Modifier.weight(1f),
@@ -213,16 +211,21 @@ internal fun OnboardingSyncStep(
             onClick = { importLauncher.launch(null) },
         )
     }
-    // Revisit mode has no top-right Skip (only Close), so an unpaired
-    // revisit user needs an in-step Continue to reach Step 4 (MCP).
-    // First launch keeps the shell Skip — no duplicate here.
-    if (revisit && !paired) {
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-        EssenciaButton(
-            label = "Continue",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Secondary,
-            onClick = onContinue,
+    // Floating-CTA spec (2026-12-22): published whenever the step can
+    // advance — once paired, or on revisit with no paired device.
+    // First launch unpaired keeps the shell's top-right Skip only.
+    LaunchedEffect(paired, revisit) {
+        onCta(
+            if (paired || revisit) {
+                OnboardingCta(
+                    label = "Continue",
+                    enabled = true,
+                    variant = EssenciaButtonVariant.Primary,
+                    onClick = onContinue,
+                )
+            } else {
+                null
+            },
         )
     }
     importResult?.let { result ->

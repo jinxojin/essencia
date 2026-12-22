@@ -152,7 +152,8 @@ fun SearchScreen(
                     EssenciaEmptyState(
                         title = "Search captures & tasks",
                         body = "Type in the search bar to find notes, " +
-                            "transcripts, tags, or tasks.",
+                            "transcripts, tags, or tasks, or ask your " +
+                            "vault.",
                     )
                 }
             }

@@ -84,7 +84,7 @@ private const val NOTHING_ADB_DISABLE_COMMAND =
  * available.
  */
 @Composable
-internal fun OnboardingCaptureStep(onContinue: () -> Unit) {
+internal fun OnboardingCaptureStep() {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -274,14 +274,6 @@ internal fun OnboardingCaptureStep(onContinue: () -> Unit) {
             )
         }
     }
-
-    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-    EssenciaButton(
-        label = "Continue",
-        modifier = Modifier.fillMaxWidth(),
-        variant = EssenciaButtonVariant.Primary,
-        onClick = onContinue,
-    )
 }
 
 /** Android 13+ restricted-settings explainer: collapsed by default

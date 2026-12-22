@@ -86,6 +86,10 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
 internal fun OnboardingModelStep(
     controller: ModelsController,
     onContinue: () -> Unit,
+    /** Publishes this step's floating-CTA spec (2026-12-22: the CTA
+      *  moved to the shell's pinned bottom button; the install-aware
+      *  label/enabled/onClick logic stays here). */
+    onCta: (OnboardingCta?) -> Unit,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -284,29 +288,33 @@ internal fun OnboardingModelStep(
         }
     }
 
-    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-    EssenciaButton(
-        label = onboardingCtaLabel(tierAlreadyInstalled, usingCustom),
-        modifier = Modifier.fillMaxWidth(),
-        variant = EssenciaButtonVariant.Primary,
-        enabled = !downloadBusy && (tier != null || usingCustom),
-        onClick = {
-            // Custom selection never touches the tier installers
-            // (2026-12-22 polish): the imported files are already on
-            // disk, so the CTA only advances the tour.
-            if (onboardingCtaInstallsTier(usingCustom)) {
-                when (tier) {
-                    // installLiteTier always queues the pack's missing
-                    // files — usePack would no-op on the fresh-install
-                    // default (ADR-0108 phase 4 fix).
-                    OnboardingTier.LITE -> controller.installLiteTier()
-                    OnboardingTier.STANDARD -> controller.installStandardTier()
-                    null -> Unit
-                }
-            }
-            onContinue()
-        },
-    )
+    // Floating-CTA spec (2026-12-22): republished whenever the label,
+    // enabled state, or install action inputs change.
+    LaunchedEffect(tier, usingCustom, downloadBusy, tierAlreadyInstalled) {
+        onCta(
+            OnboardingCta(
+                label = onboardingCtaLabel(tierAlreadyInstalled, usingCustom),
+                enabled = !downloadBusy && (tier != null || usingCustom),
+                variant = EssenciaButtonVariant.Primary,
+                onClick = {
+                    // Custom selection never touches the tier installers
+                    // (2026-12-22 polish): the imported files are already
+                    // on disk, so the CTA only advances the tour.
+                    if (onboardingCtaInstallsTier(usingCustom)) {
+                        when (tier) {
+                            // installLiteTier always queues the pack's
+                            // missing files — usePack would no-op on the
+                            // fresh-install default (ADR-0108 phase 4 fix).
+                            OnboardingTier.LITE -> controller.installLiteTier()
+                            OnboardingTier.STANDARD -> controller.installStandardTier()
+                            null -> Unit
+                        }
+                    }
+                    onContinue()
+                },
+            ),
+        )
+    }
 }
 
 /** Pure CTA-label rule (ADR-0108 phase 4 fix, 2026-12-22 polish): a

@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -317,13 +318,16 @@ internal fun SettingsSwitchSection(
 
 /** Copyable mono readout on a raised sub-panel (engine check, device id,
  *  ADB commands): tabular mono, never plain body text. [onCopy] (2026-12-22)
- *  renders a copy-glyph icon button at the box's top-right corner — the
- *  panel replaces its own Copy button row (maintainer request). */
+ *  renders a compact copy-glyph icon button at the box's top-right corner
+ *  (24dp, sized to the text line so the panel height never grows).
+ *  [centered] (2026-12-22) centers the readout — the MCP step's endpoint
+ *  and token panels use it. */
 @Composable
 internal fun SettingsMonoPanel(
     text: String,
     onCopy: (() -> Unit)? = null,
     copyDescription: String = "Copy",
+    centered: Boolean = false,
 ) {
     val colors = EssenciaTheme.colors
     Box(
@@ -340,12 +344,20 @@ internal fun SettingsMonoPanel(
                 fontSize = EssenciaTypeSizes.small,
                 fontFamily = FontFamily.Monospace,
                 style = TextStyle(fontFeatureSettings = "tnum"),
-                // Keep the readout clear of the corner icon button.
-                modifier = if (onCopy != null) {
-                    Modifier.padding(end = EssenciaSpacing.xl)
-                } else {
-                    Modifier
-                },
+                textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                // Fill the panel width so [centered] actually centers
+                // (a wrapped single-line Text would align to its own
+                // content width); keep the readout clear of the corner
+                // icon button.
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (onCopy != null) {
+                            Modifier.padding(end = EssenciaSpacing.xl)
+                        } else {
+                            Modifier
+                        },
+                    ),
             )
         }
         if (onCopy != null) {

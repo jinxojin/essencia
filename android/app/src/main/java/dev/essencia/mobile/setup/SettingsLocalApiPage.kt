@@ -141,9 +141,10 @@ internal fun SettingsLocalApiPage() {
     var warningDismissed by remember { mutableStateOf(false) }
     LaunchedEffect(warningActive, warningDismissed) {
         if (warningActive && !warningDismissed) {
-            AppToasts.show(LocalApiRules.LAN_MUTABLE_WARNING) {
-                warningDismissed = true
-            }
+            AppToasts.show(
+                LocalApiRules.LAN_MUTABLE_WARNING,
+                onDismiss = { warningDismissed = true },
+            )
         } else {
             AppToasts.hide(LocalApiRules.LAN_MUTABLE_WARNING)
             if (!warningActive) warningDismissed = false
@@ -396,9 +397,11 @@ internal fun SettingsLocalApiPage() {
                     AppToasts.notify(
                         context,
                         if (copied) "Token copied" else "Token not copied",
+                        showCopy = false,
                     )
                 },
                 copyDescription = "Copy token",
+                centered = true,
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             // Reveal + Regenerate side by side (2026-12-22 field
@@ -435,9 +438,10 @@ internal fun SettingsLocalApiPage() {
                 endpointUrl,
                 onCopy = {
                     clipboard.setText(AnnotatedString(endpointUrl))
-                    AppToasts.notify(context, "Endpoint URL copied")
+                    AppToasts.notify(context, "Endpoint URL copied", showCopy = false)
                 },
                 copyDescription = "Copy endpoint URL",
+                centered = true,
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
@@ -475,7 +479,7 @@ internal fun SettingsLocalApiPage() {
                 variant = EssenciaButtonVariant.Secondary,
                 onClick = {
                     clipboard.setText(AnnotatedString(agentPrompt))
-                    AppToasts.notify(context, "Agent setup prompt copied")
+                    AppToasts.notify(context, "Agent setup prompt copied", showCopy = false)
                 },
             )
         }

@@ -81,6 +81,30 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   `searchFieldCanFocus=false` exists only for deterministic Paparazzi
   goldens). `SearchScreen` takes the query as a parameter and renders no
   field of its own.
+  **Ask mode (ADR-0109 §5):** the dock swaps to the question field plus
+  one Send/Stop slot — Send is Essential Yellow fill + `essentialYellowInk`
+  while the question is actionable (non-blank, not generating; 2026-12-22
+  maintainer rule), Stop keeps the quiet `highlightFill`, blank/idle stays
+  muted chrome. The Ask Vault view carries no header buttons (2026-12-22:
+  New/Find removed — the dock's back arrow leaves Ask mode).
+
+- **Floating bottom CTA (onboarding, 2026-12-22):** the first-install tour
+  (ADR-0108) renders exactly one primary action as a full-width button
+  pinned above the nav bar (`OnboardingScreen` bottom overlay; toast pills
+  float above it) — Continue on steps 1–3, the tour's single yellow Execute
+  **Finish** on the last step. Steps publish their install-aware spec
+  through an `OnboardingCta` callback instead of rendering inline buttons;
+  a step with no advance gate (unpaired first-launch sync) publishes none
+  and relies on the top-right Skip. Never duplicate a step CTA inline
+  alongside the floating one.
+
+- **`SettingsMonoPanel(text, onCopy?, copyDescription?, centered?)`**
+  (`setup/SettingsParts.kt`) — copyable mono readout on a `surfaceRaised`
+  sub-panel: tabular mono, never plain body text. The corner copy glyph
+  (24dp, `EssenciaSpacing.lg`) replaces a Copy button row; `[centered]`
+  centers the readout — the Local API endpoint/token panels use it, and
+  the text must `fillMaxWidth()` or a wrapped single line aligns to its
+  own content width (2026-12-22 field fix).
 
 ## 3. Controls (`components/Controls.kt`)
 
@@ -196,6 +220,10 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   contexts). The single entry point for every toast in the app
   (engine-check running state, gesture feedback, fallbacks).
   Close hides the pill only — it never cancels running work.
+  **Copy confirmations never offer Copy** (2026-12-22 maintainer rule):
+  `showCopy = false` hides the Copy half for confirmations like
+  "Token copied" / "Endpoint URL copied" — the confirmation text is
+  never the thing worth copying; Close stays.
 - **`EssenciaStatusChip(label, activeDotColor?)`** — Compact tabular-mono
   status pill (`"LOCAL"`, `"SYNCING"`, `"PAIRED"`). Peer-sync status stays
   visually distinct from local capture state.

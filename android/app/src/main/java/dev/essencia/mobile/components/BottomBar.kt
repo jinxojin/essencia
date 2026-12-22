@@ -365,17 +365,23 @@ private fun SearchDockInput(
         )
         if (askMode) {
             // One Send/Stop slot (ADR-0109 §5): Stop while the answer
-            // streams, Send otherwise — highlightFill/highlightInk when
-            // actionable, muted chrome (no fill) when the question is
-            // blank and nothing is generating. Always a 48.dp circle so
-            // the weighted field never resizes between modes.
+            // streams, Send otherwise. Send is Essential Yellow while
+            // the question is actionable (2026-12-22 capture: yellow
+            // background when the field has content); Stop keeps the
+            // quiet highlight fill. Muted chrome (no fill) when the
+            // question is blank and nothing is generating. Always a
+            // 48.dp circle so the weighted field never resizes.
             val sendEnabled = !askGenerating && query.isNotBlank()
             Box(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
                     .background(
-                        if (askGenerating || sendEnabled) colors.highlightFill else Color.Transparent,
+                        when {
+                            sendEnabled -> colors.essentialYellow
+                            askGenerating -> colors.highlightFill
+                            else -> Color.Transparent
+                        },
                         CircleShape,
                     )
                     .then(
@@ -402,7 +408,11 @@ private fun SearchDockInput(
                         },
                     ),
                     contentDescription = null,
-                    tint = if (askGenerating || sendEnabled) colors.highlightInk else colors.textMuted,
+                    tint = when {
+                        sendEnabled -> colors.essentialYellowInk
+                        askGenerating -> colors.highlightInk
+                        else -> colors.textMuted
+                    },
                     modifier = Modifier.size(24.dp),
                 )
             }

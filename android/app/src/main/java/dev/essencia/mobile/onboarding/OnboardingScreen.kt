@@ -23,6 +23,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +82,18 @@ internal fun shouldStopUnusedMcpOnExit(
     startedInOnboarding && !clientConnected && runningOrStarting &&
         !finishPreservesServer
 
+/** One floating bottom CTA (2026-12-22 maintainer request): every step's
+ *  primary action lives in a single button pinned to the bottom of the
+ *  tour — Continue on Steps 1–3, the usual yellow Execute Finish on the
+ *  last step. The Models and Sync steps report their specs through an
+ *  [OnboardingCta] callback; the shell derives the rest. */
+internal data class OnboardingCta(
+    val label: String,
+    val enabled: Boolean,
+    val variant: EssenciaButtonVariant,
+    val onClick: () -> Unit,
+)
+
 /**
  * Compact 4-step first-install onboarding shell (ADR-0108 phase 4): a
  * 4-segment progress bar + Skip/Close, the step content, and — whenever
@@ -86,7 +101,9 @@ internal fun shouldStopUnusedMcpOnExit(
  * slim single-line mono progress bar under the step bar. Zero splash: the
  * shell appears as soon as the workspace opens and the gate says show.
  * Skip advances one step at a time (exiting only from the last step);
- * system Back steps back, and on Step 1 exits without marking.
+ * system Back steps back, and on Step 1 exits without marking. The
+ * floating bottom CTA (2026-12-22): Continue on Steps 1–3, yellow
+ * Finish on Step 4.
  */
 @Composable
 internal fun OnboardingScreen(
@@ -129,6 +146,34 @@ internal fun OnboardingScreen(
         } else {
             onExit(false, false)
         }
+    }
+
+    // Floating bottom CTA (2026-12-22 maintainer request): one button
+    // pinned to the bottom of the tour on every step — Continue on
+    // Steps 1–3, the usual yellow Execute Finish on Step 4. The Models
+    // step reports its install-aware spec through [modelCta]; the shell
+    // derives the other steps' specs.
+    val modelCta = remember { mutableStateOf<OnboardingCta?>(null) }
+    val syncCta = remember { mutableStateOf<OnboardingCta?>(null) }
+    val activeCta = when (step) {
+        OnboardingStep.MODEL -> modelCta.value
+        OnboardingStep.CAPTURE -> OnboardingCta(
+            label = "Continue",
+            enabled = true,
+            variant = EssenciaButtonVariant.Primary,
+            onClick = { onStepChange(OnboardingStep.SYNC) },
+        )
+        OnboardingStep.SYNC -> syncCta.value
+        OnboardingStep.MCP -> OnboardingCta(
+            label = "Finish",
+            enabled = true,
+            variant = EssenciaButtonVariant.Execute,
+            onClick = {
+                // Finish is the owner's deliberate end: a server started
+                // on this step survives the exit.
+                onExit(onboardingExitMarksCompleted(revisit, true), true)
+            },
+        )
     }
 
     // Root Box lets the floating AppToastHost overlay the tour:
@@ -201,10 +246,9 @@ internal fun OnboardingScreen(
                 OnboardingStep.MODEL -> OnboardingModelStep(
                     controller = modelsController,
                     onContinue = { onStepChange(OnboardingStep.CAPTURE) },
+                    onCta = { modelCta.value = it },
                 )
-                OnboardingStep.CAPTURE -> OnboardingCaptureStep(
-                    onContinue = { onStepChange(OnboardingStep.SYNC) },
-                )
+                OnboardingStep.CAPTURE -> OnboardingCaptureStep()
                 OnboardingStep.SYNC -> OnboardingSyncStep(
                     core = core,
                     notesCount = notesCount,
@@ -212,26 +256,49 @@ internal fun OnboardingScreen(
                     onOpenPairing = onOpenPairing,
                     onDataChanged = onDataChanged,
                     onContinue = { onStepChange(OnboardingStep.MCP) },
+                    onCta = { syncCta.value = it },
                 )
                 OnboardingStep.MCP -> OnboardingMcpStep(
                     mcpStarted = mcpStarted,
-                    // Finish is the owner's deliberate end: a server
-                    // started on this step survives the exit.
+                    // Auto-finish after the scope selection reaches the
+                    // same deliberate end as the floating Finish.
                     onFinish = {
                         onExit(onboardingExitMarksCompleted(revisit, true), true)
                     },
                 )
             }
-            // Thumb-zone clearance below the last CTA.
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xl))
+            // Thumb-zone clearance for the floating bottom CTA.
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xxxl + EssenciaSpacing.lg))
         }
         }
-        AppToastHost(
+        // Bottom overlay: toast pill above the floating CTA button.
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = EssenciaSpacing.md, vertical = EssenciaSpacing.md),
-        )
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+        ) {
+            AppToastHost(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = EssenciaSpacing.md,
+                        vertical = EssenciaSpacing.md,
+                    ),
+            )
+            activeCta?.let { cta ->
+                EssenciaButton(
+                    label = cta.label,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = EssenciaSpacing.md)
+                        .padding(bottom = EssenciaSpacing.md),
+                    variant = cta.variant,
+                    enabled = cta.enabled,
+                    onClick = cta.onClick,
+                )
+            }
+        }
     }
 }
 
