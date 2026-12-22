@@ -174,6 +174,11 @@ private fun AskConversation(
 ) {
     val showLiveCard = state.phase == AskVaultPhase.Generating ||
         state.phase == AskVaultPhase.Failed ||
+        // Stopped before token 1: never entered turns, so render its
+        // question card here instead of orphaned source chips.
+        (state.phase == AskVaultPhase.Stopped &&
+            state.question.isNotBlank() &&
+            state.answer.isBlank()) ||
         // Review bug 1: the empty-retrieval refusal lands as an
         // Answered turn that never enters the session memory — render
         // it as the live card so the refusal is never a blank screen.
@@ -183,13 +188,13 @@ private fun AskConversation(
                 it.question == state.question && it.answer == state.answer
             } != true)
     val listState = rememberLazyListState()
-    // Review nit 5: follow the stream — keep the newest card (and its
-    // growing tokens) in view as the answer arrives.
+    // Review nit 5: follow the stream — keep the newest card, its
+    // growing tokens, and any trailing SOURCES/Failed banner in view.
     val itemCount = state.turns.size +
         (if (showLiveCard) 1 else 0) +
         (if (state.phase == AskVaultPhase.Failed && state.error != null) 1 else 0) +
         (if (state.captureSources.isNotEmpty() || state.taskSources.isNotEmpty()) 1 else 0)
-    LaunchedEffect(state.turns.size, state.answer.length) {
+    LaunchedEffect(itemCount, state.answer.length) {
         if (itemCount > 0) listState.scrollToItem(itemCount - 1)
     }
     LazyColumn(

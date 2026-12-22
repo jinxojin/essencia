@@ -69,6 +69,7 @@ import dev.essencia.mobile.capture.clipboardPreviewDisplay
 import dev.essencia.mobile.home.CaptureProcessor
 import dev.essencia.mobile.home.DiscardedImageStore
 import dev.essencia.mobile.home.ForYouScreen
+import dev.essencia.mobile.home.LiteRtDriverHolder
 import dev.essencia.mobile.home.formatElapsed
 import dev.essencia.mobile.home.rememberCaptureProcessor
 import dev.essencia.mobile.library.CaptureInspectorSheet
@@ -1385,7 +1386,7 @@ class CoreAskVaultBackend(
         // honestly (bounded + cancellable; the turn card shows the busy
         // line) instead of stacking a second context on the same
         // RAM/CPU.
-        awaitCaptureProcessingIdle(cancelFlag, onBusyWait)
+        if (!awaitCaptureProcessingIdle(cancelFlag, onBusyWait)) return ""
         // From here the turn holds the generation engine: the
         // auto-process queue waits behind it and the 120 s idle unload
         // never drops a streaming engine.
@@ -1409,10 +1410,11 @@ class CoreAskVaultBackend(
                 val textModelPath = registry.resolvedModelPath(ModelTask.TEXT)
                     ?: error("text model file is missing")
                 // RAM honesty (ADR-0011/0109 §4): drop the experimental
-                // engine before the llama.cpp context loads — the two
-                // engines never hold model RAM at once (idempotent no-op
+                // engine synchronously on this IO worker before the
+                // llama.cpp context loads — guarantees Gemma 4 E2B (~2 GB)
+                // is freed before llama.cpp allocates (idempotent no-op
                 // when nothing is resident).
-                processor.releaseLiteRtDriver()
+                LiteRtDriverHolder.releaseNow()
                 // Renamed local: inside the callback object an unqualified
                 // `onToken(piece)` would resolve to the member itself
                 // (members shadow the enclosing parameter) and recurse.
@@ -1459,27 +1461,29 @@ class CoreAskVaultBackend(
     private fun awaitCaptureProcessingIdle(
         cancelFlag: () -> Boolean,
         onBusyWait: (Boolean) -> Unit,
-    ) {
+    ): Boolean {
         val deadline = System.nanoTime() + ASK_PROCESSING_WAIT_NANOS
         var waiting = false
-        while (processor.processingNoteId != null) {
-            if (cancelFlag()) return
-            if (!waiting) {
-                waiting = true
-                onBusyWait(true)
+        try {
+            while (processor.processingNoteId != null) {
+                if (cancelFlag()) return false
+                if (!waiting) {
+                    waiting = true
+                    onBusyWait(true)
+                }
+                if (System.nanoTime() >= deadline) {
+                    throw IllegalStateException(
+                        "Capture processing is still running — ask again once it finishes.",
+                    )
+                }
+                Thread.sleep(ASK_PROCESSING_WAIT_POLL_MS)
             }
-            if (System.nanoTime() >= deadline) {
-                onBusyWait(false)
-                throw IllegalStateException(
-                    "Capture processing is still running — ask again once it finishes.",
-                )
-            }
-            Thread.sleep(ASK_PROCESSING_WAIT_POLL_MS)
+            // A stop that landed during the wait must not load an engine
+            // for an answer that is already cancelled.
+            return !cancelFlag()
+        } finally {
+            if (waiting) onBusyWait(false)
         }
-        if (waiting) onBusyWait(false)
-        // A stop that landed during the wait must not load an engine
-        // for an answer that is already cancelled.
-        if (cancelFlag()) return
     }
 
     /** ADR-0109 §5 budget: the Lite pack gets the Lite budget;

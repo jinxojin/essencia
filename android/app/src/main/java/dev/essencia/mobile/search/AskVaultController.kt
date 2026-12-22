@@ -405,6 +405,14 @@ class AskVaultController(
             } else {
                 full
             }
+            // Stopping before token 1 (prefill or busy-wait) must not
+            // leave an empty answer card in UI memory or send a blank
+            // assistant turn in future prompt history.
+            val nextTurns = if (finalAnswer.isNotBlank()) {
+                (_state.value.turns + AskTurn(trimmed, finalAnswer)).takeLast(maxTurns)
+            } else {
+                _state.value.turns
+            }
             _state.value = _state.value.copy(
                 phase = if (stopRequested.get()) {
                     AskVaultPhase.Stopped
@@ -415,7 +423,7 @@ class AskVaultController(
                 citedIndices = parseCitedIndices(finalAnswer, captures.size),
                 citedTaskIndices = parseCitedTaskIndices(finalAnswer, tasks.size),
                 waitingForProcessing = false,
-                turns = (_state.value.turns + AskTurn(trimmed, finalAnswer)).takeLast(maxTurns),
+                turns = nextTurns,
             )
         } catch (e: CancellationException) {
             throw e

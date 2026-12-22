@@ -304,6 +304,46 @@ class AskVaultControllerTest {
     }
 
     @Test
+    fun stopBeforeFirstTokenDoesNotPolluteTurns() = runBlocking {
+        val (scope, job) = testScope()
+        var stopOnGenerate: (() -> Unit)? = null
+        val backend = object : AskVaultBackend {
+            override val hasModel: Boolean = true
+            val seenTurns = mutableListOf<List<AskTurn>>()
+            override fun searchCaptures(question: String, limit: Int) = listOf(capture("cap-1"))
+            override fun searchTasks(question: String, limit: Int) = emptyList<TaskFfi>()
+            override fun listUpcomingTasks(limit: Int) = emptyList<TaskFfi>()
+            override fun unloadEmbeddingEngine() = Unit
+            override fun generateStream(
+                question: String,
+                captures: List<CaptureFfi>,
+                tasks: List<TaskFfi>,
+                turns: List<AskTurn>,
+                cancelFlag: () -> Boolean,
+                onToken: (String) -> Boolean,
+                onBusyWait: (Boolean) -> Unit,
+            ): String {
+                seenTurns += turns
+                stopOnGenerate?.invoke()
+                return if (cancelFlag()) "" else "answer [1]"
+            }
+        }
+        val controller = controller(scope, backend)
+        stopOnGenerate = { controller.stop() }
+        controller.runAsk("first question")
+        val stopped = controller.state.value
+        assertEquals(AskVaultPhase.Stopped, stopped.phase)
+        assertEquals("", stopped.answer)
+        assertTrue(stopped.turns.isEmpty())
+        // Follow-up turn must not carry an empty assistant turn in history.
+        stopOnGenerate = null
+        controller.runAsk("second question")
+        assertTrue(backend.seenTurns[1].isEmpty())
+        assertEquals(listOf(AskTurn("second question", "answer [1]")), controller.state.value.turns)
+        job.cancel()
+    }
+
+    @Test
     fun resetClearsTheSessionAndEpochsOutOfFlightStreams() = runBlocking {
         val (scope, job) = testScope()
         val backend = FakeBackend(chunksFor = { listOf("Hello ", "vault") })

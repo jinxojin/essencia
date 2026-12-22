@@ -28,6 +28,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import uniffi.essencia_mobile.ExternalLlmDriver
 import uniffi.essencia_mobile.InferenceFfiException
 
@@ -757,13 +758,14 @@ internal class AndroidLiteRtSession(
     /** Ask Vault grounded streaming (ADR-0109 §5): one conversation,
       *  streamed turn. Each content chunk is appended to the accumulator
       *  and pushed through [onToken]; a `false` return or a true
-      *  [cancelFlag] closes the conversation early (best-effort from the
-      *  callback thread; the finally close is the safety net) and the
-      *  partial text is returned — a stop is never an error, but a genuine
-      *  stream failure still throws. The stop releases the wait latch
-      *  immediately, so a stream ending without a final callback never
-      *  blocks for the full timeout. Sampling: [topK] > 1 steers the
-      *  conversational reply; extraction never comes through here. */
+      *  [cancelFlag] cancels via [Conversation.cancelProcess] from the
+      *  executor thread (never `close()` inside the native callback,
+      *  which deadlocks litertlm-android on the next turn), waits a
+      *  bounded grace window for `onDone`/`onError`, and closes the
+      *  conversation once in `finally`. Partial text is returned — a
+      *  stop is never an error, while a genuine stream failure still
+      *  throws. Sampling: [topK] > 1 steers the conversational reply;
+      *  extraction never comes through here. */
     @OptIn(ExperimentalApi::class)
     override fun generateStream(
         systemPrompt: String,
@@ -775,16 +777,18 @@ internal class AndroidLiteRtSession(
         onToken: (String) -> Boolean,
     ): String {
         val conversation = newConversation(systemPrompt, maxTokens, temperature, topK)
-        val accumulated = StringBuilder()
+        val accumulated = StringBuffer()
         val done = CountDownLatch(1)
         val streamError = arrayOfNulls<Throwable>(1)
-        var stopped = false
+        val stopped = AtomicBoolean(false)
+        val deadlineNs = System.nanoTime() +
+            TimeUnit.SECONDS.toNanos(LITERT_ASK_STREAM_TIMEOUT_SECONDS)
         try {
             conversation.sendMessageStream(
                 Contents.of(userText),
                 object : MessageCallback {
                     override fun onMessage(message: Message) {
-                        if (stopped) return
+                        if (stopped.get()) return
                         // End-of-turn messages carry a finishReason
                         // and no content — never tokens.
                         if (message.finishReason != null) return
@@ -792,19 +796,19 @@ internal class AndroidLiteRtSession(
                             .mapNotNull { content -> (content as? Content.Text)?.text }
                             .joinToString("")
                         if (chunk.isEmpty()) return
+                        if (cancelFlag()) {
+                            // Stop during prefill or right before this
+                            // chunk: do not append or invoke onToken;
+                            // let the executor thread run cancelProcess().
+                            stopped.set(true)
+                            return
+                        }
                         accumulated.append(chunk)
-                        if (cancelFlag() || !onToken(chunk)) {
-                            // Mid-stream stop: close early (best effort
-                            // from this callback thread) and keep the
-                            // partial text; the finally close is the
-                            // deterministic fallback.
-                            stopped = true
-                            // Review bug 2: a stopped stream never gets
-                            // a final onDone/onError — release the
-                            // waiting thread now so Stop can never block
-                            // the engine executor for the full timeout.
-                            done.countDown()
-                            runCatching { if (conversation.isAlive) conversation.close() }
+                        if (!onToken(chunk)) {
+                            // Never call close() or cancelProcess() from
+                            // inside the native callback thread (deadlocks
+                            // litertlm-android's conversation mutex).
+                            stopped.set(true)
                         }
                     }
 
@@ -818,15 +822,32 @@ internal class AndroidLiteRtSession(
                     }
                 },
             )
-            val timedOut = !done.await(LITERT_ASK_STREAM_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            if (timedOut && !stopped) {
+            // Poll in short slices so Stop works both mid-stream AND
+            // during prefill ("Thinking…") before the first token,
+            // calling cancelProcess() strictly from this executor thread.
+            var timedOut = false
+            while (!done.await(LITERT_STREAM_POLL_MS, TimeUnit.MILLISECONDS)) {
+                if (stopped.get() || cancelFlag()) {
+                    stopped.set(true)
+                    runCatching { if (conversation.isAlive) conversation.cancelProcess() }
+                    done.await(LITERT_CANCEL_GRACE_SECONDS, TimeUnit.SECONDS)
+                    break
+                }
+                if (System.nanoTime() >= deadlineNs) {
+                    timedOut = true
+                    runCatching { if (conversation.isAlive) conversation.cancelProcess() }
+                    done.await(LITERT_CANCEL_GRACE_SECONDS, TimeUnit.SECONDS)
+                    break
+                }
+            }
+            if (timedOut && !stopped.get()) {
                 throw IllegalStateException(
                     "ask stream timed out after ${LITERT_ASK_STREAM_TIMEOUT_SECONDS}s",
                 )
             }
             // A cancel race may surface as a stream error after the
             // stop — the partial text stays honest, the error does not.
-            streamError[0]?.let { if (!stopped) throw it }
+            streamError[0]?.let { if (!stopped.get()) throw it }
         } finally {
             closeQuietly(conversation)
         }
@@ -905,6 +926,14 @@ internal const val LITERT_PROBE_TIMEOUT_SECONDS = 120L
  *  grounded 1–3 sentence answer at the ask token cap cannot approach
  *  this; exceeding it is an honest stream failure, never a hang. */
 internal const val LITERT_ASK_STREAM_TIMEOUT_SECONDS = 120L
+
+/** Poll slice for [AndroidLiteRtSession.generateStream] so mid-stream
+ *  and prefill cancellation reach `cancelProcess()` promptly. */
+internal const val LITERT_STREAM_POLL_MS = 100L
+
+/** Bounded grace wait after `cancelProcess()` for `onDone`/`onError`
+ *  before `finally` calls `conversation.close()`. */
+internal const val LITERT_CANCEL_GRACE_SECONDS = 10L
 
 /** Decode [imagePath] (extension-independent), downscale so the
  *  longest side is <= [maxDim], and return PNG bytes for
