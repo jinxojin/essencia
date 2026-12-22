@@ -10,6 +10,7 @@ import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URI
 import java.nio.file.Files
 
 /**
@@ -23,6 +24,19 @@ class ModelDownloaderTest {
 
     private val payload = ByteArray(1024) { (it % 251).toByte() }
     private val payloadSha = ModelDownloader.sha256Hex(payload)
+
+    /**
+     * Test-only validator for the loopback http:// fixtures: allows
+     * loopback hosts only. Production keeps the strict HTTPS default
+     * (::requireHttpsUrl) — this is passed explicitly so the tests
+     * never weaken it.
+     */
+    private val allowLocalHttp: (String, Boolean) -> Unit = { url, _ ->
+        val host = URI(url).host
+        if (host != "127.0.0.1" && host != "localhost") {
+            throw ModelDownloadException("url host not allowlisted: $host")
+        }
+    }
 
     private fun newTempDir(): File = Files.createTempDirectory("essencia-download").toFile()
 
@@ -104,7 +118,7 @@ class ModelDownloaderTest {
         val url = "http://127.0.0.1:${server.localPort}/model.gguf"
         try {
             val failure = assertThrows(ModelDownloadException::class.java) {
-                ModelDownloader.download(url, dest, payloadSha, payload.size.toLong())
+                ModelDownloader.download(url, dest, payloadSha, payload.size.toLong(), urlValidator = allowLocalHttp)
             }
             assertTrue(
                 "message must stay user-presentable, was: ${failure.message}",
@@ -133,10 +147,10 @@ class ModelDownloaderTest {
         val url = "http://127.0.0.1:${server.localPort}/model.gguf"
         try {
             assertThrows(ModelDownloadException::class.java) {
-                ModelDownloader.download(url, dest, payloadSha, payload.size.toLong())
+                ModelDownloader.download(url, dest, payloadSha, payload.size.toLong(), urlValidator = allowLocalHttp)
             }
             assertTrue(part.isFile)
-            val result = ModelDownloader.download(url, dest, payloadSha, payload.size.toLong())
+            val result = ModelDownloader.download(url, dest, payloadSha, payload.size.toLong(), urlValidator = allowLocalHttp)
             assertEquals(dest, result)
             assertArrayEquals(payload, result.readBytes())
             assertFalse("a completed download leaves no .part behind", part.exists())
@@ -159,7 +173,7 @@ class ModelDownloaderTest {
         val url = "http://127.0.0.1:${server.localPort}/model.gguf"
         try {
             assertThrows(java.util.concurrent.CancellationException::class.java) {
-                ModelDownloader.download(url, dest, payloadSha, payload.size.toLong(), isCancelled = { true })
+                ModelDownloader.download(url, dest, payloadSha, payload.size.toLong(), isCancelled = { true }, urlValidator = allowLocalHttp)
             }
             assertFalse("a cancelled download must not leave a .part", part.exists())
             assertFalse(dest.exists())
@@ -188,7 +202,7 @@ class ModelDownloaderTest {
         val url = "http://127.0.0.1:${server.localPort}/model.gguf"
         try {
             val failure = assertThrows(ModelDownloadException::class.java) {
-                ModelDownloader.download(url, dest, "0".repeat(64), payload.size.toLong())
+                ModelDownloader.download(url, dest, "0".repeat(64), payload.size.toLong(), urlValidator = allowLocalHttp)
             }
             assertTrue(failure.message!!.startsWith("checksum mismatch"))
             assertFalse("a corrupt download must not land at the destination", dest.exists())
@@ -222,11 +236,11 @@ class ModelDownloaderTest {
         val url = "http://127.0.0.1:${server.localPort}/model.gguf"
         try {
             assertThrows(ModelDownloadException::class.java) {
-                ModelDownloader.download(url, dest, payloadSha, payload.size.toLong())
+                ModelDownloader.download(url, dest, payloadSha, payload.size.toLong(), urlValidator = allowLocalHttp)
             }
             assertTrue("the .part must survive a transient drop", part.isFile)
             assertEquals(64L, part.length())
-            val result = ModelDownloader.download(url, dest, payloadSha, payload.size.toLong())
+            val result = ModelDownloader.download(url, dest, payloadSha, payload.size.toLong(), urlValidator = allowLocalHttp)
             assertTrue(
                 "second attempt must send Range: bytes=64-, was: ${resumeRequest.get()}",
                 resumeRequest.get()?.contains("Range: bytes=64-") == true,
@@ -259,11 +273,70 @@ class ModelDownloaderTest {
         val url = "http://127.0.0.1:${server.localPort}/model.gguf"
         try {
             val failure = assertThrows(ModelDownloadException::class.java) {
-                ModelDownloader.download(url, dest, payloadSha, payload.size.toLong())
+                ModelDownloader.download(url, dest, payloadSha, payload.size.toLong(), urlValidator = allowLocalHttp)
             }
             assertTrue(failure.message!!.startsWith("download failed (HTTP 404)"))
             assertFalse("a permanent HTTP error must discard the stale .part", part.exists())
             assertFalse(dest.exists())
+        } finally {
+            runCatching { server.close() }
+            worker.join(5_000)
+            dir.deleteRecursively()
+        }
+    }
+
+    // -- URL validation (supply-chain hardening slice 2) ---------------
+
+    @Test
+    fun defaultValidatorRejectsPlainHttp() {
+        // No urlValidator passed: the production default (::requireHttpsUrl)
+        // must refuse http:// before any connection is made.
+        val dir = newTempDir()
+        val dest = File(dir, "model.gguf")
+        try {
+            val failure = assertThrows(ModelDownloadException::class.java) {
+                ModelDownloader.download(
+                    "http://127.0.0.1:9/model.gguf", dest, payloadSha, payload.size.toLong(),
+                )
+            }
+            assertTrue(
+                "message must name the HTTPS rule, was: ${failure.message}",
+                failure.message!!.contains("HTTPS"),
+            )
+            assertFalse("a refused URL must not create a destination", dest.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun redirectToDisallowedHostIsRejected() {
+        // The loopback server 302s to an off-allowlist host; the
+        // allow-local validator must reject the hop before the client
+        // ever requests it (manual redirect loop, instanceFollowRedirects=false).
+        val dir = newTempDir()
+        val dest = File(dir, "model.gguf")
+        val (server, worker) = startServer { socketServer ->
+            val socket = socketServer.accept()
+            readRequestHead(socket)
+            val out = socket.getOutputStream()
+            out.write("HTTP/1.1 302 Found\r\nLocation: https://evil.example/model.gguf\r\nContent-Length: 0\r\n\r\n"
+                .toByteArray(Charsets.US_ASCII))
+            out.flush()
+            socket.close()
+        }
+        val url = "http://127.0.0.1:${server.localPort}/model.gguf"
+        try {
+            val failure = assertThrows(ModelDownloadException::class.java) {
+                ModelDownloader.download(
+                    url, dest, payloadSha, payload.size.toLong(), urlValidator = allowLocalHttp,
+                )
+            }
+            assertTrue(
+                "the rejected hop host must surface, was: ${failure.message}",
+                failure.message!!.contains("evil.example"),
+            )
+            assertFalse("a rejected redirect must not create a destination", dest.exists())
         } finally {
             runCatching { server.close() }
             worker.join(5_000)

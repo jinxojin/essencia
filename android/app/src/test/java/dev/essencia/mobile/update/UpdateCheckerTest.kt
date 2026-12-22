@@ -3,6 +3,7 @@ package dev.essencia.mobile.update
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -257,6 +258,157 @@ class UpdateCheckerTest {
         assertTrue(isStaleUpdateCacheFile("essencia-update.apk.part", fileName))
         assertTrue(isStaleUpdateCacheFile("essencia-update-bbbbbbbbbb12.apk", fileName))
         assertTrue(isStaleUpdateCacheFile("essencia-update-bbbbbbbbbb12.apk.part", fileName))
+    }
+
+    // -- URL allowlists (supply-chain hardening slice 2) ----------------
+
+    private fun assertUpdateUrlRejected(rawUrl: String, isRedirect: Boolean = false) {
+        assertThrows(UpdateException::class.java) {
+            validateUpdateDownloadUrl(rawUrl, isRedirect)
+        }
+    }
+
+    @Test
+    fun downloadUrlAllowlistAcceptsGitHubAndAssetCdnRedirects() {
+        // The repo's own download URL — the only direct-download shape.
+        validateUpdateDownloadUrl(
+            "https://github.com/jinxojin/essencia/releases/download/v0.6.0/essencia-0.6.0-arm64.apk",
+            false,
+        )
+        // GitHub's asset CDNs — accepted as redirect targets only.
+        validateUpdateDownloadUrl(
+            "https://release-assets.githubusercontent.com/production/essencia/abc123/apk",
+            true,
+        )
+        validateUpdateDownloadUrl(
+            "https://objects.githubusercontent.com/github-production-release-asset/123/def456",
+            true,
+        )
+    }
+
+    @Test
+    fun downloadUrlAllowlistRejectsSpoofedUrls() {
+        // Scheme downgrade.
+        assertUpdateUrlRejected("http://github.com/jinxojin/essencia/releases/download/v0.6.0/x.apk")
+        // Wrong repo path.
+        assertUpdateUrlRejected("https://github.com/other/repo/releases/download/v0.6.0/x.apk")
+        // Untrusted host.
+        assertUpdateUrlRejected("https://evil.example/jinxojin/essencia/releases/download/v0.6.0/x.apk")
+        // Userinfo spoofing: URI parses host = evil.example, userinfo = github.com.
+        assertUpdateUrlRejected("https://github.com@evil.example/jinxojin/essencia/releases/download/v0.6.0/x.apk")
+        // Explicit port.
+        assertUpdateUrlRejected("https://github.com:8443/jinxojin/essencia/releases/download/v0.6.0/x.apk")
+        // ".." path traversal.
+        assertUpdateUrlRejected("https://github.com/jinxojin/essencia/releases/download/../../etc/passwd")
+        // Asset-CDN hosts are redirect targets only, never initial URLs.
+        assertUpdateUrlRejected("https://objects.githubusercontent.com/github-production-release-asset/1/x", false)
+    }
+
+    @Test
+    fun apiUrlAllowlistOnlyGitHubReleasesEndpoint() {
+        validateApiUrl("https://api.github.com/repos/jinxojin/essencia/releases?per_page=100&page=1", false)
+        assertThrows(UpdateException::class.java) {
+            validateApiUrl("https://api.github.com/repos/other/repo/releases", false)
+        }
+        assertThrows(UpdateException::class.java) {
+            validateApiUrl("https://evil.example/repos/jinxojin/essencia/releases", false)
+        }
+        assertThrows(UpdateException::class.java) {
+            validateApiUrl("http://api.github.com/repos/jinxojin/essencia/releases", false)
+        }
+    }
+
+    // -- JSON hardening (org.json replaces regex scraping) --------------
+
+    @Test
+    fun escapedQuotesAndBracesInBodyCannotSpoofTags() {
+        // Regression for the old regex scanner: string values full of
+        // escaped quotes, fake keys and brace runs used to confuse
+        // brace-balanced extraction; org.json parses the real structure.
+        val spoofed = """
+            [
+              {
+                "tag_name": "real-tag",
+                "published_at": "2026-12-14T10:00:00Z",
+                "body": "say \"tag_name\": \"fake\" and { { { \"assets\": [ { \"name\": \"evil.apk\" } ] } } }",
+                "assets": [
+                  { "name": "real.apk", "size": 5, "browser_download_url": "https://github.com/jinxojin/essencia/releases/download/real-tag/real.apk" }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val info = parseNewestRelease(spoofed)!!
+        assertEquals("real-tag", info.tagName)
+        assertEquals(1, info.assets.size)
+        assertEquals("real.apk", info.assets[0].name)
+    }
+
+    @Test
+    fun nestedUploaderNameDoesNotShadowAssetName() {
+        // The old first-match regex grabbed the first "name" anywhere —
+        // a nested uploader.name ahead of the real asset name hijacked
+        // the pick. org.json reads the asset object's own fields.
+        val json = """
+            [
+              {
+                "tag_name": "v9",
+                "published_at": "2026-12-14T10:00:00Z",
+                "assets": [
+                  {
+                    "uploader": { "name": "attacker", "login": "attacker" },
+                    "name": "essencia-9.9.9-arm64.apk",
+                    "size": 7,
+                    "browser_download_url": "https://github.com/jinxojin/essencia/releases/download/v9/essencia-9.9.9-arm64.apk"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val info = parseNewestRelease(json)!!
+        assertEquals("essencia-9.9.9-arm64.apk", pickApkAsset(info.assets)?.name)
+    }
+
+    @Test
+    fun draftReleaseIsSkippedEvenWhenNewest() {
+        val draft = sampleReleaseJson
+            .replace("\"prerelease\": true,", "\"prerelease\": true, \"draft\": true,")
+            .replace("android-debug-2026-12-12-r9", "draft-cut")
+            .replace("2026-12-12T21:48:02Z", "2026-12-20T00:00:00Z")
+        val real = sampleReleaseJson.replace("android-debug-2026-12-12-r9", "real-cut")
+        // The draft is newest by publication time but must never win.
+        assertEquals("real-cut", parseNewestRelease("[$draft, $real]")?.tagName)
+        assertNull(parseNewestRelease("[$draft]"))
+    }
+
+    @Test
+    fun parseAssetStripsSha256PrefixAndHandlesJsonNull() {
+        val hex = "a".repeat(64)
+        val json = """
+            [
+              {
+                "tag_name": "v0.6.0",
+                "published_at": "2026-12-22T10:00:00Z",
+                "assets": [
+                  {
+                    "name": "essencia-0.6.0-arm64.apk",
+                    "size": -5,
+                    "digest": "sha256:$hex",
+                    "browser_download_url": "https://github.com/jinxojin/essencia/releases/download/v0.6.0/essencia-0.6.0-arm64.apk"
+                  },
+                  {
+                    "name": null,
+                    "size": 10,
+                    "browser_download_url": "https://github.com/jinxojin/essencia/releases/download/v0.6.0/ignored.apk"
+                  }
+                ]
+              }
+            ]
+        """.trimIndent()
+        val info = parseNewestRelease(json)!!
+        assertEquals(1, info.assets.size)
+        assertEquals(0L, info.assets[0].sizeBytes)
+        assertEquals(hex, info.assets[0].digestSha256)
+        assertTrue(isSameAsInstalled(info, hex))
     }
 
 }

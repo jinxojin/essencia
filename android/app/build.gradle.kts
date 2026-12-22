@@ -145,6 +145,10 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     // Test-only (Rollout #1 parity suite): no runtime footprint.
     testImplementation("junit:junit:4.13.2")
+    // Test-only JSON parser (supply-chain hardening slice 2): the main
+    // source set compiles against the platform org.json; JVM unit tests
+    // need the standalone artifact on the test classpath. Never ships.
+    testImplementation("org.json:json:20240303")
 }
 
 // ---------------------------------------------------------------------------

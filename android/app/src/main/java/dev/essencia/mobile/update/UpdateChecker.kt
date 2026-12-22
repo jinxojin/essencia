@@ -6,13 +6,87 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import dev.essencia.mobile.models.ModelDownloadException
 import dev.essencia.mobile.models.ModelDownloader
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
 import java.time.Instant
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Self-update failures with secret-free, user-presentable messages. */
 class UpdateException(message: String) : Exception(message)
+
+/** The only repository this updater trusts for releases and assets. */
+internal const val REPO = "jinxojin/essencia"
+
+/**
+ * Hosts a release-asset download may redirect to (GitHub's asset
+ * CDNs). Only accepted as redirect targets, never as the initial
+ * browser_download_url. Supply-chain hardening slice 2.
+ */
+internal val ALLOWED_UPDATE_REDIRECT_HOSTS = setOf(
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
+)
+
+private const val MAX_REDIRECT_HOPS = 5
+private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+/** Release-list JSON cap (4 MiB); the list is never near this. */
+private const val MAX_JSON_BYTES = 4 * 1024 * 1024
+/** Checksum sidecar cap (4 KiB); a sha256 text is ~90 bytes. */
+private const val MAX_SIDECAR_BYTES = 4 * 1024
+
+/** Strict HTTPS parse shared by the update URL validators. */
+private fun strictHttpsUri(rawUrl: String, what: String): URI {
+    val uri = try {
+        URI(rawUrl)
+    } catch (e: Exception) {
+        throw UpdateException("$what is malformed")
+    }
+    if (!uri.scheme.equals("https", ignoreCase = true)) {
+        throw UpdateException("$what must be HTTPS")
+    }
+    if (uri.rawUserInfo != null) {
+        throw UpdateException("$what must not carry userinfo")
+    }
+    if (uri.port != -1) {
+        throw UpdateException("$what must not specify a port")
+    }
+    if ((uri.path ?: "").split('/').any { it == ".." }) {
+        throw UpdateException("$what path traversal refused")
+    }
+    return uri
+}
+
+/**
+ * Validates a release-asset download URL (initial and every redirect
+ * hop): HTTPS, no userinfo/port/traversal, github.com must point at
+ * this repo's download path; the asset CDNs are accepted only as
+ * redirect targets. Pure — JVM-unit-tested.
+ */
+internal fun validateUpdateDownloadUrl(rawUrl: String, isRedirect: Boolean) {
+    val uri = strictHttpsUri(rawUrl, "update URL")
+    val host = uri.host?.lowercase() ?: throw UpdateException("update URL has no host")
+    val path = uri.path ?: ""
+    val ok = when (host) {
+        "github.com" -> path.startsWith("/$REPO/releases/download/")
+        in ALLOWED_UPDATE_REDIRECT_HOSTS -> isRedirect
+        else -> false
+    }
+    if (!ok) throw UpdateException("update URL not allowlisted: $host")
+}
+
+/** Validates a GitHub API URL: api.github.com, this repo's releases path. */
+internal fun validateApiUrl(rawUrl: String, isRedirect: Boolean) {
+    val uri = strictHttpsUri(rawUrl, "API URL")
+    val host = uri.host?.lowercase() ?: throw UpdateException("API URL has no host")
+    if (host != "api.github.com") throw UpdateException("API URL host not allowlisted: $host")
+    if (!(uri.path ?: "").startsWith("/repos/$REPO/releases")) {
+        throw UpdateException("API URL path not allowlisted")
+    }
+}
 
 // Single update line (maintainer call, 2026-12-15): there is no
 // Stable/Latest channel split — the updater always considers the
@@ -113,62 +187,29 @@ internal fun describeInstallStatus(status: Int, statusMessage: String?): String 
     if (statusMessage.isNullOrBlank()) "Install failed (status $status)" else statusMessage
 
 // ---------------------------------------------------------------------------
-// Minimal GitHub-release JSON extraction. Deliberately field-scoped
-// (no general JSON parser): tag/published_at are the first matches,
-// assets are the brace-balanced objects of the "assets" array.
+// GitHub-release JSON parsing (org.json — real parser, not regex
+// scraping; supply-chain hardening slice 2). Draft releases are
+// skipped here so a draft can never win the newest slot.
 // ---------------------------------------------------------------------------
 
-private fun firstStringField(json: String, field: String): String? =
-    Regex(""""$field"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1)
+/** One page of the releases list plus its item count (paging stop signal). */
+internal data class ReleasesPage(
+    val releases: List<ReleaseInfo>,
+    val totalCount: Int,
+)
 
-private fun parseAssetObject(obj: String): ReleaseAsset? {
-    val name = firstStringField(obj, "name") ?: return null
-    val url = firstStringField(obj, "browser_download_url") ?: return null
-    val size = Regex(""""size"\s*:\s*(\d+)""").find(obj)
-        ?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-    val digest = Regex(""""digest"\s*:\s*"sha256:([0-9a-fA-F]{64})"""")
-        .find(obj)?.groupValues?.get(1)
-    return ReleaseAsset(name, url, size, digest)
-}
-
-/** Brace-balanced top-level JSON objects in [json], string-aware. */
-internal fun topLevelObjects(json: String): List<String> {
-    val objects = mutableListOf<String>()
-    var i = 0
-    while (i < json.length) {
-        val open = json.indexOf('{', i)
-        if (open < 0) break
-        var depth = 0
-        var end = -1
-        var inString = false
-        var escaped = false
-        var j = open
-        while (j < json.length) {
-            val c = json[j]
-            if (inString) {
-                if (escaped) escaped = false
-                else if (c == '\\') escaped = true
-                else if (c == '"') inString = false
-            } else {
-                when (c) {
-                    '"' -> inString = true
-                    '{' -> depth++
-                    '}' -> {
-                        depth--
-                        if (depth == 0) {
-                            end = j
-                            break
-                        }
-                    }
-                }
-            }
-            j++
-        }
-        if (end < 0) break
-        objects.add(json.substring(open, end + 1))
-        i = end + 1
+/** Parses a releases list response; null when the body is not a JSON array. */
+internal fun parseReleasesPage(json: String): ReleasesPage? {
+    val array = try {
+        JSONArray(json)
+    } catch (e: Exception) {
+        return null
     }
-    return objects
+    val releases = mutableListOf<ReleaseInfo>()
+    for (i in 0 until array.length()) {
+        parseReleaseObject(array.optJSONObject(i))?.let { releases.add(it) }
+    }
+    return ReleasesPage(releases, array.length())
 }
 
 /**
@@ -182,62 +223,44 @@ internal fun topLevelObjects(json: String): List<String> {
  * "no APK asset" (field-reported 2026-12-15).
  */
 internal fun parseNewestRelease(json: String): ReleaseInfo? =
-    newestRelease(
-        topLevelObjects(json)
-            .mapNotNull { parseReleaseObject(it) }
-            .filter { pickApkAsset(it.assets) != null },
-    )
+    parseReleasesPage(json)?.let { page ->
+        newestRelease(page.releases.filter { pickApkAsset(it.assets) != null })
+    }
 
 /** Newest candidate by publication time, ignoring nulls. Used to
  *  merge per-page winners in [AppUpdater.fetchRelease]. */
 internal fun newestRelease(candidates: List<ReleaseInfo?>): ReleaseInfo? =
     candidates.filterNotNull().maxByOrNull { it.publishedAtEpochMs }
 
-internal fun parseReleaseObject(json: String): ReleaseInfo? {
-    val tag = firstStringField(json, "tag_name") ?: return null
-    val publishedMs = publishedAtEpochMs(firstStringField(json, "published_at")) ?: 0L
+private fun JSONObject.optNonBlankString(key: String): String? =
+    if (isNull(key)) null else optString(key, "").takeIf { it.isNotBlank() }
+
+internal fun parseReleaseObject(obj: JSONObject?): ReleaseInfo? {
+    if (obj == null) return null
+    // Drafts are never installable updates — skip even when newest.
+    if (obj.optBoolean("draft", false)) return null
+    val tag = obj.optNonBlankString("tag_name") ?: return null
+    val publishedMs = publishedAtEpochMs(obj.optNonBlankString("published_at")) ?: 0L
     val assets = mutableListOf<ReleaseAsset>()
-    val assetsStart = Regex(""""assets"\s*:\s*\[""").find(json)?.range?.last ?: -1
-    if (assetsStart >= 0) {
-        var i = assetsStart + 1
-        while (i < json.length) {
-            val open = json.indexOf('{', i)
-            if (open < 0) break
-            // The array ends at the first ']' outside an asset object.
-            val closeBracket = json.indexOf(']', i)
-            if (closeBracket in 0 until open) break
-            var depth = 0
-            var end = -1
-            var inString = false
-            var escaped = false
-            var j = open
-            while (j < json.length) {
-                val c = json[j]
-                if (inString) {
-                    if (escaped) escaped = false
-                    else if (c == '\\') escaped = true
-                    else if (c == '"') inString = false
-                } else {
-                    when (c) {
-                        '"' -> inString = true
-                        '{' -> depth++
-                        '}' -> {
-                            depth--
-                            if (depth == 0) {
-                                end = j
-                                break
-                            }
-                        }
-                    }
-                }
-                j++
-            }
-            if (end < 0) break
-            parseAssetObject(json.substring(open, end + 1))?.let { assets.add(it) }
-            i = end + 1
+    val assetsArray = obj.optJSONArray("assets")
+    if (assetsArray != null) {
+        for (i in 0 until assetsArray.length()) {
+            parseAssetObject(assetsArray.optJSONObject(i))?.let { assets.add(it) }
         }
     }
     return ReleaseInfo(tag, publishedMs, assets)
+}
+
+internal fun parseAssetObject(obj: JSONObject?): ReleaseAsset? {
+    if (obj == null) return null
+    val name = obj.optNonBlankString("name") ?: return null
+    val url = obj.optNonBlankString("browser_download_url") ?: return null
+    val size = obj.optLong("size", 0L).coerceAtLeast(0L)
+    val digest = obj.optNonBlankString("digest")
+        ?.takeIf { it.startsWith("sha256:", ignoreCase = true) }
+        ?.substringAfter(':')
+        ?.takeIf { Regex("""^[0-9a-fA-F]{64}$""").matches(it) }
+    return ReleaseAsset(name, url, size, digest)
 }
 
 /**
@@ -262,27 +285,75 @@ internal fun isStaleUpdateCacheFile(name: String, fileName: String): Boolean =
 // ---------------------------------------------------------------------------
 
 object AppUpdater {
-    private const val REPO = "jinxojin/essencia"
     private const val RELEASES_URL = "https://api.github.com/repos/$REPO/releases?per_page=100"
 
-    private fun httpGet(url: String, okError: String): String {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 30_000
-            readTimeout = 120_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Essencia-Android")
-            setRequestProperty("Accept", "application/vnd.github+json")
-        }
+    /**
+     * GET with a validated manual redirect loop and a byte cap.
+     * [validateUrl] gates the initial URL (isRedirect = false) and
+     * every redirect target (isRedirect = true) before the next
+     * request is made. The GitHub Accept header is sent only to
+     * api.github.com. Bounded read: [maxBytes] caps the body.
+     */
+    private fun httpGet(
+        url: String,
+        okError: String,
+        validateUrl: (String, Boolean) -> Unit,
+        maxBytes: Int,
+    ): String {
+        validateUrl(url, false)
+        var currentUrl = url
+        var connection: HttpURLConnection? = null
         try {
-            val code = connection.responseCode
+            var hops = 0
+            while (true) {
+                val candidate = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 30_000
+                    readTimeout = 120_000
+                    instanceFollowRedirects = false
+                    setRequestProperty("User-Agent", "Essencia-Android")
+                    if (URI(currentUrl).host.equals("api.github.com", ignoreCase = true)) {
+                        setRequestProperty("Accept", "application/vnd.github+json")
+                    }
+                }
+                val code = candidate.responseCode
+                if (code !in REDIRECT_CODES) {
+                    connection = candidate
+                    break
+                }
+                candidate.disconnect()
+                if (hops >= MAX_REDIRECT_HOPS) {
+                    throw UpdateException("$okError (too many redirects)")
+                }
+                val location = candidate.getHeaderField("Location")
+                    ?: throw UpdateException("$okError (redirect without Location)")
+                val nextUrl = URI(currentUrl).resolve(location).toString()
+                validateUrl(nextUrl, true)
+                currentUrl = nextUrl
+                hops++
+            }
+            val conn = connection ?: throw UpdateException("$okError (no connection)")
+            val code = conn.responseCode
             if (code !in 200..299) throw UpdateException("$okError (HTTP $code)")
-            return connection.inputStream.readBytes().toString(Charsets.UTF_8)
+            val bytes = conn.inputStream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > maxBytes) throw UpdateException("$okError (response too large)")
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray()
+            }
+            return bytes.toString(Charsets.UTF_8)
         } catch (e: UpdateException) {
             throw e
         } catch (e: Exception) {
             throw UpdateException("network failed: ${e.message ?: "offline"}")
         } finally {
-            connection.disconnect()
+            connection?.disconnect()
         }
     }
 
@@ -300,13 +371,23 @@ object AppUpdater {
      * id-sorted — so the newest release can land past the first
      * page (it sat at position 23 of 33 while the OLD code read
      * only per_page=20, making the newest cut invisible in-app).
+     * A short page (< 100 items) means the list is exhausted.
      */
     private fun fetchNewestRelease(): ReleaseInfo? {
         var best: ReleaseInfo? = null
         for (page in 1..3) {
-            val json = httpGet("$RELEASES_URL&page=$page", "release list unavailable")
-            best = newestRelease(listOf(best, parseNewestRelease(json)))
-            if (topLevelObjects(json).size < 100) break
+            val json = httpGet(
+                "$RELEASES_URL&page=$page",
+                "release list unavailable",
+                ::validateApiUrl,
+                MAX_JSON_BYTES,
+            )
+            val pageResult = parseReleasesPage(json) ?: break
+            val pageWinner = newestRelease(
+                pageResult.releases.filter { pickApkAsset(it.assets) != null },
+            )
+            best = newestRelease(listOf(best, pageWinner))
+            if (pageResult.totalCount < 100) break
         }
         return best
     }
@@ -314,7 +395,9 @@ object AppUpdater {
     /**
      * Downloads the release APK to the cache dir through the
      * hardened model downloader (size + SHA-256 verified, atomic).
-     * Refuses to proceed without a verifiable checksum.
+     * Refuses to proceed without a verifiable checksum. Every
+     * asset/sidecar URL passes [validateUpdateDownloadUrl]; the
+     * downloader re-validates each redirect hop through it too.
      */
     fun downloadApk(
         context: Context,
@@ -323,11 +406,18 @@ object AppUpdater {
     ): File {
         val asset = pickApkAsset(release.assets)
             ?: throw UpdateException("release ${release.tagName} has no APK asset")
+        validateUpdateDownloadUrl(asset.url, false)
         var sha = asset.digestSha256?.let { resolveSha256(asset, null) }
         if (sha == null) {
             val sidecar = pickChecksumAsset(release.assets)
                 ?: throw UpdateException("no checksum published for ${asset.name}")
-            val text = httpGet(sidecar.url, "checksum download failed")
+            validateUpdateDownloadUrl(sidecar.url, false)
+            val text = httpGet(
+                sidecar.url,
+                "checksum download failed",
+                ::validateUpdateDownloadUrl,
+                MAX_SIDECAR_BYTES,
+            )
             sha = resolveSha256(asset, text)
                 ?: throw UpdateException("checksum for ${asset.name} is malformed")
         }
@@ -343,7 +433,20 @@ object AppUpdater {
         }
         val dest = File(updateDir, fileName)
         return try {
-            ModelDownloader.download(asset.url, dest, sha, asset.sizeBytes, onProgress = onProgress)
+            ModelDownloader.download(
+                asset.url,
+                dest,
+                sha,
+                asset.sizeBytes,
+                onProgress = onProgress,
+                urlValidator = { url, isRedirect ->
+                    try {
+                        validateUpdateDownloadUrl(url, isRedirect)
+                    } catch (e: UpdateException) {
+                        throw ModelDownloadException(e.message ?: "download URL refused")
+                    }
+                },
+            )
         } catch (e: ModelDownloadException) {
             throw UpdateException(e.message ?: "download failed")
         }
