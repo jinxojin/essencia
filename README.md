@@ -11,7 +11,8 @@
 - **On-device local AI (Prompt v9c + 2-stage vision gate + dual engine):** Automatic foreground processing queue with atomic claim-before-inference, deterministic offline fallback when no model is installed, GGUF v2/v3 & `.litertlm` custom model import, an on-device **Engine check** benchmark that calibrates split decode/prefill thread counts per model config, and in-memory `SYSTEM_PROMPT` state-snapshot caching for `llama.cpp` (preserving KV cache and Qwen 3.5 recurrent state).
   - **Settings → Local Models** four cards: **Active model** tiers — **Lite** (`Qwen3.5-0.8B-Q6_K.gguf` + fp16 vision projector on `llama.cpp`) and **Recommended** (`Gemma 4 E2B` `.litertlm` on **LiteRT-LM**, GPU + MTP speculative decoding) plus any imported custom file — **Speech recognition** (Whisper), **Engine check & diagnostics**, and **Custom import & storage** (`.gguf`/`.litertlm`/`.bin`, engine routed automatically by extension). The **Standard** 2B pack definition remains in `ModelCatalog` for Desktop parity but is no longer a Settings card.
   - Reasoning is **off by default** on mobile (configurable under *Settings → Local Models → Engine check & diagnostics → Details* for custom models; always disabled for Lite).
-- **Desktop-parity organization:** Four-tab swipeable shell (**For You**, **Library**, **Search**, **Settings**) with overdue/today/tomorrow/future task buckets, 30-minute opt-in task reminder alarms, FTS5 full-text search, collections, inline editing, Trash with 30-day retention & restore, and home-screen widgets.
+- **Desktop-parity organization:** Four-tab swipeable shell (**For You**, **Library**, **Search**, **Settings**) with overdue/today/tomorrow/future task buckets, manual task due-date/time editing (`TaskDueSheet`), 30-minute opt-in task reminder alarms, **expanded FTS5 + optional hybrid semantic search** (`0009_local_search_index.sql`, opt-in `multilingual-e5-small-gguf` Q8_0 384-dim embedder, RRF ranking with FTS5 fallback), grounded **Ask Vault** Q&A from the Search dock (ephemeral 3-turn streaming session with `[n]`/`[Tn]` source citations, ADR-0109), collections (manual + smart, live counts, swipe rename/delete, and shared-core Markdown **Collection Share**), inline editing, Trash with 30-day retention & restore, and home-screen widgets.
+- **Compact first-install onboarding (ADR-0108):** Four-step tour (Local Models tier pick → Capture → Sync → Local API) with step-by-step Skip and a revisit entry under *Settings → About*.
 - **Encrypted Peer Sync (`ESSA2:`):** Direct device-to-device `iroh` QUIC sync with mDNS LAN discovery, QR pairing (`ESSA2:`, legacy `ESSA1:` still decodes), vault-conflict resolution (merge or wipe), BLAKE3 content-addressed media blobs, synced image/audio/relay preferences, foreground `SyncService` with cancelable notification, and opt-in periodic background Wi-Fi sync (`JobScheduler`, persisted across reboot). Real phone↔desktop LAN pairing + sync convergence verified 2026-12-13 (108 captures / 37 tasks on the maintainer network).
 - **Local API for agents (ADR-0105 + ADR-0106):** an opt-in HTTP + MCP endpoint served on-device from the phone (`crates/essencia-local-api`, hyper, zero new dependencies) — read-only by default (REST `/v1/{health,stats,captures,tasks,collections,trash,search,blobs}` + MCP Streamable HTTP `POST /mcp`, eight read tools), with three opt-in Permissions scopes in Settings → Local API (**write** / **update** / **delete**, all default OFF) that unlock create/patch/restore/trash/delete tools on both surfaces (up to 18) — bearer-token auth, structured `scope_disabled` denials, and a copyable MCP endpoint URL. Loopback-only or reachable on the LAN; live-verified with an MCP agent over Tailscale and a 12/12 wireless ADB scope smoke test (see `docs/DEVICE_VERIFICATION.md`).
 - **Portable Backup & Self-Updater:** Export/import-merge folders containing Markdown notes, lossless `backup.json`, and optional `media/<hash>` sidecars; manual checksum-verified APK updates from GitHub Releases.
@@ -78,7 +79,7 @@ crates/essencia-core/          Shared Rust core (UniFFI-exposed)
   src/store.rs                 rusqlite schema + FTS5 (shared migrations)
   src/pairing.rs               ESSA2 QR pairing payload (ESSA1 decode retained)
   src/ffi/                     UniFFI boundary for Kotlin
-  migrations/                  0001..0007 shared with desktop, 0008 sync
+  migrations/                  0001..0007 shared with desktop, 0008 sync, 0009 local search index
 crates/essencia-transport/     Sealed-byte transports (iroh P2P, mDNS LAN, blobs)
 crates/essencia-inference/     On-device AI (llama.cpp + whisper.cpp, Prompt v8c)
 crates/essencia-local-api/     Local HTTP + MCP endpoint (hyper, ADR-0105 + ADR-0106 scopes)
@@ -93,6 +94,8 @@ android/                       Kotlin + Jetpack Compose shell
     library/                   Library grid, collections, Trash, VoiceMemoPlayer
     models/                    ModelCatalog, ModelDownloader, ModelsController, Import
     localapi/                  LocalApiService/Store/StateHolder (ADR-0105/0106)
+    onboarding/                4-step first-install tour (ADR-0108)
+    search/                    Hybrid/FTS5 search & grounded Ask Vault (ADR-0109)
     setup/                     Drill-down Settings pages (Appearance/Local Models/Capture/Storage/Sync/Local API/About)
     sync/                      AutoSync, SyncService, BackgroundSyncScheduler, QR pairing
     widget/                    Next Task & Capture Shortcuts widgets, app shortcuts

@@ -203,9 +203,10 @@ toggled from the bottom search dock:
 
 Implemented (Phases 1–5) and live USB-verified on Nothing Phone 3a
 (expanded FTS5, `6/6` E5 embeddings, hybrid search, and Ask Vault
-streaming on llama.cpp `Qwen 3.5 0.8B Q6_K`; LiteRT-LM Ask streaming
-and signed R8 release APK pending live verification). Deviations from
-the proposal above, recorded here:
+streaming on both llama.cpp `Qwen 3.5 0.8B Q6_K` and LiteRT-LM
+`Gemma 4 E2B`; R8 arm64 release APK verified unsigned locally, signed
+by tag CI on `v0.6.0`). Deviations from the proposal above, recorded
+here:
 
 - **Embedder:** shipped the opt-in `ModelCatalog.EMBEDDING_MODEL` as
   `TwinSunsLLC/multilingual-e5-small-gguf` (Q8_0, 384 dims, E5
@@ -224,21 +225,32 @@ the proposal above, recorded here:
   falling back to the free-text `dueLabel` — never the case-insensitive
   "No due date" sentinel.
 - **Engine serialization (review bug 4):** Ask generation waits behind
-  in-flight capture processing (bounded 60 s, cancellable, honest
-  "Waiting for capture processing…" status), releases the competing
-  engine before each generation branch (`releaseLiteRtDriver` for the
-  llama.cpp path; the embedder for both), gates the auto-process queue
-  and the manual Process button behind a generating turn, and re-arms
-  the 120 s idle unload after every turn (`scheduleIdleUnload`) so no
-  streaming engine is ever dropped mid-answer.
-- **LiteRT-LM stop (review bug 2):** a mid-stream Stop releases the
-  stream latch immediately — closing a conversation without a final
-  `onDone`/`onError` can never block the engine executor for the full
-  120 s timeout.
+  in-flight capture processing (bounded 60 s, cancellable with early
+  return so a Stop during the wait never loads an engine or calls
+  `beginAskTurn()`, `finally`-cleared "Waiting for capture processing…"
+  status), releases the competing engine before each generation branch
+  (synchronous `LiteRtDriverHolder.releaseNow()` on the IO worker for
+  the llama.cpp path; the embedder for both), gates the auto-process
+  queue and the manual Process button behind a generating turn, and
+  re-arms the 120 s idle unload after every turn (`scheduleIdleUnload`)
+  so no streaming engine is ever dropped mid-answer.
+- **LiteRT-LM stop (review bug 2 + live USB fix):**
+  `AndroidLiteRtSession.generateStream` polls in `100 ms` slices
+  (`AtomicBoolean` + thread-safe `StringBuffer`), invokes
+  `Conversation.cancelProcess()` strictly from the executor thread
+  (never `close()` inside `MessageCallback.onMessage`, which deadlocks
+  `litertlm-android` on the next turn), waits a bounded `10 s` grace
+  window for `onDone`/`onError`, and closes the conversation once in
+  `finally`. Live-verified on Nothing Phone 3a (2026-12-22): Stop
+  returned in `2.78 s` with partial text kept, and the immediate warm
+  follow-up completed in `6.50 s` (cold `"What is due this week?"`:
+  `29.56 s`).
 - **Retrieval hygiene:** trashed captures' tasks are filtered from Ask
   task retrieval/search (same rule as the Search TASKS list); the
   empty-retrieval refusal renders as a turn card (never a blank
-  screen); stale source chips clear when a new turn starts generating;
-  the conversation shows a mono "Thinking…" line and auto-scrolls
-  while tokens stream; deleting the embedding model unloads the
-  resident embedder and clears the query-vector LRU.
+  screen); stopping before token 1 keeps `Stopped` without appending an
+  empty `AskTurn` to session history; stale source chips clear when a
+  new turn starts generating; the conversation shows a mono "Thinking…"
+  line and auto-scrolls on `(itemCount, answer.length)` so trailing
+  source chips and error banners stay in view; deleting the embedding
+  model unloads the resident embedder and clears the query-vector LRU.

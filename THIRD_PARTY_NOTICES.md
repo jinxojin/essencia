@@ -78,6 +78,22 @@ each bundle a *separate* ggml copy; they cannot be statically linked
 into one binary (duplicate `ggml_*` symbols — spike finding), so
 deployment is two shared libraries (see ADR-0008 spike outcome).
 
+## Local API dependencies (`crates/essencia-local-api`)
+
+Zero new crates.io packages were added for the local HTTP + MCP server
+(ADR-0105/0106): all six crates below already enter the workspace
+`Cargo.lock` transitively via `iroh`, and `chrono` is already locked
+via `essencia-core`'s `store` feature.
+
+| Crate | Version | License | Notes |
+|---|---|---|---|
+| bytes | 1.12.2 | MIT | HTTP body buffers |
+| http | 1.6.0 | MIT OR Apache-2.0 | HTTP types |
+| http-body-util | 0.1.5 | MIT | Body combinators |
+| hyper | 1.13.1 | MIT | HTTP/1.1 server |
+| hyper-util | 0.1.22 | MIT | Tokio integration |
+| subtle | 2.6.1 | BSD-3-Clause | Constant-time bearer token comparison |
+
 ## Bridge crate (`crates/essencia-mobile-ffi`, Android only)
 
 | Crate | Version | License | Notes |
@@ -101,6 +117,7 @@ dynamically on Android, and Gradle packages `libc++_shared.so`
 | AndroidX core-ktx / activity-compose | 1.17.0 / 1.11.0 | Apache-2.0 | AndroidX runtime + activity Compose integration |
 | Jetpack Compose BOM (ui, ui-graphics, material3, ui-tooling-preview) | 2025.09.00 | Apache-2.0 | Compose UI libraries |
 | kotlinx-coroutines-android | 1.10.2 | Apache-2.0 | Coroutines (blocking bridges, scopes) |
+| LiteRT-LM (`com.google.ai.edge.litertlm:litertlm-android`) | 0.21.0 | Apache-2.0 | Experimental on-device engine for Gemma 4 E2B `.litertlm` bundles (ADR-0104) |
 
 ## Fonts, assets, references
 
