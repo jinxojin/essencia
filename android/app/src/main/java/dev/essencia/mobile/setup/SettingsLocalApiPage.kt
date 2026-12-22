@@ -127,6 +127,29 @@ internal fun SettingsLocalApiPage() {
         ActivityResultContracts.RequestPermission(),
     ) { /* no dead end: the server runs regardless */ }
 
+    // ADR-0106 LAN+mutable warning (2026-12-22 maintainer request):
+    // floats as a pinned toast with the Close action above the dock —
+    // never inline in the Permissions card. A dismissal stays
+    // dismissed until the condition itself changes; the reset on
+    // inactive makes a later re-enable warn again.
+    val warningActive = settings.bindMode == LocalApiBindMode.LAN &&
+        !LocalApiRules.isReadOnly(
+            settings.writeEnabled,
+            settings.updateEnabled,
+            settings.deleteEnabled,
+        )
+    var warningDismissed by remember { mutableStateOf(false) }
+    LaunchedEffect(warningActive, warningDismissed) {
+        if (warningActive && !warningDismissed) {
+            AppToasts.show(LocalApiRules.LAN_MUTABLE_WARNING) {
+                warningDismissed = true
+            }
+        } else {
+            AppToasts.hide(LocalApiRules.LAN_MUTABLE_WARNING)
+            if (!warningActive) warningDismissed = false
+        }
+    }
+
     fun startService() {
         ContextCompat.startForegroundService(
             context,
@@ -361,10 +384,26 @@ internal fun SettingsLocalApiPage() {
                 onClick = ::regenerateToken,
             )
         } else {
-            SettingsMonoPanel(if (revealed) currentToken else LocalApiRules.maskToken(currentToken))
+            // Corner copy icon (2026-12-22 maintainer request): the
+            // token panel carries its own copy glyph — the separate
+            // "Copy token" button row is gone. Sensitive clip: the
+            // bearer token grants Local API access, so the copy is
+            // flagged IS_SENSITIVE and never lands in a preview.
+            SettingsMonoPanel(
+                if (revealed) currentToken else LocalApiRules.maskToken(currentToken),
+                onCopy = {
+                    val copied = ClipboardWriter.writeSensitiveText(context, currentToken)
+                    AppToasts.notify(
+                        context,
+                        if (copied) "Token copied" else "Token not copied",
+                    )
+                },
+                copyDescription = "Copy token",
+            )
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            // Root button-pair rule: equal-weight Secondary buttons
-            // with md separation (inspector action-row pattern).
+            // Reveal + Regenerate side by side (2026-12-22 field
+            // feedback): equal-weight Secondary/Ghost row per the
+            // button-pair rule.
             Row(horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md)) {
                 EssenciaButton(
                     label = if (revealed) "Hide" else "Reveal",
@@ -373,28 +412,12 @@ internal fun SettingsLocalApiPage() {
                     onClick = { revealed = !revealed },
                 )
                 EssenciaButton(
-                    label = "Copy token",
+                    label = "Regenerate",
                     modifier = Modifier.weight(1f),
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = {
-                        // Sensitive clip (2026-12-22 security): the bearer
-                        // token grants Local API access, so the copy is
-                        // flagged IS_SENSITIVE and never lands in a preview.
-                        val copied = ClipboardWriter.writeSensitiveText(context, currentToken)
-                        AppToasts.notify(
-                            context,
-                            if (copied) "Token copied" else "Token not copied",
-                        )
-                    },
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = { pendingRegenerate = true },
                 )
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaButton(
-                label = "Regenerate",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Ghost,
-                onClick = { pendingRegenerate = true },
-            )
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             EssenciaDivider()
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
@@ -405,7 +428,16 @@ internal fun SettingsLocalApiPage() {
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            SettingsMonoPanel(endpointUrl)
+            // Corner copy glyph replaces the separate "Copy URL"
+            // button (2026-12-22 maintainer request).
+            SettingsMonoPanel(
+                endpointUrl,
+                onCopy = {
+                    clipboard.setText(AnnotatedString(endpointUrl))
+                    AppToasts.notify(context, "Endpoint URL copied")
+                },
+                copyDescription = "Copy endpoint URL",
+            )
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
                 text = "Copy this setup prompt into your MCP agent. " +
@@ -443,16 +475,6 @@ internal fun SettingsLocalApiPage() {
                 onClick = {
                     clipboard.setText(AnnotatedString(agentPrompt))
                     AppToasts.notify(context, "Agent setup prompt copied")
-                },
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-            EssenciaButton(
-                label = "Copy URL",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Ghost,
-                onClick = {
-                    clipboard.setText(AnnotatedString(endpointUrl))
-                    AppToasts.notify(context, "Endpoint URL copied")
                 },
             )
         }
@@ -515,26 +537,10 @@ internal fun SettingsLocalApiPage() {
             color = EssenciaTheme.colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
         )
-        // ADR-0106 LAN+mutable warning: both switches open at once is
-        // the one combination that lets network devices act on the
-        // vault — say so while it is live (condition-driven, so it
-        // leaves as soon as either side turns off).
-        if (settings.bindMode == LocalApiBindMode.LAN &&
-            !LocalApiRules.isReadOnly(
-                settings.writeEnabled,
-                settings.updateEnabled,
-                settings.deleteEnabled,
-            )
-        ) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaBanner(
-                message = "LAN bind with mutable scopes is on: devices " +
-                    "on the network can create, change, or delete vault " +
-                    "data with the token. Switch bind to Loopback or " +
-                    "turn a scope off to lock it down.",
-                tone = EssenciaBannerTone.Warning,
-            )
-        }
+        // The LAN+mutable warning floats as a pinned toast above the
+        // dock (2026-12-22 maintainer request) — the LaunchedEffect
+        // near the top of this page owns show/hide/dismiss; no inline
+        // banner lives in this card anymore.
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Write",

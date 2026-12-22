@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -256,6 +255,23 @@ internal fun OnboardingMcpStep(
     val isLan = bindMode == LocalApiBindMode.LAN
     val selectedHost = LocalApiRules.snippetHostFromEntries(bindMode, localAddresses)
     val endpointUrl = LocalApiRules.mcpEndpointUrl(selectedHost, settings.port)
+    // ADR-0106 LAN+mutable warning floats as a pinned toast above the
+    // dock (2026-12-22 maintainer request): dismissal stays dismissed
+    // until the condition changes; the reset on inactive makes a
+    // later re-enable warn again.
+    val warningActive = isLan &&
+        !LocalApiRules.isReadOnly(scopeWrite, scopeUpdate, scopeDelete)
+    var warningDismissed by remember { mutableStateOf(false) }
+    LaunchedEffect(warningActive, warningDismissed) {
+        if (warningActive && !warningDismissed) {
+            AppToasts.show(LocalApiRules.LAN_MUTABLE_WARNING) {
+                warningDismissed = true
+            }
+        } else {
+            AppToasts.hide(LocalApiRules.LAN_MUTABLE_WARNING)
+            if (!warningActive) warningDismissed = false
+        }
+    }
     val alternateHost = if (isLan) {
         LocalApiRules.alternateLanHostFromEntries(localAddresses, selectedHost)
     } else {
@@ -306,19 +322,10 @@ internal fun OnboardingMcpStep(
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
             )
-            // ADR-0106 LAN+mutable warning, mirrored from Settings:
-            // the one combination that lets network devices act on
-            // the vault — say so while it is live.
-            if (isLan && !LocalApiRules.isReadOnly(scopeWrite, scopeUpdate, scopeDelete)) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaBanner(
-                    message = "LAN bind with mutable scopes is on: devices " +
-                        "on the network can create, change, or delete vault " +
-                        "data with the token. Switch bind to Loopback or " +
-                        "turn a scope off to lock it down.",
-                    tone = EssenciaBannerTone.Warning,
-                )
-            }
+            // ADR-0106 LAN+mutable warning floats as a pinned toast
+            // above the dock (2026-12-22 maintainer request) — the
+            // LaunchedEffect near the top of this composable owns
+            // show/hide/dismiss; nothing inline lives in this card.
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             SettingsSwitchSection(
                 title = "Write",
@@ -461,7 +468,17 @@ internal fun OnboardingMcpStep(
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsMonoPanel(endpointUrl)
+        // Corner copy glyph (2026-12-22 maintainer request): the
+        // endpoint panel carries its own copy icon — the old
+        // "Copy URL" button is gone.
+        SettingsMonoPanel(
+            endpointUrl,
+            onCopy = {
+                clipboard.setText(AnnotatedString(endpointUrl))
+                AppToasts.notify(context, "Endpoint URL copied")
+            },
+            copyDescription = "Copy endpoint URL",
+        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
             text = "Copy this setup prompt into your MCP agent. Paste the " +
@@ -502,36 +519,26 @@ internal fun OnboardingMcpStep(
             },
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-        Row(horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md)) {
-            EssenciaButton(
-                label = "Copy URL",
-                modifier = Modifier.weight(1f),
-                variant = EssenciaButtonVariant.Secondary,
-                onClick = {
-                    clipboard.setText(AnnotatedString(endpointUrl))
-                    AppToasts.notify(context, "Endpoint URL copied")
-                },
-            )
-            EssenciaButton(
-                label = "Copy token",
-                modifier = Modifier.weight(1f),
-                variant = EssenciaButtonVariant.Secondary,
-                enabled = token != null,
-                onClick = {
+        // Masked token panel with its own corner copy glyph (2026-12-22
+        // maintainer request) — the old "Copy token" button is gone.
+        val currentToken = token
+        if (currentToken != null) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            SettingsMonoPanel(
+                LocalApiRules.maskToken(currentToken),
+                onCopy = {
                     // Sensitive clip (2026-12-22 security): the bearer
                     // token grants Local API access, so the copy is
                     // flagged IS_SENSITIVE and never lands in a preview.
-                    val copied = token?.let {
-                        ClipboardWriter.writeSensitiveText(context, it)
-                    } == true
+                    val copied = ClipboardWriter.writeSensitiveText(context, currentToken)
                     AppToasts.notify(
                         context,
                         if (copied) "Token copied" else "Token not copied",
                     )
                 },
+                copyDescription = "Copy token",
             )
-        }
-        if (token == null) {
+        } else {
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
                 text = "Essencia creates the token when the server starts.",

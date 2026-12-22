@@ -181,11 +181,11 @@ internal fun OnboardingSyncStep(
     }
 
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-    // Primary + Restore backup side by side (2026-12-22 maintainer
-    // request): equal-weight row per the button-pair rule, shorter
-    // labels ("Pair" / "Restore backup"), the usual Primary (yellow)
-    // + Secondary (white) styling. Paired swaps Pair for Continue —
-    // same slot, same weight.
+    // Pair + Restore backup side by side (2026-12-22 maintainer
+    // request): equal-weight row, same styling on both (Primary),
+    // short labels. Paired swaps Pair for Continue — same slot, same
+    // weight. The revisit Continue below is wrapped in white
+    // (Secondary) so it reads as a real button, not ghost text.
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
@@ -208,20 +208,20 @@ internal fun OnboardingSyncStep(
         EssenciaButton(
             label = if (importing) "Importing…" else "Restore backup",
             modifier = Modifier.weight(1f),
-            variant = EssenciaButtonVariant.Secondary,
+            variant = EssenciaButtonVariant.Primary,
             enabled = !importing,
             onClick = { importLauncher.launch(null) },
         )
     }
     // Revisit mode has no top-right Skip (only Close), so an unpaired
-    // revisit user needs a quiet in-step Continue to reach Step 4
-    // (MCP). First launch keeps the shell Skip — no duplicate here.
+    // revisit user needs an in-step Continue to reach Step 4 (MCP).
+    // First launch keeps the shell Skip — no duplicate here.
     if (revisit && !paired) {
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
         EssenciaButton(
             label = "Continue",
             modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Ghost,
+            variant = EssenciaButtonVariant.Secondary,
             onClick = onContinue,
         )
     }

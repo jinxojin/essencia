@@ -268,27 +268,15 @@ fun LibraryScreen(
                     },
                     compact = true,
                 )
-                // Share pill (moved 2026-12-22 from the removed
-                // second row): only while a collection is picked in
-                // the Collections sub-tab — opens its Markdown share
-                // sheet.
-                if (showCollections && !showTrash && collectionId != null) {
-                    collections.firstOrNull { it.id == collectionId }?.let { picked ->
-                        EssenciaPill(
-                            label = "Share",
-                            selected = false,
-                            onClick = { shareCollection = picked },
-                            compact = true,
-                        )
-                    }
-                }
             }
             // The second pill row (collection toggle pills + Share +
             // New) was removed 2026-12-22 per maintainer request: the
             // Collections list rows (tap = open) and the floating New
             // button already cover browsing and creation, so the
-            // toggle row was redundant chrome. Share moved to the top
-            // row below (only while a collection is picked).
+            // toggle row was redundant chrome. Share (field-reported
+            // 2026-12-22: the top-row pill was not visible) moved to
+            // a floating button above the dock — same slot as New,
+            // shown only while a collection is picked.
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         }
         if (showCollections && !showTrash && collectionId == null) {
@@ -542,6 +530,23 @@ fun LibraryScreen(
                 variant = EssenciaButtonVariant.Secondary,
                 onClick = { showCollectionSheet = true },
             )
+        }
+        // Floating Share above the dock (2026-12-22 field report):
+        // the same slot New occupies in the list view, shown while a
+        // collection is picked — opens its Markdown share sheet.
+        if (showCollections && !showTrash && collectionId != null) {
+            collections.firstOrNull { it.id == collectionId }?.let { picked ->
+                EssenciaButton(
+                    label = "Share",
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            bottom = EssenciaSpacing.xxxl + EssenciaSpacing.lg,
+                        ),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = { shareCollection = picked },
+                )
+            }
         }
     }
 

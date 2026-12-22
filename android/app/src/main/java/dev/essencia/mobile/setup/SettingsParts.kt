@@ -316,9 +316,15 @@ internal fun SettingsSwitchSection(
 }
 
 /** Copyable mono readout on a raised sub-panel (engine check, device id,
- *  ADB commands): tabular mono, never plain body text. */
+ *  ADB commands): tabular mono, never plain body text. [onCopy] (2026-12-22)
+ *  renders a copy-glyph icon button at the box's top-right corner — the
+ *  panel replaces its own Copy button row (maintainer request). */
 @Composable
-internal fun SettingsMonoPanel(text: String) {
+internal fun SettingsMonoPanel(
+    text: String,
+    onCopy: (() -> Unit)? = null,
+    copyDescription: String = "Copy",
+) {
     val colors = EssenciaTheme.colors
     Box(
         modifier = Modifier
@@ -334,6 +340,27 @@ internal fun SettingsMonoPanel(text: String) {
                 fontSize = EssenciaTypeSizes.small,
                 fontFamily = FontFamily.Monospace,
                 style = TextStyle(fontFeatureSettings = "tnum"),
+                // Keep the readout clear of the corner icon button.
+                modifier = if (onCopy != null) {
+                    Modifier.padding(end = EssenciaSpacing.xl)
+                } else {
+                    Modifier
+                },
+            )
+        }
+        if (onCopy != null) {
+            // Compact corner glyph (2026-12-22 field feedback): sized
+            // to the text line so the panel keeps its original height.
+            Icon(
+                painter = painterResource(dev.essencia.mobile.R.drawable.ic_copy),
+                contentDescription = copyDescription,
+                tint = colors.textSecondary,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(EssenciaSpacing.xl)
+                    .clip(RoundedCornerShape(EssenciaRadius.small))
+                    .clickable(onClick = onCopy)
+                    .semantics { contentDescription = copyDescription },
             )
         }
     }
