@@ -536,6 +536,7 @@ internal class LiteRtEngineDriver(
  * which walks [LiteRtFallbackPlanner.attempts].
  */
 internal class AndroidLiteRtSessionFactory : LiteRtSessionFactory {
+    @OptIn(ExperimentalApi::class)
     override fun create(
         modelPath: String,
         cacheDir: String,
@@ -573,9 +574,19 @@ internal class AndroidLiteRtSessionFactory : LiteRtSessionFactory {
                 ),
             )
             try {
-                // Throws LiteRtLmJniException / IllegalStateException /
-                // UnsatisfiedLinkError on an unusable variant.
-                engine.initialize()
+                // Native BenchmarkInfo counters are read ONLY inside
+                // Engine.initialize() (javap-verified on the 0.21.0 api
+                // jar), so the gate must be on for the duration of init —
+                // toggling it later around conversations is ineffective.
+                val prevBenchmark = ExperimentalFlags.enableBenchmark
+                ExperimentalFlags.enableBenchmark = true
+                try {
+                    // Throws LiteRtLmJniException / IllegalStateException /
+                    // UnsatisfiedLinkError on an unusable variant.
+                    engine.initialize()
+                } finally {
+                    ExperimentalFlags.enableBenchmark = prevBenchmark
+                }
                 return AndroidLiteRtSession(
                     engine = engine,
                     label = attempt.label,
@@ -687,11 +698,9 @@ internal class AndroidLiteRtSession(
         maxTokens: Int,
         temperature: Float,
     ): LiteRtGenerationStats {
-        // Native benchmark timing (litertlm-android 0.21.0): gate the
-        // runtime's own decode counters on before the timed
-        // conversation — one MTP chunk can carry several tokens, so the
-        // callback chunk math alone under-reports the decode rate.
-        ExperimentalFlags.enableBenchmark = true
+        // Benchmark gating lives at Engine.initialize() (the factory):
+        // the SDK reads ExperimentalFlags.enableBenchmark only there, so
+        // toggling it around the conversation below is ineffective.
         val conversation = newConversation(systemPrompt, maxTokens, temperature)
         var tokenCount = 0
         // Monotonic clock: wall time can jump (NTP); nanoTime cannot.
@@ -739,12 +748,24 @@ internal class AndroidLiteRtSession(
             // is still alive; a missing/zero report simply leaves the
             // chunk-based math in charge.
             benchmark = runCatching { conversation.getBenchmarkInfo() }.getOrNull()
+            // Truthful visibility of the native report (or its absence);
+            // runCatching keeps JVM unit tests safe.
+            runCatching {
+                val b = benchmark
+                if (b != null) {
+                    Log.i(
+                        LITERT_LOG_TAG,
+                        "benchmarkInfo decodeTokens=${b.lastDecodeTokenCount} " +
+                            "decodeTokPerSec=${b.lastDecodeTokensPerSecond} " +
+                            "prefillTokens=${b.lastPrefillTokenCount} " +
+                            "ttftS=${b.timeToFirstTokenInSecond}",
+                    )
+                } else {
+                    Log.w(LITERT_LOG_TAG, "benchmarkInfo unavailable (null report) — chunk-math fallback")
+                }
+            }
         } finally {
             closeQuietly(conversation)
-            // Reset the global benchmark gate: leaving it enabled would
-            // leak native timing overhead into every later generation
-            // in the process.
-            ExperimentalFlags.enableBenchmark = false
         }
         return LiteRtGenerationStats(
             tokenCount = tokenCount,
