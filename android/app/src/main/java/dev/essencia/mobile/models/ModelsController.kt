@@ -43,11 +43,14 @@ enum class GgufPart { TEXT, VISION }
 
 /** Open companion prompt after a one-part GGUF import: the page
  *  renders it as its pairing sheet until the user imports the
- *  companion file or dismisses. */
+ *  companion file or dismisses. [errorMessage] carries a visible
+ *  mismatch/import error inside the sheet (2026-12-23 audit: toasts
+ *  hide behind the dialog scrim). */
 data class PendingGgufPairPrompt(
     val detectedPart: GgufPart,
     val missingPart: GgufPart,
     val imported: CustomModel,
+    val errorMessage: String? = null,
 )
 
 /** Display name for a slot ref (catalog id or `custom:<file>`), or
@@ -398,9 +401,18 @@ class ModelsController(
     fun isPackActive(packId: String): Boolean =
         state.value.activeTextModelKey == "pack:$packId"
 
-    /** "In: Big (text), Quiet (speech)" — or "Not in any preset". */
+    /** "In: Big (text), Quiet (speech)" — or "Not in any preset".
+     *  Semantic GGUFs read their standalone slot instead (2026-12-23
+     *  audit): they never live in a preset. */
     fun usedByLine(custom: CustomModel): String {
         val ref = ModelRegistry.customRef(custom.fileName)
+        if (custom.kind == CustomModelKind.GGUF_EMBEDDING) {
+            return if (state.value.activeEmbeddingRef == ref) {
+                "Active semantic model"
+            } else {
+                "Unused"
+            }
+        }
         val hits = state.value.presets.flatMap { preset ->
             ModelTask.entries.mapNotNull { task ->
                 if (preset.refFor(task) == ref) {
@@ -1138,6 +1150,11 @@ class ModelsController(
      *  prompt. A mismatch deletes the copy and keeps the prompt open
      *  with an honest "what was detected" message. */
     fun importCompanionGguf(uri: Uri, prompt: PendingGgufPairPrompt) {
+        // A fresh pick clears any previous in-sheet error (2026-12-23
+        // audit): the banner shows one honest failure at a time.
+        _state.update {
+            it.copy(pendingGgufPairPrompt = it.pendingGgufPairPrompt?.copy(errorMessage = null))
+        }
         scope.launch {
             var createdTarget: File? = null
             try {
@@ -1264,7 +1281,17 @@ class ModelsController(
                 withContext(ioDispatcher) {
                     createdTarget?.delete()
                 }
-                setMessage(e.message ?: "import failed", isError = true)
+                // Visible in-sheet error (2026-12-23 audit): the toast
+                // alone hides behind the dialog scrim, so the mismatch
+                // lands on the open prompt and the sheet banner.
+                val message = e.message ?: "import failed"
+                _state.update {
+                    it.copy(
+                        pendingGgufPairPrompt = it.pendingGgufPairPrompt
+                            ?.copy(errorMessage = message),
+                    )
+                }
+                setMessage(message, isError = true)
             }
         }
     }
@@ -1280,7 +1307,7 @@ class ModelsController(
             CustomModelKind.GGUF_VISION -> "a vision projector"
             CustomModelKind.WHISPER_BIN -> "a speech model"
         }
-        return "Detected $detected, not $wanted. Pick the matching $pick."
+        return "Detected $detected, not a $wanted. Pick the matching $pick."
     }
 
     /** Copies the picked file into `models/custom/` under a unique
@@ -1429,6 +1456,13 @@ class ModelsController(
                 File(customDir, custom.fileName).delete()
             }
             registry.removeCustom(custom.fileName)
+            // A deleted semantic GGUF must not keep serving its
+            // resident embedder or stale query vectors (2026-12-23
+            // audit): drop both and clear the honest index counts.
+            if (custom.kind == CustomModelKind.GGUF_EMBEDDING) {
+                uniffi.essencia_mobile.unloadEmbeddingEngine()
+                onEmbeddingDeleted()
+            }
             _state.update {
                 it.withConfigRefresh(
                     activeConfigKey = registry.activeConfigKey,
@@ -1439,7 +1473,16 @@ class ModelsController(
                     pendingConsentCustom = null,
                     message = doneMessage,
                     messageIsError = false,
-                )
+                ).let { cleared ->
+                    if (custom.kind == CustomModelKind.GGUF_EMBEDDING) {
+                        cleared.copy(
+                            embeddingIndexedCount = null,
+                            embeddingTotalCount = null,
+                        )
+                    } else {
+                        cleared
+                    }
+                }
             }
             onActiveConfigChange()
             refreshInstalledModels()

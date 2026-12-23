@@ -17,6 +17,7 @@ class ModelImportTest {
         arch: String? = "qwen3",
         generalName: String? = null,
         poolingType: Int? = null,
+        poolingSigned: Boolean = false,
         withArrayKv: Boolean = false,
         version: Long = 3,
     ): ByteArray {
@@ -63,9 +64,9 @@ class ModelImportTest {
             str(generalName)
         }
         if (poolingType != null) {
-            // <arch>.pooling_type = UINT32 (type 4)
+            // <arch>.pooling_type = UINT32 (4) or INT32 (5)
             str("${arch ?: "arch"}.pooling_type")
-            u32(4)
+            u32(if (poolingSigned) 5 else 4)
             u32(poolingType)
         }
         if (withArrayKv) {
@@ -166,6 +167,31 @@ class ModelImportTest {
             assertEquals(
                 "arch $arch pooling kind",
                 CustomModelKind.GGUF_EMBEDDING,
+                ModelImport.classifyGguf(header, "model.gguf"),
+            )
+        }
+    }
+
+    @Test
+    fun signedPoolingTypeDoesNotMisclassifyTextModels() {
+        // LLAMA_POOLING_TYPE_UNSPECIFIED is INT32 -1 (2026-12-23
+        // audit): a signed read keeps 0 and -1 out of the embedding
+        // arm, so ordinary text models stay TEXT.
+        for (value in listOf(-1, 0)) {
+            val header = gguf(
+                listOf("token_embd.weight"),
+                arch = "qwen3",
+                poolingType = value,
+                poolingSigned = true,
+            )
+            assertEquals(
+                "pooling $value",
+                ModelImport.GgufProbe.TEXT,
+                ModelImport.probeGguf(header),
+            )
+            assertEquals(
+                "pooling $value kind",
+                CustomModelKind.GGUF_TEXT,
                 ModelImport.classifyGguf(header, "model.gguf"),
             )
         }

@@ -239,6 +239,10 @@ class EmbeddingIndexer(
         var didWork = false
         try {
             while (gateOpen()) {
+                // Pin the model id for this batch (2026-12-23 audit):
+                // a mid-burst semantic switch must never mix two
+                // models' vectors under one id.
+                val batchModelId = modelId
                 // Check SQLite staleness BEFORE releasing the resident
                 // LLM (ADR-0011): an already-fresh index must never evict
                 // a warm capture engine on resume or note refresh.
@@ -256,13 +260,14 @@ class EmbeddingIndexer(
                     // Competing work arrived mid-batch: stop now, the
                     // next trigger resumes from the staleness queue.
                     if (!gateOpen()) return
+                    if (modelId != batchModelId) return
                     val vector = withContext(ioDispatcher) {
                         backend.embedText(isQuery = false, text = input.text)
                     }
                     withContext(ioDispatcher) {
                         backend.upsertCaptureEmbedding(
                             captureId = input.captureId,
-                            modelId = modelId,
+                            modelId = batchModelId,
                             contentHash = input.contentHash,
                             vector = vector,
                         )

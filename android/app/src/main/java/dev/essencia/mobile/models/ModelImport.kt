@@ -159,7 +159,10 @@ object ModelImport {
         // classification; every other key keeps the skip walk.
         var arch: String? = null
         var generalName: String? = null
-        var poolingType: Long? = null
+        // Signed read (2026-12-23 audit): LLAMA_POOLING_TYPE_UNSPECIFIED
+        // is INT32 -1 — a raw unsigned read would evaluate > 0 and
+        // misclassify text models as embeddings.
+        var poolingType: Int? = null
         repeat(kvCount.toInt()) {
             val key = r.ggufString()
             val type = r.u32()
@@ -169,7 +172,7 @@ object ModelImport {
                 key == "general.name" && type == 8L ->
                     generalName = r.ggufString().lowercase()
                 key.endsWith(".pooling_type") && (type == 4L || type == 5L) ->
-                    poolingType = r.u32()
+                    poolingType = r.u32().toInt()
                 else -> r.skipValueOfType(type)
             }
         }
@@ -195,7 +198,7 @@ object ModelImport {
         // `token_embd.weight`, so the metadata gate must precede the
         // text arm (2026-12-23).
         val isEmbeddingArch = arch != null && arch in EMBEDDING_ARCHS
-        val hasPooling = poolingType != null && poolingType > 0L
+        val hasPooling = poolingType != null && poolingType > 0
         val hasEmbeddingName =
             generalName != null && looksLikeEmbeddingName(generalName)
         when {

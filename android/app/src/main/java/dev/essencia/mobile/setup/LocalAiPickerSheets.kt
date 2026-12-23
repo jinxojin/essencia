@@ -94,8 +94,9 @@ internal fun customTextEntries(state: ModelsUiState): List<CustomTextEntry> =
     }
 
 /** Size of a vision ref for the paired meta line: a custom file
- *  carries its registered size, a catalog id its pinned size. */
-private fun optionSizeBytes(ref: String?, state: ModelsUiState): Long {
+ *  carries its registered size, a catalog id its pinned size. Shared
+ *  with the collapsed selector box so both sizes agree. */
+internal fun optionSizeBytes(ref: String?, state: ModelsUiState): Long {
     if (ref == null) return 0L
     if (ref.startsWith("custom:")) {
         val fileName = ref.removePrefix("custom:")
@@ -248,11 +249,20 @@ internal fun TextModelPickerSheet(
     val colors = EssenciaTheme.colors
     val litePack = ModelCatalog.PACKS.first { it.id == "lite" }
     val liteTextModels = litePack.models.filter { it.task != ModelTask.SPEECH }
+    // Text+projector bytes only (2026-12-23 audit): the pack total
+    // double-counts Whisper's 60 MB.
+    val liteSize = liteTextModels.sumOf { it.sizeBytes }
     val liteMissing = liteTextModels.filter { it.id !in state.installedIds }
     val liteInstalled = liteTextModels.all { it.id in state.installedIds }
     val busy = state.downloadingId != null ||
         state.litertDownloading ||
         state.embeddingDownloading
+    // Lite reads as active through the pack key OR any preset whose
+    // text ref belongs to the Lite pack (2026-12-23 audit: the Speech
+    // preset copies the Lite text slot).
+    val liteActive = state.activeTextModelKey == "pack:lite" ||
+        state.presets.firstOrNull { "preset:${it.id}" == state.activeTextModelKey }
+            ?.textRef?.let { ModelCatalog.packIdForModel(it) == "lite" } == true
 
     EssenciaModalSheet(onDismiss = onDismiss) {
         Text(
@@ -272,8 +282,8 @@ internal fun TextModelPickerSheet(
                 if (liteInstalled) {
                     ModelOptionRow(
                         name = "Qwen3.5 0.8B Q6_K",
-                        meta = "LITE · ${formatModelSize(litePack.totalSizeBytes)} · llama.cpp",
-                        selected = state.activeTextModelKey == "pack:lite",
+                        meta = "LITE · ${formatModelSize(liteSize)} · llama.cpp",
+                        selected = liteActive,
                         enabled = !busy,
                         onClick = {
                             controller.usePack(litePack)
@@ -327,7 +337,7 @@ internal fun TextModelPickerSheet(
                 if (liteMissing.isNotEmpty()) {
                     ModelOptionRow(
                         name = "Qwen3.5 0.8B Q6_K",
-                        meta = "LITE · ${formatModelSize(litePack.totalSizeBytes)} · llama.cpp",
+                        meta = "LITE · ${formatModelSize(liteSize)} · llama.cpp",
                         selected = false,
                         enabled = !busy,
                         onClick = {

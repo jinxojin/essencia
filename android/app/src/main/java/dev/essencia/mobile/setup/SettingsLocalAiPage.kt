@@ -214,6 +214,16 @@ internal fun SettingsLocalAiPage(
                 color = EssenciaTheme.colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
             )
+            // Visible mismatch error (2026-12-23 audit): the global
+            // toast hides behind this sheet's scrim, so the banner
+            // carries the failure inside the dialog.
+            prompt.errorMessage?.let { error ->
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                EssenciaBanner(
+                    message = error,
+                    tone = EssenciaBannerTone.Error,
+                )
+            }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -299,7 +309,12 @@ private fun TextVisionModelCard(
     )
     val litePack = ModelCatalog.PACKS.first { it.id == "lite" }
     val liteName = "Qwen3.5 0.8B Q6_K"
-    val liteMeta = "LITE · ${formatModelSize(litePack.totalSizeBytes)} · llama.cpp"
+    // Text+projector bytes only (2026-12-23 audit): the pack total
+    // double-counts Whisper's 60 MB, which the Speech card owns.
+    val liteSize = litePack.models
+        .filter { it.task != ModelTask.SPEECH }
+        .sumOf { it.sizeBytes }
+    val liteMeta = "LITE · ${formatModelSize(liteSize)} · llama.cpp"
     val standardName = "Gemma 4 E2B"
     val standardMeta =
         "STANDARD · ${formatModelSize(LiteRtPreset.SIZE_BYTES)} · LiteRT-LM"
@@ -397,21 +412,41 @@ private fun activeTextSummary(
                 }
                 ?: ("No model selected" to "Tap to select or download")
         }
-        key.startsWith("preset:") -> state.activeTextFileName
-            ?.let { fileName ->
-                state.customs.firstOrNull { it.fileName == fileName }
+        key.startsWith("preset:") -> {
+            // A preset whose text ref belongs to the Lite pack (e.g.
+            // the "Speech" preset copying the Lite text slot) reads as
+            // Lite, not "No model selected" (2026-12-23 audit).
+            val textRef = state.presets.firstOrNull {
+                "preset:${it.id}" == key
+            }?.textRef
+            if (textRef != null && ModelCatalog.packIdForModel(textRef) == "lite") {
+                liteName to liteMeta
+            } else {
+                state.activeTextFileName
+                    ?.let { fileName ->
+                        state.customs.firstOrNull { it.fileName == fileName }
+                    }
+                    ?.let { custom ->
+                        val ref = ModelRegistry.customRef(custom.fileName)
+                        val visionRef = state.presets.firstOrNull {
+                            it.textRef == ref
+                        }?.visionRef
+                        val paired = visionRef != null
+                        val pairing = if (paired) "Text + Vision" else "Text only"
+                        // Paired size matches customTextEntries: text
+                        // + projector files together (2026-12-23 audit).
+                        val totalBytes = if (paired) {
+                            custom.sizeBytes + optionSizeBytes(visionRef, state)
+                        } else {
+                            custom.sizeBytes
+                        }
+                        custom.displayName to
+                            "CUSTOM · ${formatModelSize(totalBytes)} · " +
+                                "llama.cpp · $pairing"
+                    }
+                    ?: ("No model selected" to "Tap to select or download")
             }
-            ?.let { custom ->
-                val ref = ModelRegistry.customRef(custom.fileName)
-                val paired = state.presets.any {
-                    it.textRef == ref && it.visionRef != null
-                }
-                val pairing = if (paired) "Text + Vision" else "Text only"
-                custom.displayName to
-                    "CUSTOM · ${formatModelSize(custom.sizeBytes)} · " +
-                        "llama.cpp · $pairing"
-            }
-            ?: ("No model selected" to "Tap to select or download")
+        }
         else -> "No model selected" to "Tap to select or download"
     }
 }
@@ -499,7 +534,10 @@ private fun SemanticSearchCard(
     val options = semanticOptions(state)
     val indexed = state.embeddingIndexedCount
     val total = state.embeddingTotalCount
-    val active = options.firstOrNull { it.ref == state.activeEmbeddingRef }
+    // An uninstalled default E5 must not look installed (2026-12-23
+    // audit): the collapsed box shows the neutral placeholder.
+    val installedActive = options.firstOrNull { it.ref == state.activeEmbeddingRef }
+        ?.takeIf { it.installed }
     var showSemanticPicker by remember { mutableStateOf(false) }
 
     EssenciaCard(padding = EssenciaSpacing.md) {
@@ -521,7 +559,7 @@ private fun SemanticSearchCard(
             // Live index freshness (ADR-0109 phase 3): honest core
             // counts in the subline, mono/tnum; hidden until stats
             // resolve or no model is selected.
-            val subline = if (active != null && active.installed &&
+            val subline = if (installedActive != null &&
                 indexed != null && total != null
             ) {
                 "Indexed $indexed / $total captures"
@@ -529,8 +567,8 @@ private fun SemanticSearchCard(
                 null
             }
             ModelSelectorBox(
-                name = active?.name ?: "No semantic model selected",
-                meta = active?.meta ?: "Tap to select or download",
+                name = installedActive?.name ?: "No semantic model selected",
+                meta = installedActive?.meta ?: "Tap to select or download",
                 contentDescription = "Select semantic model",
                 onClick = { showSemanticPicker = true },
                 subline = subline,
@@ -769,6 +807,9 @@ private fun ManageModelFilesCard(
     val colors = EssenciaTheme.colors
     val litePack = ModelCatalog.PACKS.first { it.id == "lite" }
     val liteTextModels = litePack.models.filter { it.task != ModelTask.SPEECH }
+    // Text+projector bytes only (2026-12-23 audit): Whisper stays in
+    // the Speech card's accounting.
+    val liteSize = liteTextModels.sumOf { it.sizeBytes }
     val liteInstalled = liteTextModels.any { it.id in state.installedIds }
     val installedSpeech = speechOptions(state)
         .filter { it.installed && it.catalogModel != null }
@@ -848,14 +889,14 @@ private fun ManageModelFilesCard(
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 ManagedModelFileRow(
                     name = "Qwen3.5 0.8B Q6_K",
-                    meta = "LITE · ${formatModelSize(litePack.totalSizeBytes)} · llama.cpp",
+                    meta = "LITE · ${formatModelSize(liteSize)} · llama.cpp",
                     deleteDescription = "Delete Lite",
                     onRemove = {
                         onRequestDelete(
                             PendingModelDelete(
                                 title = "Delete Lite?",
                                 detail = "Delete Lite " +
-                                    "(${formatModelSize(litePack.totalSizeBytes)}) " +
+                                    "(${formatModelSize(liteSize)}) " +
                                     "from this device? You can download " +
                                     "it again later.",
                                 confirmLabel = "Delete",
