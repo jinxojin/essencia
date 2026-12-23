@@ -3,12 +3,13 @@ package dev.essencia.mobile.models
 /**
  * Custom model file validation (ADR-0008 §4): magic-byte sniffing for
  * GGUF and whisper.cpp ggml files, plus a GGUF header probe that
- * tells text models from vision projectors (2026-12-15: every GGUF
- * used to pass as both, so text files appeared in the vision
- * picker). Legacy [GGUF] entries (pre-probe imports) keep serving
- * both slots until re-classified. Pure/JVM-testable.
+ * tells text models, vision projectors, and semantic (embedding)
+ * models apart (2026-12-23: embedding GGUFs share `token_embd.weight`
+ * with text models, so architecture/pooling/name metadata gates the
+ * classification first). Legacy [GGUF] entries (pre-probe imports)
+ * keep serving both slots until re-classified. Pure/JVM-testable.
  */
-enum class CustomModelKind { GGUF, GGUF_TEXT, GGUF_VISION, WHISPER_BIN }
+enum class CustomModelKind { GGUF, GGUF_TEXT, GGUF_VISION, GGUF_EMBEDDING, WHISPER_BIN }
 
 object ModelImport {
 
@@ -43,11 +44,13 @@ object ModelImport {
 
     /** Task/kind pairing rules (ADR-0008 §4, refined 2026-12-15):
      *  probed GGUFs serve exactly one slot; legacy unprobed GGUF
-     *  serves both; whisper bins serve speech only. */
+     *  serves text+vision; whisper bins serve speech only;
+     *  semantic GGUFs serve the embedding slot (ADR-0109). */
     fun kindSupportsTask(kind: CustomModelKind, task: ModelTask): Boolean = when (kind) {
         CustomModelKind.GGUF -> task == ModelTask.TEXT || task == ModelTask.VISION
         CustomModelKind.GGUF_TEXT -> task == ModelTask.TEXT
         CustomModelKind.GGUF_VISION -> task == ModelTask.VISION
+        CustomModelKind.GGUF_EMBEDDING -> task == ModelTask.EMBEDDING
         CustomModelKind.WHISPER_BIN -> task == ModelTask.SPEECH
     }
 
@@ -56,33 +59,76 @@ object ModelImport {
         CustomModelKind.GGUF -> "GGUF"
         CustomModelKind.GGUF_TEXT -> "Text GGUF"
         CustomModelKind.GGUF_VISION -> "Vision GGUF"
+        CustomModelKind.GGUF_EMBEDDING -> "Semantic GGUF"
         CustomModelKind.WHISPER_BIN -> "Speech"
     }
 
     /**
      * Classifies a GGUF header window (first bytes of the file, up
-     * to ~16 MiB) as text or vision-projector by tensor names:
-     * text models carry `token_embd.weight`; projectors carry
-     * vision-tower tensors (`v.*` / `mm.*` / `mm_in_proj.weight`)
-     * and no embedding. Combined files (both) classify as text.
-     * Unparseable/truncated windows fall back to the file name
-     * (`mmproj` ⇒ vision, else legacy both-slots GGUF).
+     * to ~16 MiB) as text, vision-projector, semantic (embedding),
+     * or a single-file text+vision pair: text models carry
+     * `token_embd.weight`; projectors carry vision-tower tensors
+     * (`v.*` / `mm.*` / `mm_in_proj.weight`) and no embedding;
+     * embedding models are gated by architecture, pooling metadata,
+     * or an embedding-style general name before the text arm
+     * (2026-12-23). Unparseable/truncated windows fall back to the
+     * file name (`mmproj` ⇒ vision, embedding-style name ⇒ semantic,
+     * else legacy both-slots GGUF).
      */
     fun classifyGguf(header: ByteArray, fileName: String): CustomModelKind =
         when (probeGguf(header)) {
-            GgufProbe.TEXT -> CustomModelKind.GGUF_TEXT
+            GgufProbe.EMBEDDING -> CustomModelKind.GGUF_EMBEDDING
+            GgufProbe.TEXT, GgufProbe.TEXT_AND_VISION -> CustomModelKind.GGUF_TEXT
             GgufProbe.VISION -> CustomModelKind.GGUF_VISION
             GgufProbe.UNKNOWN ->
                 if (fileName.contains("mmproj", ignoreCase = true)) {
                     CustomModelKind.GGUF_VISION
+                } else if (looksLikeEmbeddingName(fileName)) {
+                    CustomModelKind.GGUF_EMBEDDING
                 } else {
                     CustomModelKind.GGUF
                 }
         }
 
-    enum class GgufProbe { TEXT, VISION, UNKNOWN }
+    /** True when one GGUF file carries both the text model and the
+     *  vision projector tensors — single-file multimodal imports
+     *  skip the missing-projector companion prompt. */
+    fun isCombinedTextVisionGguf(header: ByteArray): Boolean =
+        probeGguf(header) == GgufProbe.TEXT_AND_VISION
 
-    /** Minimal bounded GGUF v2/v3 header walker (metadata skipped,
+    /** Embedding-family hint from a display/file name (case
+     *  insensitive): the E5/BGE/GTE/MiniLM/mpnet naming families. */
+    fun looksLikeEmbeddingName(name: String): Boolean {
+        val lower = name.lowercase()
+        return EMBEDDING_NAME_HINTS.any { lower.contains(it) }
+    }
+
+    private val EMBEDDING_NAME_HINTS = listOf(
+        "embed", "e5-", "-e5", "bge-", "gte-", "minilm", "mpnet",
+        "arctic-embed", "nomic-embed",
+    )
+
+    /** llama.cpp architectures that only ever ship as embedding
+     *  models (2026-12-23 semantic GGUF classification). */
+    private val EMBEDDING_ARCHS = setOf(
+        "bert", "nomic-bert", "nomic-bert-moe", "jina-bert-v2",
+        "neo-bert", "xlm-roberta", "roberta", "bge", "e5",
+        "gemma-embedding", "modern-bert",
+    )
+
+    /** Prefix profile for the resident embedder: EmbeddingGemma
+     *  files use the `task:`/`title:` prefixes, every other GGUF
+     *  uses the E5 `query:`/`passage:` prefixes. */
+    fun embeddingProfileFor(refOrFileName: String): uniffi.essencia_mobile.EmbeddingProfileFfi =
+        if (refOrFileName.contains("gemma", ignoreCase = true)) {
+            uniffi.essencia_mobile.EmbeddingProfileFfi.EMBEDDING_GEMMA
+        } else {
+            uniffi.essencia_mobile.EmbeddingProfileFfi.E5
+        }
+
+    enum class GgufProbe { TEXT, VISION, TEXT_AND_VISION, EMBEDDING, UNKNOWN }
+
+    /** Bounded GGUF v2/v3 header walker (selective metadata read,
      *  tensor names scanned). Only v2/v3 are accepted — GGUF v1 used
      *  a different layout. Any structural surprise → UNKNOWN. */
     fun probeGguf(bytes: ByteArray): GgufProbe {
@@ -108,9 +154,24 @@ object ModelImport {
         if (tensorCount < 0 || kvCount < 0 || tensorCount > 100_000 || kvCount > 1_000_000) {
             return GgufProbe.UNKNOWN
         }
+        // Selective metadata read (2026-12-23): architecture, general
+        // name, and any `*.pooling_type` scalar drive the embedding
+        // classification; every other key keeps the skip walk.
+        var arch: String? = null
+        var generalName: String? = null
+        var poolingType: Long? = null
         repeat(kvCount.toInt()) {
-            r.ggufString() // key (discarded — values drive the walk)
-            r.skipValue()
+            val key = r.ggufString()
+            val type = r.u32()
+            when {
+                key == "general.architecture" && type == 8L ->
+                    arch = r.ggufString().lowercase()
+                key == "general.name" && type == 8L ->
+                    generalName = r.ggufString().lowercase()
+                key.endsWith(".pooling_type") && (type == 4L || type == 5L) ->
+                    poolingType = r.u32()
+                else -> r.skipValueOfType(type)
+            }
         }
         var hasEmbedding = false
         var hasVision = false
@@ -130,7 +191,17 @@ object ModelImport {
             scanned++
             if (hasEmbedding && hasVision) break
         }
+        // Embedding check first: embedding GGUFs also carry
+        // `token_embd.weight`, so the metadata gate must precede the
+        // text arm (2026-12-23).
+        val isEmbeddingArch = arch != null && arch in EMBEDDING_ARCHS
+        val hasPooling = poolingType != null && poolingType > 0L
+        val hasEmbeddingName =
+            generalName != null && looksLikeEmbeddingName(generalName)
         when {
+            isEmbeddingArch || hasPooling ||
+                (hasEmbedding && !hasVision && hasEmbeddingName) -> GgufProbe.EMBEDDING
+            hasEmbedding && hasVision -> GgufProbe.TEXT_AND_VISION
             hasEmbedding -> GgufProbe.TEXT
             hasVision -> GgufProbe.VISION
             else -> GgufProbe.UNKNOWN
@@ -180,8 +251,9 @@ object ModelImport {
             return bytes(len.toInt()).toString(Charsets.UTF_8)
         }
 
-        fun skipValue() {
-            val type = u32()
+        /** Skips one typed value; [type] was already read by the
+         *  caller (selective metadata keys peek the type first). */
+        fun skipValueOfType(type: Long) {
             when (type) {
                 0L, 1L, 7L -> u8() // UINT8, INT8, BOOL
                 2L, 3L -> { u8(); u8() } // UINT16, INT16

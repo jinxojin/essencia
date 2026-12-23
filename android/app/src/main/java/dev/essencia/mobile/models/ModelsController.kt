@@ -33,6 +33,23 @@ internal const val SPEECH_PRESET_NAME = "Speech"
  *  model (ModelCatalog "whisper-base-q5"). */
 internal const val STANDARD_TIER_SPEECH_MODEL_ID = "whisper-base-q5"
 
+/** Import surface a picker card opens (2026-12-23 semantic GGUF
+ *  handout): the controller validates the probed kind against the
+ *  target and rejects honest mismatches with a pointing message. */
+enum class ModelImportTarget { ANY, TEXT_VISION, SPEECH, EMBEDDING }
+
+/** Which half of a two-part GGUF pair an import detected. */
+enum class GgufPart { TEXT, VISION }
+
+/** Open companion prompt after a one-part GGUF import: the page
+ *  renders it as its pairing sheet until the user imports the
+ *  companion file or dismisses. */
+data class PendingGgufPairPrompt(
+    val detectedPart: GgufPart,
+    val missingPart: GgufPart,
+    val imported: CustomModel,
+)
+
 /** Display name for a slot ref (catalog id or `custom:<file>`), or
  *  "Not set" — shared by the speech row and file lists. */
 internal fun slotDisplayName(ref: String?, customs: List<CustomModel>): String {
@@ -147,10 +164,19 @@ data class ModelsUiState(
       *  counts from the core (null when the workspace is closed or the
       *  stats probe failed — never fabricated). */
     val embeddingInstalled: Boolean = false,
+    /** Built-in E5 file present at its pinned size (independent of the
+     *  active selection — a custom semantic model can be active while
+     *  the built-in is absent). */
+    val embeddingBuiltinInstalled: Boolean = false,
+    /** Active semantic embedding ref (catalog id or `custom:<file>`). */
+    val activeEmbeddingRef: String = ModelCatalog.EMBEDDING_MODEL.id,
     val embeddingDownloading: Boolean = false,
     val embeddingProgress: Float = 0f,
     val embeddingIndexedCount: Long? = null,
     val embeddingTotalCount: Long? = null,
+    /** Open two-part GGUF companion prompt (2026-12-23): the page
+     *  renders it as the pairing sheet; null when none is open. */
+    val pendingGgufPairPrompt: PendingGgufPairPrompt? = null,
     val pendingDeleteCustom: CustomModel? = null,
     val pendingConsentCustom: CustomModel? = null,
     val downloadingId: String? = null,
@@ -256,6 +282,8 @@ class ModelsController(
             activeSpeechModelName = registry.slotRef(ModelTask.SPEECH)?.let {
                 slotDisplayName(it, registry.customs())
             },
+            activeEmbeddingRef = registry.activeEmbeddingRef
+                ?: ModelCatalog.EMBEDDING_MODEL.id,
         ),
     )
     val state: StateFlow<ModelsUiState> = _state.asStateFlow()
@@ -311,21 +339,26 @@ class ModelsController(
                     registry.slotRef(ModelTask.SPEECH),
                 )
             }
-            // Embedding model (ADR-0109 phase 3): exact-size file probe
-            // plus honest index counts from the core — both off the
-            // composition thread. A closed workspace keeps the counts
-            // null; nothing is ever fabricated.
+            // Embedding model (ADR-0109 phase 3, extended 2026-12-23):
+            // built-in file probe, the active semantic ref (built-in or
+            // custom), its honest install state, and index counts from
+            // the core — all off the composition thread. A closed
+            // workspace keeps the counts null; nothing is fabricated.
             val embedding = withContext(ioDispatcher) {
-                val installed =
+                val builtinInstalled =
                     ModelsDiskProbe.isInstalled(ModelCatalog.EMBEDDING_MODEL, modelsDir)
-                val stats = if (installed) {
+                val activeRef = registry.activeEmbeddingRef
+                    ?: ModelCatalog.EMBEDDING_MODEL.id
+                val activeReady =
+                    registry.resolvedModelPath(ModelTask.EMBEDDING) != null
+                val stats = if (activeReady) {
                     runCatching {
-                        core()?.embeddingIndexStats(ModelCatalog.EMBEDDING_MODEL.id)
+                        core()?.embeddingIndexStats(activeRef)
                     }.getOrNull()
                 } else {
                     null
                 }
-                installed to stats
+                Triple(builtinInstalled, activeRef, activeReady) to stats
             }
             // Storage + engine-detail labels: filesystem walk and
             // SharedPreferences read, off the composition thread.
@@ -341,7 +374,9 @@ class ModelsController(
                     presets = registry.presets(),
                     litertImports = litert.first,
                     litertBuiltinInstalled = litert.second,
-                    embeddingInstalled = embedding.first,
+                    embeddingBuiltinInstalled = embedding.first.first,
+                    activeEmbeddingRef = embedding.first.second,
+                    embeddingInstalled = embedding.first.third,
                     embeddingIndexedCount = embedding.second?.indexedCount,
                     embeddingTotalCount = embedding.second?.totalActiveCount,
                     activeSpeechRef = litert.third,
@@ -394,6 +429,11 @@ class ModelsController(
 
     fun requestDeleteCustom(custom: CustomModel?) {
         _state.update { it.copy(pendingDeleteCustom = custom) }
+    }
+
+    /** Clears the open two-part GGUF companion prompt (2026-12-23). */
+    fun dismissGgufPairPrompt() {
+        _state.update { it.copy(pendingGgufPairPrompt = null) }
     }
 
     fun cancelDownloads() {
@@ -498,6 +538,41 @@ class ModelsController(
         }
     }
 
+    /** One-tap Lite text pick from the picker's download section
+     *  (2026-12-23): activate `pack:lite` (routing to llama.cpp, bench
+     *  reset on a real switch), then download the missing non-speech
+     *  Lite files or auto-bench when everything is on disk. */
+    fun selectAndDownloadLiteText() {
+        val pack = ModelCatalog.packById("lite") ?: return
+        val newKey = "pack:${pack.id}"
+        val previousKey = state.value.activeTextModelKey
+        registry.selectedPackId = pack.id
+        EngineConfigStore.routeEngineForModelFile(appContext, packFileName(pack))
+        resetBenchCalibrationIfNeeded(previousKey, newKey)
+        _state.update {
+            it.withConfigRefresh(
+                activeConfigKey = registry.activeConfigKey,
+                benchSummary = registry.benchSummary,
+                selectedPackId = pack.id,
+            ).copy(activeTextModelKey = newKey)
+        }
+        onActiveConfigChange()
+        scope.launch {
+            val missing = withContext(ioDispatcher) {
+                pack.models.filter {
+                    it.task != ModelTask.SPEECH &&
+                        !ModelsDiskProbe.isInstalled(it, modelsDir)
+                }
+            }
+            if (missing.isNotEmpty()) {
+                startDownloads(missing, "Lite pack is ready.")
+            } else {
+                maybeAutoBench()
+            }
+            refreshInstalledModels()
+        }
+    }
+
     /** Activate the Standard tier: the built-in Gemma 4 E2B bundle.
       *  Persists the LiteRT-LM engine + built-in bundle selection via
       *  the deterministic router; the registry config (llama fallback
@@ -589,7 +664,9 @@ class ModelsController(
                 id = java.util.UUID.randomUUID().toString(),
                 name = uniquePresetName(fileName.substringBeforeLast('.', fileName)),
                 textRef = ref,
-                speechRef = null,
+                // Keep the active Whisper pick (2026-12-23): switching
+                // to a custom text GGUF never wipes the speech slot.
+                speechRef = registry.slotRef(ModelTask.SPEECH),
                 visionRef = null,
             ).also { registry.addPreset(it) }
         val previousKey = current.activeTextModelKey
@@ -651,6 +728,34 @@ class ModelsController(
         }
         onActiveConfigChange()
         refreshInstalledModels()
+    }
+
+    // -- Semantic (embedding) selection (2026-12-23) ----------------------
+
+    /** Absolute path of the active semantic model file, or null when
+     *  its slot is unset or the file is missing. */
+    fun resolvedEmbeddingModelPath(): String? =
+        registry.resolvedModelPath(ModelTask.EMBEDDING)
+
+    /** Activate a semantic embedding ref (catalog id or
+     *  `custom:<fileName>`): drops the resident embedder and the
+     *  query-vector LRU so no stale vector serves the new model
+     *  (ADR-0011/0109 §4 RAM honesty). */
+    fun useEmbeddingModel(ref: String) {
+        registry.activeEmbeddingRef = ref
+        // Never fails (no-op in pure builds): the resident embedder of
+        // the previous model must not keep serving after a switch.
+        uniffi.essencia_mobile.unloadEmbeddingEngine()
+        onEmbeddingDeleted()
+        _state.update { it.copy(activeEmbeddingRef = ref) }
+        refreshInstalledModels()
+    }
+
+    /** One-tap built-in semantic pick: activate the catalog E5 model
+     *  and start its download when missing. */
+    fun selectAndDownloadEmbeddingBuiltin() {
+        useEmbeddingModel(ModelCatalog.EMBEDDING_MODEL.id)
+        downloadEmbedding()
     }
 
     // -- Downloads ---------------------------------------------------------
@@ -902,6 +1007,27 @@ class ModelsController(
         }
     }
 
+    /** Delete one built-in catalog speech file (Manage model files,
+     *  2026-12-23). When the deleted model was the active speech pick,
+     *  fall back to another installed speech model, else clear the
+     *  slot honestly. */
+    fun deleteCatalogSpeechModel(model: CatalogModel) {
+        scope.launch {
+            withContext(ioDispatcher) { File(modelsDir, model.fileName).delete() }
+            if (registry.slotRef(ModelTask.SPEECH) == model.id) {
+                val fallback = ModelCatalog.PACKS
+                    .flatMap { it.models }
+                    .firstOrNull {
+                        it.task == ModelTask.SPEECH &&
+                            ModelsDiskProbe.isInstalled(it, modelsDir)
+                    }
+                useSpeechModel(fallback?.id)
+            }
+            setMessage("Deleted ${model.displayName}.")
+            refreshInstalledModels()
+        }
+    }
+
     /** Delete the installed ingredient files of a built-in pack tier
       *  (text + vision only — the speech model stays for the Speech
       *  card). */
@@ -927,66 +1053,69 @@ class ModelsController(
 
     // -- Custom models ----------------------------------------------------
 
-    fun importCustom(uri: Uri) {
+    /** Copies a picked file into `models/custom/`, probes its kind,
+     *  and routes it: speech and semantic imports activate their slot
+     *  at once; text GGUFs activate and open the companion prompt when
+     *  the vision projector is missing; vision projectors wait for the
+     *  companion text model. [target] validates the probed kind
+     *  against the picker card that opened it (2026-12-23). */
+    fun importCustom(uri: Uri, target: ModelImportTarget = ModelImportTarget.ANY) {
         scope.launch {
             var createdTarget: File? = null
             try {
-                val imported = withContext(ioDispatcher) {
-                    customDir.mkdirs()
-                    val displayName = openableDisplayName(appContext, uri) ?: "model"
-                    var fileName = ModelImport.safeFileName(displayName)
-                    var target = File(customDir, fileName)
-                    var counter = 2
-                    while (target.exists()) {
-                        fileName = "model-$counter-${ModelImport.safeFileName(displayName)}"
-                        target = File(customDir, fileName)
-                        counter++
-                    }
-                    createdTarget = target
-                    val input = appContext.contentResolver.openInputStream(uri)
-                        ?: throw ModelDownloadException("could not open selected file")
-                    input.use { stream -> target.outputStream().use { stream.copyTo(it) } }
-                    val header = target.inputStream().use { stream ->
-                        // 16 MiB window: magic check needs 4 bytes, the
-                        // GGUF text/projector probe needs the header
-                        // (metadata + tensor names).
-                        val bytes = ByteArray(16 * 1024 * 1024)
-                        var offset = 0
-                        while (offset < bytes.size) {
-                            val read = stream.read(bytes, offset, bytes.size - offset)
-                            if (read < 0) break
-                            offset += read
-                        }
-                        bytes.copyOf(offset)
-                    }
-                    val kind = ModelImport.detectKind(header)?.let { detected ->
-                        if (detected == CustomModelKind.GGUF) {
-                            ModelImport.classifyGguf(header, fileName)
-                        } else {
-                            detected
-                        }
-                    }
-                    if (kind == null) {
-                        target.delete()
-                        throw ModelDownloadException(
-                            "Not a GGUF or whisper.cpp model file.",
-                        )
-                    }
-                    CustomModel(
-                        displayName = displayName,
-                        fileName = fileName,
-                        kind = kind,
-                        sizeBytes = target.length(),
-                    )
+                val (imported, combined) = withContext(ioDispatcher) {
+                    copyAndProbeCustom(uri) { createdTarget = it }
                 }
+                validateImportTarget(imported, target)
                 registry.addCustom(imported)
-                _state.update {
-                    it.copy(
-                        customs = registry.customs(),
-                        activeConfigKey = registry.activeConfigKey,
-                        message = "Imported ${imported.displayName}.",
-                        messageIsError = false,
-                    )
+                _state.update { it.copy(customs = registry.customs()) }
+                when (imported.kind) {
+                    CustomModelKind.WHISPER_BIN -> {
+                        useSpeechModel(ModelRegistry.customRef(imported.fileName))
+                        setMessage("Imported ${imported.displayName}.")
+                    }
+                    CustomModelKind.GGUF_EMBEDDING -> {
+                        useEmbeddingModel(ModelRegistry.customRef(imported.fileName))
+                        setMessage("Imported ${imported.displayName}.")
+                    }
+                    CustomModelKind.GGUF_TEXT -> {
+                        useCustomTextFile(imported.fileName)
+                        if (combined) {
+                            // One file carries text + projector tensors:
+                            // no companion prompt needed.
+                            setMessage(
+                                "Imported ${imported.displayName} (text and vision).",
+                            )
+                        } else {
+                            _state.update {
+                                it.copy(
+                                    pendingGgufPairPrompt = PendingGgufPairPrompt(
+                                        detectedPart = GgufPart.TEXT,
+                                        missingPart = GgufPart.VISION,
+                                        imported = imported,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    CustomModelKind.GGUF_VISION -> {
+                        // Registered only: the companion text model
+                        // arrives through the pairing sheet.
+                        _state.update {
+                            it.copy(
+                                pendingGgufPairPrompt = PendingGgufPairPrompt(
+                                    detectedPart = GgufPart.VISION,
+                                    missingPart = GgufPart.TEXT,
+                                    imported = imported,
+                                ),
+                            )
+                        }
+                    }
+                    CustomModelKind.GGUF -> {
+                        // Legacy unclassifiable file: register only,
+                        // the user picks its slot (pre-2026-12-23 rule).
+                        setMessage("Imported ${imported.displayName}.")
+                    }
                 }
                 refreshInstalledModels()
             } catch (e: CancellationException) {
@@ -1001,6 +1130,252 @@ class ModelsController(
                 setMessage(e.message ?: "import failed", isError = true)
             }
         }
+    }
+
+    /** Imports the missing half of a two-part GGUF pair (2026-12-23):
+     *  validates the probed kind against [prompt], pairs both files
+     *  into one preset, activates it on llama.cpp, and clears the
+     *  prompt. A mismatch deletes the copy and keeps the prompt open
+     *  with an honest "what was detected" message. */
+    fun importCompanionGguf(uri: Uri, prompt: PendingGgufPairPrompt) {
+        scope.launch {
+            var createdTarget: File? = null
+            try {
+                val (imported, _) = withContext(ioDispatcher) {
+                    copyAndProbeCustom(uri) { createdTarget = it }
+                }
+                when (prompt.missingPart) {
+                    GgufPart.VISION -> {
+                        if (imported.kind != CustomModelKind.GGUF_VISION) {
+                            throw ModelDownloadException(companionMismatch(imported, vision = true))
+                        }
+                        registry.addCustom(imported)
+                        _state.update { it.copy(customs = registry.customs()) }
+                        val textRef = ModelRegistry.customRef(prompt.imported.fileName)
+                        val visionRef = ModelRegistry.customRef(imported.fileName)
+                        val existing = registry.presets().firstOrNull {
+                            it.textRef == textRef
+                        }
+                        val presetId = if (existing != null) {
+                            registry.updatePreset(existing.copy(visionRef = visionRef))
+                            existing.id
+                        } else {
+                            val preset = ModelPreset(
+                                id = java.util.UUID.randomUUID().toString(),
+                                name = uniquePresetName(
+                                    prompt.imported.fileName.substringBeforeLast(
+                                        '.',
+                                        prompt.imported.fileName,
+                                    ),
+                                ),
+                                textRef = textRef,
+                                speechRef = registry.slotRef(ModelTask.SPEECH),
+                                visionRef = visionRef,
+                            )
+                            registry.addPreset(preset)
+                            preset.id
+                        }
+                        registry.activatePreset(presetId)
+                        EngineConfigStore.routeEngineForModelFile(
+                            appContext,
+                            prompt.imported.fileName,
+                        )
+                        _state.update {
+                            it.withConfigRefresh(
+                                activeConfigKey = registry.activeConfigKey,
+                                benchSummary = registry.benchSummary,
+                            ).copy(
+                                activeTextModelKey = "preset:$presetId",
+                                pendingGgufPairPrompt = null,
+                            )
+                        }
+                        onActiveConfigChange()
+                        maybeAutoBench()
+                        refreshInstalledModels()
+                        setMessage(
+                            "Paired ${prompt.imported.displayName} " +
+                                "with ${imported.displayName}.",
+                        )
+                    }
+                    GgufPart.TEXT -> {
+                        if (imported.kind != CustomModelKind.GGUF_TEXT &&
+                            imported.kind != CustomModelKind.GGUF
+                        ) {
+                            throw ModelDownloadException(companionMismatch(imported, vision = false))
+                        }
+                        registry.addCustom(imported)
+                        _state.update { it.copy(customs = registry.customs()) }
+                        val textRef = ModelRegistry.customRef(imported.fileName)
+                        val visionRef =
+                            ModelRegistry.customRef(prompt.imported.fileName)
+                        val previousKey = state.value.activeTextModelKey
+                        val existing = registry.presets().firstOrNull {
+                            it.textRef == textRef
+                        }
+                        val presetId = if (existing != null) {
+                            registry.updatePreset(
+                                existing.copy(
+                                    visionRef = visionRef,
+                                    speechRef = existing.speechRef
+                                        ?: registry.slotRef(ModelTask.SPEECH),
+                                ),
+                            )
+                            existing.id
+                        } else {
+                            val preset = ModelPreset(
+                                id = java.util.UUID.randomUUID().toString(),
+                                name = uniquePresetName(
+                                    imported.fileName.substringBeforeLast('.', imported.fileName),
+                                ),
+                                textRef = textRef,
+                                speechRef = registry.slotRef(ModelTask.SPEECH),
+                                visionRef = visionRef,
+                            )
+                            registry.addPreset(preset)
+                            preset.id
+                        }
+                        registry.activatePreset(presetId)
+                        EngineConfigStore.routeEngineForModelFile(appContext, imported.fileName)
+                        resetBenchCalibrationIfNeeded(previousKey, "preset:$presetId")
+                        _state.update {
+                            it.withConfigRefresh(
+                                activeConfigKey = registry.activeConfigKey,
+                                benchSummary = registry.benchSummary,
+                            ).copy(
+                                activeTextModelKey = "preset:$presetId",
+                                pendingGgufPairPrompt = null,
+                            )
+                        }
+                        onActiveConfigChange()
+                        maybeAutoBench()
+                        refreshInstalledModels()
+                        setMessage(
+                            "Paired ${imported.displayName} " +
+                                "with ${prompt.imported.displayName}.",
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                withContext(NonCancellable + ioDispatcher) {
+                    createdTarget?.delete()
+                }
+                throw e
+            } catch (e: Exception) {
+                withContext(ioDispatcher) {
+                    createdTarget?.delete()
+                }
+                setMessage(e.message ?: "import failed", isError = true)
+            }
+        }
+    }
+
+    /** Honest mismatch message for a companion import: names the
+     *  detected kind and the file the user must pick (2026-12-23). */
+    private fun companionMismatch(imported: CustomModel, vision: Boolean): String {
+        val wanted = if (vision) "vision projector" else "text model"
+        val pick = if (vision) "mmproj GGUF file" else "text GGUF file"
+        val detected = when (imported.kind) {
+            CustomModelKind.GGUF, CustomModelKind.GGUF_TEXT -> "a text model"
+            CustomModelKind.GGUF_EMBEDDING -> "a semantic model"
+            CustomModelKind.GGUF_VISION -> "a vision projector"
+            CustomModelKind.WHISPER_BIN -> "a speech model"
+        }
+        return "Detected $detected, not $wanted. Pick the matching $pick."
+    }
+
+    /** Copies the picked file into `models/custom/` under a unique
+     *  name, reads the 16 MiB probe window, and classifies the kind.
+     *  [onTarget] publishes the copy path so callers can clean it up
+     *  on failure. Throws [ModelDownloadException] for unknown magic
+     *  bytes. Runs on the IO dispatcher. */
+    private fun copyAndProbeCustom(
+        uri: Uri,
+        onTarget: (File) -> Unit,
+    ): Pair<CustomModel, Boolean> {
+        customDir.mkdirs()
+        val displayName = openableDisplayName(appContext, uri) ?: "model"
+        var fileName = ModelImport.safeFileName(displayName)
+        var target = File(customDir, fileName)
+        var counter = 2
+        while (target.exists()) {
+            fileName = "model-$counter-${ModelImport.safeFileName(displayName)}"
+            target = File(customDir, fileName)
+            counter++
+        }
+        onTarget(target)
+        val input = appContext.contentResolver.openInputStream(uri)
+            ?: throw ModelDownloadException("could not open selected file")
+        input.use { stream -> target.outputStream().use { stream.copyTo(it) } }
+        val header = target.inputStream().use { stream ->
+            // 16 MiB window: magic check needs 4 bytes, the GGUF
+            // text/projector/semantic probe needs the header
+            // (metadata + tensor names).
+            val bytes = ByteArray(16 * 1024 * 1024)
+            var offset = 0
+            while (offset < bytes.size) {
+                val read = stream.read(bytes, offset, bytes.size - offset)
+                if (read < 0) break
+                offset += read
+            }
+            bytes.copyOf(offset)
+        }
+        val kind = ModelImport.detectKind(header)?.let { detected ->
+            if (detected == CustomModelKind.GGUF) {
+                ModelImport.classifyGguf(header, fileName)
+            } else {
+                detected
+            }
+        }
+        if (kind == null) {
+            target.delete()
+            throw ModelDownloadException(
+                "Not a GGUF or whisper.cpp model file.",
+            )
+        }
+        return CustomModel(
+            displayName = displayName,
+            fileName = fileName,
+            kind = kind,
+            sizeBytes = target.length(),
+        ) to ModelImport.isCombinedTextVisionGguf(header)
+    }
+
+    /** Honest target validation (2026-12-23): rejects a probed kind
+     *  that does not belong to the picker card, with a message that
+     *  names what was detected and where to import it. */
+    private fun validateImportTarget(imported: CustomModel, target: ModelImportTarget) {
+        if (target == ModelImportTarget.ANY) return
+        val rejection = when (target) {
+            ModelImportTarget.TEXT_VISION -> when (imported.kind) {
+                CustomModelKind.WHISPER_BIN ->
+                    "Detected a speech model. Import it from Speech recognition."
+                CustomModelKind.GGUF_EMBEDDING ->
+                    "Detected a semantic model. Import it from Semantic search."
+                else -> null
+            }
+            ModelImportTarget.SPEECH -> when (imported.kind) {
+                CustomModelKind.WHISPER_BIN -> null
+                CustomModelKind.GGUF,
+                CustomModelKind.GGUF_TEXT ->
+                    "Detected a text GGUF. Import it from Text/Vision model."
+                CustomModelKind.GGUF_VISION ->
+                    "Detected a vision projector. Import it from Text/Vision model."
+                CustomModelKind.GGUF_EMBEDDING ->
+                    "Detected a semantic model. Import it from Semantic search."
+            }
+            ModelImportTarget.EMBEDDING -> when (imported.kind) {
+                CustomModelKind.GGUF_EMBEDDING -> null
+                CustomModelKind.GGUF,
+                CustomModelKind.GGUF_TEXT ->
+                    "Detected a text GGUF, not a semantic model."
+                CustomModelKind.GGUF_VISION ->
+                    "Detected a vision projector, not a semantic model."
+                CustomModelKind.WHISPER_BIN ->
+                    "Detected a speech model, not a semantic model."
+            }
+            ModelImportTarget.ANY -> null
+        }
+        if (rejection != null) throw ModelDownloadException(rejection)
     }
 
     /** Import a `.litertlm` bundle into `models/litert/` (the retired

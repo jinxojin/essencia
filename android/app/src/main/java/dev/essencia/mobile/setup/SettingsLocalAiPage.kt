@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
@@ -38,32 +40,34 @@ import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.home.LiteRtProbeResult
 import dev.essencia.mobile.home.formatLiteRtEngineCheck
 import dev.essencia.mobile.models.EngineConfigStore
+import dev.essencia.mobile.models.GgufPart
 import dev.essencia.mobile.models.LiteRtPreset
 import dev.essencia.mobile.models.ModelCatalog
 import dev.essencia.mobile.models.ModelImport
+import dev.essencia.mobile.models.ModelImportTarget
+import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelSheets
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.models.ModelsUiState
 import dev.essencia.mobile.models.formatModelSize
+import dev.essencia.mobile.models.rememberCompanionGgufImportLauncher
 import dev.essencia.mobile.models.rememberModelImportLauncher
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 
 /**
- * Settings > Local Models (renamed from "Local AI", internal names
- * unchanged): exactly five top-level cards — Active model (selector
- * box + modal picker sheet, 2026-12-23 overhaul), Speech recognition
- * (Whisper, same selector + sheet pattern), Semantic search (opt-in
- * embedding model, ADR-0109 phase 3, inline single option),
+ * Settings > Local Models (2026-12-23 reorg): exactly five top-level
+ * cards — Text/Vision model, Speech recognition, and Semantic search
+ * (uniform ModelSelectorBox cards over pure-selection picker sheets),
  * Engine check & diagnostics (Run check + expandable Details holding
  * the processing switches and the advanced engine configuration), and
- * Custom import & storage (unified .gguf/.litertlm/.bin import and
- * disk usage). The manual engine switcher is
- * gone: the engine is derived deterministically from the selected
- * model file ([dev.essencia.mobile.models.engineForModelFile]) and
- * persisted through EngineConfigStore, which the untouched
+ * Manage model files (disk usage + confirmation-gated deletion for
+ * every installed built-in and custom model file). The manual engine
+ * switcher is gone: the engine is derived deterministically from the
+ * selected model file ([dev.essencia.mobile.models.engineForModelFile])
+ * and persisted through EngineConfigStore, which the untouched
  * CaptureProcessor keeps reading.
  */
 @Composable
@@ -113,12 +117,17 @@ internal fun SettingsLocalAiPage(
     // one sheet for the whole page; picker sheets dismiss before
     // setting it so two dialogs never stack.
     var pendingModelDelete by remember { mutableStateOf<PendingModelDelete?>(null) }
+    // Companion GGUF import (2026-12-23): the SAF launcher lives at
+    // the page and reads the open prompt at result time — never
+    // inside the pairing sheet.
+    val launchCompanionImport = rememberCompanionGgufImportLauncher(controller) {
+        state.pendingGgufPairPrompt
+    }
 
     Column {
-        ActiveModelCard(
+        TextVisionModelCard(
             controller = controller,
             state = state,
-            onRequestDelete = { pendingModelDelete = it },
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         SpeechRecognitionCard(controller = controller, state = state)
@@ -126,7 +135,6 @@ internal fun SettingsLocalAiPage(
         SemanticSearchCard(
             controller = controller,
             state = state,
-            onRequestDelete = { pendingModelDelete = it },
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         EngineCheckCard(
@@ -144,7 +152,7 @@ internal fun SettingsLocalAiPage(
             onLiteRtFallbackToStable = onLiteRtFallbackToStable,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        CustomImportCard(
+        ManageModelFilesCard(
             controller = controller,
             state = state,
             onRequestDelete = { pendingModelDelete = it },
@@ -170,9 +178,66 @@ internal fun SettingsLocalAiPage(
         },
     )
 
+    // Two-part GGUF companion prompt (2026-12-23): the page's one
+    // pairing sheet — the import launchers all live above it, and the
+    // picker sheets have already dismissed by the time it opens.
+    state.pendingGgufPairPrompt?.let { prompt ->
+        val (title, body, primaryLabel, secondaryLabel) = when (prompt.detectedPart) {
+            GgufPart.TEXT -> Quad(
+                "Text model detected",
+                "Imported \"${prompt.imported.displayName}\" as the text " +
+                    "model. The vision projector (mmproj) is missing. " +
+                    "Import the matching vision GGUF to analyze images, " +
+                    "or continue with text only.",
+                "Import vision model",
+                "Text only",
+            )
+            GgufPart.VISION -> Quad(
+                "Vision projector detected",
+                "Imported \"${prompt.imported.displayName}\" as the vision " +
+                    "projector. The text model is missing. Import the " +
+                    "matching text GGUF to use both parts together.",
+                "Import text model",
+                "Later",
+            )
+        }
+        EssenciaModalSheet(onDismiss = controller::dismissGgufPairPrompt) {
+            Text(
+                title,
+                color = EssenciaTheme.colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                body,
+                color = EssenciaTheme.colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+            ) {
+                EssenciaButton(
+                    modifier = Modifier.weight(1f),
+                    label = primaryLabel,
+                    variant = EssenciaButtonVariant.Primary,
+                    onClick = launchCompanionImport,
+                )
+                EssenciaButton(
+                    modifier = Modifier.weight(1f),
+                    label = secondaryLabel,
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = controller::dismissGgufPairPrompt,
+                )
+            }
+        }
+    }
+
     // Built-in/import model delete confirmation (2026-12-23 Bucket 2):
     // the page's one destructive-confirm sheet for Lite, Gemma 4 E2B,
-    // Multilingual E5 Small, and imported .litertlm files.
+    // Whisper models, Multilingual E5 Small, and imported files.
     pendingModelDelete?.let { target ->
         EssenciaModalSheet(onDismiss = { pendingModelDelete = null }) {
             Text(
@@ -212,20 +277,26 @@ internal fun SettingsLocalAiPage(
     }
 }
 
+/** Small positional quad for the pairing-sheet copy tables. */
+private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
 // ---------------------------------------------------------------------
-// Card 1 — Active model (selector box + picker sheet)
+// Card 1 — Text/Vision model (selector box + picker sheet)
 // ---------------------------------------------------------------------
 
 @Composable
-private fun ActiveModelCard(
+private fun TextVisionModelCard(
     controller: ModelsController,
     state: ModelsUiState,
-    onRequestDelete: (PendingModelDelete) -> Unit,
 ) {
     // Hoisted out of the picker sheet (2026-12-23 sweep): the sheet
     // unmounts the moment Import dismisses it, and a launcher living
-    // inside the sheet would drop the SAF result with it.
-    val importModel = rememberModelImportLauncher(controller)
+    // inside the sheet would drop the SAF result with it. The target
+    // rejects speech/semantic files with a pointing message.
+    val importModel = rememberModelImportLauncher(
+        controller,
+        ModelImportTarget.TEXT_VISION,
+    )
     val litePack = ModelCatalog.PACKS.first { it.id == "lite" }
     val liteName = "Qwen3.5 0.8B Q6_K"
     val liteMeta = "LITE · ${formatModelSize(litePack.totalSizeBytes)} · llama.cpp"
@@ -246,11 +317,11 @@ private fun ActiveModelCard(
     val entries = customTextEntries(state)
 
     EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Active model")
+        SettingsCardTitle("Text/Vision model")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "Run inference on this device. Select a model before " +
-                "you start local queries.",
+            "Run text and image analysis on this device. Select a model " +
+                "before you start local queries.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
 
@@ -273,13 +344,13 @@ private fun ActiveModelCard(
             )
             // Selected built-in tier whose files are not on disk yet:
             // the collapsed box carries the honest "not installed"
-            // hint (the picker sheet shows Download instead).
+            // hint (the picker sheet shows it under Download).
             val needsDownload = (liteActive && liteNotInstalled) ||
                 (standardActive && !state.litertBuiltinInstalled)
             ModelSelectorBox(
                 name = activeName,
                 meta = if (needsDownload) "$activeMeta · not installed" else activeMeta,
-                contentDescription = "Select active model",
+                contentDescription = "Select text/vision model",
                 onClick = { showModelPicker = true },
             )
         }
@@ -288,7 +359,6 @@ private fun ActiveModelCard(
                 controller = controller,
                 state = state,
                 entries = entries,
-                onRequestDelete = onRequestDelete,
                 onImportModel = importModel,
                 onDismiss = { showModelPicker = false },
             )
@@ -303,9 +373,10 @@ private fun ActiveModelCard(
 
 /** Identity of the active text model for the collapsed selector box:
  *  the name + mono meta of whatever [ModelsUiState.activeTextModelKey]
- *  resolves to (`pack:`, `preset:`, `litert:`), or the neutral
- *  placeholder when nothing resolves yet. Pure snapshot derivation —
- *  never disk IO. */
+ *  resolves to (`pack:`, `preset:`, `litert:`), with the paired
+ *  "Text + Vision"/"Text only" tag for custom GGUFs (2026-12-23), or
+ *  the neutral placeholder when nothing resolves yet. Pure snapshot
+ *  derivation — never disk IO. */
 private fun activeTextSummary(
     state: ModelsUiState,
     liteName: String,
@@ -331,8 +402,14 @@ private fun activeTextSummary(
                 state.customs.firstOrNull { it.fileName == fileName }
             }
             ?.let { custom ->
+                val ref = ModelRegistry.customRef(custom.fileName)
+                val paired = state.presets.any {
+                    it.textRef == ref && it.visionRef != null
+                }
+                val pairing = if (paired) "Text + Vision" else "Text only"
                 custom.displayName to
-                    "CUSTOM · ${formatModelSize(custom.sizeBytes)} · llama.cpp"
+                    "CUSTOM · ${formatModelSize(custom.sizeBytes)} · " +
+                        "llama.cpp · $pairing"
             }
             ?: ("No model selected" to "Tap to select or download")
         else -> "No model selected" to "Tap to select or download"
@@ -349,6 +426,11 @@ private fun SpeechRecognitionCard(
     state: ModelsUiState,
 ) {
     val options = speechOptions(state)
+    // Hoisted SAF import (2026-12-23): speech picker footer only.
+    val importModel = rememberModelImportLauncher(
+        controller,
+        ModelImportTarget.SPEECH,
+    )
     // Speech download detection: only a SPEECH-task download shows in
     // this card's chrome (Card 1 owns text/LiteRT downloads).
     val speechDownloading =
@@ -372,9 +454,13 @@ private fun SpeechRecognitionCard(
                 onCancel = controller::cancelDownloads,
             )
         } else {
+            // Selected file missing on disk: honest hint (2026-12-23).
+            val activeMeta = active?.let { option ->
+                if (option.installed) option.meta else "${option.meta} · not installed"
+            }
             ModelSelectorBox(
                 name = active?.name ?: "No speech model selected",
-                meta = active?.meta ?: "Tap to select or download",
+                meta = activeMeta ?: "Tap to select or download",
                 contentDescription = "Select speech model",
                 onClick = { showSpeechPicker = true },
             )
@@ -384,6 +470,7 @@ private fun SpeechRecognitionCard(
                 controller = controller,
                 state = state,
                 options = options,
+                onImportModel = importModel,
                 onDismiss = { showSpeechPicker = false },
             )
         }
@@ -395,19 +482,26 @@ private fun SpeechRecognitionCard(
 // Card 3 — Semantic search (opt-in embeddings, ADR-0109 phase 3)
 // ---------------------------------------------------------------------
 
-/** Opt-in multilingual embedding model for hybrid search: the verified
- *  standalone GGUF's Download/Cancel/Delete on one honest channel, plus
- *  the core's live "Indexed X / Y captures" counts when installed.
- *  Never a pack ingredient — the user opts in from here. */
+/** Semantic (embedding) model card (2026-12-23 reorg): uniform
+ *  ModelSelectorBox + pure SemanticModelPickerSheet — the built-in
+ *  E5 tap-to-download, custom GGUF imports, and the live "Indexed
+ *  X / Y captures" counts from the core. Never a pack ingredient —
+ *  the user opts in from here. */
 @Composable
 private fun SemanticSearchCard(
     controller: ModelsController,
     state: ModelsUiState,
-    onRequestDelete: (PendingModelDelete) -> Unit,
 ) {
-    val embedding = ModelCatalog.EMBEDDING_MODEL
+    val importModel = rememberModelImportLauncher(
+        controller,
+        ModelImportTarget.EMBEDDING,
+    )
+    val options = semanticOptions(state)
     val indexed = state.embeddingIndexedCount
     val total = state.embeddingTotalCount
+    val active = options.firstOrNull { it.ref == state.activeEmbeddingRef }
+    var showSemanticPicker by remember { mutableStateOf(false) }
+
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Semantic search")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
@@ -424,42 +518,31 @@ private fun SemanticSearchCard(
                 onCancel = controller::cancelDownloads,
             )
         } else {
-            // Single inline option (no sheet needed): the whole row
-            // selects when installed, one Secondary Download when not,
-            // quiet delete icon replaces the old Ghost button.
-            ModelOptionRow(
-                name = "Multilingual E5 Small",
-                meta = "Q8_0 · ${formatModelSize(embedding.sizeBytes)} · " +
-                    embedding.licenseLabel,
-                // Live index freshness (ADR-0109 phase 3): honest
-                // core counts, mono/tnum; hidden until stats resolve.
-                subline = if (state.embeddingInstalled &&
-                    indexed != null && total != null
-                ) {
-                    "Indexed $indexed / $total captures"
-                } else {
-                    null
-                },
-                installed = state.embeddingInstalled,
-                selected = state.embeddingInstalled,
-                actionEnabled = state.downloadingId == null &&
-                    !state.litertDownloading,
-                onDownload = controller::downloadEmbedding,
-                // Multi-GB delete confirms (2026-12-23 Bucket 2).
-                onDelete = {
-                    onRequestDelete(
-                        PendingModelDelete(
-                            title = "Delete Multilingual E5 Small?",
-                            detail = "Delete Multilingual E5 Small " +
-                                "(${formatModelSize(embedding.sizeBytes)}) " +
-                                "from this device? Semantic search stops " +
-                                "until you download it again.",
-                            confirmLabel = "Delete",
-                            onConfirm = { controller.deleteEmbedding() },
-                        ),
-                    )
-                },
-                deleteDescription = "Delete Multilingual E5 Small",
+            // Live index freshness (ADR-0109 phase 3): honest core
+            // counts in the subline, mono/tnum; hidden until stats
+            // resolve or no model is selected.
+            val subline = if (active != null && active.installed &&
+                indexed != null && total != null
+            ) {
+                "Indexed $indexed / $total captures"
+            } else {
+                null
+            }
+            ModelSelectorBox(
+                name = active?.name ?: "No semantic model selected",
+                meta = active?.meta ?: "Tap to select or download",
+                contentDescription = "Select semantic model",
+                onClick = { showSemanticPicker = true },
+                subline = subline,
+            )
+        }
+        if (showSemanticPicker) {
+            SemanticModelPickerSheet(
+                controller = controller,
+                state = state,
+                options = options,
+                onImportModel = importModel,
+                onDismiss = { showSemanticPicker = false },
             )
         }
     }
@@ -669,58 +752,62 @@ private fun EngineCheckCard(
 }
 
 // ---------------------------------------------------------------------
-// Card 5 — Custom import & storage
+// Card 5 — Manage model files (disk usage + gated deletion)
 // ---------------------------------------------------------------------
 
+/** Manage model files (2026-12-23 reorg, renamed from Custom import
+ *  & storage): no import button — pickers own imports. The card shows
+ *  total disk usage and every installed model file (built-in tiers,
+ *  Whisper, semantic E5, customs, LiteRT imports) with
+ *  confirmation-gated deletion. */
 @Composable
-private fun CustomImportCard(
+private fun ManageModelFilesCard(
     controller: ModelsController,
     state: ModelsUiState,
     onRequestDelete: (PendingModelDelete) -> Unit,
 ) {
     val colors = EssenciaTheme.colors
-    val importModel = rememberModelImportLauncher(controller)
-    val importBusy = state.downloadingId != null || state.litertDownloading
+    val litePack = ModelCatalog.PACKS.first { it.id == "lite" }
+    val liteTextModels = litePack.models.filter { it.task != ModelTask.SPEECH }
+    val liteInstalled = liteTextModels.any { it.id in state.installedIds }
+    val installedSpeech = speechOptions(state)
+        .filter { it.installed && it.catalogModel != null }
+    val installedCount = (if (liteInstalled) 1 else 0) +
+        (if (state.litertBuiltinInstalled) 1 else 0) +
+        installedSpeech.size +
+        (if (state.embeddingBuiltinInstalled) 1 else 0) +
+        state.customs.size +
+        state.litertImports.size
 
     EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Custom import & storage")
+        SettingsCardTitle("Manage model files")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "Import your own models: GGUF (text/vision), whisper.cpp " +
-                ".bin (speech), or LiteRT-LM .litertlm bundles.",
+            "Review disk usage and delete downloaded or imported " +
+                "model files from this phone.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        EssenciaButton(
-            label = "Import model file",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Secondary,
-            enabled = !importBusy,
-            onClick = importModel,
-        )
 
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         // Total local model disk usage (tabular mono) — computed by
         // ModelsController on its IO dispatcher, never here.
         SettingsStorageRow(
             label = "Local model files",
             size = state.modelDirUsageLabel,
         )
-        // The unused-file cleanup button was removed 2026-12-23
-        // (maintainer request); its controller code went with it.
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         // Expandable per-file list (mono count gating the toggle).
-        // The whole row toggles (2026-12-23 polish handout): the
-        // label tap used to do nothing outside the chevron.
+        // The whole row toggles (2026-12-23 polish handout).
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .clickable { controller.toggleShowImportedFiles() },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "Imported files",
+                "Installed files",
                 color = colors.textPrimary,
                 fontSize = EssenciaTypeSizes.body,
                 fontWeight = FontWeight.SemiBold,
@@ -728,7 +815,7 @@ private fun CustomImportCard(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                "${state.customs.size + state.litertImports.size}",
+                "$installedCount",
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.caption,
                 fontFamily = FontFamily.Monospace,
@@ -738,44 +825,151 @@ private fun CustomImportCard(
             EssenciaChevronToggle(
                 expanded = state.showImportedFiles,
                 contentDescription = if (state.showImportedFiles) {
-                    "Hide imported files"
+                    "Hide installed files"
                 } else {
-                    "Show imported files"
+                    "Show installed files"
                 },
                 onToggle = controller::toggleShowImportedFiles,
             )
         }
         if (state.showImportedFiles) {
-            if (state.customs.isEmpty() && state.litertImports.isEmpty()) {
+            if (installedCount == 0) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
                 Text(
-                    "No custom models imported yet.",
+                    "No model files installed yet.",
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.small,
                 )
             }
+            // 1. Lite tier (text + projector files; Whisper stays).
+            if (liteInstalled) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                EssenciaDivider()
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                ManagedModelFileRow(
+                    name = "Qwen3.5 0.8B Q6_K",
+                    meta = "LITE · ${formatModelSize(litePack.totalSizeBytes)} · llama.cpp",
+                    deleteDescription = "Delete Lite",
+                    onRemove = {
+                        onRequestDelete(
+                            PendingModelDelete(
+                                title = "Delete Lite?",
+                                detail = "Delete Lite " +
+                                    "(${formatModelSize(litePack.totalSizeBytes)}) " +
+                                    "from this device? You can download " +
+                                    "it again later.",
+                                confirmLabel = "Delete",
+                                onConfirm = {
+                                    controller.deletePackTierFiles("lite")
+                                },
+                            ),
+                        )
+                    },
+                )
+            }
+            // 2. Standard tier (built-in Gemma 4 E2B bundle).
+            if (state.litertBuiltinInstalled) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                EssenciaDivider()
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                ManagedModelFileRow(
+                    name = "Gemma 4 E2B",
+                    meta = "STANDARD · " +
+                        "${formatModelSize(LiteRtPreset.SIZE_BYTES)} · LiteRT-LM",
+                    deleteDescription = "Delete Gemma 4 E2B",
+                    onRemove = {
+                        onRequestDelete(
+                            PendingModelDelete(
+                                title = "Delete Gemma 4 E2B?",
+                                detail = "Delete Gemma 4 E2B " +
+                                    "(${formatModelSize(LiteRtPreset.SIZE_BYTES)}) " +
+                                    "from this device? You can download " +
+                                    "it again later.",
+                                confirmLabel = "Delete",
+                                onConfirm = {
+                                    controller.deleteLitertBuiltin()
+                                },
+                            ),
+                        )
+                    },
+                )
+            }
+            // 3. Built-in Whisper models.
+            installedSpeech.forEach { option ->
+                val model = option.catalogModel ?: return@forEach
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                EssenciaDivider()
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                ManagedModelFileRow(
+                    name = option.name,
+                    meta = option.meta,
+                    deleteDescription = "Delete ${option.name}",
+                    onRemove = {
+                        onRequestDelete(
+                            PendingModelDelete(
+                                title = "Delete ${option.name}?",
+                                detail = "Delete ${option.name} " +
+                                    "(${formatModelSize(model.sizeBytes)}) " +
+                                    "from this device? You can download " +
+                                    "it again later.",
+                                confirmLabel = "Delete",
+                                onConfirm = {
+                                    controller.deleteCatalogSpeechModel(model)
+                                },
+                            ),
+                        )
+                    },
+                )
+            }
+            // 4. Semantic built-in (Multilingual E5 Small).
+            if (state.embeddingBuiltinInstalled) {
+                val embedding = ModelCatalog.EMBEDDING_MODEL
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                EssenciaDivider()
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                ManagedModelFileRow(
+                    name = "Multilingual E5 Small",
+                    meta = "Q8_0 · ${formatModelSize(embedding.sizeBytes)} · " +
+                        embedding.licenseLabel,
+                    deleteDescription = "Delete Multilingual E5 Small",
+                    onRemove = {
+                        onRequestDelete(
+                            PendingModelDelete(
+                                title = "Delete Multilingual E5 Small?",
+                                detail = "Delete Multilingual E5 Small " +
+                                    "(${formatModelSize(embedding.sizeBytes)}) " +
+                                    "from this device? Semantic search stops " +
+                                    "until you download it again.",
+                                confirmLabel = "Delete",
+                                onConfirm = { controller.deleteEmbedding() },
+                            ),
+                        )
+                    },
+                )
+            }
+            // 5. Custom GGUF / whisper .bin files (two-tier sheet).
             state.customs.forEach { custom ->
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 EssenciaDivider()
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                ImportedFileRow(
+                ManagedModelFileRow(
                     name = custom.displayName,
                     meta = "${ModelImport.kindLabel(custom.kind)} · " +
                         formatModelSize(custom.sizeBytes) + " · " +
                         controller.usedByLine(custom),
+                    deleteDescription = "Delete ${custom.displayName}",
                     onRemove = { controller.requestDeleteCustom(custom) },
                 )
             }
+            // 6. Custom .litertlm imports.
             state.litertImports.forEach { entry ->
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 EssenciaDivider()
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                ImportedFileRow(
+                ManagedModelFileRow(
                     name = entry.displayName,
                     meta = formatModelSize(entry.sizeBytes) + " · LiteRT-LM",
-                    // Imported .litertlm: confirm before removing
-                    // (2026-12-23 Bucket 2); GGUF/.bin keep the
-                    // two-tier ModelSheets path above.
+                    deleteDescription = "Remove ${entry.displayName}",
                     onRemove = {
                         onRequestDelete(
                             PendingModelDelete(

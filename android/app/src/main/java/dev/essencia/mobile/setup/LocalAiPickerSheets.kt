@@ -31,7 +31,8 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
 
 /** One pending model-delete confirmation (2026-12-23 Bucket 2): the
  *  picker sheet dismisses first, then this renders as the single
- *  `EssenciaModalSheet` in the page — two sheets never stack. */
+ *  `EssenciaModalSheet` in the page — two sheets never stack. Owned
+ *  by Manage model files (2026-12-23 reorg): pickers never delete. */
 internal data class PendingModelDelete(
     val title: String,
     val detail: String,
@@ -40,8 +41,9 @@ internal data class PendingModelDelete(
 )
 
 /** One selectable custom text model in the picker sheet: file name,
- *  display name, mono meta ("CUSTOM · size · engine"), and which
- *  deletion path the row uses. */
+ *  display name, mono meta ("CUSTOM · size · engine · Text + Vision"
+ *  when a vision projector is paired, "Text only" otherwise), and
+ *  whether the file is a LiteRT-LM import. */
 internal data class CustomTextEntry(
     val fileName: String,
     val displayName: String,
@@ -50,17 +52,29 @@ internal data class CustomTextEntry(
     val sizeBytes: Long,
 )
 
-/** Custom text models (GGUF/.bin + LiteRT imports) in picker order. */
+/** Custom text models (GGUF/.bin + LiteRT imports) in picker order.
+ *  A GGUF whose preset carries a vision ref reads "Text + Vision"
+ *  with the combined file size (2026-12-23 pairing handout). */
 internal fun customTextEntries(state: ModelsUiState): List<CustomTextEntry> =
     buildList {
         state.customs
             .filter { ModelImport.kindSupportsTask(it.kind, ModelTask.TEXT) }
             .forEach { custom ->
+                val ref = ModelRegistry.customRef(custom.fileName)
+                val visionRef = state.presets.firstOrNull { it.textRef == ref }?.visionRef
+                val paired = visionRef != null
+                val totalBytes = if (paired) {
+                    custom.sizeBytes + optionSizeBytes(visionRef, state)
+                } else {
+                    custom.sizeBytes
+                }
+                val pairing = if (paired) "Text + Vision" else "Text only"
                 add(
                     CustomTextEntry(
                         fileName = custom.fileName,
                         displayName = custom.displayName,
-                        meta = "CUSTOM · ${formatModelSize(custom.sizeBytes)} · llama.cpp",
+                        meta = "CUSTOM · ${formatModelSize(totalBytes)} · " +
+                            "llama.cpp · $pairing",
                         isLitert = false,
                         sizeBytes = custom.sizeBytes,
                     ),
@@ -78,6 +92,17 @@ internal fun customTextEntries(state: ModelsUiState): List<CustomTextEntry> =
             )
         }
     }
+
+/** Size of a vision ref for the paired meta line: a custom file
+ *  carries its registered size, a catalog id its pinned size. */
+private fun optionSizeBytes(ref: String?, state: ModelsUiState): Long {
+    if (ref == null) return 0L
+    if (ref.startsWith("custom:")) {
+        val fileName = ref.removePrefix("custom:")
+        return state.customs.firstOrNull { it.fileName == fileName }?.sizeBytes ?: 0L
+    }
+    return ModelCatalog.modelById(ref)?.sizeBytes ?: 0L
+}
 
 /** One selectable Whisper option: catalog id or custom ref, name,
  *  mono meta, installed flag, catalog model (null for imports), and
@@ -144,19 +169,79 @@ private fun splitWhisperName(raw: String): Pair<String, String?> {
     return core.substring(0, comma) to note
 }
 
-/** Text model picker sheet (2026-12-23 overhaul): installed options
- *  select by tapping the row; not-installed built-ins carry one
- *  Secondary Download; the footer imports a model file. Every action
- *  dismisses first so Card 1 shows the download chrome immediately
- *  and the two-tier delete sheet never stacks on this one. */
+/** One selectable semantic (embedding) option: catalog id or custom
+ *  ref, name, mono meta, installed flag, catalog model (null for
+ *  custom imports). */
+internal data class SemanticOptionRow(
+    val ref: String,
+    val name: String,
+    val meta: String,
+    val installed: Boolean,
+    val catalogModel: CatalogModel?,
+)
+
+/** All semantic options: the built-in E5 model plus every imported
+ *  semantic GGUF (2026-12-23 semantic picker handout). */
+internal fun semanticOptions(state: ModelsUiState): List<SemanticOptionRow> =
+    buildList {
+        val embedding = ModelCatalog.EMBEDDING_MODEL
+        add(
+            SemanticOptionRow(
+                ref = embedding.id,
+                name = "Multilingual E5 Small",
+                meta = "Q8_0 · ${formatModelSize(embedding.sizeBytes)} · " +
+                    embedding.licenseLabel,
+                installed = state.embeddingBuiltinInstalled,
+                catalogModel = embedding,
+            ),
+        )
+        state.customs
+            .filter { it.kind == CustomModelKind.GGUF_EMBEDDING }
+            .forEach { custom ->
+                add(
+                    SemanticOptionRow(
+                        ref = ModelRegistry.customRef(custom.fileName),
+                        name = custom.displayName,
+                        meta = "CUSTOM · ${formatModelSize(custom.sizeBytes)} · llama.cpp",
+                        installed = true,
+                        catalogModel = null,
+                    ),
+                )
+            }
+    }
+
+/** Shared picker footer: divider + full-width Ghost "Import model
+ *  file" (dismiss first, then the hoisted SAF launcher runs). */
+@Composable
+private fun PickerImportFooter(
+    enabled: Boolean,
+    onImportModel: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+    EssenciaDivider()
+    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+    EssenciaButton(
+        label = "Import model file",
+        modifier = Modifier.fillMaxWidth(),
+        variant = EssenciaButtonVariant.Ghost,
+        enabled = enabled,
+        onClick = {
+            onDismiss()
+            onImportModel()
+        },
+    )
+}
+
+/** Text/vision model picker sheet (2026-12-23 reorg): pure selection
+ *  rows — zero delete icons, zero Download buttons, zero checkmarks.
+ *  A missing built-in tier selects and downloads on one tap. The
+ *  footer imports a model file through the card-hoisted launcher. */
 @Composable
 internal fun TextModelPickerSheet(
     controller: ModelsController,
     state: ModelsUiState,
     entries: List<CustomTextEntry>,
-    onRequestDelete: (PendingModelDelete) -> Unit,
-    // SAF launcher owned by the card (2026-12-23 sweep): the sheet
-    // unmounts on dismiss, so the launcher must outlive it.
     onImportModel: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -171,13 +256,14 @@ internal fun TextModelPickerSheet(
 
     EssenciaModalSheet(onDismiss = onDismiss) {
         Text(
-            "Select active model",
+            "Select text/vision model",
             color = colors.textPrimary,
             fontSize = EssenciaTypeSizes.body,
             fontWeight = FontWeight.SemiBold,
         )
         val hasInstalled = liteInstalled || state.litertBuiltinInstalled ||
             entries.isNotEmpty()
+        val hasAvailable = liteMissing.isNotEmpty() || !state.litertBuiltinInstalled
         Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
             if (hasInstalled) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
@@ -187,33 +273,12 @@ internal fun TextModelPickerSheet(
                     ModelOptionRow(
                         name = "Qwen3.5 0.8B Q6_K",
                         meta = "LITE · ${formatModelSize(litePack.totalSizeBytes)} · llama.cpp",
-                        installed = true,
                         selected = state.activeTextModelKey == "pack:lite",
-                        actionEnabled = !busy,
-                        onSelect = {
+                        enabled = !busy,
+                        onClick = {
                             controller.usePack(litePack)
                             onDismiss()
                         },
-                        // Multi-GB delete confirms (2026-12-23 Bucket
-                        // 2): dismiss the picker first so the confirm
-                        // sheet is the only dialog on screen.
-                        onDelete = {
-                            onDismiss()
-                            onRequestDelete(
-                                PendingModelDelete(
-                                    title = "Delete Qwen3.5 0.8B Q6_K?",
-                                    detail = "Delete Lite " +
-                                        "(${formatModelSize(litePack.totalSizeBytes)}) " +
-                                        "from this device? You can download " +
-                                        "it again later.",
-                                    confirmLabel = "Delete",
-                                    onConfirm = {
-                                        controller.deletePackTierFiles("lite")
-                                    },
-                                ),
-                            )
-                        },
-                        deleteDescription = "Delete Lite",
                     )
                 }
                 if (state.litertBuiltinInstalled) {
@@ -223,30 +288,12 @@ internal fun TextModelPickerSheet(
                     ModelOptionRow(
                         name = "Gemma 4 E2B",
                         meta = "STANDARD · ${formatModelSize(LiteRtPreset.SIZE_BYTES)} · LiteRT-LM",
-                        installed = true,
                         selected = state.activeTextModelKey == "litert:${LiteRtPreset.ID}",
-                        actionEnabled = !busy,
-                        onSelect = {
+                        enabled = !busy,
+                        onClick = {
                             controller.useRecommendedTier()
                             onDismiss()
                         },
-                        onDelete = {
-                            onDismiss()
-                            onRequestDelete(
-                                PendingModelDelete(
-                                    title = "Delete Gemma 4 E2B?",
-                                    detail = "Delete Gemma 4 E2B " +
-                                        "(${formatModelSize(LiteRtPreset.SIZE_BYTES)}) " +
-                                        "from this device? You can download " +
-                                        "it again later.",
-                                    confirmLabel = "Delete",
-                                    onConfirm = {
-                                        controller.deleteLitertBuiltin()
-                                    },
-                                ),
-                            )
-                        },
-                        deleteDescription = "Delete Gemma 4 E2B",
                     )
                 }
                 entries.forEachIndexed { index, entry ->
@@ -262,43 +309,16 @@ internal fun TextModelPickerSheet(
                     ModelOptionRow(
                         name = entry.displayName,
                         meta = entry.meta,
-                        installed = true,
                         selected = active,
-                        actionEnabled = !busy,
-                        onSelect = {
+                        enabled = !busy,
+                        onClick = {
                             controller.useCustomTextFile(entry.fileName)
                             onDismiss()
                         },
-                        onDelete = {
-                            // Close the picker first so the two-tier
-                            // removal sheet never stacks on this one.
-                            onDismiss()
-                            if (entry.isLitert) {
-                                // Imported .litertlm: confirm like the
-                                // built-ins (2026-12-23 Bucket 2).
-                                onRequestDelete(
-                                    PendingModelDelete(
-                                        title = "Remove ${entry.displayName}?",
-                                        detail = "Remove ${entry.displayName} " +
-                                            "(${formatModelSize(entry.sizeBytes)}) " +
-                                            "from Essencia? Your original file " +
-                                            "stays on this device.",
-                                        confirmLabel = "Remove",
-                                        onConfirm = {
-                                            controller.removeLitertImport(entry.fileName)
-                                        },
-                                    ),
-                                )
-                            } else {
-                                state.customs.firstOrNull { it.fileName == entry.fileName }
-                                    ?.let(controller::requestDeleteCustom)
-                            }
-                        },
-                        deleteDescription = "Delete ${entry.displayName}",
                     )
                 }
             }
-            if (liteMissing.isNotEmpty() || !state.litertBuiltinInstalled) {
+            if (hasAvailable) {
                 if (hasInstalled) {
                     Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
                 }
@@ -308,11 +328,10 @@ internal fun TextModelPickerSheet(
                     ModelOptionRow(
                         name = "Qwen3.5 0.8B Q6_K",
                         meta = "LITE · ${formatModelSize(litePack.totalSizeBytes)} · llama.cpp",
-                        installed = false,
                         selected = false,
-                        actionEnabled = !busy,
-                        onDownload = {
-                            controller.startDownloads(liteMissing, "Lite pack is ready.")
+                        enabled = !busy,
+                        onClick = {
+                            controller.selectAndDownloadLiteText()
                             onDismiss()
                         },
                     )
@@ -324,42 +343,35 @@ internal fun TextModelPickerSheet(
                     ModelOptionRow(
                         name = "Gemma 4 E2B",
                         meta = "STANDARD · ${formatModelSize(LiteRtPreset.SIZE_BYTES)} · LiteRT-LM",
-                        installed = false,
                         selected = false,
-                        actionEnabled = !busy,
-                        onDownload = {
+                        enabled = !busy,
+                        onClick = {
+                            controller.useRecommendedTier()
                             controller.downloadLitertBuiltin()
                             onDismiss()
                         },
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            EssenciaDivider()
-            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            EssenciaButton(
-                label = "Import model file",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Ghost,
+            PickerImportFooter(
                 enabled = !busy,
-                onClick = {
-                    onDismiss()
-                    onImportModel()
-                },
+                onImportModel = onImportModel,
+                onDismiss = onDismiss,
             )
         }
     }
 }
 
-/** Speech model picker sheet: same tap-to-select rows, Secondary
- *  Download for missing catalog models, quiet delete for imported
- *  .bin files. Downloads respect the ADR-0032 one-at-a-time rule
- *  (any other download running disables the buttons). */
+/** Speech model picker sheet (2026-12-23 reorg): pure selection —
+ *  installed rows select on tap, missing catalog models select and
+ *  download on one tap, the footer imports a .bin file. Downloads
+ *  respect the ADR-0032 one-at-a-time rule (busy disables rows). */
 @Composable
 internal fun SpeechModelPickerSheet(
     controller: ModelsController,
     state: ModelsUiState,
     options: List<SpeechOptionRow>,
+    onImportModel: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -388,23 +400,12 @@ internal fun SpeechModelPickerSheet(
                     ModelOptionRow(
                         name = option.name,
                         meta = option.meta,
-                        installed = true,
                         selected = state.activeSpeechRef == option.ref,
-                        actionEnabled = !busy,
-                        onSelect = {
+                        enabled = !busy,
+                        onClick = {
                             controller.useSpeechModel(option.ref)
                             onDismiss()
                         },
-                        onDelete = if (option.catalogModel == null && option.fileName != null) {
-                            {
-                                onDismiss()
-                                state.customs.firstOrNull { it.fileName == option.fileName }
-                                    ?.let(controller::requestDeleteCustom)
-                            }
-                        } else {
-                            null
-                        },
-                        deleteDescription = "Delete ${option.name}",
                     )
                 }
             }
@@ -422,16 +423,99 @@ internal fun SpeechModelPickerSheet(
                     ModelOptionRow(
                         name = option.name,
                         meta = option.meta,
-                        installed = false,
                         selected = false,
-                        actionEnabled = !busy,
-                        onDownload = {
+                        enabled = !busy,
+                        onClick = {
+                            controller.useSpeechModel(option.ref)
                             controller.startDownload(model)
                             onDismiss()
                         },
                     )
                 }
             }
+            PickerImportFooter(
+                enabled = !busy,
+                onImportModel = onImportModel,
+                onDismiss = onDismiss,
+            )
+        }
+    }
+}
+
+/** Semantic (embedding) model picker sheet (2026-12-23, new): pure
+ *  selection — installed rows select on tap, the missing built-in
+ *  E5 selects and downloads on one tap, the footer imports a
+ *  semantic GGUF. */
+@Composable
+internal fun SemanticModelPickerSheet(
+    controller: ModelsController,
+    state: ModelsUiState,
+    options: List<SemanticOptionRow>,
+    onImportModel: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    val busy = state.downloadingId != null ||
+        state.litertDownloading ||
+        state.embeddingDownloading
+    val installed = options.filter { it.installed }
+    val downloadable = options.filter { !it.installed && it.catalogModel != null }
+
+    EssenciaModalSheet(onDismiss = onDismiss) {
+        Text(
+            "Select semantic model",
+            color = colors.textPrimary,
+            fontSize = EssenciaTypeSizes.body,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            if (installed.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+                EssenciaSectionLabel("INSTALLED")
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                installed.forEachIndexed { index, option ->
+                    if (index > 0) {
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    }
+                    ModelOptionRow(
+                        name = option.name,
+                        meta = option.meta,
+                        selected = state.activeEmbeddingRef == option.ref,
+                        enabled = !busy,
+                        onClick = {
+                            controller.useEmbeddingModel(option.ref)
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+            if (downloadable.isNotEmpty()) {
+                if (installed.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+                }
+                EssenciaSectionLabel("AVAILABLE TO DOWNLOAD")
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                downloadable.forEachIndexed { index, option ->
+                    if (index > 0) {
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    }
+                    ModelOptionRow(
+                        name = option.name,
+                        meta = option.meta,
+                        selected = false,
+                        enabled = !busy,
+                        onClick = {
+                            controller.selectAndDownloadEmbeddingBuiltin()
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+            PickerImportFooter(
+                enabled = !busy,
+                onImportModel = onImportModel,
+                onDismiss = onDismiss,
+            )
         }
     }
 }

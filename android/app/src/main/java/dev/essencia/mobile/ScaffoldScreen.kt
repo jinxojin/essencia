@@ -56,6 +56,7 @@ import dev.essencia.mobile.library.taskWithManualDue
 import dev.essencia.mobile.localapi.LocalApiService
 import dev.essencia.mobile.localapi.LocalApiStateHolder
 import dev.essencia.mobile.models.ModelCatalog
+import dev.essencia.mobile.models.ModelImport
 import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.onboarding.OnboardingScreen
 import dev.essencia.mobile.onboarding.OnboardingStep
@@ -373,10 +374,27 @@ internal fun EssenciaScaffoldScreen(
             scope = scope,
             backend = CoreEmbeddingBackend(
                 handleProvider = { modelsHandle },
-                modelPathProvider = {
-                    File(context.filesDir, "models")
-                        .resolve(ModelCatalog.EMBEDDING_MODEL.fileName)
-                        .absolutePath
+                // Active semantic model file (2026-12-23): resolves the
+                // registry slot, so a custom embedding GGUF import serves
+                // through the same indexer.
+                modelPathProvider = { modelsController.resolvedEmbeddingModelPath() },
+                profileProvider = {
+                    ModelImport.embeddingProfileFor(
+                        modelsController.state.value.activeEmbeddingRef
+                            ?: ModelCatalog.EMBEDDING_MODEL.fileName,
+                    )
+                },
+                // `finalize_embedding` takes the first `target_dims`
+                // entries: the built-in pins 384, a custom model passes
+                // a cap above every native width (512/768/1024) so its
+                // exact vector survives untouched.
+                targetDimsProvider = {
+                    val ref = modelsController.state.value.activeEmbeddingRef
+                    if (ref == null || ref == ModelCatalog.EMBEDDING_MODEL.id) {
+                        ModelCatalog.EMBEDDING_DIMS.toUInt()
+                    } else {
+                        4096u
+                    }
                 },
             ),
             isModelInstalled = { modelsController.state.value.embeddingInstalled },
@@ -392,6 +410,10 @@ internal fun EssenciaScaffoldScreen(
             releaseCompetingEngine = { processor.unloadEngine() },
             unloadEmbeddingEngine = { unloadEmbeddingEngine() },
             onIndexUpdated = { modelsController.refreshInstalledModels() },
+            activeModelId = {
+                modelsController.state.value.activeEmbeddingRef
+                    ?: ModelCatalog.EMBEDDING_MODEL.id
+            },
         )
     }
     askIndexerHolder.indexer = embeddingIndexer
@@ -490,16 +512,19 @@ internal fun EssenciaScaffoldScreen(
         embeddingIndexer.maybeBackfill()
     }
     LaunchedEffect(embeddingIndexer) {
-        // Fresh install transition (false -> true) re-arms the index;
-        // collecting inside the effect keeps download-tick emissions
-        // from recomposing the scaffold. The gate still decides when
-        // the burst may run.
-        var wasInstalled = false
+        // Install or semantic-model switch (2026-12-23): the collector
+        // watches the (installed, active ref) pair — importing or
+        // selecting a custom semantic GGUF re-arms the burst under the
+        // new modelId. Collecting inside the effect keeps download-tick
+        // emissions from recomposing the scaffold; the gate still
+        // decides when the burst may run.
+        var lastKey: Pair<Boolean, String?>? = null
         modelsController.state.collect { state ->
-            if (state.embeddingInstalled && !wasInstalled) {
+            val key = state.embeddingInstalled to state.activeEmbeddingRef
+            if (state.embeddingInstalled && key != lastKey) {
                 embeddingIndexer.maybeBackfill()
             }
-            wasInstalled = state.embeddingInstalled
+            lastKey = key
         }
     }
 

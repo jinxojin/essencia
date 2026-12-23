@@ -98,6 +98,20 @@ class ModelRegistry(context: Context) {
         get() = prefs.getString(KEY_ACTIVE_CONFIG, null)
             ?: "pack:${prefs.getString(KEY_PACK, ModelCatalog.PACKS.first().id) ?: "lite"}"
 
+    /** Active semantic embedding ref (catalog id or `custom:<fileName>`).
+     *  Defaults to [ModelCatalog.EMBEDDING_MODEL.id] so existing installs
+     *  stay active (2026-12-23: the semantic slot is a standalone
+     *  selection, never a preset slot). */
+    var activeEmbeddingRef: String?
+        get() = prefs.getString(KEY_ACTIVE_EMBEDDING, null)
+            ?: ModelCatalog.EMBEDDING_MODEL.id
+        set(value) {
+            val editor = prefs.edit()
+            if (value == null) editor.remove(KEY_ACTIVE_EMBEDDING)
+            else editor.putString(KEY_ACTIVE_EMBEDDING, value)
+            editor.commit()
+        }
+
     /**
      * Builtin pack currently governing the active text model, or null
      * when a preset/custom selection has no catalog pack. Presets
@@ -211,6 +225,11 @@ class ModelRegistry(context: Context) {
 
     /** The configured ref for [task] under the active config, if any. */
     fun slotRef(task: ModelTask): String? {
+        // The semantic slot is standalone (ADR-0109, extended
+        // 2026-12-23): it resolves the active embedding ref before any
+        // preset/pack lookup, so catalog E5 and custom GGUF imports
+        // resolve through the same path.
+        if (task == ModelTask.EMBEDDING) return activeEmbeddingRef
         val config = activeConfigKey
         return if (config.startsWith("preset:")) {
             presetById(config.removePrefix("preset:"))?.refFor(task)
@@ -320,6 +339,11 @@ class ModelRegistry(context: Context) {
             }
         }
         editor.commit()
+        // A deleted custom file that was the active semantic model
+        // falls back to the built-in E5 (2026-12-23).
+        if (activeEmbeddingRef == customRef(fileName)) {
+            activeEmbeddingRef = ModelCatalog.EMBEDDING_MODEL.id
+        }
         // Clear the slot in every preset that referenced the file.
         val ref = customRef(fileName)
         val current = presets()
@@ -441,6 +465,7 @@ class ModelRegistry(context: Context) {
         private const val KEY_CUSTOMS = "customs"
         private const val KEY_PRESETS = "presets"
         private const val KEY_ACTIVE_CONFIG = "active_config"
+        private const val KEY_ACTIVE_EMBEDDING = "active_embedding_ref"
         private const val KEY_MIGRATED_V1 = "migrated_presets_v1"
         private const val KEY_OVERRIDE_TEXT = "override_text"
         private const val KEY_OVERRIDE_SPEECH = "override_speech"

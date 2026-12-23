@@ -114,13 +114,20 @@ interface EmbeddingIndexBackend {
 }
 
 /** Production [EmbeddingIndexBackend] over the open workspace handle and
- *  the downloaded E5 GGUF (ADR-0109 §2). Both providers are read per
- *  call (the scaffold wires the live handle); a missing handle or model
- *  file throws so the indexer falls back / yields instead of inventing
- *  results. */
+ *  the active semantic GGUF (ADR-0109 §2, extended 2026-12-23 for
+ *  custom embedding imports). Every provider is read per call (the
+ *  scaffold wires the live handle and the active embedding selection);
+ *  a missing handle or model file throws so the indexer falls back /
+ *  yields instead of inventing results. */
 class CoreEmbeddingBackend(
     private val handleProvider: () -> CoreHandle?,
     private val modelPathProvider: () -> String?,
+    /** Prefix family of the active model (E5 vs EmbeddingGemma). */
+    private val profileProvider: () -> EmbeddingProfileFfi = { EmbeddingProfileFfi.E5 },
+    /** Native vector width of the active model (the built-in pins
+     *  [ModelCatalog.EMBEDDING_DIMS]; customs pass a safe cap so
+     *  `finalize_embedding` keeps their exact width). */
+    private val targetDimsProvider: () -> UInt = { ModelCatalog.EMBEDDING_DIMS.toUInt() },
     private val threadsProvider: () -> Int = { Runtime.getRuntime().availableProcessors() },
 ) : EmbeddingIndexBackend {
 
@@ -154,10 +161,10 @@ class CoreEmbeddingBackend(
         val modelPath = modelPathProvider() ?: error("embedding model file is missing")
         return uniffi.essencia_mobile.embedText(
             modelPath = modelPath,
-            profile = EmbeddingProfileFfi.E5,
+            profile = profileProvider(),
             isQuery = isQuery,
             text = text,
-            targetDims = ModelCatalog.EMBEDDING_DIMS.toUInt(),
+            targetDims = targetDimsProvider(),
             threads = threadsProvider().coerceIn(1, 16).toUInt(),
         )
     }
@@ -191,9 +198,14 @@ class EmbeddingIndexer(
     /** Invoked after a backfill writes at least one embedding so the
      *  Settings > Local Models index counter refreshes immediately. */
     private val onIndexUpdated: () -> Unit = {},
+    /** Active semantic model id (2026-12-23): catalog id or
+      *  `custom:<fileName>` — every backfill row, stats probe, query
+      *  cache key, and hybrid search resolves through this. */
+    private val activeModelId: () -> String = { ModelCatalog.EMBEDDING_MODEL.id },
 ) {
-    /** The only embedding model this phase ships (ADR-0109). */
-    val modelId: String = ModelCatalog.EMBEDDING_MODEL.id
+    /** The active semantic model this indexer serves (ADR-0109,
+     *  extended 2026-12-23 for custom GGUF imports). */
+    val modelId: String get() = activeModelId()
 
     /** Query-vector LRU (model id + normalized query keyed). */
     val queryCache = QueryVectorCache(maxEntries = 8)

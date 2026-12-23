@@ -8,11 +8,15 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** GGUF header probe (2026-12-15): text vs vision-projector classification. */
+/** GGUF header probe (2026-12-15, extended 2026-12-23): text vs
+ *  vision-projector vs semantic (embedding) classification. */
 class ModelImportTest {
 
     private fun gguf(
         tensors: List<String>,
+        arch: String? = "qwen3",
+        generalName: String? = null,
+        poolingType: Int? = null,
         withArrayKv: Boolean = false,
         version: Long = 3,
     ): ByteArray {
@@ -33,19 +37,39 @@ class ModelImportTest {
         val wide = version >= 2
         out.write(byteArrayOf('G'.code.toByte(), 'G'.code.toByte(), 'U'.code.toByte(), 'F'.code.toByte()))
         u32(version.toInt())
+        val kvKeys = buildList {
+            if (arch != null) add("arch")
+            if (generalName != null) add("name")
+            if (poolingType != null) add("pooling")
+            if (withArrayKv) add("array")
+        }
         if (wide) {
             u64(tensors.size.toLong())
-            u64(if (withArrayKv) 2 else 1)
+            u64(kvKeys.size.toLong())
         } else {
             u32(tensors.size)
-            u32(if (withArrayKv) 2 else 1)
+            u32(kvKeys.size)
         }
-        // KV 1: general.architecture = "qwen3" (STRING = type 8)
-        str("general.architecture")
-        u32(8)
-        str("qwen3")
+        if (arch != null) {
+            // general.architecture = STRING (type 8)
+            str("general.architecture")
+            u32(8)
+            str(arch)
+        }
+        if (generalName != null) {
+            // general.name = STRING (type 8)
+            str("general.name")
+            u32(8)
+            str(generalName)
+        }
+        if (poolingType != null) {
+            // <arch>.pooling_type = UINT32 (type 4)
+            str("${arch ?: "arch"}.pooling_type")
+            u32(4)
+            u32(poolingType)
+        }
         if (withArrayKv) {
-            // KV 2: tokenizer merges-style STRING array (type 9, elem 8)
+            // tokenizer merges-style STRING array (type 9, elem 8)
             str("tokenizer.ggml.merges")
             u32(9)
             u32(8)
@@ -90,12 +114,114 @@ class ModelImportTest {
     }
 
     @Test
-    fun combinedFileClassifiesAsTextWithArrayMetadataSkipped() {
+    fun combinedFileProbesAsTextAndVisionAndClassifiesAsText() {
         val header = gguf(
             listOf("token_embd.weight", "v.blk.0.attn_q.weight"),
             withArrayKv = true,
         )
-        assertEquals(ModelImport.GgufProbe.TEXT, ModelImport.probeGguf(header))
+        // 2026-12-23: one file carrying both tensor groups is a
+        // single-file multimodal pair — it probes as TEXT_AND_VISION
+        // (skips the companion prompt) but stores as a text GGUF.
+        assertEquals(
+            ModelImport.GgufProbe.TEXT_AND_VISION,
+            ModelImport.probeGguf(header),
+        )
+        assertEquals(
+            CustomModelKind.GGUF_TEXT,
+            ModelImport.classifyGguf(header, "model.gguf"),
+        )
+        assertTrue(ModelImport.isCombinedTextVisionGguf(header))
+    }
+
+    @Test
+    fun embeddingArchitecturesProbeAsEmbedding() {
+        for (arch in listOf("bert", "nomic-bert")) {
+            val header = gguf(listOf("token_embd.weight"), arch = arch)
+            assertEquals(
+                "arch $arch",
+                ModelImport.GgufProbe.EMBEDDING,
+                ModelImport.probeGguf(header),
+            )
+            assertEquals(
+                "arch $arch kind",
+                CustomModelKind.GGUF_EMBEDDING,
+                ModelImport.classifyGguf(header, "model.gguf"),
+            )
+        }
+    }
+
+    @Test
+    fun poolingTypeMetadataProbesAsEmbedding() {
+        for (arch in listOf("gemma3", "qwen2")) {
+            val header = gguf(
+                listOf("token_embd.weight"),
+                arch = arch,
+                poolingType = 1,
+            )
+            assertEquals(
+                "arch $arch pooling",
+                ModelImport.GgufProbe.EMBEDDING,
+                ModelImport.probeGguf(header),
+            )
+            assertEquals(
+                "arch $arch pooling kind",
+                CustomModelKind.GGUF_EMBEDDING,
+                ModelImport.classifyGguf(header, "model.gguf"),
+            )
+        }
+    }
+
+    @Test
+    fun embeddingStyleGeneralNameProbesAsEmbedding() {
+        val header = gguf(
+            listOf("token_embd.weight"),
+            arch = "qwen3",
+            generalName = "bge-small-en-v1.5",
+        )
+        assertEquals(
+            ModelImport.GgufProbe.EMBEDDING,
+            ModelImport.probeGguf(header),
+        )
+    }
+
+    @Test
+    fun truncatedHeaderWithEmbeddingFileNameClassifiesAsEmbedding() {
+        assertEquals(
+            CustomModelKind.GGUF_EMBEDDING,
+            ModelImport.classifyGguf(
+                byteArrayOf(1, 2, 3),
+                "multilingual-e5-base-q8_0.gguf",
+            ),
+        )
+    }
+
+    @Test
+    fun embeddingKindSupportsOnlyTheEmbeddingSlot() {
+        assertTrue(
+            ModelImport.kindSupportsTask(CustomModelKind.GGUF_EMBEDDING, ModelTask.EMBEDDING),
+        )
+        assertFalse(
+            ModelImport.kindSupportsTask(CustomModelKind.GGUF_EMBEDDING, ModelTask.TEXT),
+        )
+        assertFalse(
+            ModelImport.kindSupportsTask(CustomModelKind.GGUF_EMBEDDING, ModelTask.VISION),
+        )
+        assertFalse(
+            ModelImport.kindSupportsTask(CustomModelKind.GGUF_EMBEDDING, ModelTask.SPEECH),
+        )
+        assertEquals("Semantic GGUF", ModelImport.kindLabel(CustomModelKind.GGUF_EMBEDDING))
+    }
+
+    @Test
+    fun embeddingProfileFollowsTheFileName() {
+        assertEquals(
+            uniffi.essencia_mobile.EmbeddingProfileFfi.EMBEDDING_GEMMA,
+            ModelImport.embeddingProfileFor("embeddinggemma-300m-q8.gguf"),
+        )
+        assertEquals(
+            uniffi.essencia_mobile.EmbeddingProfileFfi.E5,
+            ModelImport.embeddingProfileFor("multilingual-e5-small-q8_0.gguf"),
+        )
     }
 
     @Test
