@@ -2,6 +2,63 @@
 
 Thanks for helping build Essencia Mobile — a local-first, GPL-3.0-or-later Android capture, on-device AI, and encrypted P2P sync client.
 
+## Where things live
+
+Essencia Mobile shares one core with Essencia Desktop. Read this map before
+you change a shared contract.
+
+### Rust crates (`crates/`)
+
+| Crate | Role |
+| --- | --- |
+| `essencia-core` | Pure domain, HLC, crypto, sync, and the SQLite schema. |
+| `essencia-transport` | Sealed-byte transport: iroh relay and LAN discovery. |
+| `essencia-inference` | Prompts, pipeline, postprocess, WAV, and native engines. |
+| `essencia-local-api` | Local HTTP and MCP endpoint (Local API). |
+| `essencia-mobile-ffi` | Android bridge cdylib (UniFFI). |
+| `essencia-whisper-ffi` | whisper.cpp facade cdylib. |
+
+### Android packages (`android/app/src/main/java/dev/essencia/mobile/`)
+
+| Package | Role |
+| --- | --- |
+| `MainActivity.kt`, `ScaffoldScreen.kt` | Thin host, workspace-open, and tab shell. |
+| `onboarding/` | First-install onboarding flow (ADR-0108). |
+| `home/` | ForYou home tab and capture processing. |
+| `library/` | Library list and capture inspector. |
+| `search/` | Search results. |
+| `capture/` | Quick settings tile, share sheet, and voice recorder. |
+| `models/` | Model packs, downloader, and registry. |
+| `pairing/` | QR show/scan and fingerprint confirm. |
+| `setup/` | Settings menu and sub-screens. |
+| `localapi/` | Local API service and state. |
+| `identity/` | Keystore device identity and vault cipher. |
+| `assistant/` | Voice interaction service. |
+| `trash/` | Trash restore and delete permanently. |
+| `sync/` | Foreground sync service. |
+| `essentialkey/` | Accessibility service and Shizuku gate. |
+| `widget/` | Home-screen widgets. |
+| `update/` | Self-update checker. |
+| `theme/`, `components/` | Design tokens and Compose primitives. |
+
+## Good first contributions and ADR-first changes
+
+Start with a small, clear task. Good first contributions:
+
+- Fix a typo, a label, or a doc sentence.
+- Add or correct a test.
+- Improve a comment or a `README.md` section.
+- Fix a lint or compiler warning.
+
+These changes need an accepted ADR in `docs/decisions/` first:
+
+- Any new Cargo or Gradle dependency.
+- A new shared contract, migration, prompt, or model preset.
+- A change to `essencia-core`, `essencia-transport`, or the sync protocol.
+- A new permission, background behaviour, or transport.
+
+Read `AGENTS.md` and the relevant ADR before you start. Keep the slice small.
+
 ## Quickstart: Compiling From Source
 
 ### 1. Prerequisites
@@ -42,7 +99,17 @@ Gradle cross-compiles `essencia-mobile-ffi` / `essencia-whisper-ffi` with `cargo
 
 ## Required Verification Gates
 
-Run all relevant gates before opening a pull request.
+Run the host gate first. It covers Rust, tokens, and copy:
+
+```sh
+scripts/release-gate.sh --host
+python3 scripts/check-ste100-docs.py
+```
+
+`scripts/release-gate.sh --host` runs the cargo checks, `gen_tokens.py --check`,
+and the STE100 copy linter. It skips the token check when the desktop
+checkout is absent (see below). The pull request template lists the same
+gates.
 
 ### Rust Workspace
 
@@ -91,9 +158,23 @@ Each run calls the real `CaptureProcessor.resolveSelection` pipeline through the
 
 The harness writes atomic JSON results under the app-owned `<filesDir>/debug_harness/results/`. `run-as` transfers each file as raw binary with `engine`/`model` metadata. It reads real telemetry with `lastDebugRunTelemetry()`, including `prefix_cache_source`: `ram`, `disk`, or `miss`. LiteRT rows report `n/a`. The harness deletes its temporary capture and blobs afterward, so test sweeps leave your Library clean.
 
+### Contributing without a Nothing Phone or a sibling checkout
+
+You do not need a Nothing Phone to build or test most changes. The
+debug build runs on any Android device or emulator. Hardware-only checks need
+a physical device. These cover Essential Key gestures, microphone, camera
+torch, and LAN discovery. See `docs/DEVICE_VERIFICATION.md`.
+
+`python3 scripts/gen_tokens.py --check` reads the desktop sibling checkout at
+`../open-essential/design/TOKENS.toml`. The check fails when that file is
+missing. CI and `scripts/release-gate.sh --host` skip the check cleanly when
+the file is missing and `ESSENCIA_DESKTOP_REPO` is unset. Point the script at
+another copy with `ESSENCIA_DESKTOP_REPO` or `--input` if you keep the
+desktop repo elsewhere.
+
 ## Conventions & Architecture Guardrails
 
-- **Cross-repo parity:** Essencia Mobile and **Essencia Desktop** (`open-essential`) share `essencia-core`, `migrations/0001..0007`, the sync wire protocol, extraction prompts, and design tokens. Never edit `0001..0007` migrations — add new numbered migrations instead — and call out any shared contract or prompt change in your PR description.
+- **Cross-repo parity:** Essencia Mobile and **Essencia Desktop** (`open-essential`) share `essencia-core`, the sync wire protocol, extraction prompts, and design tokens. Migrations `0001..0007` are byte copies of the desktop files. Never edit them. `0008_sync_columns.sql` adds sync columns. `0009_local_search_index.sql` builds a local-only search index. Add a new numbered migration for schema changes, and call out any shared contract or prompt change in your PR description.
 - **No warning suppression:** Fix lint and compiler warnings directly rather than adding `@Suppress` or `#[allow(...)]`.
 - **Minimal dependencies:** Do not add new Cargo or Gradle dependencies without discussing the trade-off first.
 - **Commits:** Use concise Conventional Commits (`feat(...)`, `fix(...)`, `refactor(...)`, `test(...)`, `docs(...)`, `build(...)`). Keep changes focused and exclude generated/local artifacts (`dist/`, `__pycache__/`, `.keystore`).
@@ -103,11 +184,11 @@ The harness writes atomic JSON results under the app-owned `<filesDir>/debug_har
 
 Essencia releases follow tags through [`.github/workflows/release.yml`](.github/workflows/release.yml):
 
-1. **Versioning:** Releases on the `0.x` line increment the patch/minor digit (`v0.3.1`, `v0.3.2`, …). CI computes:
+1. **Versioning:** Releases on the `0.x` line increment the patch/minor digit (`v0.6.3`, `v0.6.4`, …). CI computes:
    ```text
    versionCode = 10000 + MAJOR * 10000 + MINOR * 100 + PATCH
    ```
-   This keeps codes strictly ahead of the historical `v1.0.0` (`10000`). Pre-release suffixes (e.g., `v0.4.0-rc.1`) publish as GitHub prereleases.
+   This keeps codes strictly ahead of the historical `v1.0.0` (`10000`). Pre-release suffixes (e.g., `v0.7.0-rc.1`) publish as GitHub prereleases.
 2. **Signing secrets:** Configure all four GitHub Actions secrets to produce signed release APKs:
    - `ESSENCIA_KEYSTORE_BASE64`
    - `ESSENCIA_KEY_ALIAS`

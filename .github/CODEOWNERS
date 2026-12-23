@@ -1,0 +1,9 @@
+# Default owner for every path. Add more owners here as the team grows.
+* @jinxojin
+
+# Core Rust crates and the Android shell.
+/crates/ @jinxojin
+/android/ @jinxojin
+
+# CI workflows, templates, and repository configuration.
+/.github/ @jinxojin

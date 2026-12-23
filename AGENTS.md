@@ -2,7 +2,7 @@
 
 Always-loaded rules for any agent (human or AI) working in this repository.
 This file is the mobile half of a two-repo brain: read
-`~/Projects/open-essential/AGENTS.md`, `docs/ARCHITECTURE.md`, `TASKS.md`,
+`../open-essential/AGENTS.md`, `docs/ARCHITECTURE.md`, `TASKS.md`,
 `docs/DESIGN_SYSTEM.md`, `docs/COMPONENTS.md`, `docs/DESIGN_SYNC.md`
 (mobile↔desktop parity register), and `docs/decisions/` before
 cross-cutting or UI changes. Nothing here overrides the desktop's ADRs; where
@@ -29,20 +29,20 @@ capabilities — record unknowns as unknown and stop.
    contract (AI extraction `SYSTEM_PROMPT`, model presets, `design/TOKENS.toml`
    parity, `essencia-core`/`essencia-transport`, migrations, backup schema,
    reminders, or user-facing parity features), keep desktop
-   (`~/Projects/open-essential`) and mobile in lockstep: mirror the change in
+   (`../open-essential`) and mobile in lockstep: mirror the change in
    both repos when orchestrated jointly, or record the exact discrepancy/action
    in `docs/DESIGN_SYNC.md` and `TASKS.md` in the **same commit**. Update
    `docs/DESIGN_SYNC.md` whenever a gap closes so the register never goes stale.
-2. **Tight slice scope ("remaster", not overhaul).** Keep each task focused
+3. **Tight slice scope ("remaster", not overhaul).** Keep each task focused
    (typically 1–4 files, one clear responsibility). Do not opportunistically
    refactor unrelated modules, reformat untouched files, or broaden scope.
-3. **Honest verification only.** Never claim a build, lint, or test passed
+4. **Honest verification only.** Never claim a build, lint, or test passed
    unless you ran the exact command in this turn and observed exit code 0.
    Never silence warnings with `#[allow(...)]` or `@Suppress` to pass a gate.
-4. **Stop on unknowns or policy gates.** Do not add dependencies without an
+5. **Stop on unknowns or policy gates.** Do not add dependencies without an
    accepted ADR in `docs/decisions/` first. Do not run `git commit` or
    `git push` unless explicitly asked by the user.
-5. **Load the right skill before editing.** Load
+6. **Load the right skill before editing.** Load
    `.agents/skills/essencia-mobile/SKILL.md` for Rust core / FFI / sync /
    transport work, and `.agents/skills/essencia-compose-design/SKILL.md` before
    writing or editing **any** Jetpack Compose UI. For screen layout, hierarchy,
@@ -52,19 +52,19 @@ capabilities — record unknowns as unknown and stop.
    edit any user-facing copy (docs, labels, error text, release notes) with
    `.agents/skills/essencia-ste100-copy/SKILL.md` loaded (ASD-STE100 rules +
    the Essencia Technical Dictionary).
-6. **Release tags carry a changelog.** Always create release tags as annotated
+7. **Release tags carry a changelog.** Always create release tags as annotated
    tags (`git tag -a vX.Y.Z`) whose message contains a concise changelog since
    the prior `v*` tag (grouped by Features, Fixes, Refactors, and CI/Docs)
    rather than a bare `"Release vX.Y.Z"` line. `.github/workflows/release.yml`
    surfaces this tag changelog in the published GitHub Release notes.
-7. **Auto-update GitHub docs for pushed commits (delegated).** Whenever
+8. **Auto-update GitHub docs for pushed commits (delegated).** Whenever
    commits are pushed (or prepared for push), update all affected GitHub and
    maintainer docs (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`,
    `docs/DESIGN_SYNC.md`, `docs/DEVICE_VERIFICATION.md`, `TASKS.md`, and any
    affected tool/subproject README) strictly from the actual diff. When an
    orchestrator delegates work via `opencode-worker`, delegate the doc update
    pass as well so repository documentation never drifts behind `origin/master`.
-8. **Zero-regression gate (worker and orchestrator).** Before finishing or
+9. **Zero-regression gate (worker and orchestrator).** Before finishing or
    accepting ANY code change (whether authored directly or delegated), read the
    **full** `git diff` of every modified production file — never rely on
    summaries, partial diffs, or green tests alone — and actively audit for:
@@ -84,7 +84,7 @@ capabilities — record unknowns as unknown and stop.
      process-scoped scopes when a UI exits mid-save.
    - **Caller & behavior compatibility:** unchanged callers, error contracts,
      defaults, and security boundaries remain intact.
-9. **Release tags need a passed gate + full on-device feature verification
+10. **Release tags need a passed gate + full on-device feature verification
    (hard stop).** Never run `git tag` or push a `vX.Y.Z` tag (which triggers
    the CI release build) unless ALL of the following pass for the exact SHA
    being tagged:
@@ -119,7 +119,7 @@ the usual cause of a regression that green tests miss.
    the code you touch. A state that genuinely does not apply must be stated as
    not-applicable with a reason, never left silent.
 3. **Full-diff self-audit.** Read the **entire** `git diff` of every modified
-   production file and audit it against rule 8. Never audit a summary.
+   production file and audit it against rule 9. Never audit a summary.
 4. **Mechanical host verification.** Run the real commands from the validation
    gate below and quote observed exit codes. `cargo fmt --check`, `cargo check`,
    both clippy passes, the test set, `python3 scripts/gen_tokens.py --check`,
@@ -129,8 +129,8 @@ the usual cause of a regression that green tests miss.
    (before CI builds it), `scripts/release-gate.sh --full --release-build`
    must exit 0 AND the delegate agent must complete Gate B2 (live on-device
    verification of every feature/fix in `git log <prev-tag>..HEAD` on the
-   freshly installed `dev.essencia.mobile.debug` build — rule 9). Attach the
-   `/tmp/opencode/release-gate-<sha>.md` report and log both the gate table
+   freshly installed `dev.essencia.mobile.debug` build — rule 10). Attach the
+   gate report that `scripts/release-gate.sh` writes and log both the gate table
    and the per-feature matrix in `docs/DEVICE_VERIFICATION.md`.
 
 ### The six failure/edge states
@@ -179,7 +179,10 @@ For every change, walk these six and say what happens:
      strictly for live recording indicators, alerts, and permanent-delete
      destructive actions — never routine buttons.
    - **Typography:** `Doto` display font at `>= 28.sp` only (max 1 hero/metric
-     per screen). Tabular monospace (`fontFeatureSettings = "tnum"`) for all
+     per screen). The repo bundles `doto_medium.ttf` (OFL-1.1) at
+     `android/app/src/main/res/font/`, loaded as `DotoMediumFamily`
+     (`OnboardingScreen.kt`); no `ndot` family exists. Tabular monospace
+     (`fontFeatureSettings = "tnum"`) for all
      counts, timers, timestamps, and sync readouts.
    - **Grid & touch:** Strict `4.dp` spacing grid (`4, 8, 12, 16, 20, 24, 32, 48, 64`),
      card radius `<= 20.dp`, pill/button radius `CircleShape`, minimum `48.dp`
@@ -271,6 +274,7 @@ android/app/src/main/java/dev/essencia/mobile/
                              desktop TOKENS.toml via scripts/gen_tokens.py),
                              EssenciaTheme.kt
   components/                Reusable Essencia Compose primitives (docs/COMPONENTS.md)
+  onboarding/                First-install onboarding flow (ADR-0108): model, hardware, MCP, sync steps
   capture/                   QuickSettings tile, share sheet, VoiceRecorder
   identity/                  Keystore-wrapped device identity/vault cipher
   models/                    model packs, downloader, registry, CpuFeatureGate
@@ -340,7 +344,7 @@ only when diagnosing a draft).
 
 Before any `git tag` (before CI builds the release), run
 `scripts/release-gate.sh --full --release-build` and complete Gate B2
-changed-feature on-device verification (rule 9; contract in
+changed-feature on-device verification (rule 10; contract in
 `docs/RELEASE_GATE.md`).
 
 When touching `ffi.rs`, UniFFI bindings, or anything under `android/`:

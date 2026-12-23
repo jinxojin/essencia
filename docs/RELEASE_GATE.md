@@ -1,7 +1,7 @@
 # Release gate contract
 
 This document is the binding pre-tag contract for a Essencia Mobile release.
-`AGENTS.md` rule 9 makes it a hard stop-gate: **never run `git tag` unless
+`AGENTS.md` rule 10 makes it a hard stop-gate: **never run `git tag` unless
 `scripts/release-gate.sh --full` exits 0.**
 
 The gate exists because a release is irreversible. A tag publishes an APK,
@@ -15,9 +15,10 @@ Evidence rules:
   passed, notes). A gate with no log row did not run.
 - Record what you observed, not what you expect. A skipped row stays
   `skip`/`unverified` — never rewrite it to `pass`.
-- Machine output lands in `/tmp/opencode/release-gate-<sha>.md` plus the
-  per-check artifacts named in each gate. Attach or quote paths, not
-  reconstructed numbers.
+- Machine output lands in
+  `${TMPDIR:-/tmp}/essencia-release-gate/release-gate-<sha>.md` (set
+  `REPORT_DIR` to override) plus the per-check artifacts named in each
+  gate. Attach or quote paths, not reconstructed numbers.
 
 ## Gate map
 
@@ -60,11 +61,15 @@ Checks, each of which must exit 0:
 | ste100 | `python3 scripts/check-ste100-docs.py` |
 
 Threshold: **zero** failures, zero clippy warnings (`-D warnings`). Never
-silence a warning with `#[allow(...)]` to pass this gate (`AGENTS.md` rule 3).
+silence a warning with `#[allow(...)]` to pass this gate (`AGENTS.md` rule 4).
 
 `tokens-parity` fails when `theme/GeneratedTokens.kt` drifts from the
 desktop `design/TOKENS.toml`. Fix it by regenerating, then mirror the
-desktop change per the parity rule in `AGENTS.md`.
+desktop change per the parity rule in `AGENTS.md`. The gate skips this
+check with a `skip` row when the desktop sibling checkout
+(`../open-essential/design/TOKENS.toml`) is absent and
+`ESSENCIA_DESKTOP_REPO` is unset; set `ESSENCIA_DESKTOP_REPO` to point
+the check at another copy, and an invalid path fails loudly.
 
 ### STE100 gate state
 
@@ -205,15 +210,15 @@ scripts/release-gate.sh --tag v0.x.y
 
 It checks that the tag is **annotated** (`git cat-file -t` = `tag`) and that
 its body carries grouped changelog sections (Features / Fixes / Refactors /
-CI-Docs) per `AGENTS.md` rule 6.
+CI-Docs) per `AGENTS.md` rule 7.
 
 The maintainer still confirms, by hand:
 
 - `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `docs/DESIGN_SYNC.md`,
   `docs/DEVICE_VERIFICATION.md`, and `TASKS.md` reflect the actual diff
-  (`AGENTS.md` rule 7).
+  (`AGENTS.md` rule 8).
 - Every shared-contract change has a matching `docs/DESIGN_SYNC.md` +
-  `TASKS.md` entry in the same commit (`AGENTS.md` rule 1).
+  `TASKS.md` entry in the same commit (`AGENTS.md` rule 2).
 - `docs/DEVICE_VERIFICATION.md` gained a Results log row for this build.
 
 Threshold: annotated tag with a grouped changelog, and no doc drift.
@@ -243,7 +248,7 @@ close it with a broad `-dontwarn`; add the narrow keep rule and re-run.
 
 | Script | Purpose |
 | --- | --- |
-| `scripts/release-gate.sh` | Gate A/B/C wrapper, table, `/tmp/opencode/release-gate-<sha>.md` |
+| `scripts/release-gate.sh` | Gate A/B/C wrapper, table, `${TMPDIR:-/tmp}/essencia-release-gate/release-gate-<sha>.md` |
 | `scripts/adb-smoke.sh` | Gate B C1–C6 matrix |
 | `scripts/check-ste100-docs.py` | STE100 copy linter (Gate A) |
 | `scripts/device-perf.sh` | framestats snapshots (used by C4) |
