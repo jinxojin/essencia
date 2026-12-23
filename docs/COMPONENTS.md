@@ -177,13 +177,15 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   flat. Consumes its own taps so an enclosing card's selection tap never
   fires from it.
 - **`EssenciaCollapsingSection(fraction, content)`** +
-  **`rememberScrollCollapseFraction(firstVisibleItemIndex, firstVisibleItemScrollOffset, range = 120.dp)`**
+  **`rememberScrollCollapseState(firstVisibleItemIndex, firstVisibleItemScrollOffset, range = 120.dp)`**
   — pinned pill/filter headers (Library, For You) that collapse *scroll-linked*:
   the fraction accumulates scroll deltas (120.dp of travel = full
   collapse/expand), so the header tracks the finger 1:1 at any depth and
   scroll-up anywhere starts re-expanding immediately for quick filtering
-  (measured natural height, clipped + faded; no timed flip — the first
-  timed cut read as sudden on device, 2026-12-14 rework).
+  (2026-12-23 smoothness rework: the state is a `FloatState` read only
+  in layout/draw — the section measures its content fresh each layout
+  pass, clips the height, and fades it through a placement layer, so a
+  collapsing header triggers zero recompositions per scroll frame).
 - **`EssenciaTextField(value, onValueChange, placeholder, ...)`** — `6.dp`
   radius, `surface` fill, `1.dp` `dividerSubtle` (`focusRing` on focus),
   no Material filled-underline box. Optional `containerColor` /

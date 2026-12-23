@@ -1,24 +1,21 @@
 package dev.essencia.mobile.components
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Scroll-linked collapse fraction for a pinned header section
@@ -35,18 +32,23 @@ import androidx.compose.ui.unit.dp
  * the index changes between frames the per-frame delta is
  * estimated from the previous frame's delta (velocity
  * continuity), and the fraction resyncs to 0 exactly at the top.
+ *
+ * 2026-12-23 smoothness handout: the state is handed to
+ * [EssenciaCollapsingSection] as a [FloatState] that only layout
+ * and draw read — composition never touches `.floatValue`, so a
+ * collapsing header triggers zero recompositions per scroll frame.
  */
 @Composable
-fun rememberScrollCollapseFraction(
+fun rememberScrollCollapseState(
     firstVisibleItemIndex: () -> Int,
     firstVisibleItemScrollOffset: () -> Int,
     range: Dp = DEFAULT_COLLAPSE_RANGE,
-): Float {
+): FloatState {
     val density = LocalDensity.current
     val rangePx = remember(range, density) {
         with(density) { range.toPx() }.coerceAtLeast(1f)
     }
-    var fraction by remember { mutableFloatStateOf(0f) }
+    val fraction = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(rangePx) {
         var lastIndex = -1
         var lastOffset = 0
@@ -55,7 +57,7 @@ fun rememberScrollCollapseFraction(
             firstVisibleItemIndex() to firstVisibleItemScrollOffset()
         }.collect { (index, offset) ->
             if (index == 0 && offset == 0) {
-                fraction = 0f
+                fraction.floatValue = 0f
                 lastIndex = index
                 lastOffset = offset
                 lastDelta = 0f
@@ -69,14 +71,15 @@ fun rememberScrollCollapseFraction(
                 // NOT from the index jump: multiplying by the jump
                 // flipped the sign on upward crossings and made
                 // the header flicker at moderate+ scroll speeds.
-                else -> lastDelta * kotlin.math.abs(index - lastIndex).toFloat()
+                else -> lastDelta * abs(index - lastIndex).toFloat()
             }
             // Clamp one frame's contribution so a fling frame
             // cannot slam the fraction in a single step.
             val delta = rawDelta.coerceIn(-rangePx * 0.6f, rangePx * 0.6f)
             if (delta != 0f) {
                 lastDelta = delta
-                fraction = (fraction + delta / rangePx).coerceIn(0f, 1f)
+                fraction.floatValue =
+                    (fraction.floatValue + delta / rangePx).coerceIn(0f, 1f)
             }
             lastIndex = index
             lastOffset = offset
@@ -88,51 +91,39 @@ fun rememberScrollCollapseFraction(
 private val DEFAULT_COLLAPSE_RANGE = 120.dp
 
 /**
- * Clips [content] to a height that shrinks linearly with
- * [fraction] (see [rememberScrollCollapseFraction]): fraction 0
- * shows the section at natural height, 1 clips it to zero. The
- * natural height is measured from the content itself (refreshed
- * whenever fully expanded), so no intrinsic-height guessing and
- * no first-frame flash: before measuring, no height is forced.
- * Content also fades with the fraction so the transit reads as
- * the list reclaiming the space, not a hard clip.
+ * Clips [content] to a height that shrinks linearly with the
+ * fraction read from [fraction] (see [rememberScrollCollapseState]):
+ * fraction 0 shows the section at natural height, 1 clips it to
+ * zero. The collapse runs strictly in layout + draw (2026-12-23
+ * smoothness handout): the custom [Modifier.layout] measures the
+ * content fresh every layout pass (grown content, e.g. the 2-row
+ * Collections pill row, re-measures taller — no latched height)
+ * and places it through a layer whose alpha fades with the
+ * fraction. No `onSizeChanged`, no natural-height state, no
+ * per-frame recomposition.
  */
 @Composable
 fun EssenciaCollapsingSection(
-    fraction: Float,
+    fraction: () -> Float,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val density = LocalDensity.current
-    var naturalPx by remember { mutableIntStateOf(0) }
-    val clamped = fraction.coerceIn(0f, 1f)
-    // Force the height ONLY while actually collapsing (clamped > 0f).
-    // Pinning the Box to naturalPx at clamped == 0f would constrain
-    // the Column to the stale measurement, so grown content (e.g. the
-    // 2-row Collections pill row) could never re-measure taller and
-    // naturalPx would latch forever, clipping the section. Free
-    // measurement while expanded keeps naturalPx tracking the content.
-    val heightModifier = if (naturalPx > 0 && clamped > 0f) {
-        Modifier.height(
-            with(density) {
-                (naturalPx * (1f - clamped)).toDp()
-            },
-        )
-    } else {
-        Modifier
-    }
-    Box(
-        modifier = heightModifier.clipToBounds(),
-    ) {
-        Column(
-            modifier = Modifier
-                .onSizeChanged { size ->
-                    if (clamped == 0f || size.height > naturalPx) {
-                        naturalPx = size.height
+    Column(
+        modifier = Modifier
+            .clipToBounds()
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                val clamped = fraction().coerceIn(0f, 1f)
+                val height = (placeable.height * (1f - clamped))
+                    .roundToInt()
+                    .coerceAtLeast(0)
+                layout(placeable.width, height) {
+                    if (height > 0) {
+                        placeable.placeRelativeWithLayer(0, 0) {
+                            alpha = 1f - clamped
+                        }
                     }
                 }
-                .graphicsLayer { alpha = 1f - clamped },
-        ) {
-            content()
-        }
-    }
+            },
+        content = content,
+    )
 }

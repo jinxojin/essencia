@@ -7,7 +7,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
 import java.io.File
-import kotlin.io.path.createTempDirectory
 
 /** Byte-budget LRU backing the Library bitmap cache: eviction must
  *  retire least-recently-used entries (the scroll/tab-switch jank fix
@@ -73,22 +72,16 @@ class BitmapCacheTest {
     }
 
     @Test
-    fun cacheKeyChangesWhenFileChanges() {
-        val dir = createTempDirectory(prefix = "bitmap-cache-test").toFile()
-        try {
-            val file = File(dir, "blob").apply { writeBytes(byteArrayOf(1, 2, 3)) }
-            file.setLastModified(1_000L)
-            val before = captureBitmapKey(file)
-            file.writeBytes(byteArrayOf(1, 2, 3, 4)) // length changes
-            val afterLength = captureBitmapKey(file)
-            file.setLastModified(2_000L)
-            val afterMtime = captureBitmapKey(file)
-            assertNotEquals(before, afterLength)
-            assertNotEquals(afterLength, afterMtime)
-            assertEquals(afterMtime, captureBitmapKey(file))
-        } finally {
-            dir.deleteRecursively()
-        }
+    fun captureBitmapKeyIsDeterministicWithoutTouchingDisk() {
+        // 2026-12-23 smoothness handout: blobs are content-addressed
+        // and immutable, so path + variant is the whole key — the old
+        // length/lastModified folding ran two disk stat() syscalls per
+        // card per frame. The key never touches the file system.
+        val a = File("/blobs/aaa")
+        val b = File("/blobs/bbb")
+        assertEquals(captureBitmapKey(a), captureBitmapKey(a, "full"))
+        assertNotEquals(captureBitmapKey(a), captureBitmapKey(b))
+        assertNotEquals(captureBitmapKey(a), captureBitmapKey(a, "card"))
     }
 
     @Test

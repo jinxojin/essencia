@@ -45,7 +45,7 @@ import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCollapsingSection
-import dev.essencia.mobile.components.rememberScrollCollapseFraction
+import dev.essencia.mobile.components.rememberScrollCollapseState
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaModalSheet
@@ -133,7 +133,9 @@ fun ForYouScreen(
         }
     }
     val listState = rememberLazyListState()
-    val pillsFraction = rememberScrollCollapseFraction(
+    // FloatState read only in layout/draw (2026-12-23 smoothness
+    // handout): collapsing pills trigger zero recompositions.
+    val pillsCollapse = rememberScrollCollapseState(
         firstVisibleItemIndex = { listState.firstVisibleItemIndex },
         firstVisibleItemScrollOffset = { listState.firstVisibleItemScrollOffset },
     )
@@ -141,7 +143,7 @@ fun ForYouScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         // Pinned filter pills (2026-12-14): collapse away while
         // the list scrolls down, return on scroll-up.
-        EssenciaCollapsingSection(fraction = pillsFraction) {
+        EssenciaCollapsingSection(fraction = { pillsCollapse.floatValue }) {
             // Filter pills on top (2026-12-14): bucket counts ride
             // superscript on the labels; tapping the selected pill
             // again clears back to the full home.

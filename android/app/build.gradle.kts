@@ -94,6 +94,17 @@ android {
         compose = true
         buildConfig = true
     }
+    // Compose stability config (2026-12-23 smoothness handout): the
+    // UniFFI-generated immutable data classes (uniffi.essencia_core.*)
+    // and immutable JDK value types (java.time.*, java.io.File) that
+    // cross Compose boundaries are inferrable stable, so Library cards
+    // and rows skip instead of recomposing per frame. The config file
+    // itself accepts patterns only — no comment syntax.
+    composeCompiler {
+        stabilityConfigurationFiles.add(
+            layout.projectDirectory.file("compose_compiler_config.conf"),
+        )
+    }
     packaging {
         jniLibs {
             useLegacyPackaging = true

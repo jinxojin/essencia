@@ -42,18 +42,19 @@ import kotlinx.coroutines.delay
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.TaskFfi
 
-/** Search matches across title, body, summary, transcript, and tags. */
+/** Search matches across title, body, summary, transcript, and tags.
+ *  Allocation-free (2026-12-23 smoothness handout): short-circuiting
+ *  `contains(ignoreCase = true)` replaces the per-keystroke
+ *  lowercase + listOf + joinToString allocations over every loaded
+ *  capture. */
 fun captureMatchesQuery(note: CaptureFfi, query: String): Boolean {
-    val q = query.trim().lowercase()
+    val q = query.trim()
     if (q.isEmpty()) return false
-    val haystacks = listOf(
-        note.title,
-        note.body,
-        note.summary,
-        note.transcript ?: "",
-        note.tags.joinToString(" "),
-    )
-    return haystacks.any { it.lowercase().contains(q) }
+    return note.title.contains(q, ignoreCase = true) ||
+        note.body.contains(q, ignoreCase = true) ||
+        note.summary.contains(q, ignoreCase = true) ||
+        (note.transcript?.contains(q, ignoreCase = true) == true) ||
+        note.tags.any { it.contains(q, ignoreCase = true) }
 }
 
 /** Debounce for the capture search call (ADR-0109 phase 3): hybrid
@@ -74,7 +75,11 @@ fun SearchScreen(
     notes: List<CaptureFfi>,
     onOpenNote: (CaptureFfi) -> Unit,
     query: String,
-    now: java.time.Instant = java.time.Instant.now(),
+    // Null memoizes one Instant for the screen's lifetime (2026-12-23
+    // smoothness handout): the old default re-evaluated
+    // Instant.now() per recomposition, breaking skipping on every
+    // keystroke; tests may still pin it explicitly.
+    now: java.time.Instant? = null,
     // Whole-workspace semantic + keyword search (ADR-0109 phase 3):
     // hybrid RRF fusion when the embedding model is installed and idle,
     // expanded FTS5 (title/summary/body/transcript/image_caption/tags/
@@ -88,6 +93,7 @@ fun SearchScreen(
     onToggleTask: (TaskFfi) -> Unit = {},
     onOpenCaptureId: (String) -> Unit = {},
 ) {
+    val effectiveNow = now ?: remember { java.time.Instant.now() }
     var ftsResults by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
     // Settled-query tracking (2026-12-23 handout): the empty state must
     // not flash "No matches" while the debounce or the async search
@@ -123,6 +129,10 @@ fun SearchScreen(
             settledTasksQuery = ""
         } else {
             val trimmed = query.trim()
+            // Typing bursts debounce like the FTS search (2026-12-23
+            // handout); a checkbox toggle (taskRefreshKey change with
+            // the settled query unchanged) still refreshes at once.
+            if (settledTasksQuery != trimmed) delay(SEARCH_DEBOUNCE_MS)
             try {
                 taskResults = onSearchTasks(trimmed)
                 settledTasksQuery = trimmed
@@ -210,7 +220,7 @@ fun SearchScreen(
                     onOpenNote = onOpenNote,
                     onToggleTask = onToggleTask,
                     onOpenCaptureId = onOpenCaptureId,
-                    now = now,
+                    now = effectiveNow,
                     modifier = Modifier.weight(1f),
                 )
             }

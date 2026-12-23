@@ -84,6 +84,8 @@ import java.io.File
 import java.time.LocalDateTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -320,7 +322,16 @@ internal fun EssenciaScaffoldScreen(
             temporalHint = { question -> hasTemporalHint(question) },
         )
     }
-    val askState by askVaultController.state.collectAsState()
+    // Narrow streaming isolation (2026-12-23 smoothness handout): the
+    // dock and the inspector need only the Generating flag, so the
+    // scaffold collects a derived boolean — Ask Vault token streaming
+    // recomposes AskVaultTab alone (which collects the full state
+    // locally), never the dock, the swipe container, or the banners.
+    val askGenerating by remember(askVaultController) {
+        askVaultController.state
+            .map { it.phase == AskVaultPhase.Generating }
+            .distinctUntilChanged()
+    }.collectAsState(initial = false)
 
     // Ask-mode submit (ADR-0109 §5): carries the dock field into the
     // session and clears it for the follow-up question. Never clears
@@ -352,6 +363,11 @@ internal fun EssenciaScaffoldScreen(
                 .isAtLeast(Lifecycle.State.RESUMED),
         )
     }
+    // Quiet workspace refresh on foreground resume (2026-12-23
+    // smoothness handout): peer sync moves collections and trash
+    // while the app is backgrounded; resume is the one place that
+    // catches up — never a tab swipe.
+    val currentHandleForResume by rememberUpdatedState(handle)
     val embeddingIndexer = remember(scope) {
         EmbeddingIndexer(
             scope = scope,
@@ -430,6 +446,20 @@ internal fun EssenciaScaffoldScreen(
                 Lifecycle.Event.ON_RESUME -> {
                     appForeground.value = true
                     embeddingIndexer.maybeBackfill()
+                    val current = currentHandleForResume
+                    if (current != null) {
+                        scope.launch {
+                            try {
+                                session.loadCollections()
+                                processor.refreshTrashedNotes()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                processor.error = e.message
+                                    ?: "could not refresh workspace"
+                            }
+                        }
+                    }
                 }
                 Lifecycle.Event.ON_PAUSE -> appForeground.value = false
                 else -> Unit
@@ -484,6 +514,8 @@ internal fun EssenciaScaffoldScreen(
 
     // Workspace kind totals for the Library pills (ADR-0076): loaded
     // once per workspace open; refreshNotes keeps them current after.
+    // Trash rides the same open (2026-12-23 smoothness handout): the
+    // Library tab mount no longer re-queries SQLite on every swipe.
     LaunchedEffect(handle) {
         val current = handle ?: return@LaunchedEffect
         try {
@@ -491,6 +523,7 @@ internal fun EssenciaScaffoldScreen(
                 current.captureKindCounts()
             }.associate { it.kind to it.count.toInt() }
             session.loadCollections()
+            processor.refreshTrashedNotes()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -518,25 +551,6 @@ internal fun EssenciaScaffoldScreen(
             onboardingRevisit = false
             // Fresh entry: never carry a previous session's started flag.
             mcpStartedInOnboarding.value = false
-        }
-    }
-
-    // Refresh collections (and derived smart memberships) whenever
-    // the Library tab becomes active (2026-12-14): the workspace-open
-    // load is the only other trigger besides our own create/rename/
-    // delete and inbound sync, so a collection created on a peer
-    // between foreground sessions could otherwise stay invisible
-    // in the Collections sub-tab until restart.
-    LaunchedEffect(destination) {
-        val current = handle ?: return@LaunchedEffect
-        if (destination == EssenciaDestination.Library) {
-            try {
-                session.loadCollections()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                processor.error = e.message ?: "could not load collections"
-            }
         }
     }
 
@@ -823,8 +837,8 @@ internal fun EssenciaScaffoldScreen(
                         // Grounded Ask Vault session (ADR-0109 §5): the
                         // ephemeral conversation replaces the Find
                         // results while the dock holds the Ask field.
-                        AskVaultView(
-                            state = askState,
+                        AskVaultTab(
+                            controller = askVaultController,
                             onExampleQuestion = { question ->
                                 askVaultController.ask(question)
                             },
@@ -955,7 +969,7 @@ internal fun EssenciaScaffoldScreen(
                     processor.processingNoteId == null &&
                     // A generating Ask turn holds the engine
                     // (ADR-0109 §4): manual Process waits too.
-                    askState.phase != AskVaultPhase.Generating,
+                    !askGenerating,
                 imageFile = inspectorNote.imageAsset?.let {
                     File(context.filesDir, "blobs/$it")
                 },
@@ -1116,10 +1130,10 @@ internal fun EssenciaScaffoldScreen(
             searchFocusRequester = searchFocusRequester,
             // Ask Vault dock mode (ADR-0109 §5): toggling with a
             // non-empty query carries it straight into the session and
-            // clears the field for the follow-up. `askState` is the
-            // collectAsState read (composition-safe StateFlow access).
+            // clears the field for the follow-up. `askGenerating` is
+            // the scaffold's narrow derived flag (2026-12-23 handout).
             askMode = askMode,
-            askGenerating = askState.phase == AskVaultPhase.Generating,
+            askGenerating = askGenerating,
             onToggleAskMode = {
                 askMode = true
                 submitSearchAsAsk()
@@ -1135,4 +1149,28 @@ internal fun EssenciaScaffoldScreen(
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
+}
+
+/**
+ * Ask Vault tab island (2026-12-23 smoothness handout): collects the
+ * session's full [AskVaultUiState] locally so streaming tokens
+ * recompose only this subtree — the scaffold keeps just the narrow
+ * `askGenerating` flag for the dock and the inspector gate.
+ */
+@Composable
+private fun AskVaultTab(
+    controller: AskVaultController,
+    onExampleQuestion: (String) -> Unit,
+    onOpenSourceCapture: (uniffi.essencia_core.CaptureFfi) -> Unit,
+    onOpenSourceTask: (uniffi.essencia_core.TaskFfi) -> Unit,
+    onOpenLocalModels: () -> Unit,
+) {
+    val askState by controller.state.collectAsState()
+    AskVaultView(
+        state = askState,
+        onExampleQuestion = onExampleQuestion,
+        onOpenSourceCapture = onOpenSourceCapture,
+        onOpenSourceTask = onOpenSourceTask,
+        onOpenLocalModels = onOpenLocalModels,
+    )
 }

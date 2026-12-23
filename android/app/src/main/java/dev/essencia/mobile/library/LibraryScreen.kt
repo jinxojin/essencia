@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -52,12 +53,17 @@ import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaCollapsingSection
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaPill
-import dev.essencia.mobile.components.rememberScrollCollapseFraction
+import dev.essencia.mobile.components.rememberScrollCollapseState
 import dev.essencia.mobile.home.CaptureProcessor
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CollectionFfi
 import java.io.File
@@ -98,6 +104,10 @@ fun LibraryScreen(
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
     val blobDir = remember { File(context.filesDir, "blobs") }
+    // Shared with rememberCaptureBitmap's card decode (2026-12-23
+    // smoothness handout): the lookahead prefetch warms the same
+    // WebP thumbs the card frame loads.
+    val thumbCacheDir = remember(context) { cardThumbCacheDir(context) }
     var filter by remember { mutableStateOf<String?>(null) }
     // Trash pill (2026-12-14): shows trashed captures in the same
     // grid; restore/delete-forever stays in Settings > Storage > Trash.
@@ -151,14 +161,27 @@ fun LibraryScreen(
     // loaded subset only before the first count load lands.
     val derivedCounts = remember(notes) { notes.groupingBy { it.kind }.eachCount() }
     val counts = processor.captureKindCounts.ifEmpty { derivedCounts }
-    LaunchedEffect(Unit) { processor.refreshTrashedNotes() }
-    val sourceNotes = if (showTrash) processor.trashedNotes else notes
-    val filtered = sourceNotes.filter { note ->
-        (filter == null || note.kind == filter) &&
-            (collectionId == null ||
-                note.collectionIds.contains(collectionId) ||
-                smartMembers[collectionId]?.contains(note.id) == true)
+    // Trash refresh fires only when entering the Trash view (2026-12-23
+    // smoothness handout): mounting the tab no longer re-queries SQLite
+    // on every swipe; the scaffold refreshes collections + trash once
+    // per workspace open and per foreground resume.
+    LaunchedEffect(showTrash) {
+        if (showTrash) processor.refreshTrashedNotes()
     }
+    val sourceNotes = if (showTrash) processor.trashedNotes else notes
+    // Memoized derived state (2026-12-23 smoothness handout): the
+    // filter, the pill rows, and the pill totals are pure functions
+    // of these inputs, so a scroll frame never re-runs them.
+    val filtered = remember(sourceNotes, filter, collectionId, smartMembers) {
+        sourceNotes.filter { note ->
+            (filter == null || note.kind == filter) &&
+                (collectionId == null ||
+                    note.collectionIds.contains(collectionId) ||
+                    smartMembers[collectionId]?.contains(note.id) == true)
+        }
+    }
+    val sortedKindCounts = remember(counts) { counts.entries.sortedBy { it.key } }
+    val totalKindCount = remember(counts) { counts.values.sum() }
     // Browse completeness (2026-12-21 parity review): once the
     // picked collection's workspace-wide member count is known and
     // matched, stop paging — older members no longer hide behind
@@ -194,11 +217,45 @@ fun LibraryScreen(
     }
     // Filter pills collapse scroll-linked (2026-12-14): the
     // header height tracks scroll offset 1:1, reclaiming the
-    // pinned space for cards as the grid scrolls down.
-    val pillsFraction = rememberScrollCollapseFraction(
+    // pinned space for cards as the grid scrolls down. The
+    // fraction is a FloatState read only in layout/draw
+    // (2026-12-23 handout): zero recompositions per frame.
+    val pillsCollapse = rememberScrollCollapseState(
         firstVisibleItemIndex = { gridState.firstVisibleItemIndex },
         firstVisibleItemScrollOffset = { gridState.firstVisibleItemScrollOffset },
     )
+    // 60-second clock for the card stamps (2026-12-23 handout): the
+    // "<24h" window only needs minute-granularity freshness, and a
+    // stable `now` lets Compose skip unchanged cards while the grid
+    // scrolls instead of re-parsing every date per frame.
+    var cardNow by remember { mutableStateOf(java.time.Instant.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000L)
+            cardNow = java.time.Instant.now()
+        }
+    }
+    // Stable card-open callback (2026-12-23 handout): the lambda the
+    // grid captures never changes identity across recompositions.
+    val currentOnOpenNote by rememberUpdatedState(onOpenNote)
+    // Lookahead prefetch (2026-12-23 handout): warm the card thumbs
+    // six items past the last visible one. collectLatest cancels
+    // stale mid-list work the moment a fast fling moves the target.
+    LaunchedEffect(gridState, filtered, thumbCacheDir) {
+        snapshotFlow {
+            gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+        }.distinctUntilChanged().collectLatest { last ->
+            if (last == null) return@collectLatest
+            ((last + 1)..(last + 6)).filter { it in filtered.indices }
+                .forEach { idx ->
+                    val asset = filtered[idx].imageAsset ?: return@forEach
+                    val thumbFile = File(blobDir, asset)
+                    withContext(Dispatchers.IO) {
+                        prefetchCardBitmap(thumbFile, thumbCacheDir)
+                    }
+                }
+        }
+    }
     // A filter matching nothing loaded yet may still match older
     // pages: keep loading until it matches or the workspace ends.
     LaunchedEffect(
@@ -216,14 +273,14 @@ fun LibraryScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         // No LIBRARY title header (ADR-0018): the dock tab names the
         // screen; the filter row is the first thing on show.
-        EssenciaCollapsingSection(fraction = pillsFraction) {
+        EssenciaCollapsingSection(fraction = { pillsCollapse.floatValue }) {
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
             ) {
                 EssenciaPill(
                     label = "All",
-                    count = counts.values.sum(),
+                    count = totalKindCount,
                     selected = filter == null && !showTrash && !showCollections,
                     onClick = {
                         filter = null
@@ -233,7 +290,7 @@ fun LibraryScreen(
                     },
                     compact = true,
                 )
-                counts.entries.sortedBy { it.key }.forEach { (kind, count) ->
+                sortedKindCounts.forEach { (kind, count) ->
                     EssenciaPill(
                         label = captureKindTitle(kind),
                         count = count,
@@ -527,12 +584,24 @@ fun LibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
                 verticalItemSpacing = EssenciaSpacing.sm,
             ) {
-                items(filtered, key = { it.id }) { note ->
+                // contentType splits image vs text cards (2026-12-23
+                // handout): the grid keeps both sub-tree shapes alive
+                // instead of tearing down and rebuilding per item.
+                items(
+                    filtered,
+                    key = { it.id },
+                    contentType = { if (it.imageAsset != null) "image" else "text" },
+                ) { note ->
+                    val imageFile = remember(note.imageAsset, blobDir) {
+                        note.imageAsset?.let { File(blobDir, it) }
+                    }
+                    val onClick = remember(note) { { currentOnOpenNote(note) } }
                     DesktopCaptureCard(
                         note = note,
                         processing = processor.processingNoteId == note.id,
-                        imageFile = note.imageAsset?.let { File(blobDir, it) },
-                        onClick = { onOpenNote(note) },
+                        imageFile = imageFile,
+                        onClick = onClick,
+                        now = cardNow,
                     )
                 }
                 if (processor.loadingMoreNotes) {

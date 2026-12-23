@@ -38,15 +38,18 @@ internal class ByteLimitedLruCache<V>(
 }
 
 /**
- * Cache key for a capture image blob. Blob files are content-addressed
- * and immutable in practice; length + lastModified are folded in so a
- * replaced file under the same path can never serve a stale bitmap.
- * [variant] selects the decode variant — `"card"` (center-cropped to
- * the Library frame), `"full"` (inspector), `"viewer"` (higher-res
- * full-frame for pinch inspection) — all coexisting in the cache.
+ * Cache key for a capture image blob. Blobs under `filesDir/blobs/`
+ * are content-addressed by hash and immutable, so the path + variant
+ * alone identify the decoded content — the key is a zero-syscall
+ * string (2026-12-23 smoothness handout: folding in `length()` +
+ * `lastModified()` ran two blocking disk `stat()` syscalls per card
+ * per frame in composition). [variant] selects the decode variant —
+ * `"card"` (center-cropped to the Library frame), `"full"`
+ * (inspector), `"viewer"` (higher-res full-frame for pinch
+ * inspection) — all coexisting in the cache.
  */
 internal fun captureBitmapKey(file: File, variant: String = "full"): String =
-    "${file.absolutePath}|$variant|${file.length()}|${file.lastModified()}"
+    "${file.absolutePath}|$variant"
 
 /**
  * Process-wide cache of sampled capture bitmaps (budget: 1/8 of max
@@ -60,6 +63,14 @@ internal object CaptureBitmapCache {
 
     private val cache = ByteLimitedLruCache<ImageBitmap>(maxBytes) { bitmap ->
         bitmap.asAndroidBitmap().byteCount
+    }
+
+    /** Key-based lookup (2026-12-23 smoothness handout): callers that
+     *  already computed [captureBitmapKey] hit without rebuilding it. */
+    fun getByKey(key: String): ImageBitmap? = cache.get(key)
+
+    fun putByKey(key: String, bitmap: ImageBitmap) {
+        cache.put(key, bitmap)
     }
 
     fun get(file: File?, variant: String = "full"): ImageBitmap? =
