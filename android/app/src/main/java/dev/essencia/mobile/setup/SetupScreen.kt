@@ -112,7 +112,7 @@ fun SettingsScreen(
     onClipboardSuggestChange: (Boolean) -> Unit = {},
     // Experimental engine (2026-12-19): scaffold-owned LiteRT-LM
     // probe + one-tap switch back to Stable, threaded to the Local
-    // Models page's Recommended tier (Engine check & Diagnostics
+    // Models page's Standard tier (Engine check & Diagnostics
     // probe). The fallback notice renders scaffold-wide.
     onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit = {},
     onLiteRtFallbackToStable: () -> Unit = {},
@@ -122,7 +122,11 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var peers by remember { mutableStateOf<List<PairedDeviceFfi>>(emptyList()) }
-    var storage by remember { mutableStateOf<Triple<Long, Long, Long>?>(null) }
+    var storage by remember { mutableStateOf<DeviceStorageSizes?>(null) }
+    // Storage re-measure trigger (2026-12-23 handout): bump from the
+    // Storage page's data-changed hook so imports/deletes refresh the
+    // numbers immediately, without leaving the page.
+    var storageRefreshTick by remember { mutableStateOf(0) }
     // Live local API server state (ADR-0105): the root row's trailing
     // value reads the service-pushed holder, never a poll.
     val localApiStatus by LocalApiStateHolder.status.collectAsState()
@@ -239,29 +243,22 @@ fun SettingsScreen(
                 runCatching { core.pairedDevices() }.getOrDefault(emptyList())
             }
         }
-        storage = withContext(Dispatchers.IO) {
-            val files = context.filesDir
-            fun dirSize(name: String): Long =
-                File(files, name).walkTopDown().filter { it.isFile }.sumOf { it.length() }
-            // The DB runs in WAL mode: count -wal/-shm too, or the
-            // headline number lags reality by megabytes (device test).
-            val databaseSize = listOf(
-                "essencia.db",
-                "essencia.db-wal",
-                "essencia.db-shm",
-            ).sumOf { File(files, it).length() }
-            Triple(
-                dirSize("models"),
-                dirSize("audio"),
-                databaseSize,
-            )
-        }
+        storage = measureDeviceStorage(context)
     }
 
     val page = pageName?.let { name ->
         SetupPage.entries.firstOrNull { it.name == name }
     }
     BackHandler(enabled = page != null) { onPageChange(null) }
+
+    // Re-measure when the Storage page opens or its data changes
+    // (2026-12-23 handout): backup imports and model deletes shift
+    // bytes while the page is showing.
+    LaunchedEffect(page, storageRefreshTick) {
+        if (page == SetupPage.Storage) {
+            storage = measureDeviceStorage(context)
+        }
+    }
 
     // Desktop settings anatomy: root = grouped menu rows in one panel;
     // detail = back header + the selected group's card. key(page) resets
@@ -287,7 +284,7 @@ fun SettingsScreen(
                     SetupPage.LocalAi to if (autoProcess) "Auto" else "Manual",
                     SetupPage.Capture to if (accessibilityOn) "On" else "Off",
                     SetupPage.Storage to (storage?.let {
-                        formatBytes(it.first + it.second + it.third)
+                        formatBytes(it.totalBytes)
                     } ?: "Measuring"),
                     SetupPage.Sync to when (peers.size) {
                         0 -> "Not paired"
@@ -392,7 +389,10 @@ fun SettingsScreen(
                         core = core,
                         trashCount = trashCount,
                         onOpenTrash = onOpenTrash,
-                        onDataChanged = onDataChanged,
+                        onDataChanged = {
+                            onDataChanged()
+                            storageRefreshTick++
+                        },
                     )
                     SetupPage.Sync -> SettingsSyncPage(
                         core = core,

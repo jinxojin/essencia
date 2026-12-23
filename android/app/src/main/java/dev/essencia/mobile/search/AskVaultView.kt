@@ -29,6 +29,7 @@ import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaSectionLabel
+import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -299,12 +300,23 @@ private fun AskSources(
             )
         }
         state.taskSources.forEachIndexed { index, task ->
-            EssenciaPill(
-                label = "[T${index + 1}] ${task.title.ifBlank { "(untitled)" }}",
-                selected = (index + 1) in state.citedTaskIndices,
-                onClick = { onOpenSourceTask(task) },
-                compact = true,
-            )
+            val label = "[T${index + 1}] ${task.title.ifBlank { "(untitled)" }}"
+            if (task.captureId != null) {
+                EssenciaPill(
+                    label = label,
+                    selected = (index + 1) in state.citedTaskIndices,
+                    onClick = { onOpenSourceTask(task) },
+                    compact = true,
+                )
+            } else {
+                // Standalone task (no linked capture): a quiet
+                // non-clickable chip cites it honestly — the old
+                // tappable pill did nothing when tapped (2026-12-23
+                // handout). Session lifecycle unchanged: the ASK VAULT
+                // header stays button-free and concludeSearch keeps the
+                // conversation alive across tab switches.
+                EssenciaStatusChip(label = label)
+            }
         }
     }
 }

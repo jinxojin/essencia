@@ -44,7 +44,9 @@ import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.PairedDeviceFfi
 
 /**
- * Step 3 — Sync or Backup (ADR-0108 phase 4, renamed 2026-12-22 polish):
+ * Step 3 — Sync or Import from backup file (ADR-0108 phase 4, renamed
+ * 2026-12-23 per maintainer capture; the 2026-12-22 polish renamed it
+ * from "Sync or Backup"):
  * the one Primary action is pairing ("Pair with desktop or phone" opens
  * the scaffold's PairingScreen above this surface; Back lands here again
  * on the same step). The live status card reads only real state — the
@@ -52,10 +54,10 @@ import uniffi.essencia_core.PairedDeviceFfi
  * pairing swap) and the workspace capture count — flipping the CTA to
  * Continue once a peer exists. No invented syncing phase: the sync
  * service publishes progress to its notification only, so the card
- * honestly shows Waiting / Connected. "Restore backup" reuses the
+ * honestly shows Waiting / Connected. "Import Backup" reuses the
  * existing SAF backup import as the equal-weight Secondary half of
  * the action row (2026-12-22 maintainer request — side-by-side Pair
- * + Restore backup, shorter labels; backup is a real path, not a
+ * + Import Backup, shorter labels; backup is a real path, not a
  * paired-only afterthought). The step's Continue action floats in the
  * shell's pinned bottom CTA (2026-12-22): published through [onCta]
  * whenever the step can advance — once paired, or on revisit with no
@@ -117,6 +119,10 @@ internal fun OnboardingSyncStep(
     var importing by remember { mutableStateOf(false) }
     var importResult by remember { mutableStateOf<String?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
+    // A successful import lets a first-launch user continue (2026-12-23
+    // handout): the backup path is a real way through the step even
+    // without a paired peer.
+    var backupImported by remember { mutableStateOf(false) }
     var startImport: (Uri) -> Unit = {}
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
@@ -136,11 +142,12 @@ internal fun OnboardingSyncStep(
                 val total = counts.captures + counts.trashedCaptures +
                     counts.tasks + counts.collections + counts.events
                 importResult = if (total == 0u) {
-                    "Already up to date — nothing new to import."
+                    "Already up to date. Nothing new to import."
                 } else {
                     "Imported ${counts.captures} captures · " +
                         "${counts.tasks} tasks · ${counts.collections} collections."
                 }
+                backupImported = true
                 onDataChanged()
             } catch (e: CancellationException) {
                 throw e
@@ -155,17 +162,18 @@ internal fun OnboardingSyncStep(
         importError?.let { AppToasts.notify(context, it) }
     }
 
-    SettingsCardTitle("Sync or Backup")
+    SettingsCardTitle("Sync or Import from backup file")
     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
     SettingsCardDescription(
-        "Pair your desktop or another phone — captures and finished " +
-            "processing sync end-to-end encrypted.",
+        "Pair your desktop or another phone to sync captures and " +
+            "finished processing end-to-end encrypted. " +
+            "Or import a backup file.",
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         Text(
-            text = "${if (peersLoaded) peers.size else "—"} paired · $notesCount captures",
+            text = "${if (peersLoaded) peers.size else "?"} paired · $notesCount captures",
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
             fontFamily = FontFamily.Monospace,
@@ -177,8 +185,8 @@ internal fun OnboardingSyncStep(
             text = when {
                 peersLoadFailed -> "Could not check paired devices."
                 !peersLoaded -> "Checking paired devices…"
-                paired -> "Connected — $notesCount captures live in this vault."
-                else -> "Waiting — pair a device to start syncing."
+                paired -> "Connected. $notesCount captures live in this vault."
+                else -> "Waiting. Pair a device to start syncing."
             },
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
@@ -186,11 +194,13 @@ internal fun OnboardingSyncStep(
     }
 
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-    // Pair + Restore backup side by side (2026-12-22 maintainer
-    // request): equal-weight row, same styling on both (Primary),
-    // short labels. The paired-state Continue lives in the shell's
-    // floating bottom CTA (2026-12-22), so the paired row shows
-    // Restore backup alone.
+    // Pair + Import Backup side by side (2026-12-22 maintainer
+    // request; button renamed 2026-12-23): equal-weight row, short
+    // labels. Pair stays the one Primary; Import Backup is Secondary
+    // (2026-12-23 polish handout, reversing the earlier same-styling
+    // rule). The paired-state Continue lives in the shell's floating
+    // bottom CTA (2026-12-22), so the paired row shows Import Backup
+    // alone.
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
@@ -204,19 +214,24 @@ internal fun OnboardingSyncStep(
             )
         }
         EssenciaButton(
-            label = if (importing) "Importing…" else "Restore backup",
+            label = if (importing) "Importing…" else "Import Backup",
             modifier = Modifier.weight(1f),
-            variant = EssenciaButtonVariant.Primary,
+            // Secondary beside the Primary Pair (2026-12-23 polish
+            // handout): pairing is the one forward action on this
+            // step; import is the alternate path.
+            variant = EssenciaButtonVariant.Secondary,
             enabled = !importing,
             onClick = { importLauncher.launch(null) },
         )
     }
-    // Floating-CTA spec (2026-12-22): published whenever the step can
-    // advance — once paired, or on revisit with no paired device.
-    // First launch unpaired keeps the shell's top-right Skip only.
-    LaunchedEffect(paired, revisit) {
+    // Floating-CTA spec (2026-12-22, amended 2026-12-23 handout):
+    // published whenever the step can advance — once paired, once a
+    // backup import succeeded, or on revisit with no paired device.
+    // First launch unpaired without an import keeps the shell's
+    // top-right Skip only.
+    LaunchedEffect(paired, backupImported, revisit) {
         onCta(
-            if (paired || revisit) {
+            if (paired || backupImported || revisit) {
                 OnboardingCta(
                     label = "Continue",
                     enabled = true,

@@ -89,34 +89,48 @@ fun SearchScreen(
     onOpenCaptureId: (String) -> Unit = {},
 ) {
     var ftsResults by remember { mutableStateOf<List<CaptureFfi>>(emptyList()) }
+    // Settled-query tracking (2026-12-23 handout): the empty state must
+    // not flash "No matches" while the debounce or the async search
+    // runs. Only a completed effect marks its query settled — a
+    // superseded query (CancellationException) never does.
+    var settledFtsQuery by remember { mutableStateOf("") }
     LaunchedEffect(query) {
         if (query.isBlank()) {
             ftsResults = emptyList()
+            settledFtsQuery = ""
         } else {
+            val trimmed = query.trim()
             // 150 ms debounce (ADR-0109 phase 3): one hybrid search per
             // settled burst; a new keystroke cancels this effect first.
             delay(SEARCH_DEBOUNCE_MS)
             try {
-                ftsResults = onSearchFts(query.trim())
+                ftsResults = onSearchFts(trimmed)
+                settledFtsQuery = trimmed
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
                 ftsResults = emptyList()
+                settledFtsQuery = trimmed
             }
         }
     }
 
     var taskResults by remember { mutableStateOf<List<TaskFfi>>(emptyList()) }
+    var settledTasksQuery by remember { mutableStateOf("") }
     LaunchedEffect(query, taskRefreshKey) {
         if (query.isBlank()) {
             taskResults = emptyList()
+            settledTasksQuery = ""
         } else {
+            val trimmed = query.trim()
             try {
-                taskResults = onSearchTasks(query.trim())
+                taskResults = onSearchTasks(trimmed)
+                settledTasksQuery = trimmed
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
                 taskResults = emptyList()
+                settledTasksQuery = trimmed
             }
         }
     }
@@ -138,6 +152,12 @@ fun SearchScreen(
         }
     }
 
+    // A query whose async searches have not settled yet is still
+    // searching, never "no matches" (2026-12-23 handout).
+    val trimmedQuery = query.trim()
+    val searching = trimmedQuery.isNotEmpty() &&
+        (settledFtsQuery != trimmedQuery || settledTasksQuery != trimmedQuery)
+
     Column(modifier = Modifier.fillMaxSize()) {
         // No SEARCH title header (ADR-0018): the dock tab / search-input
         // mode already names the screen.
@@ -154,6 +174,21 @@ fun SearchScreen(
                         body = "Type in the search bar to find notes, " +
                             "transcripts, tags, or tasks, or ask your " +
                             "vault.",
+                    )
+                }
+            }
+            results.isEmpty() && visibleTasks.isEmpty() && searching -> {
+                // Quiet in-flight readout instead of the "No matches"
+                // flash while the debounce/search runs.
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "Searching…",
+                        color = EssenciaTheme.colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                        fontFamily = FontFamily.Monospace,
                     )
                 }
             }

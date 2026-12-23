@@ -34,10 +34,44 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.BackupMediaSummaryFfi
 import uniffi.essencia_core.CoreHandle
+import java.io.File
+
+/** Device storage accounting (2026-12-23 handout): media bytes cover
+ *  blobs/ (capture images, backfilled/synced audio) plus audio/ —
+ *  the old Triple omitted blobs/ entirely and underreported disk. */
+internal data class DeviceStorageSizes(
+    val modelsBytes: Long,
+    val mediaBytes: Long,
+    val databaseBytes: Long,
+) {
+    val totalBytes: Long get() = modelsBytes + mediaBytes + databaseBytes
+}
+
+/** Measure models/, media (blobs/ + audio/), and the WAL-mode DB
+ *  trio. Blocking walk — callers run it on Dispatchers.IO. */
+internal suspend fun measureDeviceStorage(
+    context: android.content.Context,
+): DeviceStorageSizes = withContext(Dispatchers.IO) {
+    val files = context.filesDir
+    fun dirSize(name: String): Long =
+        File(files, name).walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    // The DB runs in WAL mode: count -wal/-shm too, or the
+    // headline number lags reality by megabytes (device test).
+    val databaseSize = listOf(
+        "essencia.db",
+        "essencia.db-wal",
+        "essencia.db-shm",
+    ).sumOf { File(files, it).length() }
+    DeviceStorageSizes(
+        modelsBytes = dirSize("models"),
+        mediaBytes = dirSize("blobs") + dirSize("audio"),
+        databaseBytes = databaseSize,
+    )
+}
 
 @Composable
 internal fun SettingsStoragePage(
-    storage: Triple<Long, Long, Long>?,
+    storage: DeviceStorageSizes?,
     core: CoreHandle?,
     trashCount: Int,
     onOpenTrash: () -> Unit,
@@ -72,6 +106,12 @@ internal fun SettingsStoragePage(
     var backupMediaTick by remember { mutableIntStateOf(0) }
 
     var startBackupImport: (Uri) -> Unit = {}
+    // Saved-folder tracking (2026-12-23 handout): once a SAF folder is
+    // stored, "Export backup" reuses it silently — the quiet
+    // "Change backup folder" button below Export is the only switch.
+    var hasSavedFolder by remember {
+        mutableStateOf(WorkspaceBackup.savedTreeUri(context) != null)
+    }
 
     // Folder pick (2026-12-14): a backup's media/ files are only
     // reachable through a tree grant — a single-file pick of
@@ -100,7 +140,7 @@ internal fun SettingsStoragePage(
                         counts.tasks + counts.collections + counts.events
                     backupImportResult = buildString {
                         if (total == 0u) {
-                            append("Already up to date — nothing new to import")
+                            append("Already up to date. Nothing new to import")
                         } else {
                             append("Imported: ${counts.captures} captures")
                             if (counts.trashedCaptures > 0u) {
@@ -112,7 +152,7 @@ internal fun SettingsStoragePage(
                         }
                         val media = run.media
                         if (!media.folderFound) {
-                            append("\nNo media folder — captures only.")
+                            append("\nNo media folder. Importing captures only.")
                         } else {
                             append("\nMedia: ${media.imported} files imported")
                             if (media.alreadyPresent > 0) {
@@ -155,6 +195,7 @@ internal fun SettingsStoragePage(
                 // One-shot grant still covers this export.
             }
             WorkspaceBackup.saveTreeUri(context, uri)
+            hasSavedFolder = true
             startBackupExport(uri)
         }
     }
@@ -181,6 +222,7 @@ internal fun SettingsStoragePage(
                 } catch (e: SecurityException) {
                     // Persisted grant revoked: forget the folder, re-pick.
                     WorkspaceBackup.clearTreeUri(context)
+                    hasSavedFolder = false
                     backupTreeLauncher.launch(null)
                 } catch (e: Exception) {
                     backupError = e.message ?: "backup export failed"
@@ -232,15 +274,15 @@ internal fun SettingsStoragePage(
                 fontSize = EssenciaTypeSizes.small,
             )
         } else {
-            SettingsStorageRow("Models", formatBytes(sizes.first))
+            SettingsStorageRow("Models", formatBytes(sizes.modelsBytes))
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             EssenciaDivider()
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            SettingsStorageRow("Audio", formatBytes(sizes.second))
+            SettingsStorageRow("Media", formatBytes(sizes.mediaBytes))
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             EssenciaDivider()
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            SettingsStorageRow("Database", formatBytes(sizes.third))
+            SettingsStorageRow("Database", formatBytes(sizes.databaseBytes))
         }
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -292,6 +334,21 @@ internal fun SettingsStoragePage(
                 }
             },
         )
+        if (hasSavedFolder) {
+            // Quiet folder switch (2026-12-23 handout): re-picks the
+            // SAF tree; the new pick replaces the stored one on save.
+            // "location" (not "folder") keeps the strict STE100 gate:
+            // the dictionary maps folder -> Collection, which would be
+            // wrong for an OS directory.
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaButton(
+                label = "Change backup location",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Ghost,
+                enabled = coreAvailable && !backupExporting && !backupImporting,
+                onClick = { backupTreeLauncher.launch(null) },
+            )
+        }
         backupResult?.let { outcome ->
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             SettingsMonoPanel(

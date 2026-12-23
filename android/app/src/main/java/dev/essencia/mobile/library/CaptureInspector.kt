@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -166,8 +167,22 @@ fun CaptureInspectorSheet(
     var editing by remember(note.id) { mutableStateOf(false) }
     var titleDraft by remember(note.id) { mutableStateOf(note.title) }
     var bodyDraft by remember(note.id) { mutableStateOf(note.body) }
+    // Draft resync while the read view shows (2026-12-23 handout):
+    // background enrichment can update note.title/note.body while the
+    // sheet is open, and remember(note.id) would otherwise hold stale
+    // drafts that snap back on the first Save.
+    LaunchedEffect(note.id, note.title, note.body, editing) {
+        if (!editing) {
+            titleDraft = note.title
+            bodyDraft = note.body
+        }
+    }
     val trashed = note.trashedAt != null
     var showDeleteForeverConfirm by remember(note.id) { mutableStateOf(false) }
+    // Linked-task delete confirmation (2026-12-23 Bucket 2): the × on
+    // a linked task tombstones across paired devices, so it confirms
+    // first — never a one-tap cross-device delete.
+    var pendingDeleteTask by remember(note.id) { mutableStateOf<TaskFfi?>(null) }
     var showShare by remember(note.id) { mutableStateOf(false) }
     // Linked task whose due-date/time editor sheet is open (null = closed).
     var dueEditTask by remember(note.id) { mutableStateOf<TaskFfi?>(null) }
@@ -256,7 +271,13 @@ fun CaptureInspectorSheet(
                 )
             }
             val transcript = note.transcript?.takeIf { it.isNotBlank() }
-            val bodyText = transcript ?: note.body
+            // Notes + transcript, not transcript-only (2026-12-23
+            // handout): a voice capture's transcript must never hide a
+            // non-blank saved body — the edit path writes note.body, so
+            // hiding it made saved notes look lost.
+            val notesPlusTranscript = note.body.isNotBlank() &&
+                transcript != null &&
+                note.body.trim() != transcript.trim()
             if (editing) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 EssenciaTextField(
@@ -271,24 +292,46 @@ fun CaptureInspectorSheet(
                 EssenciaTextField(
                     value = bodyDraft,
                     onValueChange = { bodyDraft = it },
-                    placeholder = "Body",
+                    // Transcript present + body blank: the field adds
+                    // notes alongside the transcript, never replaces it.
+                    placeholder = if (transcript != null && note.body.isBlank()) {
+                        "Add notes"
+                    } else {
+                        "Body"
+                    },
                     label = "Body",
                     modifier = Modifier.fillMaxWidth(),
                 )
-            } else if (bodyText.isNotBlank()) {
+            } else if (note.body.isNotBlank() || !transcript.isNullOrBlank()) {
                 // Tight against the voice player (2026-12-18 live pass):
                 // the player's own 48dp row already carries the breathing
-                // room, so the transcript sits at 0dp after it.
+                // room, so the body sits at 0dp after it.
                 Spacer(
                     modifier = Modifier.height(
                         if (audioFile != null) 0.dp else EssenciaSpacing.sm,
                     ),
                 )
-                Text(
-                    text = bodyText,
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.body,
-                )
+                if (notesPlusTranscript) {
+                    Text(
+                        text = note.body,
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.body,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    EssenciaSectionLabel("TRANSCRIPT")
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    Text(
+                        text = transcript.orEmpty(),
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.body,
+                    )
+                } else {
+                    Text(
+                        text = note.body.ifBlank { transcript.orEmpty() },
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.body,
+                    )
+                }
             }
             // Extracted links (desktop web-capture parity): mono
             // `domain — title` over the URL; http(s) rows open.
@@ -297,7 +340,7 @@ fun CaptureInspectorSheet(
                 note.links.forEach { link ->
                     val heading = listOf(link.domain, link.title)
                         .filter { it.isNotBlank() }
-                        .joinToString(" — ")
+                        .joinToString(" · ")
                         .ifBlank { link.url }
                     val openable = link.url.startsWith("http://") ||
                         link.url.startsWith("https://")
@@ -480,7 +523,7 @@ fun CaptureInspectorSheet(
                                 .semantics {
                                     contentDescription = "Delete task: ${task.title}"
                                 }
-                                .clickable { onDeleteTask(task) },
+                                .clickable { pendingDeleteTask = task },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -723,6 +766,45 @@ fun CaptureInspectorSheet(
                         onClick = {
                             showDeleteForeverConfirm = false
                             onDeleteForever?.invoke()
+                        },
+                    )
+                }
+            }
+        }
+        pendingDeleteTask?.let { target ->
+            EssenciaModalSheet(onDismiss = { pendingDeleteTask = null }) {
+                Text(
+                    "Delete task?",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Text(
+                    "Remove \"${target.title.ifBlank { "(untitled)" }}\" from " +
+                        "this phone and every paired device? You cannot " +
+                        "undo this action.",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                ) {
+                    EssenciaButton(
+                        modifier = Modifier.weight(1f),
+                        label = "Cancel",
+                        variant = EssenciaButtonVariant.Ghost,
+                        onClick = { pendingDeleteTask = null },
+                    )
+                    EssenciaButton(
+                        modifier = Modifier.weight(1f),
+                        label = "Delete",
+                        variant = EssenciaButtonVariant.Destructive,
+                        onClick = {
+                            pendingDeleteTask = null
+                            onDeleteTask(target)
                         },
                     )
                 }

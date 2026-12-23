@@ -19,7 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import kotlinx.coroutines.delay
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
@@ -29,7 +28,6 @@ import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.localapi.LocalApiBindMode
 import dev.essencia.mobile.localapi.LocalApiBindModePicker
 import dev.essencia.mobile.localapi.LocalApiEndpointSection
-import dev.essencia.mobile.localapi.LocalApiLanMutableWarningEffect
 import dev.essencia.mobile.localapi.LocalApiLiveStatusLine
 import dev.essencia.mobile.localapi.LocalApiPermissionsSection
 import dev.essencia.mobile.localapi.LocalApiRules
@@ -46,25 +44,10 @@ import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 
-/** Pure auto-finish rule (2026-12-22 polish; amended same day for
- *  onboarding scope picking): fires only when this step started the
- *  server AND a client that was not already connected at mount
- *  connects AND the owner applied a scope selection ([scopesApplied] —
- *  the Permissions box is the step's decision point, so an auto-exit
- *  never skips it). The mount baseline [initialClientAtMs] (null when
- *  no client was seen yet) guarantees a stale [lastConnectedClient] in
- *  revisit mode never triggers an immediate exit — only a strictly new
- *  connection timestamp counts. */
-internal fun shouldAutoFinishMcp(
-    startedInOnboarding: Boolean,
-    initialClientAtMs: Long?,
-    currentClientAtMs: Long?,
-    scopesApplied: Boolean,
-): Boolean {
-    if (!startedInOnboarding || currentClientAtMs == null) return false
-    if (!scopesApplied) return false
-    return initialClientAtMs == null || currentClientAtMs != initialClientAtMs
-}
+/** Pure auto-finish rule was removed 2026-12-23 (maintainer handout):
+ *  mid-selection auto-close kicked the user out 1.5 s after the first
+ *  scope toggle. The shell's pinned Finish CTA on this step is the
+ *  only exit path. */
 
 /** Permissions-box visibility (2026-12-22 maintainer decision,
  *  amends ADR-0108 phase 4): the scope-selection box appears only
@@ -77,7 +60,7 @@ internal fun shouldShowMcpPermissions(
 ): Boolean = serverRunning && clientConnected
 
 /**
- * Step 4 — Local API / MCP (ADR-0108 phase 4, amended 2026-12-22):
+ * Step 4 — Local API / MCP (ADR-0108 phase 4, amended 2026-12-23):
  * explicitly optional. The server starts read-only (EXTRA_READ_ONLY) —
  * bind pills pick loopback vs LAN for this start only, and the URL/token
  * copy pair plus the live "clients seen" badge ([LocalApiStateHolder]
@@ -89,10 +72,9 @@ internal fun shouldShowMcpPermissions(
  * scopes; until then the running server stays read-only. Finish is the
  * shell's floating bottom CTA (2026-12-22: the tour's one Execute — the
  * step no longer renders its own); the shell's exit safety stops a
- * server this step started when no client ever connected. A fresh
- * authenticated client on a server this step started auto-finishes the
- * tour ~1.5 s after a confirmation toast (2026-12-22 polish, see
- * [shouldAutoFinishMcp]).
+ * server this step started when no client ever connected. The client
+ * chip renders above the toggles so the connection that unlocked the
+ * box stays visible while scopes are picked.
  */
 @Composable
 internal fun OnboardingMcpStep(
@@ -130,31 +112,6 @@ internal fun OnboardingMcpStep(
         }
     }
 
-    // Auto-finish on a fresh client (2026-12-22 polish): the baseline is
-    // captured once at mount, so a stale lastConnectedClient on a revisit
-    // never exits immediately ([shouldAutoFinishMcp]). The delay runs in
-    // its own LaunchedEffect(autoFinished) so follow-up MCP calls
-    // (tools/list right after initialize) cannot cancel the 1.5 s timer.
-    val initialClientAtMs = remember { status.lastConnectedClient?.connectedAtMs }
-    var autoFinished by remember { mutableStateOf(false) }
-    LaunchedEffect(status.lastConnectedClient, scopesApplied) {
-        if (!autoFinished &&
-            shouldAutoFinishMcp(
-                mcpStarted.value,
-                initialClientAtMs,
-                status.lastConnectedClient?.connectedAtMs,
-                scopesApplied,
-            )
-        ) {
-            autoFinished = true
-        }
-    }
-    LaunchedEffect(autoFinished) {
-        if (!autoFinished) return@LaunchedEffect
-        AppToasts.notify(context, "Client connected — finishing setup")
-        delay(1_500)
-        onFinish()
-    }
     val startLocalApi = rememberLocalApiStarter()
 
     fun startServer(readOnly: Boolean = true) {
@@ -183,7 +140,7 @@ internal fun OnboardingMcpStep(
         )
         if (status.running || status.starting) {
             startServer(readOnly = false)
-            AppToasts.notify(context, "Permissions updated — server restarted")
+            AppToasts.notify(context, "Permissions updated. Server restarted.")
         } else {
             // Server stopped: the flags persist and apply on the next
             // start — never claim a restart that did not happen.
@@ -210,16 +167,6 @@ internal fun OnboardingMcpStep(
     val isLan = bindMode == LocalApiBindMode.LAN
     val selectedHost = LocalApiRules.snippetHostFromEntries(bindMode, localAddresses)
     val endpointUrl = LocalApiRules.mcpEndpointUrl(selectedHost, settings.port)
-    // ADR-0106 LAN+mutable warning floats as a pinned toast above the
-    // dock (2026-12-22 maintainer request): dismissal stays dismissed
-    // until the condition changes; the reset on inactive makes a
-    // later re-enable warn again.
-    LocalApiLanMutableWarningEffect(
-        isLan = isLan,
-        writeEnabled = scopeWrite,
-        updateEnabled = scopeUpdate,
-        deleteEnabled = scopeDelete,
-    )
     val alternateHost = if (isLan) {
         LocalApiRules.alternateLanHostFromEntries(localAddresses, selectedHost)
     } else {
@@ -256,11 +203,19 @@ internal fun OnboardingMcpStep(
         // ADR-0108 phase 4): visible only after a client connected
         // successfully — the initial read-only card leaves and this
         // box takes its place. Toggles persist and restart in place.
+        // The client chip sits above the toggles (2026-12-23 handout):
+        // the connection that unlocked the box stays visible while
+        // scopes are picked.
         EssenciaCard(padding = EssenciaSpacing.md) {
-            // ADR-0106 LAN+mutable warning floats as a pinned toast
-            // above the dock (2026-12-22 maintainer request) — the
-            // shared effect near the top of this composable owns
-            // show/hide/dismiss; nothing inline lives in this card.
+            val client = status.lastConnectedClient
+            if (client != null) {
+                EssenciaStatusChip(
+                    label = "CLIENT: ${client.clientName} · ${client.surface}",
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                EssenciaDivider()
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            }
             LocalApiPermissionsSection(
                 writeEnabled = scopeWrite,
                 updateEnabled = scopeUpdate,
@@ -312,10 +267,15 @@ internal fun OnboardingMcpStep(
             port = settings.port,
             onSelect = ::setBindMode,
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        LocalApiLiveStatusLine(status)
+        // The Stopped line was removed 2026-12-23 (maintainer
+        // request); errors and Starting… stay, and the divider only
+        // renders when one of them has something to say.
+        if (status.error != null || status.starting) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaDivider()
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            LocalApiLiveStatusLine(status)
+        }
         val client = status.lastConnectedClient
         if (client != null) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
