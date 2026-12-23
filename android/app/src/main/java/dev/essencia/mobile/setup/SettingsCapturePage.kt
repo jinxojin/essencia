@@ -22,11 +22,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -479,12 +478,11 @@ internal fun SettingsCapturePage(
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 Text(
-                    "Wireless debugging (in Developer options) " +
-                        "works too — pair and connect the computer " +
-                        "first; the commands are the same. Nothing " +
-                        "is deleted: the apps are only switched " +
-                        "off for this user, and the restore " +
-                        "command above switches them back on.",
+                    "You can also use Wireless debugging in " +
+                        "Developer options. Pair and connect " +
+                        "first, then run the same commands. These " +
+                        "commands disable the apps for this user " +
+                        "without deleting data.",
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.caption,
                 )

@@ -83,10 +83,9 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
             fontFamily = FontFamily.Monospace,
             style = TextStyle(fontFeatureSettings = "tnum"),
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        SettingsCardDescription(
-            "Show app version, license, and build details.",
-        )
+        // Menu-style placeholder description removed 2026-12-22
+        // (post-sync polish): the version sits directly above and the
+        // license lives in its own card below.
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
@@ -98,9 +97,9 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
         SettingsCardTitle("Setup guide")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "Replay the first-run tour: local models, capture setup, " +
-                "pairing, and the optional read-only Local API. Every " +
-                "step is skippable.",
+            "Open the first-run setup guide for local models, " +
+                "capture, sync pairing, and Local API. You can " +
+                "skip any step.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         EssenciaButton(
@@ -285,9 +284,9 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
         SettingsCardTitle("App update")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "Checks public GitHub releases when you tap Check — " +
-                "nothing runs in the background. Downloads are " +
-                "checksum-verified before the system installer opens.",
+            "Check public GitHub releases only when you tap Check " +
+                "for updates. Essencia verifies the APK checksum " +
+                "before the installer opens.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         EssenciaDivider()
@@ -407,10 +406,9 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
         SettingsCardTitle("Open-source licenses")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "Essencia is free software under GPL-3.0-or-later. " +
-                "Third-party notices — including the MPL-2.0 terms " +
-                "for the UniFFI library and where to obtain its " +
-                "source — are in the notices document.",
+            "Essencia uses the GPL-3.0-or-later license. Open " +
+                "Third-party notices for MPL-2.0 terms and UniFFI " +
+                "source links.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         EssenciaDivider()

@@ -4,16 +4,13 @@ package dev.essencia.mobile.setup
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaPillRow
 import dev.essencia.mobile.theme.EssenciaSpacing
-import dev.essencia.mobile.theme.EssenciaTheme
 
 @Composable
 internal fun SettingsAppearancePage(
@@ -22,8 +19,6 @@ internal fun SettingsAppearancePage(
     extraDark: Boolean,
     onExtraDarkChange: (Boolean) -> Unit,
 ) {
-    val colors = EssenciaTheme.colors
-
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Theme")
         // Card description removed 2026-12-22 (maintainer request):
