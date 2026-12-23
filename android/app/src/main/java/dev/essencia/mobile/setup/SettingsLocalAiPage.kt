@@ -1,8 +1,6 @@
 package dev.essencia.mobile.setup
 
 import android.app.Activity
-import android.content.Context
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -39,13 +36,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaChevronToggle
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaPillRow
@@ -67,11 +64,10 @@ import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.models.ModelsUiState
 import dev.essencia.mobile.models.formatModelSize
-import dev.essencia.mobile.openableDisplayName
+import dev.essencia.mobile.models.rememberModelImportLauncher
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
-import java.io.File
 
 /**
  * Settings > Local Models (renamed from "Local AI", internal names
@@ -156,8 +152,8 @@ internal fun SettingsLocalAiPage(
         CustomImportCard(controller = controller, state = state)
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         Text(
-            "Downloaded only when you ask. Text, transcription, and vision " +
-                "run locally — nothing is uploaded.",
+            "Essencia downloads models only when you request them. " +
+                "Text, speech, and vision run on this device.",
             color = EssenciaTheme.colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
         )
@@ -223,7 +219,7 @@ private fun TierRow(
                         painter = painterResource(dev.essencia.mobile.R.drawable.ic_check),
                         contentDescription = "Active",
                         tint = colors.textPrimary,
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(EssenciaSpacing.lg),
                     )
                 }
             }
@@ -322,7 +318,6 @@ private fun ActiveModelCard(
     controller: ModelsController,
     state: ModelsUiState,
 ) {
-    val colors = EssenciaTheme.colors
     val litePack = ModelCatalog.PACKS.first { it.id == "lite" }
     // State-derived tier key (ArchitectureRulesTest: no direct pack
     // checks at call sites — same value as the controller helper).
@@ -356,6 +351,7 @@ private fun ActiveModelCard(
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Active model")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
             "Run inference on this device. Select a model before " +
                 "you start local queries.",
@@ -532,6 +528,7 @@ private fun SpeechRecognitionCard(
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Speech recognition")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
             "Whisper transcribes voice captures on this phone.",
         )
@@ -575,7 +572,7 @@ private fun SpeechRecognitionCard(
                         painter = painterResource(dev.essencia.mobile.R.drawable.ic_check),
                         contentDescription = "Active",
                         tint = colors.textPrimary,
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.size(EssenciaSpacing.lg),
                     )
                 } else if (!option.installed && option.catalogModel != null) {
                     Spacer(modifier = Modifier.width(EssenciaSpacing.md))
@@ -617,9 +614,11 @@ private fun SemanticSearchCard(
     val embedding = ModelCatalog.EMBEDDING_MODEL
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Semantic search")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "Opt-in on-device embeddings rank search by meaning, not " +
-                "just keywords. The index builds while the app is open.",
+            "Rank search results by meaning with an on-device " +
+                "embedding model. Indexing runs while Essencia is " +
+                "open.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         if (state.embeddingDownloading) {
@@ -754,9 +753,10 @@ private fun EngineCheckCard(
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Engine check & diagnostics")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "Benchmarks the active text model on this phone and keeps " +
-                "the fastest correct settings.",
+            "Benchmark the active text model on this device and " +
+                "save the fastest valid settings.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
 
@@ -831,7 +831,7 @@ private fun EngineCheckCard(
 
         // Expandable Details (collapsed by default): raw probe details +
         // the processing switches + the advanced engine configuration —
-        // no existing control is lost, the page stays four cards.
+        // no existing control is lost, the page stays five cards.
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         DetailsToggleRow(
             expanded = detailsExpanded,
@@ -889,9 +889,10 @@ private fun EngineCheckCard(
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 SettingsSwitchSection(
                     title = "Auto-discard irrelevant screenshots",
-                    description = "Hide screenshots the model marks irrelevant " +
-                        "after processing. Images stay on this phone — restore " +
-                        "one any time from its inspector.",
+                    description = "Hide screenshots that the model " +
+                        "marks irrelevant. Files stay on this " +
+                        "device, and you can restore them from the " +
+                        "inspector.",
                     checked = autoDiscardScreenshots,
                     onCheckedChange = { enabled ->
                         autoDiscardScreenshots = enabled
@@ -945,33 +946,15 @@ private fun DetailsToggleRow(
             style = TextStyle(fontFeatureSettings = "tnum"),
             maxLines = 1,
         )
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .semantics {
-                    role = Role.Button
-                    contentDescription = if (expanded) {
-                        "Hide details"
-                    } else {
-                        "Show details"
-                    }
-                }
-                .clickable { onToggle() },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = painterResource(
-                    dev.essencia.mobile.R.drawable.ic_chevron_down,
-                ),
-                contentDescription = null,
-                tint = colors.textMuted,
-                modifier = Modifier
-                    .size(24.dp)
-                    .graphicsLayer {
-                        rotationZ = if (expanded) 180f else 0f
-                    },
-            )
-        }
+        EssenciaChevronToggle(
+            expanded = expanded,
+            contentDescription = if (expanded) {
+                "Hide details"
+            } else {
+                "Show details"
+            },
+            onToggle = onToggle,
+        )
     }
 }
 
@@ -997,8 +980,8 @@ private fun EngineConfigurationSection(
     }
 
     Text(
-        "Basic tuning for the on-device models. Defaults are " +
-            "Automatic — most people never need to change these.",
+        "Configure on-device model parameters. Automatic defaults " +
+            "work for most tasks.",
         color = colors.textSecondary,
         fontSize = EssenciaTypeSizes.small,
     )
@@ -1006,9 +989,9 @@ private fun EngineConfigurationSection(
     SettingsCardTitle("Extra instructions")
     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
     Text(
-        "Added to Essencia's built-in prompt, which keeps the " +
-            "required output format. For example, prefer short " +
-            "titles, or keep place names exactly as spoken.",
+        "Append custom rules to the built-in prompt without " +
+            "changing the output format. Example: prefer short " +
+            "titles.",
         color = colors.textSecondary,
         fontSize = EssenciaTypeSizes.small,
     )
@@ -1034,10 +1017,9 @@ private fun EngineConfigurationSection(
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     EngineChoiceRow(
         title = "Context size",
-        description = "How much of a capture the model can " +
-            "consider at once. Automatic (4,096) fits ordinary " +
-            "text, voice, and screenshots. Larger values help " +
-            "very long notes but use more memory and time.",
+        description = "Set the maximum input tokens per run. Auto " +
+            "(4,096) fits standard captures; larger values use more " +
+            "memory and time.",
         options = EngineConfig.CONTEXT_OPTIONS,
         labels = listOf("Auto", "8,192", "16,384"),
         selected = config.contextTokens,
@@ -1048,9 +1030,9 @@ private fun EngineConfigurationSection(
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     EngineChoiceRow(
         title = "Reply length",
-        description = "Longest model reply. Automatic (1,024) " +
-            "suits summaries and task lists. Longer helps " +
-            "detailed or list-heavy captures.",
+        description = "Set the maximum output tokens per reply. " +
+            "Auto (1,024) fits summaries and tasks; larger values " +
+            "allow longer replies.",
         options = EngineConfig.MAX_TOKEN_OPTIONS,
         labels = listOf("512", "Auto", "2,048"),
         selected = config.maxTokens,
@@ -1069,15 +1051,15 @@ private fun EngineConfigurationSection(
         SettingsCardTitle("Reasoning")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
-            "Off — disabled for the Lite (0.8B) pack.",
+            "Disabled for the Lite (0.8B) pack.",
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
         )
     } else {
         SettingsSwitchSection(
             title = "Reasoning",
-            description = "Low-effort thinking before JSON output. " +
-                "Off by default on mobile to save battery and latency.",
+            description = "Run brief reasoning before JSON output. " +
+                "Off by default to reduce battery use and latency.",
             checked = config.enableReasoning,
             onCheckedChange = { enabled ->
                 apply(config.copy(enableReasoning = enabled))
@@ -1089,9 +1071,9 @@ private fun EngineConfigurationSection(
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     EngineChoiceRow(
         title = "Temperature",
-        description = "Lower is steadier and more predictable. " +
-            "0.1 (Stable) is recommended for titles, summaries, " +
-            "and extracted tasks; 0.3 is Balanced, 0.6 Creative.",
+        description = "Control output randomness. Use 0.1 for " +
+            "consistent titles and tasks, 0.3 for balanced output, " +
+            "or 0.6 for varied wording.",
         options = EngineConfig.TEMPERATURE_OPTIONS,
         labels = listOf("0.1", "0.3", "0.6"),
         selected = config.temperature,
@@ -1099,8 +1081,7 @@ private fun EngineConfigurationSection(
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     Text(
-        "Performance (threads and backend) is chosen " +
-            "automatically by Run check above, for this " +
+        "Run check selects the thread count and backend for this " +
             "device and model.",
         color = colors.textSecondary,
         fontSize = EssenciaTypeSizes.caption,
@@ -1201,22 +1182,12 @@ private fun CustomImportCard(
     state: ModelsUiState,
 ) {
     val colors = EssenciaTheme.colors
-    val context = LocalContext.current
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val displayName = openableDisplayName(context, uri) ?: ""
-        if (LiteRtImport.isLitertFile(displayName)) {
-            controller.importLitert(uri)
-        } else {
-            controller.importCustom(uri)
-        }
-    }
+    val importModel = rememberModelImportLauncher(controller)
     val importBusy = state.downloadingId != null || state.litertDownloading
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Custom import & storage")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
             "Import your own models: GGUF (text/vision), whisper.cpp " +
                 ".bin (speech), or LiteRT-LM .litertlm bundles.",
@@ -1227,7 +1198,7 @@ private fun CustomImportCard(
             modifier = Modifier.fillMaxWidth(),
             variant = EssenciaButtonVariant.Secondary,
             enabled = !importBusy,
-            onClick = { importLauncher.launch(arrayOf("*/*")) },
+            onClick = importModel,
         )
 
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
@@ -1271,33 +1242,15 @@ private fun CustomImportCard(
                 style = TextStyle(fontFeatureSettings = "tnum"),
                 maxLines = 1,
             )
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = if (state.showImportedFiles) {
-                            "Hide imported files"
-                        } else {
-                            "Show imported files"
-                        }
-                    }
-                    .clickable { controller.toggleShowImportedFiles() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(
-                        dev.essencia.mobile.R.drawable.ic_chevron_down,
-                    ),
-                    contentDescription = null,
-                    tint = colors.textMuted,
-                    modifier = Modifier
-                        .size(24.dp)
-                        .graphicsLayer {
-                            rotationZ = if (state.showImportedFiles) 180f else 0f
-                        },
-                )
-            }
+            EssenciaChevronToggle(
+                expanded = state.showImportedFiles,
+                contentDescription = if (state.showImportedFiles) {
+                    "Hide imported files"
+                } else {
+                    "Show imported files"
+                },
+                onToggle = controller::toggleShowImportedFiles,
+            )
         }
         if (state.showImportedFiles) {
             if (state.customs.isEmpty() && state.litertImports.isEmpty()) {

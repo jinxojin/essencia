@@ -167,6 +167,15 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 - **`EssenciaSwitch(checked, onCheckedChange, contentDescription)`** — Flat
   monochrome track + crisp thumb, `48.dp` touch target, zero Material ripple
   bleed.
+- **`EssenciaChevronToggle(expanded, contentDescription, onToggle, raised)`**
+  (`components/EssenciaChevronToggle.kt`, post-v0.6.2 dedup) — shared
+  expand/collapse chevron: `48.dp` touch target, `24.dp`
+  `ic_chevron_down` tinted `textMuted`, `graphicsLayer` 180° rotation when
+  expanded, `Role.Button` semantics. `raised = true` paints the
+  `EssenciaRadius.medium` `surfaceRaised` square used inside the onboarding
+  tier cards; Settings rows (Local Models Details, Imported files) keep it
+  flat. Consumes its own taps so an enclosing card's selection tap never
+  fires from it.
 - **`EssenciaCollapsingSection(fraction, content)`** +
   **`rememberScrollCollapseFraction(firstVisibleItemIndex, firstVisibleItemScrollOffset, range = 120.dp)`**
   — pinned pill/filter headers (Library, For You) that collapse *scroll-linked*:

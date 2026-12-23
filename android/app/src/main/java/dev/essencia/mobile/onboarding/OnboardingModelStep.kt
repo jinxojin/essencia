@@ -1,21 +1,14 @@
 package dev.essencia.mobile.onboarding
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -27,10 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -45,10 +35,10 @@ import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaChevronToggle
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.models.CustomModel
 import dev.essencia.mobile.models.CustomModelKind
-import dev.essencia.mobile.models.LiteRtImport
 import dev.essencia.mobile.models.LiteRtImportedModel
 import dev.essencia.mobile.models.LiteRtPreset
 import dev.essencia.mobile.models.ModelCatalog
@@ -56,11 +46,10 @@ import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.models.STANDARD_TIER_SPEECH_MODEL_ID
 import dev.essencia.mobile.models.formatModelSize
-import dev.essencia.mobile.openableDisplayName
+import dev.essencia.mobile.models.rememberModelImportLauncher
 import dev.essencia.mobile.setup.SettingsCardDescription
 import dev.essencia.mobile.setup.SettingsCardTitle
 import dev.essencia.mobile.setup.formatBytes
-import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -158,17 +147,7 @@ internal fun OnboardingModelStep(
         null -> false
     }
 
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val displayName = openableDisplayName(context, uri) ?: ""
-        if (LiteRtImport.isLitertFile(displayName)) {
-            controller.importLitert(uri)
-        } else {
-            controller.importCustom(uri)
-        }
-    }
+    val importModel = rememberModelImportLauncher(controller)
 
     SettingsCardTitle("Local models")
     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
@@ -263,7 +242,7 @@ internal fun OnboardingModelStep(
         selectable = hasCustomImports,
         selected = usingCustom,
         status = if (hasCustomImports) customStatus else null,
-        onImportAnother = { importLauncher.launch(arrayOf("*/*")) },
+        onImportAnother = importModel,
         onClick = {
             // No imports yet: the tap is the SAF import entry. Imports
             // exist: the tap selects them (2026-12-22 polish) and the
@@ -271,7 +250,7 @@ internal fun OnboardingModelStep(
             if (hasCustomImports) {
                 customSelected = true
             } else {
-                importLauncher.launch(arrayOf("*/*"))
+                importModel()
             }
         },
     )
@@ -483,7 +462,7 @@ private fun TierCard(
                 EssenciaStatusChip(label = "RECOMMENDED")
             }
             Spacer(modifier = Modifier.weight(1f))
-            ChevronToggle(
+            EssenciaChevronToggle(
                 expanded = expanded,
                 contentDescription = if (expanded) {
                     "Hide $name models"
@@ -491,6 +470,7 @@ private fun TierCard(
                     "Show $name models"
                 },
                 onToggle = { expanded = !expanded },
+                raised = true,
             )
         }
         if (expanded && modelRows.isNotEmpty()) {
@@ -612,39 +592,5 @@ private fun ImportCard(
                 onClick = onImportAnother,
             )
         }
-    }
-}
-
-/** 48.dp chevron dropdown toggle (SettingsLocalAiPage DetailsToggleRow
- *  pattern): raised rounded square, 24.dp chevron rotating 180° when
- *  expanded. Consumes its own taps — the enclosing card's selection tap
- *  never fires from it. */
-@Composable
-private fun ChevronToggle(
-    expanded: Boolean,
-    contentDescription: String,
-    onToggle: () -> Unit,
-) {
-    val colors = EssenciaTheme.colors
-    Box(
-        modifier = Modifier
-            .size(EssenciaSpacing.xxl)
-            .semantics {
-                role = Role.Button
-                this.contentDescription = contentDescription
-            }
-            .clip(RoundedCornerShape(EssenciaRadius.medium))
-            .background(colors.surfaceRaised)
-            .clickable(onClick = onToggle),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(dev.essencia.mobile.R.drawable.ic_chevron_down),
-            contentDescription = null,
-            tint = colors.textMuted,
-            modifier = Modifier
-                .size(24.dp)
-                .graphicsLayer { rotationZ = if (expanded) 180f else 0f },
-        )
     }
 }

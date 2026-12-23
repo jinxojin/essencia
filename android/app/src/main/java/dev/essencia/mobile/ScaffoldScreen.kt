@@ -63,7 +63,6 @@ import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
-import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.capture.ClipboardKind
 import dev.essencia.mobile.capture.clipboardPreviewDisplay
 import dev.essencia.mobile.home.CaptureProcessor
@@ -137,7 +136,7 @@ import kotlinx.coroutines.withContext
  * identity + vault key + endpoint secret (creating them on first
  * launch), opens the on-disk workspace DB in `essencia-core`, lists/
  * saves notes, and can start a foreground sync session with the first
- * paired device. QR pairing UI is a later M3 step (see TASKS.md).
+ * paired device.
  *
  * There is no in-app capture control anywhere in the shell (ADR-0017):
  * capturing happens only through the shortcut/hotkey accessibles
@@ -340,7 +339,7 @@ internal fun EssenciaScaffoldScreen(
             transport = { modelsTransport },
             core = { modelsHandle },
             onActiveConfigChange = { processor.unloadEngine() },
-            // Review nit 8: a deleted embedding model must not keep
+            // Invariant: a deleted embedding model must not keep
             // serving cached query vectors — clear the indexer's LRU
             // when the delete lands (ADR-0109 §3).
             onEmbeddingDeleted = {
@@ -1294,7 +1293,7 @@ private class AskIndexerHolder {
 private const val ASK_CONTEXT_CHARS_LITE = 3_600
 private const val ASK_CONTEXT_CHARS_STANDARD = 6_400
 
-/** Review bug 4 (ADR-0109 §4): bounded honest wait behind in-flight
+/** Invariant (ADR-0109 §4): bounded honest wait behind in-flight
  *  capture processing — 60 s ceiling, 250 ms poll. */
 private const val ASK_PROCESSING_WAIT_NANOS = 60_000_000_000L
 private const val ASK_PROCESSING_WAIT_POLL_MS = 250L
@@ -1361,7 +1360,7 @@ class CoreAskVaultBackend(
         val trashed = getTrashedCaptureIds()
         return requireNotNull(getHandle()) { "workspace is not open" }
             .searchTasks(question, limit.toUInt())
-            // Review bug 3: a task whose source capture is trashed is
+            // Invariant: a task whose source capture is trashed is
             // hidden everywhere else — Ask retrieval hides it too.
             .filter { it.captureId == null || it.captureId !in trashed }
     }
@@ -1417,7 +1416,7 @@ class CoreAskVaultBackend(
             tasks = tasks.map { task ->
                 AskTaskContextFfi(
                     title = task.title,
-                    // Review bug 3: the full due stamp (date + time for
+                    // Invariant: the full due stamp (date + time for
                     // timed dues, date-only for all-day) — the date-only
                     // `dueAt?.take(10)` dropped the time of day.
                     due = askTaskDueText(task).ifEmpty { null },
@@ -1490,7 +1489,7 @@ class CoreAskVaultBackend(
                 )
             }
         } finally {
-            // Review bug 4 (c): re-arm the 120 s idle unload after the
+            // Invariant: re-arm the 120 s idle unload after the
             // turn and hand the auto-process queue its drain back.
             processor.endAskTurn()
         }

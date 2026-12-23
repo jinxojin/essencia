@@ -1,11 +1,5 @@
 package dev.essencia.mobile.onboarding
 
-import android.Manifest
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,53 +8,40 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
-import dev.essencia.mobile.capture.ClipboardWriter
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaBanner
-import dev.essencia.mobile.components.EssenciaBannerTone
-import dev.essencia.mobile.components.EssenciaButton
-import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
-import dev.essencia.mobile.components.EssenciaPill
-import dev.essencia.mobile.components.EssenciaPillRow
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.localapi.LocalApiBindMode
+import dev.essencia.mobile.localapi.LocalApiBindModePicker
+import dev.essencia.mobile.localapi.LocalApiEndpointSection
+import dev.essencia.mobile.localapi.LocalApiLanMutableWarningEffect
+import dev.essencia.mobile.localapi.LocalApiLiveStatusLine
+import dev.essencia.mobile.localapi.LocalApiPermissionsSection
 import dev.essencia.mobile.localapi.LocalApiRules
-import dev.essencia.mobile.localapi.LocalApiService
 import dev.essencia.mobile.localapi.LocalApiStateHolder
 import dev.essencia.mobile.localapi.LocalApiStore
+import dev.essencia.mobile.localapi.copyLocalApiTokenSensitive
+import dev.essencia.mobile.localapi.rememberLocalApiAddresses
+import dev.essencia.mobile.localapi.rememberLocalApiStarter
+import dev.essencia.mobile.localapi.stopLocalApiService
 import dev.essencia.mobile.setup.SettingsCardDescription
 import dev.essencia.mobile.setup.SettingsCardTitle
 import dev.essencia.mobile.setup.SettingsMonoPanel
-import dev.essencia.mobile.setup.SettingsSwitchSection
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -120,7 +101,6 @@ internal fun OnboardingMcpStep(
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
     val status by LocalApiStateHolder.status.collectAsState()
     val store = remember(context) { LocalApiStore(context) }
     // Read-only use of the persisted config until a scope toggle applies.
@@ -134,28 +114,13 @@ internal fun OnboardingMcpStep(
     var scopeDelete by remember { mutableStateOf(settings.deleteEnabled) }
     var scopesApplied by remember { mutableStateOf(false) }
     var token by remember { mutableStateOf(store.loadToken()) }
-    var localAddresses by remember { mutableStateOf(emptyList<LocalApiRules.DetectedIpv4>()) }
-    var resumeTick by remember { mutableIntStateOf(0) }
-    val lifecycleOwner = LocalLifecycleOwner.current
     val permissionsVisible = shouldShowMcpPermissions(
         serverRunning = status.running || status.starting,
         clientConnected = status.lastConnectedClient != null,
     )
-
     // Zero-permission host discovery refreshes on resume and bind-mode
     // changes; failure degrades honestly to the clear placeholder.
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) resumeTick++
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    LaunchedEffect(bindMode, resumeTick) {
-        localAddresses = withContext(Dispatchers.IO) {
-            LocalApiRules.detectLocalIpv4Entries()
-        }
-    }
+    val localAddresses = rememberLocalApiAddresses(bindMode)
 
     // The service generates + persists the bearer token on first start;
     // reload once it is running (SettingsLocalApiPage pattern).
@@ -190,26 +155,11 @@ internal fun OnboardingMcpStep(
         delay(1_500)
         onFinish()
     }
-    val notifPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { /* no dead end: the server runs regardless */ }
+    val startLocalApi = rememberLocalApiStarter()
 
     fun startServer(readOnly: Boolean = true) {
         mcpStarted.value = true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        ContextCompat.startForegroundService(
-            context,
-            Intent(context, LocalApiService::class.java)
-                .putExtra(LocalApiService.EXTRA_BIND_MODE, bindMode.name)
-                .putExtra(LocalApiService.EXTRA_READ_ONLY, readOnly),
-        )
+        startLocalApi(bindMode, readOnly)
     }
 
     /** Scope toggle apply (2026-12-22): persist the chosen ADR-0106
@@ -246,13 +196,7 @@ internal fun OnboardingMcpStep(
         // phase 4 fix) — the exit safety must never stop one the owner
         // shut down here.
         mcpStarted.value = false
-        if (status.running || status.starting) {
-            ContextCompat.startForegroundService(
-                context,
-                Intent(context, LocalApiService::class.java)
-                    .setAction(LocalApiService.ACTION_STOP),
-            )
-        }
+        stopLocalApiService(context, status)
     }
 
     fun setBindMode(mode: LocalApiBindMode) {
@@ -270,20 +214,12 @@ internal fun OnboardingMcpStep(
     // dock (2026-12-22 maintainer request): dismissal stays dismissed
     // until the condition changes; the reset on inactive makes a
     // later re-enable warn again.
-    val warningActive = isLan &&
-        !LocalApiRules.isReadOnly(scopeWrite, scopeUpdate, scopeDelete)
-    var warningDismissed by remember { mutableStateOf(false) }
-    LaunchedEffect(warningActive, warningDismissed) {
-        if (warningActive && !warningDismissed) {
-            AppToasts.show(
-                LocalApiRules.LAN_MUTABLE_WARNING,
-                onDismiss = { warningDismissed = true },
-            )
-        } else {
-            AppToasts.hide(LocalApiRules.LAN_MUTABLE_WARNING)
-            if (!warningActive) warningDismissed = false
-        }
-    }
+    LocalApiLanMutableWarningEffect(
+        isLan = isLan,
+        writeEnabled = scopeWrite,
+        updateEnabled = scopeUpdate,
+        deleteEnabled = scopeDelete,
+    )
     val alternateHost = if (isLan) {
         LocalApiRules.alternateLanHostFromEntries(localAddresses, selectedHost)
     } else {
@@ -306,12 +242,11 @@ internal fun OnboardingMcpStep(
     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
     SettingsCardDescription(
         if (permissionsVisible) {
-            "A client is connected. Choose what it may do in your vault — " +
-                "the server restarts with the selected scopes."
+            "A client is connected. Choose vault permissions; the " +
+                "server restarts with the selected scopes."
         } else {
-            "Serve your vault to MCP clients and local tools. This step " +
-                "runs a read-only server — clients can read, never create, " +
-                "change, or delete."
+            "Serve your vault to MCP clients and local tools. This " +
+                "step starts a read-only server."
         },
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
@@ -322,55 +257,22 @@ internal fun OnboardingMcpStep(
         // successfully — the initial read-only card leaves and this
         // box takes its place. Toggles persist and restart in place.
         EssenciaCard(padding = EssenciaSpacing.md) {
-            Text(
-                text = "Permissions",
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            Text(
-                text = LocalApiRules.scopeSummary(scopeWrite, scopeUpdate, scopeDelete),
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-            )
             // ADR-0106 LAN+mutable warning floats as a pinned toast
             // above the dock (2026-12-22 maintainer request) — the
-            // LaunchedEffect near the top of this composable owns
+            // shared effect near the top of this composable owns
             // show/hide/dismiss; nothing inline lives in this card.
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            SettingsSwitchSection(
-                title = "Write",
-                description = "Let clients create captures, tasks, and collections.",
-                checked = scopeWrite,
+            LocalApiPermissionsSection(
+                writeEnabled = scopeWrite,
+                updateEnabled = scopeUpdate,
+                deleteEnabled = scopeDelete,
                 enabled = !status.starting,
-                onCheckedChange = { checked ->
+                onWriteChange = { checked ->
                     setScope(write = checked, update = scopeUpdate, delete = scopeDelete)
                 },
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaDivider()
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            SettingsSwitchSection(
-                title = "Update",
-                description = "Let clients patch captures and tasks, rename " +
-                    "collections, and restore from Trash.",
-                checked = scopeUpdate,
-                enabled = !status.starting,
-                onCheckedChange = { checked ->
+                onUpdateChange = { checked ->
                     setScope(write = scopeWrite, update = checked, delete = scopeDelete)
                 },
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaDivider()
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            SettingsSwitchSection(
-                title = "Delete",
-                description = "Let clients move captures to Trash and " +
-                    "tombstone tasks and collections.",
-                checked = scopeDelete,
-                enabled = !status.starting,
-                onCheckedChange = { checked ->
+                onDeleteChange = { checked ->
                     setScope(write = scopeWrite, update = scopeUpdate, delete = checked)
                 },
             )
@@ -386,8 +288,8 @@ internal fun OnboardingMcpStep(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Foreground service with a Stop action; it " +
-                        "never starts by itself.",
+                    text = "Run as a foreground service with a Stop " +
+                        "action. The server never starts automatically.",
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.small,
                 )
@@ -405,62 +307,15 @@ internal fun OnboardingMcpStep(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaPillRow {
-            EssenciaPill(
-                label = "Loopback",
-                selected = bindMode == LocalApiBindMode.LOOPBACK,
-                modifier = Modifier.weight(1f),
-                onClick = { setBindMode(LocalApiBindMode.LOOPBACK) },
-            )
-            EssenciaPill(
-                label = "LAN / Tailscale",
-                selected = bindMode == LocalApiBindMode.LAN,
-                modifier = Modifier.weight(1f),
-                onClick = { setBindMode(LocalApiBindMode.LAN) },
-            )
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        Text(
-            text = if (bindMode == LocalApiBindMode.LOOPBACK) {
-                "Only this phone can reach it. From a computer: " +
-                    "adb forward tcp:${settings.port} tcp:${settings.port}"
-            } else {
-                "Any device on the network can attempt a connection — " +
-                    "use only on trusted Wi-Fi or Tailscale."
-            },
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
+        LocalApiBindModePicker(
+            bindMode = bindMode,
+            port = settings.port,
+            onSelect = ::setBindMode,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        when {
-            status.error != null -> EssenciaBanner(
-                message = status.error!!,
-                tone = EssenciaBannerTone.Error,
-                onDismiss = {
-                    LocalApiStateHolder.set(status.copy(error = null))
-                },
-            )
-            status.starting -> Text(
-                text = "Starting…",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-            )
-            status.running -> Text(
-                text = "Listening on ${status.bindAddr} · " +
-                    status.scopes.joinToString(" · ") { it.uppercase() },
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-                fontFamily = FontFamily.Monospace,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-            )
-            else -> Text(
-                text = "Stopped",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-            )
-        }
+        LocalApiLiveStatusLine(status)
         val client = status.lastConnectedClient
         if (client != null) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
@@ -473,62 +328,16 @@ internal fun OnboardingMcpStep(
 
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
     EssenciaCard(padding = EssenciaSpacing.md) {
-        Text(
-            text = "MCP endpoint",
-            color = colors.textPrimary,
-            fontSize = EssenciaTypeSizes.body,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         // Corner copy glyph (2026-12-22 maintainer request): the
         // endpoint panel carries its own copy icon — the old
         // "Copy URL" button is gone.
-        SettingsMonoPanel(
-            endpointUrl,
-            onCopy = {
-                clipboard.setText(AnnotatedString(endpointUrl))
-                AppToasts.notify(context, "Endpoint URL copied", showCopy = false)
-            },
-            copyDescription = "Copy endpoint URL",
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        Text(
-            text = "Copy this setup prompt into your MCP agent. Paste the " +
-                "token separately when it asks — the prompt never contains " +
-                "the token.",
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-        )
-        if (alternateHost != null) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            Text(
-                text = "Alternate: $alternateHost",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-                fontFamily = FontFamily.Monospace,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (isLan && selectedHost == LocalApiRules.LAN_HOST_PLACEHOLDER) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            Text(
-                text = "No LAN or Tailscale address is visible yet. Connect " +
-                    "to the network, then return to this step.",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-            )
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaButton(
-            label = "Copy prompt for agent",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Secondary,
-            onClick = {
-                clipboard.setText(AnnotatedString(agentPrompt))
-                AppToasts.notify(context, "Agent setup prompt copied", showCopy = false)
-            },
+        LocalApiEndpointSection(
+            endpointUrl = endpointUrl,
+            alternateHost = alternateHost,
+            isLan = isLan,
+            selectedHost = selectedHost,
+            agentPrompt = agentPrompt,
+            emptyLanHint = "return to this step",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
         // Masked token panel with its own corner copy glyph (2026-12-22
@@ -538,17 +347,10 @@ internal fun OnboardingMcpStep(
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             SettingsMonoPanel(
                 LocalApiRules.maskToken(currentToken),
-                onCopy = {
-                    // Sensitive clip (2026-12-22 security): the bearer
-                    // token grants Local API access, so the copy is
-                    // flagged IS_SENSITIVE and never lands in a preview.
-                    val copied = ClipboardWriter.writeSensitiveText(context, currentToken)
-                    AppToasts.notify(
-                        context,
-                        if (copied) "Token copied" else "Token not copied",
-                        showCopy = false,
-                    )
-                },
+                // Sensitive clip (2026-12-22 security): the bearer
+                // token grants Local API access, so the copy is
+                // flagged IS_SENSITIVE and never lands in a preview.
+                onCopy = { copyLocalApiTokenSensitive(context, currentToken) },
                 copyDescription = "Copy token",
             )
         } else {
