@@ -2,7 +2,8 @@
 # Essencia release gate (contract: docs/RELEASE_GATE.md).
 #
 # Wraps the host, Android-build, and on-device gates, prints a pass/fail
-# table, and writes a Markdown report to /tmp/opencode/release-gate-<sha>.md.
+# table, and writes a Markdown report under REPORT_DIR (default:
+# ${TMPDIR:-/tmp}/essencia-release-gate/release-gate-<sha>.md).
 # Exits non-zero on any failed check, so it is safe to use as a hard
 # stop-gate before `git tag`.
 #
@@ -45,7 +46,9 @@ PKG="dev.essencia.mobile.debug"
 TAG=""
 SIGNED_SMOKE=0
 
-REPORT_DIR="/tmp/opencode"
+# Report destination: honour REPORT_DIR, then TMPDIR, then /tmp. The old
+# hard-coded /tmp/opencode path belonged to one host only.
+REPORT_DIR="${REPORT_DIR:-${TMPDIR:-/tmp}/essencia-release-gate}"
 SHA="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 REPORT="$REPORT_DIR/release-gate-$SHA.md"
 
@@ -139,7 +142,16 @@ run_gate_a() {
     run_check A "cargo-test-workspace" cargo test --workspace
     run_check A "cargo-test-core-nodeps" cargo test -p essencia-core --no-default-features
     run_check A "cargo-test-transport-iroh" cargo test -p essencia-transport --features iroh
-    run_check A "tokens-parity" python3 scripts/gen_tokens.py --check
+    # gen_tokens.py needs the desktop sibling checkout. Skip cleanly when
+    # neither ESSENCIA_DESKTOP_REPO nor the default sibling file exists —
+    # same pattern as the CI hygiene job. An explicit ESSENCIA_DESKTOP_REPO
+    # always runs the check, so an invalid path fails loudly.
+    if [ -n "${ESSENCIA_DESKTOP_REPO:-}" ] || [ -f ../open-essential/design/TOKENS.toml ]; then
+        run_check A "tokens-parity" python3 scripts/gen_tokens.py --check
+    else
+        note_row A "tokens-parity" "skip" \
+            "desktop sibling checkout absent (../open-essential/design/TOKENS.toml)"
+    fi
 
     if [ "$STE100_STRICT" -eq 1 ]; then
         run_check A "ste100" python3 scripts/check-ste100-docs.py

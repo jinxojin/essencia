@@ -43,6 +43,25 @@ class ArchitectureRulesTest {
         return violations
     }
 
+    /** Multi-needle / multi-skip scan for the Compose token guards:
+     *  reports `path:line: trimmedLine (matched needle)` per hit. */
+    private fun scanExcluding(needles: List<String>, skipFileNames: Set<String>): List<String> {
+        val root = locateSourcesDir()
+            ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
+        val violations = mutableListOf<String>()
+        root.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .filter { it.name !in skipFileNames }
+            .forEach { file ->
+                file.readLines().forEachIndexed { index, line ->
+                    needles.filter { line.contains(it) }.forEach { needle ->
+                        violations += "${file.path}:${index + 1}: ${line.trim()} (matched $needle)"
+                    }
+                }
+            }
+        return violations
+    }
+
     @Test
     fun noDirectLitePackChecksOutsideRegistry() {
         val violations = scan("isPackActive(\"lite\")", skipFileName = "ModelRegistry.kt")
@@ -221,6 +240,61 @@ class ArchitectureRulesTest {
         assertTrue(
             "Fingerprint/ESSA2 reveal sheet must set secure = true so FLAG_SECURE applies to its Dialog window",
             text.contains("""EssenciaModalSheet(onDismiss = { showFingerprintModal = false }, secure = true)"""),
+        )
+    }
+
+    @Test
+    fun noHardcodedColorHexOutsideThemeTokens() {
+        // Design-system rule (docs/DESIGN_SYSTEM.md): zero Color(0x...)
+        // outside theme/Tokens.kt / theme/GeneratedTokens.kt, which are
+        // generated from the desktop TOKENS.toml via scripts/gen_tokens.py.
+        val violations = scanExcluding(listOf("Color(0x"), setOf("Tokens.kt", "GeneratedTokens.kt"))
+        assertTrue(
+            "Color(0x...) hex literals must live only in theme/Tokens.kt and theme/GeneratedTokens.kt:\n" +
+                violations.joinToString("\n"),
+            violations.isEmpty(),
+        )
+    }
+
+    @Test
+    fun noBannedMaterialOrEffectApis() {
+        // Design-system rule: depth comes from solid surface tiers + 1.dp
+        // hairlines only — never Material colorScheme, M3 tonal/shadow
+        // elevation, gradient brushes, or blur. Always use
+        // EssenciaTheme.colors.
+        val violations = scanExcluding(
+            listOf(
+                "MaterialTheme.colorScheme",
+                "dynamicDarkColorScheme",
+                "dynamicLightColorScheme",
+                ".shadow(",
+                "shadowElevation",
+                "tonalElevation",
+                "Brush.linearGradient",
+                "Brush.radialGradient",
+                "Brush.sweepGradient",
+                ".blur(",
+            ),
+            emptySet(),
+        )
+        assertTrue(
+            "Banned Material/effect APIs (use EssenciaTheme.colors + solid surface tiers):\n" +
+                violations.joinToString("\n"),
+            violations.isEmpty(),
+        )
+    }
+
+    @Test
+    fun lanMutableWarningHasSingleOwner() {
+        // ADR-0106 LAN+mutable warning copy lives as a pinned toast in
+        // LocalApiUiParts.kt only; the const stays declared in
+        // LocalApiStore.kt (unqualified) — no duplicate copy strings at
+        // call sites.
+        val violations = scanExcluding(listOf("LocalApiRules.LAN_MUTABLE_WARNING"), setOf("LocalApiUiParts.kt"))
+        assertTrue(
+            "LocalApiRules.LAN_MUTABLE_WARNING may only be referenced in localapi/LocalApiUiParts.kt:\n" +
+                violations.joinToString("\n"),
+            violations.isEmpty(),
         )
     }
 }

@@ -11,6 +11,32 @@ permissions:
   contents: read
 
 jobs:
+  # Fast feedback job (no cargo toolchain): the pure-python Gate A
+  # static checks, parallel with the heavy rust job below so copy and
+  # token regressions surface without waiting for cargo build --release.
+  hygiene:
+    name: token parity / STE100 copy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # gen_tokens.py reads the desktop sibling checkout
+      # (open-essential/design/TOKENS.toml), which hosted runners
+      # never have; skip cleanly there — same pattern as
+      # TokensParityTest.kt ("Sibling checkout absent (CI/fresh
+      # clone): skip cleanly"). scripts/release-gate.sh enforces it
+      # on hosts with the sibling checkout.
+      - name: Token parity check
+        run: |
+          if [ -f ../open-essential/design/TOKENS.toml ]; then
+            python3 scripts/gen_tokens.py --check
+          else
+            echo "desktop sibling checkout absent — token parity enforced by scripts/release-gate.sh"
+          fi
+      - name: STE100 copy check
+        run: python3 scripts/check-ste100-docs.py
+
   rust:
     name: fmt / check / clippy / test (default + iroh)
     runs-on: ubuntu-latest
@@ -41,9 +67,11 @@ jobs:
       # (ADR-0101) whose CMake deps hosted runners lack (run
       # 51337055644: llama-cpp-sys-2 "Could NOT find Vulkan").
       # native-llama itself is CPU-only: essencia-inference Cargo.toml
-      # has native-llama = ["dep:llama-cpp-2"] with no Vulkan/OpenCL,
-      # kept behind separate native-llama-vulkan / native-llama-opencl
-      # features (covered by the native-llama test step below).
+      # has native-llama = ["dep:llama-cpp-2"] with no Vulkan/OpenCL —
+      # the GPU variants are separate native-llama-vulkan /
+      # native-llama-opencl spike features (ADR-0101), never built here.
+      # The CPU-only native-llama feature IS covered by the
+      # "Test (native-llama feature)" step below.
       - name: Check (workspace)
         run: cargo check --workspace
       - name: Clippy (workspace, warnings are failures)
@@ -69,21 +97,5 @@ jobs:
         run: cargo test -p essencia-core --no-default-features
       - name: Release build
         run: cargo build --release
-      # Remaining Gate A static checks (scripts/release-gate.sh
-      # run_gate_a): token parity + STE100 copy lint. Both scripts are
-      # pure python3 stdlib — no extra runner setup needed.
-      - name: Token parity check
-        # gen_tokens.py reads the desktop sibling checkout
-        # (open-essential/design/TOKENS.toml), which hosted runners
-        # never have; skip cleanly there — same pattern as
-        # TokensParityTest.kt ("Sibling checkout absent (CI/fresh
-        # clone): skip cleanly"). scripts/release-gate.sh enforces it
-        # on hosts with the sibling checkout.
-        run: |
-          if [ -f ../open-essential/design/TOKENS.toml ]; then
-            python3 scripts/gen_tokens.py --check
-          else
-            echo "desktop sibling checkout absent — token parity enforced by scripts/release-gate.sh"
-          fi
-      - name: STE100 copy check
-        run: python3 scripts/check-ste100-docs.py
+      # Token parity + STE100 copy lint run in the fast parallel
+      # hygiene job above (pure python3, no cargo build wait).
