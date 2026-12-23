@@ -101,6 +101,12 @@ internal fun LocalApiLanMutableWarningEffect(
     val warningActive = isLan &&
         !LocalApiRules.isReadOnly(writeEnabled, updateEnabled, deleteEnabled)
     var warningDismissed by remember { mutableStateOf(false) }
+    // Pairing-toast precedent (v0.6.2 e9bc1e5): the pinned warning
+    // never lingers after the reader leaves the screen — hide on
+    // dispose so Settings/Onboarding exits clear it.
+    DisposableEffect(Unit) {
+        onDispose { AppToasts.hide(LocalApiRules.LAN_MUTABLE_WARNING) }
+    }
     LaunchedEffect(warningActive, warningDismissed) {
         if (warningActive && !warningDismissed) {
             AppToasts.show(

@@ -4,6 +4,31 @@ All notable changes to Essencia Mobile are documented here. Entries match the an
 
 ## [Unreleased]
 
+## [v0.6.3] — 2026-12-23
+
+### Features
+- Onboarding upgrade (`f9893df`, `71c9aba`, `935fdc2`, `fcc1d55`, `2d8e01a`): Step 1 gains a selectable import card. An imported custom model becomes the pick. The CTA turns to a plain "Continue" and downloads no tier. Tier cards stay collapsible behind the `48.dp` chevron. The model-role compatibility and low free-space warnings float over the screen. The reader can close each warning (`AppToastHost`). Step 3 pairs and restores side by side. The peer state stays tri-state. Restore keeps the Secondary slot. Step 4 adds ADR-0106 scope pickers. The Permissions box appears only after a client connects. The selection persists and restarts the server in place. Auto-finish now requires `scopesApplied`. Save reloads settings, so a port change made elsewhere stays. The toast names the real result: "Permissions saved" when the server is stopped. The endpoint panels center. The floating CTA rides above the dock.
+- Library Collections back handling (`f9893df`): a `BackHandler` owns the Collections sub-tab. The first Back leaves a picked collection. The next Back leaves the sub-tab. The app no longer exits on one Back. The toggle pill row goes away. One Share pill floats above the dock while a collection is picked.
+- Engine fallback floats (`f9893df`): the LiteRT notice floats above the dock. "Use llama.cpp (Stable)" and "Close" sit side by side inside the banner. `EssenciaBanner` gains an action slot.
+- Local API page (`f9893df`, `d99b383`, `10727ca`): a live Overview panel sits above the Permissions scopes. The corner copy glyphs render at `24.dp` (`ic_copy`). Regenerate becomes a visible Secondary pill. Pair buttons share one color.
+- Pica brand (`4e40c4b`, `2c4f0b9`, `c2eaf2a`): the dot-matrix magpie logo ships as an adaptive launcher icon. The foreground, monochrome, and background layers follow the v0.6.2 geometry. The launcher safe-zone guard keeps the glyph inside the mask (`0b203ef`).
+
+### Bug Fixes
+- Security hardening (`701c9b6`): the identity store fails closed on vault-key loss. An unrecoverable key throws `DeviceIdentityUnrecoverableException`. Background callers get `loadIdentityOrNull` and never mint a replacement key. The reminder chain splits: the alarm receiver stays unexported, and a protected receiver re-arms on boot and time change. `SecureScreenEffect` adds `FLAG_SECURE` to the reveal and pairing surfaces. The network policy allows HTTPS only (`network_security_config.xml`). The clipboard probe guards the capture path.
+- Pairing reveal `FLAG_SECURE` (`aa2e327`): the pairing reveal modal sheet windows block screen capture. `EssenciaModalSheet` gains a `secure` flag. `ArchitectureRulesTest` pins the rule.
+- Ask Vault header (`935fdc2`): the New and Find header buttons are gone. The dock back arrow leaves Ask mode. The `ASK VAULT` label stays. The dock send button turns Essential Yellow while a question is actionable.
+- Mono readouts (`e535848`): the endpoint panels vertical-center the mono readouts. The centered flag goes away.
+
+### Refactors
+- Local API/MCP UI dedup (`ec9ad11`): `LocalApiUiParts.kt` holds the shared Local API and MCP UI. `EssenciaChevronToggle` and `ModelImportLauncher` serve both surfaces. The Onboarding and Settings pages shrink. Behavior stays the same.
+- Settings copy (`1037ff3`, `0b203ef`): ASD-STE100 rewrites trim the Settings descriptions. No behavior changes.
+
+### CI & Docs
+- Release governance (`507560f`): STE100 runs strict by default. Gate B2 on-device proof becomes mandatory before any tag. `AGENTS.md` rule 9 and `docs/RELEASE_GATE.md` carry the contract.
+- Dependency watch (`0730260`, `e019c04`): weekly dependabot groups land. The model/engine watch workflow opens one issue per run. Edge cases get handled.
+- README (`742c336`, `55af831`): the README redesigns with hero banners and a download-first flow. Screenshots cover For You, Composer, Ask, Models, and Essential Key. The issue and PR templates refresh.
+- Onboarding copy (`e019c04`): the last STE100 onboarding strings land.
+
 ## [v0.6.2] — 2026-12-22
 
 ### Features
