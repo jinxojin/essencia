@@ -3,12 +3,14 @@ package dev.essencia.mobile.home
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -40,17 +42,24 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCollapsingSection
 import dev.essencia.mobile.components.rememberScrollCollapseFraction
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
+import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaSectionLabel
+import dev.essencia.mobile.library.TaskDueSheet
+import dev.essencia.mobile.library.taskHasAnyDue
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import kotlinx.coroutines.delay
 import uniffi.essencia_core.TaskFfi
 
@@ -66,7 +75,8 @@ import uniffi.essencia_core.TaskFfi
  * only through the shortcut/hotkey accessibles (ADR-0012), whose
  * intake lives in the scaffold-owned [CaptureProcessor]. Tapping a
  * task title with a source capture opens that capture's inspector;
- * the checkbox completes/reopens the task.
+ * a standalone task opens its own management sheet; the checkbox
+ * completes/reopens the task.
  */
 @Composable
 fun ForYouScreen(
@@ -74,7 +84,11 @@ fun ForYouScreen(
     trashedCaptureIds: Set<String> = emptySet(),
     onToggleTask: (TaskFfi) -> Unit,
     onOpenCapture: (String) -> Unit,
+    onSetTaskDue: (TaskFfi, LocalDate, LocalTime?) -> Unit = { _, _, _ -> },
+    onClearTaskDue: (TaskFfi) -> Unit = {},
+    onDeleteTask: (TaskFfi) -> Unit = {},
 ) {
+    val colors = EssenciaTheme.colors
     // Live clock (ADR-0069): labels, today's list, and overdue state
     // derive from `now`, so the screen must notice time passing —
     // a `remember { LocalDate.now() }` froze "today" (and every
@@ -93,6 +107,7 @@ fun ForYouScreen(
     val overdue = remember(tasks, today, trashedCaptureIds) { overdueTasks(tasks, today, trashedCaptureIds) }
     val todays = remember(tasks, today, trashedCaptureIds) { todaysTasks(tasks, today, trashedCaptureIds) }
     val upcoming = remember(tasks, today, trashedCaptureIds) { upcomingTasks(tasks, today, trashedCaptureIds) }
+    val undated = remember(tasks, trashedCaptureIds) { undatedTasks(tasks, trashedCaptureIds) }
     // Filter pills (2026-12-14 rework, official Tasks style):
     // null = the full partitioned home; a bucket shows only that
     // bucket's section. Past = completed tasks.
@@ -100,6 +115,23 @@ fun ForYouScreen(
     val future = remember(tasks, today, trashedCaptureIds) { futureTasks(tasks, today, trashedCaptureIds) }
     val completed = remember(tasks, trashedCaptureIds) { completedTasks(tasks, trashedCaptureIds) }
     var bucket by remember { mutableStateOf<String?>(null) }
+    // Standalone task management (2026-12-23 handout): a task without
+    // a source capture opens this sheet instead of an inspector; due
+    // edit + delete confirm live here too. Exactly one of the three
+    // states is ever non-null — each transition clears the current
+    // sheet before setting the next, so two dialogs never stack.
+    var selectedStandaloneTask by remember { mutableStateOf<TaskFfi?>(null) }
+    var dueEditTask by remember { mutableStateOf<TaskFfi?>(null) }
+    var pendingDeleteTask by remember { mutableStateOf<TaskFfi?>(null) }
+
+    fun handleOpenTask(task: TaskFfi) {
+        val captureId = task.captureId
+        if (captureId != null) {
+            onOpenCapture(captureId)
+        } else {
+            selectedStandaloneTask = task
+        }
+    }
     val listState = rememberLazyListState()
     val pillsFraction = rememberScrollCollapseFraction(
         firstVisibleItemIndex = { listState.firstVisibleItemIndex },
@@ -148,6 +180,13 @@ fun ForYouScreen(
                     compact = true,
                 )
                 EssenciaPill(
+                    label = "No date",
+                    count = undated.size,
+                    selected = bucket == "nodate",
+                    onClick = { bucket = if (bucket == "nodate") null else "nodate" },
+                    compact = true,
+                )
+                EssenciaPill(
                     label = "Past",
                     count = completed.size,
                     selected = bucket == "past",
@@ -181,7 +220,7 @@ fun ForYouScreen(
                             tasks = overdue,
                             now = now,
                             onToggleTask = onToggleTask,
-                            onOpenCapture = onOpenCapture,
+                            onOpenTask = { task -> handleOpenTask(task) },
                         )
                     }
                 }
@@ -193,7 +232,7 @@ fun ForYouScreen(
                         emptyTitle = "Nothing due today",
                         emptyBody = "Tasks due today will appear here.",
                         onToggleTask = onToggleTask,
-                        onOpenCapture = onOpenCapture,
+                        onOpenTask = { task -> handleOpenTask(task) },
                     )
                 }
                 if (upcoming.isNotEmpty()) {
@@ -203,7 +242,7 @@ fun ForYouScreen(
                             tasks = upcoming,
                             now = now,
                             onToggleTask = onToggleTask,
-                            onOpenCapture = onOpenCapture,
+                            onOpenTask = { task -> handleOpenTask(task) },
                         )
                     }
                 }
@@ -219,7 +258,7 @@ fun ForYouScreen(
                             emptyTitle = "Nothing overdue",
                             emptyBody = "Overdue tasks will appear here.",
                             onToggleTask = onToggleTask,
-                            onOpenCapture = onOpenCapture,
+                            onOpenTask = { task -> handleOpenTask(task) },
                         )
                         "tomorrow" -> DueTasksSection(
                             title = "TOMORROW'S TASKS",
@@ -228,7 +267,7 @@ fun ForYouScreen(
                             emptyTitle = "Nothing due tomorrow",
                             emptyBody = "Tasks due tomorrow will appear here.",
                             onToggleTask = onToggleTask,
-                            onOpenCapture = onOpenCapture,
+                            onOpenTask = { task -> handleOpenTask(task) },
                         )
                         "future" -> DueTasksSection(
                             title = "FUTURE TASKS",
@@ -237,7 +276,16 @@ fun ForYouScreen(
                             emptyTitle = "Nothing coming up",
                             emptyBody = "Tasks due after tomorrow will appear here.",
                             onToggleTask = onToggleTask,
-                            onOpenCapture = onOpenCapture,
+                            onOpenTask = { task -> handleOpenTask(task) },
+                        )
+                        "nodate" -> DueTasksSection(
+                            title = "NO DATE",
+                            tasks = undated,
+                            now = now,
+                            emptyTitle = "No undated tasks",
+                            emptyBody = "Pending tasks without a due date will appear here.",
+                            onToggleTask = onToggleTask,
+                            onOpenTask = { task -> handleOpenTask(task) },
                         )
                         "past" -> DueTasksSection(
                             title = "PAST TASKS",
@@ -246,7 +294,7 @@ fun ForYouScreen(
                             emptyTitle = "Nothing completed yet",
                             emptyBody = "Completed tasks will appear here.",
                             onToggleTask = onToggleTask,
-                            onOpenCapture = onOpenCapture,
+                            onOpenTask = { task -> handleOpenTask(task) },
                         )
                         else -> DueTasksSection(
                             title = "TODAY'S TASKS",
@@ -255,10 +303,111 @@ fun ForYouScreen(
                             emptyTitle = "Nothing due today",
                             emptyBody = "Tasks due today will appear here.",
                             onToggleTask = onToggleTask,
-                            onOpenCapture = onOpenCapture,
+                            onOpenTask = { task -> handleOpenTask(task) },
                         )
                     }
                 }
+            }
+        }
+    }
+    // Standalone task sheet (2026-12-23 handout): the task's full
+    // title, optional due label, then stacked due/delete actions.
+    // Each action clears this sheet first, then opens the next.
+    selectedStandaloneTask?.let { target ->
+        EssenciaModalSheet(onDismiss = { selectedStandaloneTask = null }) {
+            Text(
+                text = target.title.ifBlank { "(untitled task)" },
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            val dueLabel = taskDueLabel(target, now)
+            if (dueLabel.isNotBlank()) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Text(
+                    text = dueLabel,
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.caption,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+            EssenciaButton(
+                label = if (taskHasAnyDue(target)) "Change due date" else "Set due date",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = {
+                    selectedStandaloneTask = null
+                    dueEditTask = target
+                },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaButton(
+                label = "Delete task",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Destructive,
+                onClick = {
+                    selectedStandaloneTask = null
+                    pendingDeleteTask = target
+                },
+            )
+        }
+    }
+    // Due-date editor: the inspector's sheet reused for standalone
+    // tasks; save/clear close it first, then persist.
+    dueEditTask?.let { target ->
+        TaskDueSheet(
+            task = target,
+            onDismiss = { dueEditTask = null },
+            onSave = { date, time ->
+                dueEditTask = null
+                onSetTaskDue(target, date, time)
+            },
+            onClear = {
+                dueEditTask = null
+                onClearTaskDue(target)
+            },
+        )
+    }
+    // Delete confirmation (mirrors CaptureInspector): the task
+    // tombstones across paired devices, so it confirms first.
+    pendingDeleteTask?.let { target ->
+        EssenciaModalSheet(onDismiss = { pendingDeleteTask = null }) {
+            Text(
+                "Delete task?",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                "Remove \"${target.title.ifBlank { "(untitled)" }}\" from " +
+                    "this phone and every paired device? You cannot " +
+                    "undo this action.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+            ) {
+                EssenciaButton(
+                    modifier = Modifier.weight(1f),
+                    label = "Cancel",
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = { pendingDeleteTask = null },
+                )
+                EssenciaButton(
+                    modifier = Modifier.weight(1f),
+                    label = "Delete",
+                    variant = EssenciaButtonVariant.Destructive,
+                    onClick = {
+                        pendingDeleteTask = null
+                        onDeleteTask(target)
+                    },
+                )
             }
         }
     }
@@ -278,7 +427,7 @@ private fun DueTasksSection(
     emptyTitle: String? = null,
     emptyBody: String = "",
     onToggleTask: (TaskFfi) -> Unit,
-    onOpenCapture: (String) -> Unit,
+    onOpenTask: (TaskFfi) -> Unit,
 ) {
     Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
     EssenciaSectionLabel(title)
@@ -297,9 +446,7 @@ private fun DueTasksSection(
                     task = task,
                     now = now,
                     onToggle = { onToggleTask(task) },
-                    onOpen = {
-                        task.captureId?.let(onOpenCapture)
-                    },
+                    onOpen = { onOpenTask(task) },
                 )
             }
         }
@@ -362,11 +509,12 @@ private fun PendingTasksHero(pending: List<TaskFfi>, overdue: Int) {
 
 /**
  * One open task in a due-date section: a 48dp checkbox toggle (completing removes
- * the row and drops the pending count), the title (taps through to the
- * source capture when the task has one), and the due label — derived
- * live from the structured `due_at` at [now] (ADR-0069), never the
- * stored extraction-time snapshot — error ink when overdue at [now],
- * muted otherwise, mirroring the desktop checklist.
+ * the row and drops the pending count), a 2-line title (taps open the
+ * source capture's inspector when the task has one, else the
+ * standalone-task sheet), and the due label — derived live from the
+ * structured `due_at` at [now] (ADR-0069), never the stored
+ * extraction-time snapshot — error ink when overdue at [now], muted
+ * otherwise, mirroring the desktop checklist.
  */
 @Composable
 internal fun DueTaskRow(
@@ -419,7 +567,7 @@ internal fun DueTaskRow(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .clickable(enabled = task.captureId != null) { onOpen() }
+                .clickable { onOpen() }
                 .padding(vertical = EssenciaSpacing.sm),
         ) {
             Text(
@@ -427,19 +575,24 @@ internal fun DueTaskRow(
                 color = if (completed) colors.textMuted else colors.textPrimary,
                 fontSize = EssenciaTypeSizes.body,
                 textDecoration = if (completed) TextDecoration.LineThrough else TextDecoration.None,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        val dueLabel = taskDueLabel(task, now)
+        if (dueLabel.isNotBlank()) {
+            // Undated rows drop the trailing label entirely so the
+            // title gets the full row width (2026-12-23 handout).
+            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+            Text(
+                text = dueLabel,
+                color = if (overdue) colors.error else colors.textSecondary,
+                fontSize = EssenciaTypeSizes.caption,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-        Text(
-            text = taskDueLabel(task, now),
-            color = if (overdue) colors.error else colors.textSecondary,
-            fontSize = EssenciaTypeSizes.caption,
-            fontFamily = FontFamily.Monospace,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }

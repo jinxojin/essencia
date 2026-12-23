@@ -35,6 +35,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaBackHeader
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.TabSwipeContainer
@@ -212,7 +213,7 @@ internal fun EssenciaScaffoldScreen(
                     val nodeId = peer?.nodeId
                     if (nodeId == null) {
                         session.startupError =
-                            "No paired device yet — pair one in Settings → Sync."
+                            "No paired device yet. Pair one in Settings → Sync."
                     } else {
                         startSyncForPeer(nodeId)
                     }
@@ -758,6 +759,25 @@ internal fun EssenciaScaffoldScreen(
                             // by id below (ADR-0076).
                             inspectorId = captureId
                         },
+                        // Standalone task management (2026-12-23
+                        // handout): due edits and deletes persist
+                        // through the session helpers; the For You
+                        // list re-derives from session.tasks.
+                        onSetTaskDue = { task, date, time ->
+                            session.saveTask(
+                                taskWithManualDue(task, date, time, LocalDateTime.now()),
+                                processor,
+                            )
+                        },
+                        onClearTaskDue = { task ->
+                            session.saveTask(
+                                taskWithClearedDue(task),
+                                processor,
+                            )
+                        },
+                        onDeleteTask = { task ->
+                            session.deleteTask(task, processor)
+                        },
                     )
                 }
                 EssenciaDestination.Library -> {
@@ -956,12 +976,37 @@ internal fun EssenciaScaffoldScreen(
                 ),
                 onProcess = { processor.processNote(inspectorNote) },
                 onTrash = {
-                    processor.trashNote(inspectorNote)
+                    // Trash with one-tap undo (2026-12-23 Bucket 2):
+                    // the pill floats above the dock for 5 s; Undo
+                    // restores the capture through the same processor
+                    // path the Trash screen uses.
+                    val trashedNote = inspectorNote
+                    processor.trashNote(trashedNote)
                     inspectorId = null
+                    AppToasts.notify(
+                        context = context,
+                        text = "Moved to Trash.",
+                        showCopy = false,
+                        actionLabel = "Undo",
+                        onAction = {
+                            processor.restoreNote(trashedNote)
+                            AppToasts.notify(
+                                context = context,
+                                text = "Restored from Trash.",
+                                showCopy = false,
+                            )
+                        },
+                        durationMs = 5_000L,
+                    )
                 },
                 onRestore = {
                     processor.restoreNote(inspectorNote)
                     inspectorId = null
+                    AppToasts.notify(
+                        context = context,
+                        text = "Restored from Trash.",
+                        showCopy = false,
+                    )
                 },
                 onDeleteForever = {
                     processor.deleteCaptureForever(inspectorNote)

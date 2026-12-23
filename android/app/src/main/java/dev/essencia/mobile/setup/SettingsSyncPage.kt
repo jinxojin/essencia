@@ -153,7 +153,7 @@ internal fun SettingsSyncPage(
                 throw e
             } catch (e: Exception) {
                 syncPrefsError = "Sync settings could not be loaded " +
-                    "(${e.message ?: "error"}) — showing defaults."
+                    "(${e.message ?: "error"}). Showing defaults."
             }
             syncFailures = withContext(Dispatchers.IO) {
                 runCatching { core.syncFailures() }.getOrDefault(emptyList())
@@ -215,6 +215,38 @@ internal fun SettingsSyncPage(
                     )
                 }
             }
+        }
+        // Pair/Sync actions live in this card (2026-12-23 handout):
+        // with no peers the Pair button is the card's only action,
+        // shown Primary so it reads as the way in; with peers, Sync
+        // first (enabled only when a peer has a node), Pair below.
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        if (peers.isEmpty()) {
+            EssenciaButton(
+                label = "Pair device",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Primary,
+                enabled = transportReady,
+                onClick = onOpenPairing,
+            )
+        } else {
+            EssenciaButton(
+                label = "Sync now",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Primary,
+                enabled = transportReady && peers.any { it.nodeId != null },
+                onClick = onSyncNow,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            EssenciaButton(
+                label = "Pair device",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Secondary,
+                enabled = transportReady,
+                onClick = onOpenPairing,
+            )
         }
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -292,24 +324,6 @@ internal fun SettingsSyncPage(
                 backgroundSync = enabled
                 BackgroundSyncScheduler.setEnabled(context, enabled)
             },
-        )
-    }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        EssenciaButton(
-            label = "Sync now",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Primary,
-            enabled = transportReady && peers.any { it.nodeId != null },
-            onClick = onSyncNow,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        EssenciaButton(
-            label = "Pair device",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Secondary,
-            enabled = transportReady,
-            onClick = onOpenPairing,
         )
     }
 }

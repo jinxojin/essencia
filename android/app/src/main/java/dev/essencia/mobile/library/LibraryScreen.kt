@@ -1,8 +1,9 @@
 package dev.essencia.mobile.library
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -124,6 +125,11 @@ fun LibraryScreen(
     var pendingRenameCollection by pendingRenameCollectionState
     val renameNameState = remember { mutableStateOf("") }
     var renameName by renameNameState
+    // Long-press menu (2026-12-23 handout): a discoverable entry to
+    // the same rename/delete actions the swipes fire. Manual rows
+    // only; smart rows stay read-only.
+    val menuCollectionState = remember { mutableStateOf<CollectionFfi?>(null) }
+    var menuCollection by menuCollectionState
     // The collection whose Markdown share sheet is open (2026-12-21).
     val shareCollectionState = remember { mutableStateOf<CollectionFfi?>(null) }
     var shareCollection by shareCollectionState
@@ -389,6 +395,7 @@ fun LibraryScreen(
                                 },
                             ) {
                                 EssenciaCard(padding = EssenciaSpacing.md) {
+                                    @OptIn(ExperimentalFoundationApi::class)
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -396,9 +403,19 @@ fun LibraryScreen(
                                                 contentDescription =
                                                     "Open collection ${collection.name}"
                                             }
-                                            .clickable {
-                                                collectionId = collection.id
-                                            },
+                                            // Long-press opens the menu
+                                            // (2026-12-23 handout); the
+                                            // swipes above keep the same
+                                            // actions. Smart rows have
+                                            // nothing to manage.
+                                            .combinedClickable(
+                                                onClick = {
+                                                    collectionId = collection.id
+                                                },
+                                                onLongClick = if (collection.kind != "smart") {
+                                                    { menuCollection = collection }
+                                                } else null,
+                                            ),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(
                                             EssenciaSpacing.sm,
@@ -441,6 +458,17 @@ fun LibraryScreen(
                                 }
                             }
                         }
+                    }
+                    // Quiet discoverability hint (2026-12-23 handout):
+                    // names the two swipe directions and the long-press
+                    // menu once, under the manual rows.
+                    if (collections.any { it.kind != "smart" }) {
+                        Text(
+                            text = "Swipe or long-press a collection to rename or delete.",
+                            color = colors.textMuted,
+                            fontSize = EssenciaTypeSizes.caption,
+                            modifier = Modifier.padding(top = EssenciaSpacing.xs),
+                        )
                     }
                     // Bottom clearance for the floating dock plus
                     // the floating New button above it.
@@ -574,6 +602,7 @@ fun LibraryScreen(
         onRenameCollection = onRenameCollection,
         shareCollectionState = shareCollectionState,
         onShareCollectionMarkdown = onShareCollectionMarkdown,
+        menuCollectionState = menuCollectionState,
     )
 }
 

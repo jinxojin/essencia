@@ -189,6 +189,19 @@ fun upcomingTasks(
         .sortedWith(compareDueAscending)
 
 /**
+ * Pending tasks without a structured due date (the No date pill
+ * bucket): neither overdue, today, nor upcoming — completes the
+ * partition of [pendingTasks] so every task counted in the hero
+ * is reachable in a filter bucket.
+ */
+fun undatedTasks(
+    tasks: List<TaskFfi>,
+    hiddenCaptureIds: Set<String> = emptySet(),
+): List<TaskFfi> =
+    pendingTasks(tasks, hiddenCaptureIds)
+        .filter { taskDueDate(it) == null }
+
+/**
  * Pending tasks due exactly [today] + 1 (the Tomorrow pill
  * bucket, 2026-12-14 filter rework), earliest first.
  */

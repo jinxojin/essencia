@@ -41,6 +41,7 @@ internal fun LibraryCollectionSheets(
     onRenameCollection: (CollectionFfi, String) -> Unit,
     shareCollectionState: MutableState<CollectionFfi?>,
     onShareCollectionMarkdown: (CollectionFfi) -> String?,
+    menuCollectionState: MutableState<CollectionFfi?>,
 ) {
     var showCollectionSheet by showCollectionSheetState
     var collectionName by collectionNameState
@@ -49,6 +50,7 @@ internal fun LibraryCollectionSheets(
     var pendingRenameCollection by pendingRenameCollectionState
     var renameName by renameNameState
     var shareCollection by shareCollectionState
+    var menuCollection by menuCollectionState
     val colors = EssenciaTheme.colors
 
     // New collection (ADR-0079): CREATE-ONLY sheet (2026-12-14) —
@@ -171,6 +173,45 @@ internal fun LibraryCollectionSheets(
                 )
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        }
+    }
+
+    // Long-press menu (2026-12-23 handout): the discoverable twin of
+    // the row swipes. Renaming and deleting open their existing
+    // sheets; this menu closes first so two dialogs never stack.
+    menuCollection?.let { collection ->
+        EssenciaModalSheet(onDismiss = { menuCollection = null }) {
+            Text(
+                collection.name,
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+            ) {
+                EssenciaButton(
+                    modifier = Modifier.weight(1f),
+                    label = "Rename",
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = {
+                        menuCollection = null
+                        renameName = collection.name
+                        pendingRenameCollection = collection
+                    },
+                )
+                EssenciaButton(
+                    modifier = Modifier.weight(1f),
+                    label = "Delete",
+                    variant = EssenciaButtonVariant.Destructive,
+                    onClick = {
+                        menuCollection = null
+                        pendingDeleteCollection = collection
+                    },
+                )
+            }
         }
     }
 

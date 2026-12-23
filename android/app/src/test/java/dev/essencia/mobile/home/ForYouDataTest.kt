@@ -122,6 +122,51 @@ class ForYouDataTest {
     }
 
     @Test
+    fun undatedTasksBucketCoversNullBlankAndFreeformDues() {
+        // No date pill (2026-12-23 handout): open tasks whose dueAt
+        // is null, blank, or freeform; completed/deleted/hidden rows
+        // stay out like every other pending bucket.
+        val tasks = listOf(
+            task("null-due"),
+            task("blank-due", dueAt = ""),
+            task("freeform", dueLabel = "someday"),
+            task("dated", dueAt = "2026-12-11T09:00:00"),
+            task("done", status = "completed"),
+            task("gone", deleted = true),
+            task("hidden", captureId = "cap-trashed"),
+        )
+        assertEquals(
+            listOf("null-due", "blank-due", "freeform"),
+            undatedTasks(tasks, setOf("cap-trashed")).map { it.id },
+        )
+    }
+
+    @Test
+    fun overdueTodayUpcomingUndatedStrictlyPartitionPending() {
+        val tasks = listOf(
+            task("yesterday", dueAt = "2026-12-10T18:00:00"),
+            task("today-task", dueAt = "2026-12-11T09:00:00"),
+            task("tomorrow", dueAt = "2026-12-12T09:00:00"),
+            task("undated"),
+            task("freeform", dueLabel = "someday"),
+            task("done", status = "completed", dueAt = "2026-12-11T08:00:00"),
+            task("deleted", deleted = true),
+        )
+        val pending = pendingTasks(tasks)
+        val partitionSize = overdueTasks(tasks, today).size +
+            todaysTasks(tasks, today).size +
+            upcomingTasks(tasks, today).size +
+            undatedTasks(tasks).size
+        assertEquals(pending.size, partitionSize)
+        // Disjoint too: every pending task appears exactly once.
+        val ids = (overdueTasks(tasks, today) +
+            todaysTasks(tasks, today) +
+            upcomingTasks(tasks, today) +
+            undatedTasks(tasks)).map { it.id }.sorted()
+        assertEquals(pending.map { it.id }.sorted(), ids)
+    }
+
+    @Test
     fun dueDateParsesWireShapesAndRejectsFreeform() {
         assertEquals(today, taskDueDate(task("x", dueAt = "2026-12-11T18:00:00")))
         assertEquals(today, taskDueDate(task("x", dueAt = "2026-12-11 18:00")))
