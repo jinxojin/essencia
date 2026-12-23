@@ -7,10 +7,8 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,9 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,18 +29,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.ui.text.style.TextOverflow
-import dev.essencia.mobile.capture.ClipboardWriter
 import dev.essencia.mobile.components.EssenciaBackHeader
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
@@ -126,12 +117,18 @@ fun PairingScreen(
     // under the *new* vault, which only the reopened handle holds).
     var pendingPairRequest by remember { mutableStateOf<PairingPayloadFfi?>(null) }
     var ownPublicKeyBase64 by remember { mutableStateOf<String?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var messageIsError by remember { mutableStateOf(false) }
+    val messageState = remember { mutableStateOf<String?>(null) }
+    var message by messageState
+    val messageIsErrorState = remember { mutableStateOf(false) }
+    var messageIsError by messageIsErrorState
     // Reveal modals (2026-12-14 sync rework): our QR, fingerprint,
-    // and pairing code stay hidden until explicitly shown.
-    var showQrModal by remember { mutableStateOf(false) }
-    var showFingerprintModal by remember { mutableStateOf(false) }
+    // and pairing code stay hidden until explicitly shown. The states
+    // stay here because [SecureScreenEffect] gates on them; the sheets
+    // themselves live in [PairingSecretSheets].
+    val qrModalState = remember { mutableStateOf(false) }
+    var showQrModal by qrModalState
+    val fingerprintModalState = remember { mutableStateOf(false) }
+    var showFingerprintModal by fingerprintModalState
     val clipboard = LocalClipboardManager.current
 
     // Honest network gate for initial pairing (ADR-0003): LAN pairing
@@ -567,128 +564,19 @@ fun PairingScreen(
     // (2026-12-22 security): the ESSA2 code holds the vault key, so a
     // screenshot or the recents thumbnail must never capture it.
     SecureScreenEffect(showQrModal || showFingerprintModal)
-    if (showQrModal) {
-        EssenciaModalSheet(onDismiss = { showQrModal = false }, secure = true) {
-            Text(
-                "Your pairing QR code",
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                val bitmap = qrBitmap
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = "Essencia pairing QR code",
-                        modifier = Modifier.size(240.dp),
-                    )
-                } else {
-                    Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textSecondary)
-                }
-            }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Text(
-                "This code contains your vault key. Only show it to devices you intend to pair.",
-                fontSize = EssenciaTypeSizes.small,
-                color = colors.textSecondary,
-            )
-        }
-    }
-
-    if (showFingerprintModal) {
-        EssenciaModalSheet(onDismiss = { showFingerprintModal = false }, secure = true) {
-            Text(
-                "Fingerprint and pairing code",
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            // Plain mono text + explicit copy buttons: the badge's
-            // tap-to-copy would duplicate the Copy fingerprint
-            // button below.
-            EssenciaSectionLabel("FINGERPRINT")
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            val fp = fingerprint
-            if (fp != null) {
-                SelectionContainer {
-                    Text(
-                        text = fp,
-                        color = colors.textPrimary,
-                        fontSize = EssenciaTypeSizes.body,
-                        fontFamily = FontFamily.Monospace,
-                        style = TextStyle(
-                            fontFeatureSettings = "tnum",
-                        ),
-                    )
-                }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                Text(
-                    "Compare this fingerprint with the other device before accepting.",
-                    fontSize = EssenciaTypeSizes.small,
-                    color = colors.textSecondary,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaButton(
-                    label = "Copy fingerprint",
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = {
-                        clipboard.setText(AnnotatedString(fp))
-                        message = "Fingerprint copied."
-                        messageIsError = false
-                    },
-                )
-            } else {
-                Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textSecondary)
-            }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            EssenciaSectionLabel("PAIRING CODE")
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            val code = pairingCode
-            if (code != null) {
-                SelectionContainer {
-                    Text(
-                        text = code,
-                        fontSize = EssenciaTypeSizes.caption,
-                        color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                Text(
-                    "This code contains your vault key. Only share it with devices you intend to pair.",
-                    fontSize = EssenciaTypeSizes.caption,
-                    color = colors.textSecondary,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaButton(
-                    label = "Copy pairing code",
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = {
-                        // Sensitive clip (2026-12-22 security): the ESSA2
-                        // code carries the vault key, so the copy is
-                        // flagged IS_SENSITIVE and never lands in a preview.
-                        val copied = ClipboardWriter.writeSensitiveText(context, code)
-                        message = if (copied) {
-                            "Pairing code copied — compare fingerprints on both devices before trusting the pair."
-                        } else {
-                            "Pairing code not copied. Compare fingerprints on both devices before trusting the pair."
-                        }
-                        messageIsError = !copied
-                    },
-                )
-            } else {
-                Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textSecondary)
-            }
-        }
-    }
+    PairingQrRevealSheet(
+        qrModalState = qrModalState,
+        qrBitmap = qrBitmap,
+    )
+    PairingFingerprintRevealSheet(
+        fingerprintModalState = fingerprintModalState,
+        fingerprint = fingerprint,
+        pairingCode = pairingCode,
+        clipboard = clipboard,
+        context = context,
+        messageState = messageState,
+        messageIsErrorState = messageIsErrorState,
+    )
 
     pending?.let { candidate ->
         // Both sides hold data under different vaults: the user

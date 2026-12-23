@@ -231,7 +231,10 @@ class ArchitectureRulesTest {
     fun pairingSecretSheetsSetSecureFlagOnDialogWindow() {
         val sourcesDir = locateSourcesDir()
             ?: error("could not locate android sources")
-        val pairing = File(sourcesDir, "pairing/PairingScreen.kt")
+        // Wave 2 split (2026-12-23): both reveal sheets moved to
+        // PairingSecretSheets.kt; the secure = true guards stay pinned
+        // there (PairingScreen keeps the screen-level SecureScreenEffect).
+        val pairing = File(sourcesDir, "pairing/PairingSecretSheets.kt")
         val text = pairing.readText()
         assertTrue(
             "QR reveal sheet must set secure = true so FLAG_SECURE applies to its Dialog window",

@@ -1,31 +1,20 @@
 package dev.essencia.mobile
 
 import android.Manifest
-import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
@@ -38,21 +27,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.content.Intent
 import androidx.core.content.ContextCompat
-import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.AppToastHost
 import dev.essencia.mobile.components.EssenciaBackHeader
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.TabSwipeContainer
@@ -62,14 +44,8 @@ import dev.essencia.mobile.components.EssenciaDestination
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
-import dev.essencia.mobile.capture.ClipboardKind
-import dev.essencia.mobile.capture.clipboardPreviewDisplay
-import dev.essencia.mobile.home.CaptureProcessor
 import dev.essencia.mobile.home.DiscardedImageStore
 import dev.essencia.mobile.home.ForYouScreen
-import dev.essencia.mobile.home.LiteRtDriverHolder
-import dev.essencia.mobile.home.formatElapsed
 import dev.essencia.mobile.home.rememberCaptureProcessor
 import dev.essencia.mobile.library.CaptureInspectorSheet
 import dev.essencia.mobile.library.LibraryScreen
@@ -78,28 +54,19 @@ import dev.essencia.mobile.library.taskWithClearedDue
 import dev.essencia.mobile.library.taskWithManualDue
 import dev.essencia.mobile.localapi.LocalApiService
 import dev.essencia.mobile.localapi.LocalApiStateHolder
-import dev.essencia.mobile.models.EngineConfig
-import dev.essencia.mobile.models.EngineConfigStore
-import dev.essencia.mobile.models.InferenceEngine
-import dev.essencia.mobile.models.LiteRtImport
 import dev.essencia.mobile.models.ModelCatalog
-import dev.essencia.mobile.models.ModelRegistry
-import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.ModelsController
-import dev.essencia.mobile.models.NativeCpuGate
 import dev.essencia.mobile.onboarding.OnboardingScreen
 import dev.essencia.mobile.onboarding.OnboardingStep
 import dev.essencia.mobile.onboarding.OnboardingStore
 import dev.essencia.mobile.onboarding.shouldShowOnboarding
 import dev.essencia.mobile.onboarding.shouldStopUnusedMcpOnExit
 import dev.essencia.mobile.pairing.PairingScreen
-import dev.essencia.mobile.search.AskVaultBackend
+import dev.essencia.mobile.search.AskIndexerHolder
 import dev.essencia.mobile.search.AskVaultController
 import dev.essencia.mobile.search.AskVaultPhase
 import dev.essencia.mobile.search.AskVaultView
-import dev.essencia.mobile.search.AskTurn
-import dev.essencia.mobile.search.askCaptureContextText
-import dev.essencia.mobile.search.askTaskDueText
+import dev.essencia.mobile.search.CoreAskVaultBackend
 import dev.essencia.mobile.search.CoreEmbeddingBackend
 import dev.essencia.mobile.search.EmbeddingIndexer
 import dev.essencia.mobile.search.SearchScreen
@@ -109,26 +76,14 @@ import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.sync.SyncService
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
-import dev.essencia.mobile.theme.EssenciaTypeSizes
 import dev.essencia.mobile.trash.TrashScreen
-import uniffi.essencia_core.CaptureFfi
-import uniffi.essencia_core.CoreHandle
-import uniffi.essencia_core.TaskFfi
-import uniffi.essencia_mobile.AskCaptureContextFfi
-import uniffi.essencia_mobile.AskRuntimeConfigFfi
-import uniffi.essencia_mobile.AskTaskContextFfi
-import uniffi.essencia_mobile.AskTokenCallback
-import uniffi.essencia_mobile.AskTurnFfi
-import uniffi.essencia_mobile.buildAskPrompt
 import uniffi.essencia_mobile.hasTemporalHint
-import uniffi.essencia_mobile.streamAskLlama
 import uniffi.essencia_mobile.unloadEmbeddingEngine
 import java.io.File
 import java.time.LocalDateTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /**
@@ -777,65 +732,12 @@ internal fun EssenciaScaffoldScreen(
                 ),
         ) {
         // No app/device header (ADR-0018): content starts at the top;
-        // banners and recording chrome follow when active.
-        // Scaffold errors/notices float as the global toast
-        // (2026-12-15, ADR-0068 semantics preserved): pinned until
-        // dismissed, Dismiss clears the underlying state. Error
-        // keeps precedence over notice, as the inline banner did.
-        val scaffoldToast = session.startupError ?: processor.error ?: processor.notice
-        LaunchedEffect(scaffoldToast) {
-            if (scaffoldToast != null) {
-                AppToasts.show(scaffoldToast) {
-                    session.startupError = null
-                    processor.error = null
-                    processor.notice = null
-                }
-            }
-        }
+        // banners and recording chrome follow when active (the toast,
+        // recording chrome, clipboard card, and LiteRT fallback banner
+        // live in ScaffoldBanners.kt).
+        ScaffoldNoticeToast(session = session, processor = processor)
+        ScaffoldRecordChrome(processor = processor)
 
-        // Hotkey voice recording chrome (ADR-0012/0017): recording is
-        // scaffold-owned, so its dot + timer + Stop render on every tab
-        // while active — there is no in-app capture UI to host them.
-        if (processor.recording) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // Signal Red dot: reserved for live recording (design §0.2).
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = EssenciaSpacing.sm)
-                        .size(EssenciaSpacing.sm)
-                        .clip(CircleShape)
-                        .background(colors.error),
-                )
-                Text(
-                    text = formatElapsed(
-                        processor.recordingElapsedMs,
-                    ),
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.body,
-                    fontFamily = FontFamily.Monospace,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
-                EssenciaButton(
-                    label = "Stop",
-                    modifier = Modifier.padding(start = EssenciaSpacing.sm),
-                    variant = EssenciaButtonVariant.Primary,
-                    onClick = { processor.stopRecording() },
-                )
-            }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        }
-
-        // Experimental LiteRT-LM failure (2026-12-19): the notice +
-        // one-tap fallback back to llama.cpp (Stable) float in the
-        // bottom overlay above the dock (2026-12-22 maintainer
-        // request) — dismissible, with the fallback button inside
-        // the same banner, never inline in content.
-
-        // Clipboard suggestion (ADR-0089): the foreground probe
-        // found copied content on opening Essencia. Scaffold-level
-        // (like the recording chrome), so it offers capture on
-        // whichever tab the user lands on; Capture/Dismiss own
-        // the handled-state dedup in the processor.
         // One tab's content (extracted so the finger-tracking
         // transition below can mount the outgoing and incoming
         // tabs side by side). The inspector sheet below stays
@@ -1183,367 +1085,9 @@ internal fun EssenciaScaffoldScreen(
         // Floating bottom overlay (2026-12-15): clipboard card +
         // global toast stacked just above the dock — every banner/
         // toast in the app floats here, never inline in content.
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(
-                    start = EssenciaSpacing.md,
-                    end = EssenciaSpacing.md,
-                    bottom = EssenciaSpacing.xxxl + EssenciaSpacing.md,
-                ),
-            verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-        ) {
-            val suggestion = processor.clipboardSuggestion
-            AnimatedVisibility(
-                visible = suggestion != null,
-                enter = fadeIn() +
-                    slideInVertically { it / 2 },
-                exit = fadeOut() +
-                    slideOutVertically { it / 2 },
-            ) {
-                suggestion?.let { suggestion ->
-                    // Clipboard card (ADR-0089): no section label
-                    // (2026-12-15); Capture & Process is the one
-                    // documented unequal-pair exception — Execute
-                    // yellow at 1.5 weight, Dismiss ghost smaller.
-                    EssenciaCard(padding = EssenciaSpacing.md) {
-                        SelectionContainer {
-                            Text(
-                                text = when (suggestion.kind) {
-                                    ClipboardKind.TEXT ->
-                                        clipboardPreviewDisplay(suggestion.text.orEmpty())
-                                    ClipboardKind.IMAGE -> "Copied image"
-                                },
-                                color = colors.textPrimary,
-                                fontSize = EssenciaTypeSizes.small,
-                                fontFamily = FontFamily.Monospace,
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
-                        ) {
-                            EssenciaButton(
-                                label = "Capture & Process",
-                                modifier = Modifier.weight(1.5f),
-                                variant = EssenciaButtonVariant.Execute,
-                                onClick = { processor.captureClipboardSuggestion() },
-                            )
-                            EssenciaButton(
-                                label = "Close",
-                                modifier = Modifier.weight(1f),
-                                variant = EssenciaButtonVariant.Ghost,
-                                onClick = { processor.dismissClipboardSuggestion() },
-                            )
-                        }
-                    }
-                }
-            }
-            processor.engineFallbackNotice?.let { fallbackNotice ->
-                // Side-by-side text actions (2026-12-22 maintainer
-                // spec): llama.cpp wider (weight 1.5), the close
-                // action thinner (1.0) — the documented unequal-pair
-                // exception, mirroring the clipboard card. The
-                // banner's × is replaced by the text button.
-                EssenciaBanner(
-                    message = fallbackNotice,
-                    tone = EssenciaBannerTone.Error,
-                    action = {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
-                        ) {
-                            EssenciaButton(
-                                label = "Use llama.cpp (Stable)",
-                                modifier = Modifier.weight(1.5f),
-                                variant = EssenciaButtonVariant.Primary,
-                                onClick = { processor.fallbackToStableEngine() },
-                            )
-                            EssenciaButton(
-                                label = "Close",
-                                modifier = Modifier.weight(1f),
-                                variant = EssenciaButtonVariant.Ghost,
-                                onClick = { processor.engineFallbackNotice = null },
-                            )
-                        }
-                    },
-                )
-            }
-            AppToastHost()
-        }
-    }
-}
-
-/** Single-slot holder breaking the scaffold's Ask controller ↔ indexer
- *  construction cycle: the indexer's busy gate reads the controller
- *  (created first), the Ask backend's retrieval reads the indexer
- *  (wired immediately after). Retrieval only ever runs on a user
- *  action, long after both are set. */
-private class AskIndexerHolder {
-    @Volatile
-    var indexer: EmbeddingIndexer? = null
-}
-
-/** Prompt-budget mirror of the Rust `essencia_inference::ask`
- *  `ASK_CONTEXT_CHARS_LITE` / `ASK_CONTEXT_CHARS_STANDARD` (3,600 /
- *  6,400 chars ≈ the 900 / 1,600 context-token budgets of ADR-0109 §5)
- *  — change both together. */
-private const val ASK_CONTEXT_CHARS_LITE = 3_600
-private const val ASK_CONTEXT_CHARS_STANDARD = 6_400
-
-/** Invariant (ADR-0109 §4): bounded honest wait behind in-flight
- *  capture processing — 60 s ceiling, 250 ms poll. */
-private const val ASK_PROCESSING_WAIT_NANOS = 60_000_000_000L
-private const val ASK_PROCESSING_WAIT_POLL_MS = 250L
-
-/** Production [AskVaultBackend] (ADR-0109 §5, phase 5): hybrid/FTS
- *  retrieval through [EmbeddingIndexer] plus core task search, the pure
- *  Rust prompt budgeter ([buildAskPrompt]), calibrated llama.cpp
- *  streaming ([streamAskLlama] with bench-derived [AskRuntimeConfigFfi]
- *  threads), and the process-scoped LiteRT-LM driver
- *  ([CaptureProcessor.streamAskTurn]) for the experimental engine. Every
- *  method is blocking and runs on the controller's IO dispatcher;
- *  failures propagate honestly (never a fabricated answer) into the
- *  controller's Failed phase. */
-class CoreAskVaultBackend(
-    private val context: Context,
-    private val getHandle: () -> CoreHandle?,
-    private val processor: CaptureProcessor,
-    private val indexer: () -> EmbeddingIndexer?,
-    /** Trashed capture ids (review bug 3): tasks whose source capture
-      *  is in Trash never surface in Ask retrieval — the same rule as
-      *  the Search TASKS list. Read from the backend's IO worker (the
-      *  scaffold wires the live session set; snapshot reads are
-      *  thread-safe, like the indexer's busy gates). */
-    private val getTrashedCaptureIds: () -> Set<String>,
-) : AskVaultBackend {
-
-    private val modelsDir: File get() = File(context.filesDir, "models")
-
-    /** True when a text model is installed for grounded generation: the
-     *  active LiteRT bundle on disk for the experimental engine, else a
-     *  resolved (CPU-gate-accepted) GGUF text model — the same
-     *  resolution rules [CaptureProcessor.resolveSelection] applies. */
-    override val hasModel: Boolean
-        get() {
-            val engineConfig = EngineConfigStore.load(context)
-            return if (engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL) {
-                LiteRtImport.activeModelFile(
-                    modelsDir,
-                    engineConfig.activeLiteRtPresetId,
-                ) != null
-            } else {
-                ModelRegistry(context).resolvedModelPath(ModelTask.TEXT) != null &&
-                    NativeCpuGate.deviceSupported()
-            }
-        }
-
-    /** Hybrid retrieval with the indexer's own idle/busy gating: the
-     *  embedder never competes with the generation engine this same turn
-     *  is about to load (ADR-0109 §4 RAM handoff). */
-    override fun searchCaptures(question: String, limit: Int): List<CaptureFfi> {
-        val indexer = indexer() ?: error("ask indexer is not wired")
-        // The controller invokes backends on its IO dispatcher; bridging
-        // the suspend search here blocks only that worker (the indexer's
-        // blocking legs hop to the shared IO pool on their own).
-        // `allowDuringAsk = true`: retrieval runs BEFORE generation and
-        // `unloadEmbeddingEngine()`, so the controller's Generating phase
-        // must not downgrade its own hybrid search to plain FTS5.
-        return runBlocking {
-            indexer.searchHybridOrFts(question, limit.toUInt(), allowDuringAsk = true)
-        }
-    }
-
-    override fun searchTasks(question: String, limit: Int): List<TaskFfi> {
-        val trashed = getTrashedCaptureIds()
-        return requireNotNull(getHandle()) { "workspace is not open" }
-            .searchTasks(question, limit.toUInt())
-            // Invariant: a task whose source capture is trashed is
-            // hidden everywhere else — Ask retrieval hides it too.
-            .filter { it.captureId == null || it.captureId !in trashed }
-    }
-
-    override fun listUpcomingTasks(limit: Int): List<TaskFfi> {
-        val trashed = getTrashedCaptureIds()
-        return requireNotNull(getHandle()) { "workspace is not open" }
-            .listTasks((limit * 10).coerceAtLeast(50).toUInt())
-            .filter { it.status != "completed" }
-            .filter { it.captureId == null || it.captureId !in trashed }
-            .sortedWith(
-                compareBy<TaskFfi>(
-                    { it.dueAt == null },
-                    { it.dueAt ?: "" },
-                ),
-            )
-            .take(limit)
-    }
-
-    /** RAM handoff (ADR-0011/0109 §4): drop the resident embedder before
-     *  the generation engine loads. Never fails (no-op in pure builds). */
-    override fun unloadEmbeddingEngine() {
-        // Fully qualified: the unqualified name would resolve to this
-        // very member (infinite recursion).
-        uniffi.essencia_mobile.unloadEmbeddingEngine()
-    }
-
-    override fun generateStream(
-        question: String,
-        captures: List<CaptureFfi>,
-        tasks: List<TaskFfi>,
-        turns: List<AskTurn>,
-        cancelFlag: () -> Boolean,
-        onToken: (String) -> Boolean,
-        onBusyWait: (Boolean) -> Unit,
-    ): String {
-        val registry = ModelRegistry(context)
-        val engineConfig = EngineConfigStore.load(context)
-        val prompt = buildAskPrompt(
-            question = question,
-            captures = captures.map { capture ->
-                AskCaptureContextFfi(
-                    title = capture.title,
-                    // Created-at stamp, date only — the block's
-                    // "(date)" parenthetical (ADR-0109 §5).
-                    date = capture.createdAt?.take(10),
-                    // Full distinct summary/body/transcript/caption text
-                    // (Rust caps each block inside build_ask_prompt) so
-                    // dates/times/details aren't dropped behind summary.
-                    text = askCaptureContextText(capture),
-                )
-            },
-            tasks = tasks.map { task ->
-                AskTaskContextFfi(
-                    title = task.title,
-                    // Invariant: the full due stamp (date + time for
-                    // timed dues, date-only for all-day) — the date-only
-                    // `dueAt?.take(10)` dropped the time of day.
-                    due = askTaskDueText(task).ifEmpty { null },
-                )
-            },
-            turns = turns.map { turn ->
-                AskTurnFfi(question = turn.question, answer = turn.answer)
-            },
-            maxContextChars = askContextBudget(engineConfig, registry).toUInt(),
+        ScaffoldFloatingBanners(
+            processor = processor,
+            modifier = Modifier.align(Alignment.BottomCenter),
         )
-        // One engine at a time (ADR-0109 §4, review bug 4): a capture
-        // process owns the llama.cpp engines while it runs — wait it out
-        // honestly (bounded + cancellable; the turn card shows the busy
-        // line) instead of stacking a second context on the same
-        // RAM/CPU.
-        if (!awaitCaptureProcessingIdle(cancelFlag, onBusyWait)) return ""
-        // From here the turn holds the generation engine: the
-        // auto-process queue waits behind it and the 120 s idle unload
-        // never drops a streaming engine.
-        processor.beginAskTurn()
-        try {
-            return if (engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL) {
-                // Experimental engine: the process-scoped LiteRT-LM driver
-                // (self-contained RAM handoff inside the processor).
-                processor.streamAskTurn(
-                    systemPrompt = prompt.systemPrompt,
-                    userText = prompt.userPrompt,
-                    maxTokens = engineConfig.maxTokens,
-                    temperature = engineConfig.temperature,
-                    // llama.cpp's default sampling top-k: the driver enables
-                    // sampling only when topK > 1 (extraction stays greedy).
-                    topK = 40,
-                    cancelFlag = cancelFlag,
-                    onToken = onToken,
-                )
-            } else {
-                val textModelPath = registry.resolvedModelPath(ModelTask.TEXT)
-                    ?: error("text model file is missing")
-                // RAM honesty (ADR-0011/0109 §4): drop the experimental
-                // engine synchronously on this IO worker before the
-                // llama.cpp context loads — guarantees Gemma 4 E2B (~2 GB)
-                // is freed before llama.cpp allocates (idempotent no-op
-                // when nothing is resident).
-                LiteRtDriverHolder.releaseNow()
-                // Renamed local: inside the callback object an unqualified
-                // `onToken(piece)` would resolve to the member itself
-                // (members shadow the enclosing parameter) and recurse.
-                val pushToken: (String) -> Boolean = onToken
-                streamAskLlama(
-                    modelPath = textModelPath,
-                    systemPrompt = prompt.systemPrompt,
-                    userPrompt = prompt.userPrompt,
-                    config = AskRuntimeConfigFfi(
-                        // Bench-calibrated thread counts (0 falls back to
-                        // the engine defaults inside Rust).
-                        threads = registry.benchThreads.toUInt(),
-                        threadsBatch = ModelRegistry.effectiveThreadsBatch(
-                            registry.benchThreads,
-                            registry.benchThreadsBatch,
-                        ).toUInt(),
-                        nCtx = engineConfig.contextTokens.toUInt(),
-                        maxTokens = engineConfig.maxTokens.toUInt(),
-                        temperature = engineConfig.temperature,
-                    ),
-                    callback = object : AskTokenCallback {
-                        // Engine thread → the controller's lock-guarded
-                        // accumulator; never block inside.
-                        override fun onToken(piece: String): Boolean = pushToken(piece)
-                    },
-                )
-            }
-        } finally {
-            // Invariant: re-arm the 120 s idle unload after the
-            // turn and hand the auto-process queue its drain back.
-            processor.endAskTurn()
-        }
-    }
-
-    /** Bounded honest wait behind in-flight capture processing
-      *  (ADR-0109 §4, review bug 4): polls the processor's gate every
-      *  [ASK_PROCESSING_WAIT_POLL_MS] up to [ASK_PROCESSING_WAIT_NANOS],
-      *  reporting the busy state through [onBusyWait] and honouring
-      *  [cancelFlag]; an exhausted wait throws an honest error instead
-      *  of stacking a second engine on the same RAM/CPU.
-      *  [CaptureProcessor.processingNoteId] is Compose state — read from
-      *  this worker exactly like the indexer's busy gates (snapshot
-      *  reads are thread-safe). */
-    private fun awaitCaptureProcessingIdle(
-        cancelFlag: () -> Boolean,
-        onBusyWait: (Boolean) -> Unit,
-    ): Boolean {
-        val deadline = System.nanoTime() + ASK_PROCESSING_WAIT_NANOS
-        var waiting = false
-        try {
-            while (processor.processingNoteId != null) {
-                if (cancelFlag()) return false
-                if (!waiting) {
-                    waiting = true
-                    onBusyWait(true)
-                }
-                if (System.nanoTime() >= deadline) {
-                    throw IllegalStateException(
-                        "Capture processing is still running — ask again once it finishes.",
-                    )
-                }
-                Thread.sleep(ASK_PROCESSING_WAIT_POLL_MS)
-            }
-            // A stop that landed during the wait must not load an engine
-            // for an answer that is already cancelled.
-            return !cancelFlag()
-        } finally {
-            if (waiting) onBusyWait(false)
-        }
-    }
-
-    /** ADR-0109 §5 budget: the Lite pack gets the Lite budget;
-     *  Standard and the experimental Gemma bundle get the Standard one.
-     *  The Lite gate rides [ModelRegistry.isReasoningAllowed] — the
-     *  architecture rule forbids direct Lite-pack checks outside the
-     *  registry. */
-    private fun askContextBudget(
-        engineConfig: EngineConfig,
-        registry: ModelRegistry,
-    ): Int = when {
-        engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL ->
-            ASK_CONTEXT_CHARS_STANDARD
-        !registry.isReasoningAllowed() -> ASK_CONTEXT_CHARS_LITE
-        else -> ASK_CONTEXT_CHARS_STANDARD
     }
 }

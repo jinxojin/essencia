@@ -4,8 +4,6 @@ import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,13 +22,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -44,15 +36,10 @@ import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaChevronToggle
 import dev.essencia.mobile.components.EssenciaDivider
-import dev.essencia.mobile.components.EssenciaPill
-import dev.essencia.mobile.components.EssenciaPillRow
-import dev.essencia.mobile.components.EssenciaProgressBar
-import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.home.LiteRtProbeResult
 import dev.essencia.mobile.home.formatLiteRtEngineCheck
 import dev.essencia.mobile.models.CatalogModel
 import dev.essencia.mobile.models.CustomModelKind
-import dev.essencia.mobile.models.EngineConfig
 import dev.essencia.mobile.models.EngineConfigStore
 import dev.essencia.mobile.models.LiteRtImport
 import dev.essencia.mobile.models.LiteRtPreset
@@ -175,143 +162,6 @@ internal fun SettingsLocalAiPage(
 // ---------------------------------------------------------------------
 // Card 1 — Active model (tier picker)
 // ---------------------------------------------------------------------
-
-/** One selectable tier/file row: name + mono meta + description left.
- *  Inactive + installed rows carry a Use action plus a quiet trailing
- *  muted delete icon; the active installed row keeps only its calm
- *  checkmark + delete icon (never a loud destructive pill); a row
- *  that is not downloaded shows Download instead. While its download
- *  runs, the action becomes an honest progress readout + Cancel. */
-@Composable
-private fun TierRow(
-    name: String,
-    meta: String,
-    description: String,
-    selected: Boolean,
-    actionLabel: String,
-    actionVariant: EssenciaButtonVariant,
-    actionEnabled: Boolean,
-    onAction: () -> Unit,
-    onDelete: (() -> Unit)? = null,
-    deleteDescription: String = "Delete",
-    showAction: Boolean = true,
-) {
-    val colors = EssenciaTheme.colors
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    name,
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.body,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    softWrap = true,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (selected) {
-                    Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                    Icon(
-                        painter = painterResource(dev.essencia.mobile.R.drawable.ic_check),
-                        contentDescription = "Active",
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(EssenciaSpacing.lg),
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            Text(
-                meta,
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.caption,
-                fontFamily = FontFamily.Monospace,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (description.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                Text(
-                    description,
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        if (onDelete != null) {
-            // Quiet trailing delete (48dp target, muted tint) — the
-            // active row keeps its calm checkmark, never a red pill.
-            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-            Box(
-                modifier = Modifier
-                    .size(EssenciaSpacing.xxl)
-                    .clip(CircleShape)
-                    .clickable(enabled = actionEnabled, onClick = onDelete)
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = deleteDescription
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(dev.essencia.mobile.R.drawable.ic_delete),
-                    contentDescription = null,
-                    tint = colors.textMuted,
-                    modifier = Modifier.size(EssenciaSpacing.lg),
-                )
-            }
-        }
-        if (showAction || onDelete == null) {
-            Spacer(
-                modifier = Modifier.width(
-                    if (onDelete != null) EssenciaSpacing.sm else EssenciaSpacing.md,
-                ),
-            )
-            EssenciaButton(
-                label = actionLabel,
-                variant = actionVariant,
-                enabled = actionEnabled,
-                onClick = onAction,
-            )
-        }
-    }
-}
-
-/** Honest in-flight download chrome: real percentage + progress
- *  hairline + Cancel (the retired pack-row pattern). */
-@Composable
-private fun DownloadProgressRow(
-    progress: Float,
-    onCancel: () -> Unit,
-) {
-    val colors = EssenciaTheme.colors
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            "Downloading… ${(progress * 100).toInt()}%",
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-            fontFamily = FontFamily.Monospace,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaProgressBar(progress = progress)
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaButton(
-            label = "Cancel",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Ghost,
-            onClick = onCancel,
-        )
-    }
-}
 
 @Composable
 private fun ActiveModelCard(
@@ -916,265 +766,9 @@ private fun EngineCheckCard(
     }
 }
 
-/** Collapsed-by-default chevron toggle (48dp target) with a mono
- *  status readout — the pack-box/imported-files pattern. */
-@Composable
-private fun DetailsToggleRow(
-    expanded: Boolean,
-    status: String,
-    onToggle: () -> Unit,
-) {
-    val colors = EssenciaTheme.colors
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            "Details",
-            color = colors.textPrimary,
-            fontSize = EssenciaTypeSizes.body,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            status,
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.caption,
-            fontFamily = FontFamily.Monospace,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-        )
-        EssenciaChevronToggle(
-            expanded = expanded,
-            contentDescription = if (expanded) {
-                "Hide details"
-            } else {
-                "Show details"
-            },
-            onToggle = onToggle,
-        )
-    }
-}
-
-/**
- * Basic engine tuning (ADR-0084/0085) inside the Details section:
- * extra prompt instructions, context size, reply length, reasoning,
- * and temperature. All default to the values the engine already used
- * ("Automatic"). Performance (threads/backend) stays with the Run
- * check action above.
- */
-@Composable
-private fun EngineConfigurationSection(
-    activeConfigKey: String,
-    update: (EngineConfig) -> Unit,
-) {
-    val colors = EssenciaTheme.colors
-    val context = LocalContext.current.applicationContext
-    var config by remember { mutableStateOf(EngineConfigStore.load(context)) }
-
-    fun apply(next: EngineConfig) {
-        config = next
-        update(next)
-    }
-
-    Text(
-        "Configure on-device model parameters. Automatic defaults " +
-            "work for most tasks.",
-        color = colors.textSecondary,
-        fontSize = EssenciaTypeSizes.small,
-    )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-    SettingsCardTitle("Extra instructions")
-    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-    Text(
-        "Append custom rules to the built-in prompt without " +
-            "changing the output format. Example: prefer short " +
-            "titles.",
-        color = colors.textSecondary,
-        fontSize = EssenciaTypeSizes.small,
-    )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EssenciaTextField(
-        value = config.extraInstructions,
-        onValueChange = { raw ->
-            // Draft sanitizing while typing (no trim): trimming the
-            // keystroke ate trailing spaces/newlines (field-reported
-            // 2026-12-15); the persisted save still trims.
-            apply(
-                config.copy(
-                    extraInstructions = EngineConfig
-                        .sanitizeExtraInstructionsDraft(raw),
-                ),
-            )
-        },
-        placeholder = "Optional — e.g. Prefer short titles",
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EssenciaDivider()
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EngineChoiceRow(
-        title = "Context size",
-        description = "Set the maximum input tokens per run. Auto " +
-            "(4,096) fits standard captures; larger values use more " +
-            "memory and time.",
-        options = EngineConfig.CONTEXT_OPTIONS,
-        labels = listOf("Auto", "8,192", "16,384"),
-        selected = config.contextTokens,
-        onSelect = { apply(config.copy(contextTokens = it)) },
-    )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EssenciaDivider()
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EngineChoiceRow(
-        title = "Reply length",
-        description = "Set the maximum output tokens per reply. " +
-            "Auto (1,024) fits summaries and tasks; larger values " +
-            "allow longer replies.",
-        options = EngineConfig.MAX_TOKEN_OPTIONS,
-        labels = listOf("512", "Auto", "2,048"),
-        selected = config.maxTokens,
-        onSelect = { apply(config.copy(maxTokens = it)) },
-    )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EssenciaDivider()
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    // Re-read whenever the active model config changed: switching
-    // tiers must flip this row in the same frame (the scaffold-hoisted
-    // controller moves this key on every config switch).
-    val reasoningAllowed = remember(activeConfigKey) {
-        ModelRegistry(context).isReasoningAllowed()
-    }
-    if (!reasoningAllowed) {
-        SettingsCardTitle("Reasoning")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        Text(
-            "Disabled for the Lite (0.8B) pack.",
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-        )
-    } else {
-        SettingsSwitchSection(
-            title = "Reasoning",
-            description = "Run brief reasoning before JSON output. " +
-                "Off by default to reduce battery use and latency.",
-            checked = config.enableReasoning,
-            onCheckedChange = { enabled ->
-                apply(config.copy(enableReasoning = enabled))
-            },
-        )
-    }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EssenciaDivider()
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EngineChoiceRow(
-        title = "Temperature",
-        description = "Control output randomness. Use 0.1 for " +
-            "consistent titles and tasks, 0.3 for balanced output, " +
-            "or 0.6 for varied wording.",
-        options = EngineConfig.TEMPERATURE_OPTIONS,
-        labels = listOf("0.1", "0.3", "0.6"),
-        selected = config.temperature,
-        onSelect = { apply(config.copy(temperature = it)) },
-    )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    Text(
-        "Run check selects the thread count and backend for this " +
-            "device and model.",
-        color = colors.textSecondary,
-        fontSize = EssenciaTypeSizes.caption,
-    )
-    if (config != EngineConfig()) {
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaButton(
-            modifier = Modifier.fillMaxWidth(),
-            label = "Reset to defaults",
-            variant = EssenciaButtonVariant.Ghost,
-            onClick = {
-                EngineConfigStore.reset(context)
-                config = EngineConfig()
-            },
-        )
-    }
-}
-
-@Composable
-private fun <T> EngineChoiceRow(
-    title: String,
-    description: String,
-    options: List<T>,
-    labels: List<String>,
-    selected: T,
-    onSelect: (T) -> Unit,
-) {
-    val colors = EssenciaTheme.colors
-    SettingsCardTitle(title)
-    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-    Text(
-        description,
-        color = colors.textSecondary,
-        fontSize = EssenciaTypeSizes.small,
-    )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EssenciaPillRow(modifier = Modifier.fillMaxWidth()) {
-        options.forEachIndexed { index, option ->
-            EssenciaPill(
-                label = labels.getOrElse(index) { option.toString() },
-                selected = selected == option,
-                modifier = Modifier.weight(1f),
-                onClick = { onSelect(option) },
-            )
-        }
-    }
-}
-
 // ---------------------------------------------------------------------
 // Card 5 — Custom import & storage
 // ---------------------------------------------------------------------
-
-/** Imported-file row for the expandable list: name + mono meta left,
- *  Remove/Remove-file trailing (two-tier sheet for GGUF/.bin). */
-@Composable
-private fun ImportedFileRow(
-    name: String,
-    meta: String,
-    removeLabel: String,
-    onRemove: () -> Unit,
-) {
-    val colors = EssenciaTheme.colors
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                name,
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            Text(
-                meta,
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.caption,
-                fontFamily = FontFamily.Monospace,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-        EssenciaButton(
-            label = removeLabel,
-            variant = EssenciaButtonVariant.Destructive,
-            onClick = onRemove,
-        )
-    }
-}
 
 @Composable
 private fun CustomImportCard(

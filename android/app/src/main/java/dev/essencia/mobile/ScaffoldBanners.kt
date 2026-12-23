@@ -1,0 +1,205 @@
+package dev.essencia.mobile
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import dev.essencia.mobile.components.AppToastHost
+import dev.essencia.mobile.components.AppToasts
+import dev.essencia.mobile.components.EssenciaBanner
+import dev.essencia.mobile.components.EssenciaBannerTone
+import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.capture.ClipboardKind
+import dev.essencia.mobile.capture.clipboardPreviewDisplay
+import dev.essencia.mobile.home.CaptureProcessor
+import dev.essencia.mobile.home.formatElapsed
+import dev.essencia.mobile.theme.EssenciaSpacing
+import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.EssenciaTypeSizes
+
+/** Scaffold errors/notices float as the global toast
+ *  (2026-12-15, ADR-0068 semantics preserved): pinned until
+ *  dismissed, Dismiss clears the underlying state. Error
+ *  keeps precedence over notice, as the inline banner did. */
+@Composable
+internal fun ScaffoldNoticeToast(session: WorkspaceSession, processor: CaptureProcessor) {
+    val scaffoldToast = session.startupError ?: processor.error ?: processor.notice
+    LaunchedEffect(scaffoldToast) {
+        if (scaffoldToast != null) {
+            AppToasts.show(scaffoldToast) {
+                session.startupError = null
+                processor.error = null
+                processor.notice = null
+            }
+        }
+    }
+}
+
+/** Hotkey voice recording chrome (ADR-0012/0017): recording is
+ *  scaffold-owned, so its dot + timer + Stop render on every tab
+ *  while active — there is no in-app capture UI to host them. */
+@Composable
+internal fun ScaffoldRecordChrome(processor: CaptureProcessor) {
+    val colors = EssenciaTheme.colors
+    if (processor.recording) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // Signal Red dot: reserved for live recording (design §0.2).
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = EssenciaSpacing.sm)
+                    .size(EssenciaSpacing.sm)
+                    .clip(CircleShape)
+                    .background(colors.error),
+            )
+            Text(
+                text = formatElapsed(
+                    processor.recordingElapsedMs,
+                ),
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+            EssenciaButton(
+                label = "Stop",
+                modifier = Modifier.padding(start = EssenciaSpacing.sm),
+                variant = EssenciaButtonVariant.Primary,
+                onClick = { processor.stopRecording() },
+            )
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+    }
+}
+
+/** Floating bottom overlay (2026-12-15): clipboard card +
+ *  global toast stacked just above the dock — every banner/
+ *  toast in the app floats here, never inline in content. */
+@Composable
+internal fun ScaffoldFloatingBanners(
+    processor: CaptureProcessor,
+    modifier: Modifier = Modifier,
+) {
+    val colors = EssenciaTheme.colors
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(
+                start = EssenciaSpacing.md,
+                end = EssenciaSpacing.md,
+                bottom = EssenciaSpacing.xxxl + EssenciaSpacing.md,
+            ),
+        verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+    ) {
+        // Clipboard suggestion (ADR-0089): the foreground probe
+        // found copied content on opening Essencia. Scaffold-level
+        // (like the recording chrome), so it offers capture on
+        // whichever tab the user lands on; Capture/Dismiss own
+        // the handled-state dedup in the processor.
+        val suggestion = processor.clipboardSuggestion
+        AnimatedVisibility(
+            visible = suggestion != null,
+            enter = fadeIn() +
+                slideInVertically { it / 2 },
+            exit = fadeOut() +
+                slideOutVertically { it / 2 },
+        ) {
+            suggestion?.let { suggestion ->
+                // Clipboard card (ADR-0089): no section label
+                // (2026-12-15); Capture & Process is the one
+                // documented unequal-pair exception — Execute
+                // yellow at 1.5 weight, Dismiss ghost smaller.
+                EssenciaCard(padding = EssenciaSpacing.md) {
+                    SelectionContainer {
+                        Text(
+                            text = when (suggestion.kind) {
+                                ClipboardKind.TEXT ->
+                                    clipboardPreviewDisplay(suggestion.text.orEmpty())
+                                ClipboardKind.IMAGE -> "Copied image"
+                            },
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.small,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                    ) {
+                        EssenciaButton(
+                            label = "Capture & Process",
+                            modifier = Modifier.weight(1.5f),
+                            variant = EssenciaButtonVariant.Execute,
+                            onClick = { processor.captureClipboardSuggestion() },
+                        )
+                        EssenciaButton(
+                            label = "Close",
+                            modifier = Modifier.weight(1f),
+                            variant = EssenciaButtonVariant.Ghost,
+                            onClick = { processor.dismissClipboardSuggestion() },
+                        )
+                    }
+                }
+            }
+        }
+        // Experimental LiteRT-LM failure (2026-12-19): the notice +
+        // one-tap fallback back to llama.cpp (Stable) float in the
+        // bottom overlay above the dock (2026-12-22 maintainer
+        // request) — dismissible, with the fallback button inside
+        // the same banner, never inline in content.
+        processor.engineFallbackNotice?.let { fallbackNotice ->
+            // Side-by-side text actions (2026-12-22 maintainer
+            // spec): llama.cpp wider (weight 1.5), the close
+            // action thinner (1.0) — the documented unequal-pair
+            // exception, mirroring the clipboard card. The
+            // banner's × is replaced by the text button.
+            EssenciaBanner(
+                message = fallbackNotice,
+                tone = EssenciaBannerTone.Error,
+                action = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                    ) {
+                        EssenciaButton(
+                            label = "Use llama.cpp (Stable)",
+                            modifier = Modifier.weight(1.5f),
+                            variant = EssenciaButtonVariant.Primary,
+                            onClick = { processor.fallbackToStableEngine() },
+                        )
+                        EssenciaButton(
+                            label = "Close",
+                            modifier = Modifier.weight(1f),
+                            variant = EssenciaButtonVariant.Ghost,
+                            onClick = { processor.engineFallbackNotice = null },
+                        )
+                    }
+                },
+            )
+        }
+        AppToastHost()
+    }
+}

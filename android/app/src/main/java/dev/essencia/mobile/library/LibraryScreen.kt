@@ -50,10 +50,8 @@ import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaCollapsingSection
 import dev.essencia.mobile.components.EssenciaEmptyState
-import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.rememberScrollCollapseFraction
-import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.home.CaptureProcessor
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -111,14 +109,24 @@ fun LibraryScreen(
     // returns to the list. Leaving the sub-tab (or picking a
     // kind/All/Trash) clears collectionId.
     var showCollections by remember { mutableStateOf(false) }
-    var collectionId by remember { mutableStateOf<String?>(null) }
-    var showCollectionSheet by remember { mutableStateOf(false) }
-    var collectionName by remember { mutableStateOf("") }
-    var pendingDeleteCollection by remember { mutableStateOf<CollectionFfi?>(null) }
-    var pendingRenameCollection by remember { mutableStateOf<CollectionFfi?>(null) }
-    var renameName by remember { mutableStateOf("") }
+    // Sheet states ride to [LibraryCollectionSheets] (Wave 2 split);
+    // the *State handles below stay the single source of truth for
+    // the delegated properties the screen body drives.
+    val collectionIdState = remember { mutableStateOf<String?>(null) }
+    var collectionId by collectionIdState
+    val showCollectionSheetState = remember { mutableStateOf(false) }
+    var showCollectionSheet by showCollectionSheetState
+    val collectionNameState = remember { mutableStateOf("") }
+    var collectionName by collectionNameState
+    val pendingDeleteCollectionState = remember { mutableStateOf<CollectionFfi?>(null) }
+    var pendingDeleteCollection by pendingDeleteCollectionState
+    val pendingRenameCollectionState = remember { mutableStateOf<CollectionFfi?>(null) }
+    var pendingRenameCollection by pendingRenameCollectionState
+    val renameNameState = remember { mutableStateOf("") }
+    var renameName by renameNameState
     // The collection whose Markdown share sheet is open (2026-12-21).
-    var shareCollection by remember { mutableStateOf<CollectionFfi?>(null) }
+    val shareCollectionState = remember { mutableStateOf<CollectionFfi?>(null) }
+    var shareCollection by shareCollectionState
     // System Back inside the Collections sub-tab (2026-12-22 bug):
     // walking back used to exit the app because no BackHandler owned
     // the sub-tab state. First Back leaves a picked collection (back
@@ -550,138 +558,23 @@ fun LibraryScreen(
         }
     }
 
-    // New collection (ADR-0079): CREATE-ONLY sheet (2026-12-14) —
-    // name field + create. Rename/delete live on the collections
-    // list rows as swipe actions, not in this sheet.
-    if (showCollectionSheet) {
-        EssenciaModalSheet(onDismiss = { showCollectionSheet = false }) {
-            Text(
-                "New collection",
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaTextField(
-                value = collectionName,
-                onValueChange = { collectionName = it },
-                placeholder = "Collection name",
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            EssenciaButton(
-                label = "Create collection",
-                variant = EssenciaButtonVariant.Primary,
-                enabled = collectionName.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    onCreateCollection(collectionName.trim())
-                    collectionName = ""
-                    showCollectionSheet = false
-                },
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        }
-    }
-
-    pendingDeleteCollection?.let { collection ->
-        EssenciaModalSheet(onDismiss = { pendingDeleteCollection = null }) {
-            Text(
-                "Delete collection?",
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Text(
-                "\"${collection.name}\" will stop listing. Its captures stay " +
-                    "in your library untouched.",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
-            ) {
-                EssenciaButton(
-                    modifier = Modifier.weight(1f),
-                    label = "Cancel",
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = { pendingDeleteCollection = null },
-                )
-                EssenciaButton(
-                    modifier = Modifier.weight(1f),
-                    label = "Delete collection",
-                    variant = EssenciaButtonVariant.Destructive,
-                    onClick = {
-                        onDeleteCollection(collection)
-                        if (collectionId == collection.id) collectionId = null
-                        pendingDeleteCollection = null
-                        showCollectionSheet = false
-                    },
-                )
-            }
-        }
-    }
-
-    // Rename (2026-12-14): seeded with the current name; Save is
-    // enabled only for a non-blank, changed name. Core trims again
-    // and rejects blank. The manage sheet stays open underneath so
-    // the renamed row is visible once collections reload.
-    pendingRenameCollection?.let { collection ->
-        EssenciaModalSheet(onDismiss = { pendingRenameCollection = null }) {
-            Text(
-                "Rename collection",
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaTextField(
-                value = renameName,
-                onValueChange = { renameName = it },
-                placeholder = "Collection name",
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
-            ) {
-                EssenciaButton(
-                    modifier = Modifier.weight(1f),
-                    label = "Cancel",
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = { pendingRenameCollection = null },
-                )
-                EssenciaButton(
-                    modifier = Modifier.weight(1f),
-                    label = "Save name",
-                    variant = EssenciaButtonVariant.Primary,
-                    enabled = renameName.isNotBlank() &&
-                        renameName.trim() != collection.name,
-                    onClick = {
-                        onRenameCollection(collection, renameName.trim())
-                        pendingRenameCollection = null
-                    },
-                )
-            }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        }
-    }
-
-    // Collection Markdown share (2026-12-21): preview + share/save
-    // for the picked collection; text only, never media blobs.
-    shareCollection?.let { collection ->
-        CollectionShareSheet(
-            collection = collection,
-            markdown = { onShareCollectionMarkdown(collection) },
-            onDismiss = { shareCollection = null },
-        )
-    }
+    // Collections management sheets (ADR-0079): create/delete/rename
+    // + Markdown share live in [LibraryCollectionSheets] (Wave 2
+    // split). The floating New/Share buttons above open them; row
+    // swipe actions seed the delete/rename states.
+    LibraryCollectionSheets(
+        showCollectionSheetState = showCollectionSheetState,
+        collectionNameState = collectionNameState,
+        onCreateCollection = onCreateCollection,
+        pendingDeleteCollectionState = pendingDeleteCollectionState,
+        onDeleteCollection = onDeleteCollection,
+        collectionIdState = collectionIdState,
+        pendingRenameCollectionState = pendingRenameCollectionState,
+        renameNameState = renameNameState,
+        onRenameCollection = onRenameCollection,
+        shareCollectionState = shareCollectionState,
+        onShareCollectionMarkdown = onShareCollectionMarkdown,
+    )
 }
 
 /**
