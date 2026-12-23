@@ -301,11 +301,15 @@ object AppToasts {
      *  dismissing the pill also resets the source of truth.
      *  [showCopy] = false hides the Copy button (2026-12-22: copy
      *  confirmations like "Token copied" must not offer to copy the
-     *  confirmation itself); Close stays. */
+     *  confirmation itself); Close stays. [actionLabel]/[onAction]
+     *  (2026-12-23 Bucket 2) render one Primary action button
+     *  (e.g. "Undo") beside Close instead of Copy. */
     data class ToastRequest(
         val text: String,
         val onDismiss: (() -> Unit)? = null,
         val showCopy: Boolean = true,
+        val actionLabel: String? = null,
+        val onAction: (() -> Unit)? = null,
     )
 
     private val _current =
@@ -328,8 +332,14 @@ object AppToasts {
 
     // Parameter order keeps the trailing-lambda form binding to
     // [onDismiss] (every existing caller passes it as `show(text) { … }`).
-    fun show(text: String, showCopy: Boolean = true, onDismiss: (() -> Unit)? = null) {
-        _current.value = ToastRequest(text, onDismiss, showCopy)
+    fun show(
+        text: String,
+        showCopy: Boolean = true,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null,
+        onDismiss: (() -> Unit)? = null,
+    ) {
+        _current.value = ToastRequest(text, onDismiss, showCopy, actionLabel, onAction)
     }
 
     /** Hides [text] if it is still the showing message (null = any). */
@@ -347,6 +357,23 @@ object AppToasts {
         showing.onDismiss?.invoke()
     }
 
+    /** User pressed the action button (2026-12-23 Bucket 2): hide
+     *  atomically, then run the action (e.g. trash Undo) so a second
+     *  press during the action callback cannot double-fire. */
+    fun invokeAction() {
+        val showing = _current.value ?: return
+        _current.value = null
+        showing.onAction?.invoke()
+    }
+
+    /** Identity-checked hide for [notify]'s timer: an older timer for
+     *  a superseded toast never clears the newer one. */
+    private fun hideRequest(request: ToastRequest) {
+        if (_current.value === request) {
+            _current.value = null
+        }
+    }
+
     /**
      * One-shot toast: in-app pill when the UI is visible (host
      * composed AND an activity resumed, see [toastShowsInApp]),
@@ -354,11 +381,26 @@ object AppToasts {
      * (accessibility/receiver callbacks may fire off-main, and
      * Toast requires a main-thread Looper) with the application
      * context so a Service or Activity is never captured.
+     * [actionLabel]/[onAction] and [durationMs] (2026-12-23 Bucket 2)
+     * carry a one-tap undo (e.g. "Moved to Trash." / Undo, 5 s).
      */
-    fun notify(context: Context, text: String, showCopy: Boolean = true) {
+    fun notify(
+        context: Context,
+        text: String,
+        showCopy: Boolean = true,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null,
+        durationMs: Long = 3_000L,
+    ) {
         if (toastShowsInApp(AutoSync.resumedCount, uiConsumers)) {
-            show(text, showCopy = showCopy)
-            mainHandler.postDelayed({ hide(text) }, 3_000)
+            val request = ToastRequest(
+                text = text,
+                showCopy = showCopy,
+                actionLabel = actionLabel,
+                onAction = onAction,
+            )
+            _current.value = request
+            mainHandler.postDelayed({ hideRequest(request) }, durationMs)
         } else {
             mainHandler.post {
                 Toast.makeText(context.applicationContext, text, Toast.LENGTH_SHORT).show()
@@ -416,22 +458,41 @@ fun AppToastHost(modifier: Modifier = Modifier) {
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
                 ) {
-                    if (request?.showCopy != false) {
+                    val actionLabel = request?.actionLabel
+                    val hasAction = actionLabel != null && request?.onAction != null
+                    if (hasAction) {
+                        // One-tap action (2026-12-23 Bucket 2): Undo
+                        // beside Close, equal weights, no Copy.
                         EssenciaButton(
-                            label = "Copy",
+                            label = actionLabel,
+                            modifier = Modifier.weight(1f),
+                            variant = EssenciaButtonVariant.Primary,
+                            onClick = { AppToasts.invokeAction() },
+                        )
+                        EssenciaButton(
+                            label = "Close",
                             modifier = Modifier.weight(1f),
                             variant = EssenciaButtonVariant.Secondary,
-                            onClick = {
-                                clipboard.setText(AnnotatedString(shown.orEmpty()))
-                            },
+                            onClick = { AppToasts.dismissCurrent() },
+                        )
+                    } else {
+                        if (request?.showCopy != false) {
+                            EssenciaButton(
+                                label = "Copy",
+                                modifier = Modifier.weight(1f),
+                                variant = EssenciaButtonVariant.Secondary,
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(shown.orEmpty()))
+                                },
+                            )
+                        }
+                        EssenciaButton(
+                            label = "Close",
+                            modifier = Modifier.weight(1f),
+                            variant = EssenciaButtonVariant.Secondary,
+                            onClick = { AppToasts.dismissCurrent() },
                         )
                     }
-                    EssenciaButton(
-                        label = "Close",
-                        modifier = Modifier.weight(1f),
-                        variant = EssenciaButtonVariant.Secondary,
-                        onClick = { AppToasts.dismissCurrent() },
-                    )
                 }
             }
     }

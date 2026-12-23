@@ -4,14 +4,13 @@ import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -36,16 +34,13 @@ import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaChevronToggle
 import dev.essencia.mobile.components.EssenciaDivider
+import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.home.LiteRtProbeResult
 import dev.essencia.mobile.home.formatLiteRtEngineCheck
-import dev.essencia.mobile.models.CatalogModel
-import dev.essencia.mobile.models.CustomModelKind
 import dev.essencia.mobile.models.EngineConfigStore
-import dev.essencia.mobile.models.LiteRtImport
 import dev.essencia.mobile.models.LiteRtPreset
 import dev.essencia.mobile.models.ModelCatalog
 import dev.essencia.mobile.models.ModelImport
-import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelSheets
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.ModelsController
@@ -58,13 +53,14 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
 
 /**
  * Settings > Local Models (renamed from "Local AI", internal names
- * unchanged): exactly five top-level cards — Active model (Lite /
- * Recommended / Custom tier picker), Speech recognition (Whisper),
- * Semantic search (opt-in embedding model, ADR-0109 phase 3),
+ * unchanged): exactly five top-level cards — Active model (selector
+ * box + modal picker sheet, 2026-12-23 overhaul), Speech recognition
+ * (Whisper, same selector + sheet pattern), Semantic search (opt-in
+ * embedding model, ADR-0109 phase 3, inline single option),
  * Engine check & diagnostics (Run check + expandable Details holding
  * the processing switches and the advanced engine configuration), and
- * Custom import & storage (unified .gguf/.litertlm/.bin import, disk
- * usage, safe unused-file cleanup). The manual engine switcher is
+ * Custom import & storage (unified .gguf/.litertlm/.bin import and
+ * disk usage). The manual engine switcher is
  * gone: the engine is derived deterministically from the selected
  * model file ([dev.essencia.mobile.models.engineForModelFile]) and
  * persisted through EngineConfigStore, which the untouched
@@ -113,13 +109,25 @@ internal fun SettingsLocalAiPage(
     ) { result ->
         controller.onDeleteConsentResult(result.resultCode == Activity.RESULT_OK)
     }
+    // Built-in/import model delete confirmation (2026-12-23 Bucket 2):
+    // one sheet for the whole page; picker sheets dismiss before
+    // setting it so two dialogs never stack.
+    var pendingModelDelete by remember { mutableStateOf<PendingModelDelete?>(null) }
 
     Column {
-        ActiveModelCard(controller = controller, state = state)
+        ActiveModelCard(
+            controller = controller,
+            state = state,
+            onRequestDelete = { pendingModelDelete = it },
+        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         SpeechRecognitionCard(controller = controller, state = state)
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        SemanticSearchCard(controller = controller, state = state)
+        SemanticSearchCard(
+            controller = controller,
+            state = state,
+            onRequestDelete = { pendingModelDelete = it },
+        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         EngineCheckCard(
             controller = controller,
@@ -136,7 +144,11 @@ internal fun SettingsLocalAiPage(
             onLiteRtFallbackToStable = onLiteRtFallbackToStable,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        CustomImportCard(controller = controller, state = state)
+        CustomImportCard(
+            controller = controller,
+            state = state,
+            onRequestDelete = { pendingModelDelete = it },
+        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         Text(
             "Essencia downloads models only when you request them. " +
@@ -157,47 +169,77 @@ internal fun SettingsLocalAiPage(
             }
         },
     )
+
+    // Built-in/import model delete confirmation (2026-12-23 Bucket 2):
+    // the page's one destructive-confirm sheet for Lite, Gemma 4 E2B,
+    // Multilingual E5 Small, and imported .litertlm files.
+    pendingModelDelete?.let { target ->
+        EssenciaModalSheet(onDismiss = { pendingModelDelete = null }) {
+            Text(
+                target.title,
+                color = EssenciaTheme.colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                target.detail,
+                color = EssenciaTheme.colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+            ) {
+                EssenciaButton(
+                    modifier = Modifier.weight(1f),
+                    label = "Cancel",
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = { pendingModelDelete = null },
+                )
+                EssenciaButton(
+                    modifier = Modifier.weight(1f),
+                    label = target.confirmLabel,
+                    variant = EssenciaButtonVariant.Destructive,
+                    onClick = {
+                        pendingModelDelete = null
+                        target.onConfirm()
+                    },
+                )
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------
-// Card 1 — Active model (tier picker)
+// Card 1 — Active model (selector box + picker sheet)
 // ---------------------------------------------------------------------
 
 @Composable
 private fun ActiveModelCard(
     controller: ModelsController,
     state: ModelsUiState,
+    onRequestDelete: (PendingModelDelete) -> Unit,
 ) {
     val litePack = ModelCatalog.PACKS.first { it.id == "lite" }
-    // State-derived tier key (ArchitectureRulesTest: no direct pack
-    // checks at call sites — same value as the controller helper).
+    val liteName = "Qwen3.5 0.8B Q6_K"
+    val liteMeta = "LITE · ${formatModelSize(litePack.totalSizeBytes)} · llama.cpp"
+    val standardName = "Gemma 4 E2B"
+    val standardMeta =
+        "STANDARD · ${formatModelSize(LiteRtPreset.SIZE_BYTES)} · LiteRT-LM"
+    // State-derived tier keys (ArchitectureRulesTest: no direct pack
+    // checks at call sites — same values as the controller helper).
     val liteActive = state.activeTextModelKey == "pack:lite"
-    val liteMissing = litePack.models.filter { it.id !in state.installedIds }
-    val liteDownloading = state.downloadingId != null &&
-        litePack.models.any { it.id == state.downloadingId }
-    val recommendedActive = state.activeTextModelKey == "litert:${LiteRtPreset.ID}"
-    val customTextFiles = buildList {
-        state.customs
-            .filter { ModelImport.kindSupportsTask(it.kind, ModelTask.TEXT) }
-            .forEach { custom ->
-                add(
-                    Triple(
-                        custom.fileName,
-                        custom.displayName,
-                        formatModelSize(custom.sizeBytes) + " · llama.cpp",
-                    ),
-                )
-            }
-        state.litertImports.forEach { entry ->
-            add(
-                Triple(
-                    entry.fileName,
-                    entry.displayName,
-                    "${formatModelSize(entry.sizeBytes)} · LiteRT-LM",
-                ),
-            )
-        }
-    }
+    val standardActive = state.activeTextModelKey == "litert:${LiteRtPreset.ID}"
+    val liteTextModels = litePack.models.filter { it.task != ModelTask.SPEECH }
+    val liteNotInstalled = liteTextModels.any { it.id !in state.installedIds }
+    // Text-pack download detection excludes Whisper: a speech download
+    // belongs to Card 2's chrome, never hijacks this card.
+    val textPackDownloading = state.downloadingId != null &&
+        liteTextModels.any { it.id == state.downloadingId }
+    var showModelPicker by remember { mutableStateOf(false) }
+    val entries = customTextEntries(state)
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Active model")
@@ -208,119 +250,43 @@ private fun ActiveModelCard(
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
 
-        if (liteDownloading) {
+        if (textPackDownloading || state.litertDownloading) {
+            // Honest in-flight chrome replaces the selector while a
+            // text download runs (real progress + Cancel).
             DownloadProgressRow(
-                progress = state.downloadProgress,
+                label = state.activeDownloadLabel.orEmpty(),
+                progress = if (state.litertDownloading) state.litertProgress
+                else state.downloadProgress,
                 onCancel = controller::cancelDownloads,
             )
         } else {
-            TierRow(
-                name = "Lite — Qwen3.5-0.8B Q6_K",
-                meta = formatModelSize(litePack.totalSizeBytes) + " · llama.cpp",
-                // Description removed 2026-12-22 (maintainer request):
-                // the row carries name + meta only.
-                description = "",
-                selected = liteActive,
-                actionLabel = if (liteMissing.isNotEmpty()) "Download" else "Use",
-                actionVariant = EssenciaButtonVariant.Primary,
-                actionEnabled = state.downloadingId == null &&
-                    !state.embeddingDownloading,
-                onAction = {
-                    if (liteMissing.isNotEmpty()) {
-                        controller.startDownloads(liteMissing, "Lite pack is ready.")
-                    } else {
-                        controller.usePack(litePack)
-                    }
-                },
-                onDelete = if (liteMissing.isEmpty()) {
-                    { controller.deletePackTierFiles("lite") }
-                } else {
-                    null
-                },
-                deleteDescription = "Delete Lite",
-                showAction = !liteActive,
+            val (activeName, activeMeta) = activeTextSummary(
+                state,
+                liteName,
+                liteMeta,
+                standardName,
+                standardMeta,
+            )
+            // Selected built-in tier whose files are not on disk yet:
+            // the collapsed box carries the honest "not installed"
+            // hint (the picker sheet shows Download instead).
+            val needsDownload = (liteActive && liteNotInstalled) ||
+                (standardActive && !state.litertBuiltinInstalled)
+            ModelSelectorBox(
+                name = activeName,
+                meta = if (needsDownload) "$activeMeta · not installed" else activeMeta,
+                contentDescription = "Select active model",
+                onClick = { showModelPicker = true },
             )
         }
-
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-
-        if (state.litertDownloading) {
-            DownloadProgressRow(
-                progress = state.litertProgress,
-                onCancel = controller::cancelDownloads,
+        if (showModelPicker) {
+            TextModelPickerSheet(
+                controller = controller,
+                state = state,
+                entries = entries,
+                onRequestDelete = onRequestDelete,
+                onDismiss = { showModelPicker = false },
             )
-        } else {
-            TierRow(
-                name = "Recommended — Gemma 4 E2B",
-                meta = formatModelSize(LiteRtPreset.SIZE_BYTES) +
-                    " · LiteRT-LM" +
-                    if (!state.litertBuiltinInstalled) " · not downloaded" else "",
-                // Description removed 2026-12-22 (maintainer request):
-                // the row carries name + meta only.
-                description = "",
-                selected = recommendedActive,
-                actionLabel = if (!state.litertBuiltinInstalled) "Download" else "Use",
-                actionVariant = EssenciaButtonVariant.Primary,
-                actionEnabled = state.downloadingId == null &&
-                    !state.embeddingDownloading,
-                onAction = {
-                    if (!state.litertBuiltinInstalled) {
-                        controller.downloadLitertBuiltin()
-                    } else {
-                        controller.useRecommendedTier()
-                    }
-                },
-                onDelete = if (state.litertBuiltinInstalled) {
-                    { controller.deleteLitertBuiltin() }
-                } else {
-                    null
-                },
-                deleteDescription = "Delete Gemma 4 E2B",
-                showAction = !recommendedActive,
-            )
-        }
-
-        if (customTextFiles.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaDivider()
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            customTextFiles.forEachIndexed { index, (fileName, displayName, meta) ->
-                if (index > 0) {
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    EssenciaDivider()
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                }
-                val isLitert = LiteRtImport.isLitertFile(fileName)
-                val active = if (isLitert) {
-                    state.activeTextModelKey == "litert:$fileName"
-                } else {
-                    state.activeTextModelKey.startsWith("preset:") &&
-                        state.activeTextFileName == fileName
-                }
-                TierRow(
-                    name = displayName,
-                    meta = meta,
-                    description = if (active) "Active custom model." else "",
-                    selected = active,
-                    actionLabel = "Use",
-                    actionVariant = EssenciaButtonVariant.Primary,
-                    actionEnabled = state.downloadingId == null &&
-                        !state.litertDownloading,
-                    onAction = { controller.useCustomTextFile(fileName) },
-                    onDelete = {
-                        if (isLitert) {
-                            controller.removeLitertImport(fileName)
-                        } else {
-                            state.customs.firstOrNull { it.fileName == fileName }
-                                ?.let(controller::requestDeleteCustom)
-                        }
-                    },
-                    deleteDescription = "Delete $displayName",
-                    showAction = !active,
-                )
-            }
         }
 
         // Live experimental-engine fallback (scaffold state) renders
@@ -330,8 +296,46 @@ private fun ActiveModelCard(
     }
 }
 
+/** Identity of the active text model for the collapsed selector box:
+ *  the name + mono meta of whatever [ModelsUiState.activeTextModelKey]
+ *  resolves to (`pack:`, `preset:`, `litert:`), or the neutral
+ *  placeholder when nothing resolves yet. Pure snapshot derivation —
+ *  never disk IO. */
+private fun activeTextSummary(
+    state: ModelsUiState,
+    liteName: String,
+    liteMeta: String,
+    standardName: String,
+    standardMeta: String,
+): Pair<String, String> {
+    val key = state.activeTextModelKey
+    return when {
+        key == "pack:lite" -> liteName to liteMeta
+        key == "litert:${LiteRtPreset.ID}" -> standardName to standardMeta
+        key.startsWith("litert:") -> {
+            val fileName = key.removePrefix("litert:")
+            state.litertImports.firstOrNull { it.fileName == fileName }
+                ?.let { entry ->
+                    entry.displayName to
+                        "CUSTOM · ${formatModelSize(entry.sizeBytes)} · LiteRT-LM"
+                }
+                ?: ("No model selected" to "Tap to select or download")
+        }
+        key.startsWith("preset:") -> state.activeTextFileName
+            ?.let { fileName ->
+                state.customs.firstOrNull { it.fileName == fileName }
+            }
+            ?.let { custom ->
+                custom.displayName to
+                    "CUSTOM · ${formatModelSize(custom.sizeBytes)} · llama.cpp"
+            }
+            ?: ("No model selected" to "Tap to select or download")
+        else -> "No model selected" to "Tap to select or download"
+    }
+}
+
 // ---------------------------------------------------------------------
-// Card 2 — Speech recognition (Whisper)
+// Card 2 — Speech recognition (Whisper, selector box + picker sheet)
 // ---------------------------------------------------------------------
 
 @Composable
@@ -339,42 +343,14 @@ private fun SpeechRecognitionCard(
     controller: ModelsController,
     state: ModelsUiState,
 ) {
-    val colors = EssenciaTheme.colors
-    val whisperOptions = buildList {
-        ModelCatalog.PACKS
-            .flatMap { it.models }
-            .filter { it.task == ModelTask.SPEECH }
-            .distinctBy { it.id }
-            .forEach { model ->
-                val (name, note) = splitWhisperName(model.displayName)
-                add(
-                    SpeechOptionRow(
-                        ref = model.id,
-                        name = name,
-                        meta = buildList {
-                            add(formatModelSize(model.sizeBytes))
-                            note?.let(::add)
-                            add(model.licenseLabel)
-                        }.joinToString(" · "),
-                        installed = model.id in state.installedIds,
-                        catalogModel = model,
-                    ),
-                )
-            }
-        state.customs
-            .filter { it.kind == CustomModelKind.WHISPER_BIN }
-            .forEach { custom ->
-                add(
-                    SpeechOptionRow(
-                        ref = ModelRegistry.customRef(custom.fileName),
-                        name = custom.displayName,
-                        meta = formatModelSize(custom.sizeBytes) + " · imported",
-                        installed = true,
-                        catalogModel = null,
-                    ),
-                )
-            }
-    }
+    val options = speechOptions(state)
+    // Speech download detection: only a SPEECH-task download shows in
+    // this card's chrome (Card 1 owns text/LiteRT downloads).
+    val speechDownloading =
+        ModelCatalog.modelById(state.downloadingId.orEmpty())?.task ==
+            ModelTask.SPEECH
+    var showSpeechPicker by remember { mutableStateOf(false) }
+    val active = options.firstOrNull { it.ref == state.activeSpeechRef }
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Speech recognition")
@@ -384,64 +360,27 @@ private fun SpeechRecognitionCard(
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
 
-        // No separate "active" header row: each Whisper model appears
-        // exactly once below, the checkmark marking the selection.
-        whisperOptions.forEachIndexed { index, option ->
-            if (index > 0) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            }
-            val active = state.activeSpeechRef == option.ref
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        option.name,
-                        color = colors.textPrimary,
-                        fontSize = EssenciaTypeSizes.body,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                    Text(
-                        option.meta,
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.caption,
-                        fontFamily = FontFamily.Monospace,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (active) {
-                    Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                    Icon(
-                        painter = painterResource(dev.essencia.mobile.R.drawable.ic_check),
-                        contentDescription = "Active",
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(EssenciaSpacing.lg),
-                    )
-                } else if (!option.installed && option.catalogModel != null) {
-                    Spacer(modifier = Modifier.width(EssenciaSpacing.md))
-                    EssenciaButton(
-                        label = "Download",
-                        variant = EssenciaButtonVariant.Secondary,
-                        enabled = state.downloadingId == null,
-                        onClick = { controller.startDownload(option.catalogModel) },
-                    )
-                } else {
-                    Spacer(modifier = Modifier.width(EssenciaSpacing.md))
-                    EssenciaButton(
-                        label = "Use",
-                        variant = EssenciaButtonVariant.Primary,
-                        enabled = state.downloadingId == null,
-                        onClick = { controller.useSpeechModel(option.ref) },
-                    )
-                }
-            }
+        if (speechDownloading) {
+            DownloadProgressRow(
+                label = state.activeDownloadLabel.orEmpty(),
+                progress = state.downloadProgress,
+                onCancel = controller::cancelDownloads,
+            )
+        } else {
+            ModelSelectorBox(
+                name = active?.name ?: "No speech model selected",
+                meta = active?.meta ?: "Tap to select or download",
+                contentDescription = "Select speech model",
+                onClick = { showSpeechPicker = true },
+            )
+        }
+        if (showSpeechPicker) {
+            SpeechModelPickerSheet(
+                controller = controller,
+                state = state,
+                options = options,
+                onDismiss = { showSpeechPicker = false },
+            )
         }
         // OCR-seeding note removed 2026-12-22 (maintainer request).
     }
@@ -459,9 +398,11 @@ private fun SpeechRecognitionCard(
 private fun SemanticSearchCard(
     controller: ModelsController,
     state: ModelsUiState,
+    onRequestDelete: (PendingModelDelete) -> Unit,
 ) {
-    val colors = EssenciaTheme.colors
     val embedding = ModelCatalog.EMBEDDING_MODEL
+    val indexed = state.embeddingIndexedCount
+    val total = state.embeddingTotalCount
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Semantic search")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
@@ -473,95 +414,51 @@ private fun SemanticSearchCard(
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         if (state.embeddingDownloading) {
             DownloadProgressRow(
+                label = "Multilingual E5 Small",
                 progress = state.embeddingProgress,
                 onCancel = controller::cancelDownloads,
             )
         } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        // Concise UI title: the catalog's full name
-                        // ("multilingual-e5-small Q8_0 (GGUF)") ellipsized
-                        // beside the Download button on a phone.
-                        text = "Multilingual E5 Small",
-                        color = colors.textPrimary,
-                        fontSize = EssenciaTypeSizes.body,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        // Quantization of the pinned q8_0 GGUF (catalog id
-                        // "multilingual-e5-small-q8") + size + license; the
-                        // card title already reads "Semantic search".
-                        text = "Q8_0 · " + formatModelSize(embedding.sizeBytes) +
-                            " · " + embedding.licenseLabel,
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.small,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    // Live index freshness (ADR-0109 phase 3): honest
-                    // core counts, mono/tnum per the token rules; the
-                    // line stays hidden until the stats resolve.
-                    val indexed = state.embeddingIndexedCount
-                    val total = state.embeddingTotalCount
-                    if (state.embeddingInstalled && indexed != null && total != null) {
-                        Text(
-                            text = "Indexed $indexed / $total captures",
-                            color = colors.textSecondary,
-                            fontSize = EssenciaTypeSizes.small,
-                            fontFamily = FontFamily.Monospace,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                            maxLines = 1,
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(EssenciaSpacing.md))
-                if (state.embeddingInstalled) {
-                    EssenciaButton(
-                        label = "Delete",
-                        variant = EssenciaButtonVariant.Ghost,
-                        onClick = controller::deleteEmbedding,
-                    )
+            // Single inline option (no sheet needed): the whole row
+            // selects when installed, one Secondary Download when not,
+            // quiet delete icon replaces the old Ghost button.
+            ModelOptionRow(
+                name = "Multilingual E5 Small",
+                meta = "Q8_0 · ${formatModelSize(embedding.sizeBytes)} · " +
+                    embedding.licenseLabel,
+                // Live index freshness (ADR-0109 phase 3): honest
+                // core counts, mono/tnum; hidden until stats resolve.
+                subline = if (state.embeddingInstalled &&
+                    indexed != null && total != null
+                ) {
+                    "Indexed $indexed / $total captures"
                 } else {
-                    EssenciaButton(
-                        label = "Download",
-                        variant = EssenciaButtonVariant.Primary,
-                        enabled = state.downloadingId == null &&
-                            !state.litertDownloading,
-                        onClick = controller::downloadEmbedding,
+                    null
+                },
+                installed = state.embeddingInstalled,
+                selected = state.embeddingInstalled,
+                actionEnabled = state.downloadingId == null &&
+                    !state.litertDownloading,
+                onDownload = controller::downloadEmbedding,
+                // Multi-GB delete confirms (2026-12-23 Bucket 2).
+                onDelete = {
+                    onRequestDelete(
+                        PendingModelDelete(
+                            title = "Delete Multilingual E5 Small?",
+                            detail = "Delete Multilingual E5 Small " +
+                                "(${formatModelSize(embedding.sizeBytes)}) " +
+                                "from this device? Semantic search stops " +
+                                "until you download it again.",
+                            confirmLabel = "Delete",
+                            onConfirm = { controller.deleteEmbedding() },
+                        ),
                     )
-                }
-            }
+                },
+                deleteDescription = "Delete Multilingual E5 Small",
+            )
         }
     }
 }
-
-/** Splits a catalog Whisper display name into the short title and an
- *  optional note: "Whisper small Q5_1, multilingual (ggml)" →
- *  ("Whisper small Q5_1", "Multilingual"). The "(ggml)" format suffix
- *  is dropped; the note renders in the meta subline so neither line
- *  clips on a phone. */
-private fun splitWhisperName(raw: String): Pair<String, String?> {
-    val core = raw.removeSuffix(" (ggml)")
-    val comma = core.indexOf(", ")
-    if (comma < 0) return core to null
-    val note = core.substring(comma + 2)
-        .replaceFirstChar { it.uppercase() }
-    return core.substring(0, comma) to note
-}
-
-private data class SpeechOptionRow(
-    val ref: String,
-    val name: String,
-    val meta: String,
-    val installed: Boolean,
-    val catalogModel: CatalogModel?,
-)
 
 // ---------------------------------------------------------------------
 // Card 4 — Engine check & diagnostics
@@ -774,6 +671,7 @@ private fun EngineCheckCard(
 private fun CustomImportCard(
     controller: ModelsController,
     state: ModelsUiState,
+    onRequestDelete: (PendingModelDelete) -> Unit,
 ) {
     val colors = EssenciaTheme.colors
     val importModel = rememberModelImportLauncher(controller)
@@ -802,22 +700,18 @@ private fun CustomImportCard(
             label = "Local model files",
             size = state.modelDirUsageLabel,
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        // Safe unused-file cleanup: .part temp files + unreferenced
-        // custom files only — never active or built-in models.
-        EssenciaButton(
-            label = "Clear unused files",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Ghost,
-            onClick = controller::clearUnusedFiles,
-        )
-
+        // The unused-file cleanup button was removed 2026-12-23
+        // (maintainer request); its controller code went with it.
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         // Expandable per-file list (mono count gating the toggle).
+        // The whole row toggles (2026-12-23 polish handout): the
+        // label tap used to do nothing outside the chevron.
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { controller.toggleShowImportedFiles() },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -864,7 +758,6 @@ private fun CustomImportCard(
                     meta = "${ModelImport.kindLabel(custom.kind)} · " +
                         formatModelSize(custom.sizeBytes) + " · " +
                         controller.usedByLine(custom),
-                    removeLabel = "Remove",
                     onRemove = { controller.requestDeleteCustom(custom) },
                 )
             }
@@ -875,8 +768,24 @@ private fun CustomImportCard(
                 ImportedFileRow(
                     name = entry.displayName,
                     meta = formatModelSize(entry.sizeBytes) + " · LiteRT-LM",
-                    removeLabel = "Remove",
-                    onRemove = { controller.removeLitertImport(entry.fileName) },
+                    // Imported .litertlm: confirm before removing
+                    // (2026-12-23 Bucket 2); GGUF/.bin keep the
+                    // two-tier ModelSheets path above.
+                    onRemove = {
+                        onRequestDelete(
+                            PendingModelDelete(
+                                title = "Remove ${entry.displayName}?",
+                                detail = "Remove ${entry.displayName} " +
+                                    "(${formatModelSize(entry.sizeBytes)}) " +
+                                    "from Essencia? Your original file stays " +
+                                    "on this device.",
+                                confirmLabel = "Remove",
+                                onConfirm = {
+                                    controller.removeLitertImport(entry.fileName)
+                                },
+                            ),
+                        )
+                    },
                 )
             }
         }

@@ -103,6 +103,9 @@ fun PairingScreen(
     var pasteDraft by remember { mutableStateOf("") }
     var fingerprint by remember { mutableStateOf<String?>(null) }
     var peers by remember { mutableStateOf<List<PairedDeviceFfi>>(emptyList()) }
+    // Unpair confirmation (2026-12-23 Bucket 2): removing a peer stops
+    // sync across devices, so the red button opens this sheet first.
+    var pendingUnpair by remember { mutableStateOf<PairedDeviceFfi?>(null) }
     var pending by remember { mutableStateOf<PairingPayloadFfi?>(null) }
     var pendingAdoptsVault by remember { mutableStateOf(false) }
     var pendingHasLocalData by remember { mutableStateOf(false) }
@@ -213,6 +216,24 @@ fun PairingScreen(
         }
     }
 
+    /** Remove one peer after its confirm sheet (2026-12-23 Bucket 2):
+     *  same coroutine the red button used to run inline. */
+    fun unpairPeer(peer: PairedDeviceFfi) {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    core.removePairedDevice(peer.deviceId)
+                }
+                reloadPeers()
+                message = "Unpaired ${peer.label}."
+                messageIsError = false
+            } catch (e: Exception) {
+                message = e.message ?: "unpair failed"
+                messageIsError = true
+            }
+        }
+    }
+
     // Live mutual pairing (`essencia-pair/v1`): the QR confirm has
     // already recorded the pairing locally (and shared the vault
     // out-of-band); now ask the peer to accept. Accepted starts
@@ -277,11 +298,11 @@ fun PairingScreen(
                 onSyncNow(node)
                 AppToasts.notify(
                     context,
-                    "Paired with ${toPair.label} — syncing now.",
+                    "Paired with ${toPair.label}. Syncing now.",
                 )
                 onBack()
             } catch (e: Exception) {
-                message = "Paired with ${toPair.label} — accepted, but sync " +
+                message = "Paired with ${toPair.label}, but sync " +
                     "could not start (${e.message ?: "unknown error"}). " +
                     "Use Sync now when ready."
                 messageIsError = true
@@ -463,7 +484,7 @@ fun PairingScreen(
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
-                "Codes contain a vault key — only paste codes from devices you trust.",
+                "Codes contain a vault key. Paste codes only from devices you trust.",
                 fontSize = EssenciaTypeSizes.caption,
                 color = colors.textSecondary,
             )
@@ -535,21 +556,7 @@ fun PairingScreen(
                     EssenciaButton(
                         label = "Unpair",
                         variant = EssenciaButtonVariant.Destructive,
-                        onClick = {
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) {
-                                        core.removePairedDevice(peer.deviceId)
-                                    }
-                                    reloadPeers()
-                                    message = "Unpaired ${peer.label}."
-                                    messageIsError = false
-                                } catch (e: Exception) {
-                                    message = e.message ?: "unpair failed"
-                                    messageIsError = true
-                                }
-                            }
-                        },
+                        onClick = { pendingUnpair = peer },
                     )
                 }
             }
@@ -698,7 +705,7 @@ fun PairingScreen(
                             pending = null
                             scope.launch {
                                 try {
-                                    val resealed = withContext(Dispatchers.IO) {
+                                    withContext(Dispatchers.IO) {
                                         val count = core.rewrapVault(toPair.vaultKeyBase64)
                                         core.upsertPairedDevice(
                                             toPair.deviceId,
@@ -711,8 +718,8 @@ fun PairingScreen(
                                     }
                                     onVaultMerged(toPair.vaultKeyBase64)
                                     reloadPeers()
-                                    message = "Paired with ${toPair.label} — vaults merged " +
-                                        "($resealed events re-sealed)."
+                                    message = "Paired with ${toPair.label}. " +
+                                        "Vaults merged and events re-sealed."
                                     messageIsError = false
                                     // The live engine now seals under
                                     // the peer vault, so the pair
@@ -763,6 +770,44 @@ fun PairingScreen(
                                     messageIsError = true
                                 }
                             }
+                        },
+                    )
+                }
+            }
+        }
+        pendingUnpair?.let { target ->
+            EssenciaModalSheet(onDismiss = { pendingUnpair = null }) {
+                Text(
+                    "Unpair ${target.label}?",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Text(
+                    "Stop syncing with ${target.label}. Your captures stay " +
+                        "on this phone. Pair again later to resume sync.",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                ) {
+                    EssenciaButton(
+                        modifier = Modifier.weight(1f),
+                        label = "Cancel",
+                        variant = EssenciaButtonVariant.Ghost,
+                        onClick = { pendingUnpair = null },
+                    )
+                    EssenciaButton(
+                        modifier = Modifier.weight(1f),
+                        label = "Unpair",
+                        variant = EssenciaButtonVariant.Destructive,
+                        onClick = {
+                            pendingUnpair = null
+                            unpairPeer(target)
                         },
                     )
                 }
