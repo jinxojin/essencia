@@ -31,6 +31,7 @@ import dev.essencia.mobile.R
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
+import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.home.taskDueDateTime
@@ -38,6 +39,7 @@ import dev.essencia.mobile.home.taskDueLabel
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import android.text.format.DateFormat
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -47,8 +49,6 @@ import uniffi.essencia_core.TaskFfi
 
 private val sheetDateFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ENGLISH)
-private val sheetClockFormatter: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
 
 /**
  * Manual due-date/time editor for a linked task (inspector parity with
@@ -89,11 +89,45 @@ fun TaskDueSheet(
     val previewDue = formatTaskDueAt(date, if (hasTime) time else null)
     val previewLabel =
         taskDueLabel(task.copy(dueAt = previewDue), LocalDateTime.now())
+    // System clock preference (2026-12-23 Bucket 4): the time row and
+    // the platform picker both follow the OS 12h/24h setting instead
+    // of hardcoding 24h.
+    val is24Hour = DateFormat.is24HourFormat(context)
+    val sheetTimeFormatter = remember(is24Hour) {
+        DateTimeFormatter.ofPattern(
+            if (is24Hour) "HH:mm" else "h:mm a",
+            Locale.ENGLISH,
+        )
+    }
+    val today = LocalDate.now()
 
     EssenciaModalSheet(onDismiss = onDismiss) {
         EssenciaSectionLabel(
             if (hasAnyDue) "CHANGE DUE DATE" else "SET DUE DATE",
         )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        // Quick date pills (2026-12-23 Bucket 4): seed the date in one
+        // tap; the platform picker stays for any other day.
+        Row(horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm)) {
+            EssenciaPill(
+                label = "Today",
+                selected = date == today,
+                onClick = { date = today },
+                compact = true,
+            )
+            EssenciaPill(
+                label = "Tomorrow",
+                selected = date == today.plusDays(1),
+                onClick = { date = today.plusDays(1) },
+                compact = true,
+            )
+            EssenciaPill(
+                label = "Next week",
+                selected = date == today.plusWeeks(1),
+                onClick = { date = today.plusWeeks(1) },
+                compact = true,
+            )
+        }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         DuePickerRow(
             label = "Date",
@@ -131,7 +165,7 @@ fun TaskDueSheet(
         if (hasTime) {
             DuePickerRow(
                 label = "Time",
-                value = time.format(sheetClockFormatter),
+                value = time.format(sheetTimeFormatter),
                 contentDescription = "Pick due time",
             ) {
                 TimePickerDialog(
@@ -141,7 +175,7 @@ fun TaskDueSheet(
                     },
                     time.hour,
                     time.minute,
-                    true,
+                    is24Hour,
                 ).show()
             }
         }

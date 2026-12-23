@@ -561,7 +561,7 @@ object AppUpdater {
     /** Secret-free, user-presentable install failure wording. */
     private fun describeInstallError(e: Exception): String = when (e) {
         is SecurityException ->
-            "install permission missing — grant “Allow installs” above, then retry"
+            "install permission missing. Grant “Allow installs” above, then retry"
         else -> e.message ?: "unknown error"
     }
 }

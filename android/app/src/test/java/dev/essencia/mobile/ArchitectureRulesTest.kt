@@ -286,18 +286,4 @@ class ArchitectureRulesTest {
             violations.isEmpty(),
         )
     }
-
-    @Test
-    fun lanMutableWarningHasSingleOwner() {
-        // ADR-0106 LAN+mutable warning copy lives as a pinned toast in
-        // LocalApiUiParts.kt only; the const stays declared in
-        // LocalApiStore.kt (unqualified) — no duplicate copy strings at
-        // call sites.
-        val violations = scanExcluding(listOf("LocalApiRules.LAN_MUTABLE_WARNING"), setOf("LocalApiUiParts.kt"))
-        assertTrue(
-            "LocalApiRules.LAN_MUTABLE_WARNING may only be referenced in localapi/LocalApiUiParts.kt:\n" +
-                violations.joinToString("\n"),
-            violations.isEmpty(),
-        )
-    }
 }

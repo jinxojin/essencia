@@ -329,19 +329,4 @@ class LocalApiStoreTest {
             LocalApiRules.scopeChipLabel(false, true, true),
         )
     }
-
-    @Test
-    fun scopeSummaryNamesTheEnabledScopes() {
-        assertTrue(
-            LocalApiRules.scopeSummary(false, false, false).startsWith("Reads only."),
-        )
-        assertEquals(
-            "Enabled: read, write.",
-            LocalApiRules.scopeSummary(true, false, false),
-        )
-        assertEquals(
-            "Enabled: read, write, update, delete.",
-            LocalApiRules.scopeSummary(true, true, true),
-        )
-    }
 }

@@ -165,9 +165,9 @@ fun TrashScreen(
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         }
         Text(
-            "Trashed notes stay here until you restore them, delete them " +
-                "forever, or 30 days pass — then they are deleted forever " +
-                "automatically. Deleting forever cannot be undone.",
+            "Trashed notes stay here until you restore them or delete " +
+                "them forever. Essencia deletes them permanently after 30 " +
+                "days. Deleting forever cannot be undone.",
             fontSize = EssenciaTypeSizes.small,
             color = colors.textSecondary,
         )

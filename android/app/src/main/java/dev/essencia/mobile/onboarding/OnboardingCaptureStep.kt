@@ -10,17 +10,14 @@ import android.os.Build
 import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -31,19 +28,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -53,12 +43,12 @@ import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaChevronToggle
 import dev.essencia.mobile.setup.SettingsCardDescription
 import dev.essencia.mobile.setup.SettingsCardTitle
 import dev.essencia.mobile.setup.SettingsMonoPanel
 import dev.essencia.mobile.setup.isEssentialKeyServiceEnabled
 import dev.essencia.mobile.setup.nothingPackageStates
-import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -120,7 +110,7 @@ internal fun OnboardingCaptureStep() {
     SettingsCardTitle("Capture")
     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
     SettingsCardDescription(
-        "Capture happens from outside the app — hotkeys, the share " +
+        "Capture happens from outside the app. Use hotkeys, the share " +
             "sheet, and quick settings. Set it up now or later.",
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
@@ -256,7 +246,7 @@ internal fun OnboardingCaptureStep() {
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
             if (micGranted) {
-                "Allowed — voice notes and transcription record audio."
+                "Allowed. Voice notes and transcription record audio."
             } else {
                 "Voice notes and transcription need microphone access. " +
                     "Everything else captures without it."
@@ -284,7 +274,14 @@ private fun RestrictedSettingsSection() {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    // Whole row toggles with a 48.dp-min target (2026-12-23 polish
+    // handout); the chevron keeps its own toggle for the icon tap.
+    Row(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clickable { expanded = !expanded },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(
             text = "Restricted settings",
             color = colors.textPrimary,
@@ -295,31 +292,16 @@ private fun RestrictedSettingsSection() {
             modifier = Modifier.weight(1f),
         )
         Spacer(modifier = Modifier.size(EssenciaSpacing.md))
-        Box(
-            modifier = Modifier
-                .size(EssenciaSpacing.xxl)
-                .semantics {
-                    role = Role.Button
-                    contentDescription = if (expanded) {
-                        "Hide restricted settings help"
-                    } else {
-                        "Show restricted settings help"
-                    }
-                }
-                .clip(RoundedCornerShape(EssenciaRadius.medium))
-                .background(colors.surfaceRaised)
-                .clickable { expanded = !expanded },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = painterResource(dev.essencia.mobile.R.drawable.ic_chevron_down),
-                contentDescription = null,
-                tint = colors.textMuted,
-                modifier = Modifier
-                    .size(24.dp)
-                    .graphicsLayer { rotationZ = if (expanded) 180f else 0f },
-            )
-        }
+        EssenciaChevronToggle(
+            expanded = expanded,
+            contentDescription = if (expanded) {
+                "Hide restricted settings help"
+            } else {
+                "Show restricted settings help"
+            },
+            onToggle = { expanded = !expanded },
+            raised = true,
+        )
     }
     if (expanded) {
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))

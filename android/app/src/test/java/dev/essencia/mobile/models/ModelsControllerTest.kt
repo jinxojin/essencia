@@ -353,7 +353,7 @@ class ModelsControllerTest {
             EngineConfigStore.load(context).engine,
         )
 
-        // Switching to Recommended changes the active text model: the
+        // Switching to Standard changes the active text model: the
         // calibration resets and the engine routes to LiteRT-LM with
         // the built-in bundle selection.
         controller.useRecommendedTier()
@@ -370,7 +370,7 @@ class ModelsControllerTest {
             EngineConfigStore.load(context).activeLiteRtPresetId,
         )
 
-        // No-op re-select of Recommended keeps the cleared calibration.
+        // No-op re-select of Standard keeps the cleared calibration.
         controller.useRecommendedTier()
         assertEquals(0, registry.benchThreads)
         assertEquals(0, registry.benchThreadsBatch)

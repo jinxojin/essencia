@@ -415,13 +415,13 @@ internal fun resolveMicPermissionAction(
  */
 internal fun micDeniedMessage(hasImage: Boolean, canRequestInPlace: Boolean): String = when {
     canRequestInPlace && hasImage ->
-        "Microphone permission denied — allow it in system settings, or switch to text for this screenshot."
+        "Microphone permission denied. Allow it in system settings, or switch to text for this screenshot."
     canRequestInPlace ->
-        "Microphone permission denied — allow it in system settings, or switch to text."
+        "Microphone permission denied. Allow it in system settings, or switch to text."
     hasImage ->
-        "Microphone permission denied — this screenshot cannot take voice input."
+        "Microphone permission denied. This screenshot cannot take voice input."
     else ->
-        "Microphone permission denied — voice input is unavailable here."
+        "Microphone permission denied. Voice input is unavailable here."
 }
 
 /**

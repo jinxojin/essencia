@@ -143,7 +143,7 @@ object ModelDownloader {
                         "download size mismatch (expected $expectedSizeBytes, got $downloaded)",
                     )
                 !actualSha.equals(expectedSha256, ignoreCase = true) ->
-                    throw ModelDownloadException("checksum mismatch — download discarded")
+                    throw ModelDownloadException("checksum mismatch. Download discarded")
             }
             if (dest.exists()) dest.delete()
             if (!tmp.renameTo(dest)) {

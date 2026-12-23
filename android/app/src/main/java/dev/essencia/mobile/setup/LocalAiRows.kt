@@ -1,5 +1,7 @@
 package dev.essencia.mobile.setup
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -7,9 +9,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,61 +30,116 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaProgressBar
+import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 
-/** One selectable tier/file row: name + mono meta + description left.
- *  Inactive + installed rows carry a Use action plus a quiet trailing
- *  muted delete icon; the active installed row keeps only its calm
- *  checkmark + delete icon (never a loud destructive pill); a row
- *  that is not downloaded shows Download instead. While its download
- *  runs, the action becomes an honest progress readout + Cancel. */
+/** Collapsed selector box (2026-12-23 overhaul): the active model's
+ *  name + mono meta behind one full-width tap target that opens the
+ *  picker sheet. Raised surface + 1.dp hairline, trailing chevron
+ *  matching the Settings menu rows. */
 @Composable
-internal fun TierRow(
+internal fun ModelSelectorBox(
     name: String,
     meta: String,
-    description: String,
-    selected: Boolean,
-    actionLabel: String,
-    actionVariant: EssenciaButtonVariant,
-    actionEnabled: Boolean,
-    onAction: () -> Unit,
-    onDelete: (() -> Unit)? = null,
-    deleteDescription: String = "Delete",
-    showAction: Boolean = true,
+    contentDescription: String,
+    onClick: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
+    val shape = RoundedCornerShape(EssenciaRadius.medium)
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .background(colors.surfaceRaised)
+            .border(width = 1.dp, color = colors.dividerSubtle, shape = shape)
+            .clickable(onClick = onClick)
+            .semantics {
+                role = Role.Button
+                this.contentDescription = contentDescription
+            }
+            .padding(EssenciaSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                name,
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (meta.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Text(
-                    name,
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.body,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    softWrap = true,
+                    meta,
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.caption,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
                 )
-                if (selected) {
-                    Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                    Icon(
-                        painter = painterResource(dev.essencia.mobile.R.drawable.ic_check),
-                        contentDescription = "Active",
-                        tint = colors.textPrimary,
-                        modifier = Modifier.size(EssenciaSpacing.lg),
-                    )
-                }
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        }
+        Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+        Icon(
+            painter = painterResource(dev.essencia.mobile.R.drawable.ic_chevron_right),
+            contentDescription = null,
+            tint = colors.textMuted,
+            modifier = Modifier.size(EssenciaSpacing.lg),
+        )
+    }
+}
+
+/** Unified option row for the picker sheets and the semantic-search
+ *  card: name + mono meta (+ optional subline) left; installed rows
+ *  select by tapping the whole row (no "Use" button) with an optional
+ *  quiet delete icon and a flush-right checkmark when active; a row
+ *  that is not installed shows one Secondary Download button. */
+@Composable
+internal fun ModelOptionRow(
+    name: String,
+    meta: String,
+    subline: String? = null,
+    installed: Boolean,
+    selected: Boolean,
+    actionEnabled: Boolean,
+    onSelect: (() -> Unit)? = null,
+    onDownload: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
+    deleteDescription: String = "Delete $name",
+) {
+    val colors = EssenciaTheme.colors
+    val rowModifier = if (installed && onSelect != null) {
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(enabled = actionEnabled, role = Role.Button) { onSelect() }
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+    }
+    Row(
+        modifier = rowModifier,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                name,
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(
                 meta,
                 color = colors.textSecondary,
@@ -89,67 +149,80 @@ internal fun TierRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (description.isNotEmpty()) {
+            if (subline != null) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Text(
-                    description,
+                    subline,
                     color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
-                    maxLines = 2,
+                    fontSize = EssenciaTypeSizes.caption,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        if (onDelete != null) {
-            // Quiet trailing delete (48dp target, muted tint) — the
-            // active row keeps its calm checkmark, never a red pill.
-            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-            Box(
-                modifier = Modifier
-                    .size(EssenciaSpacing.xxl)
-                    .clip(CircleShape)
-                    .clickable(enabled = actionEnabled, onClick = onDelete)
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = deleteDescription
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
+        if (installed) {
+            if (onDelete != null) {
+                // Quiet delete (48dp target, muted tint) — never a red
+                // pill on a routine removal.
+                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                Box(
+                    modifier = Modifier
+                        .size(EssenciaSpacing.xxl)
+                        .clip(CircleShape)
+                        .clickable(enabled = actionEnabled, onClick = onDelete)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = deleteDescription
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(dev.essencia.mobile.R.drawable.ic_delete),
+                        contentDescription = null,
+                        tint = colors.textMuted,
+                        modifier = Modifier.size(EssenciaSpacing.lg),
+                    )
+                }
+            }
+            if (selected) {
+                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
                 Icon(
-                    painter = painterResource(dev.essencia.mobile.R.drawable.ic_delete),
-                    contentDescription = null,
-                    tint = colors.textMuted,
+                    painter = painterResource(dev.essencia.mobile.R.drawable.ic_check),
+                    contentDescription = "Active",
+                    tint = colors.textPrimary,
                     modifier = Modifier.size(EssenciaSpacing.lg),
                 )
             }
-        }
-        if (showAction || onDelete == null) {
-            Spacer(
-                modifier = Modifier.width(
-                    if (onDelete != null) EssenciaSpacing.sm else EssenciaSpacing.md,
-                ),
-            )
+        } else if (onDownload != null) {
+            Spacer(modifier = Modifier.width(EssenciaSpacing.md))
             EssenciaButton(
-                label = actionLabel,
-                variant = actionVariant,
+                label = "Download",
+                variant = EssenciaButtonVariant.Secondary,
                 enabled = actionEnabled,
-                onClick = onAction,
+                onClick = onDownload,
             )
         }
     }
 }
 
-/** Honest in-flight download chrome: real percentage + progress
- *  hairline + Cancel (the retired pack-row pattern). */
+/** Honest in-flight download chrome: named label + real percentage +
+ *  progress hairline + Cancel. */
 @Composable
 internal fun DownloadProgressRow(
+    label: String,
     progress: Float,
     onCancel: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            "Downloading… ${(progress * 100).toInt()}%",
+            if (label.isBlank()) {
+                "Downloading… ${(progress * 100).toInt()}%"
+            } else {
+                "Downloading $label · ${(progress * 100).toInt()}%"
+            },
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
             fontFamily = FontFamily.Monospace,
@@ -170,12 +243,12 @@ internal fun DownloadProgressRow(
 }
 
 /** Imported-file row for the expandable list: name + mono meta left,
- *  Remove/Remove-file trailing (two-tier sheet for GGUF/.bin). */
+ *  quiet 48dp delete icon right (two-tier sheet for GGUF/.bin,
+ *  direct remove for LiteRT imports). */
 @Composable
 internal fun ImportedFileRow(
     name: String,
     meta: String,
-    removeLabel: String,
     onRemove: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -188,6 +261,7 @@ internal fun ImportedFileRow(
                 name,
                 color = colors.textPrimary,
                 fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -198,15 +272,28 @@ internal fun ImportedFileRow(
                 fontSize = EssenciaTypeSizes.caption,
                 fontFamily = FontFamily.Monospace,
                 style = TextStyle(fontFeatureSettings = "tnum"),
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-        EssenciaButton(
-            label = removeLabel,
-            variant = EssenciaButtonVariant.Destructive,
-            onClick = onRemove,
-        )
+        Box(
+            modifier = Modifier
+                .size(EssenciaSpacing.xxl)
+                .clip(CircleShape)
+                .clickable(onClick = onRemove)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "Remove $name"
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(dev.essencia.mobile.R.drawable.ic_delete),
+                contentDescription = null,
+                tint = colors.textMuted,
+                modifier = Modifier.size(EssenciaSpacing.lg),
+            )
+        }
     }
 }

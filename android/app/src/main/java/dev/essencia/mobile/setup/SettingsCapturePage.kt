@@ -422,9 +422,9 @@ internal fun SettingsCapturePage(
                         )
                         Text(
                             if (state.enabled) {
-                                "Enabled — handles single press"
+                                "Enabled. Handles single press"
                             } else {
-                                "Disabled — freed"
+                                "Disabled. Freed"
                             },
                             color = colors.textSecondary,
                             fontSize = EssenciaTypeSizes.caption,

@@ -498,14 +498,14 @@ class ModelsController(
         }
     }
 
-    /** Activate the Recommended tier: the built-in Gemma 4 E2B bundle.
+    /** Activate the Standard tier: the built-in Gemma 4 E2B bundle.
       *  Persists the LiteRT-LM engine + built-in bundle selection via
       *  the deterministic router; the registry config (llama fallback
       *  path) stays untouched. No-op on re-select. */
     fun useRecommendedTier() = useLitertBundle(LiteRtPreset.ID)
 
     /** One-tap Standard tier (ADR-0108 phase 3 onboarding entry point):
-     *  activates the Recommended bundle, downloads the built-in bundle
+     *  activates the Standard bundle, downloads the built-in bundle
      *  when missing, then downloads the Lite pack's Whisper base when
      *  missing — strictly sequential (ADR-0032 one-at-a-time) so both
      *  progress channels stay honest. An already-running download is
@@ -1135,52 +1135,6 @@ class ModelsController(
             )
             refreshInstalledModels()
         }
-    }
-
-    /** Safe unused-file cleanup (Card 5): deletes only `.part` temp
-      *  files and unreferenced custom/imported files — never the
-      *  built-in Gemma 4 E2B bundle, the active LiteRT selection, or
-      *  any file the active/preset slots reference. */
-    fun clearUnusedFiles() {
-        val referenced = referencedModelFileNames()
-        scope.launch {
-            val removed = withContext(ioDispatcher) {
-                UnusedModelFiles.applyCleanup(modelsDir, referenced)
-            }
-            setMessage(
-                if (removed > 0) {
-                    "Cleared $removed unused file${if (removed == 1) "" else "s"}."
-                } else {
-                    "No unused files to clear."
-                },
-            )
-            refreshInstalledModels()
-        }
-    }
-
-    /** File names the cleanup must never delete: every slot ref of the
-      *  active config and of every preset, the active LiteRT bundle,
-      *  and the built-in bundle (defense in depth — the planner also
-      *  excludes it structurally). */
-    private fun referencedModelFileNames(): Set<String> {
-        val names = mutableSetOf<String>()
-        for (task in ModelTask.entries) {
-            registry.slotRef(task)
-                ?.takeIf { it.startsWith("custom:") }
-                ?.let { names += it.removePrefix("custom:") }
-        }
-        registry.presets().forEach { preset ->
-            for (task in ModelTask.entries) {
-                preset.refFor(task)
-                    ?.takeIf { it.startsWith("custom:") }
-                    ?.let { names += it.removePrefix("custom:") }
-            }
-        }
-        val engineConfig = EngineConfigStore.load(appContext)
-        val activePresetId = engineConfig.activeLiteRtPresetId
-        if (activePresetId != LiteRtPreset.ID) names += activePresetId
-        names += LiteRtPreset.FILE_NAME
-        return names
     }
 
     // -- Engine check -----------------------------------------------------

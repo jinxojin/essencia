@@ -50,10 +50,10 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
 
 /**
  * Shared Local API / MCP UI plumbing (post-v0.6.2 dedup): host
- * discovery, the LAN+mutable warning toast, the notification-permission
- * gated service start/stop, the bind-mode pills, the live status
- * readout, the MCP endpoint copy block, the sensitive token clipboard
- * copy, and the Write/Update/Delete permissions toggles — used by
+ * discovery, the notification-permission gated service start/stop,
+ * the bind-mode pills, the live status readout, the MCP endpoint
+ * copy block, the sensitive token clipboard copy, and the
+ * Write/Update/Delete permissions toggles — used by
  * [dev.essencia.mobile.setup.SettingsLocalApiPage] and
  * [dev.essencia.mobile.onboarding.OnboardingMcpStep] so the two
  * surfaces never drift apart in copy or behavior.
@@ -84,40 +84,6 @@ internal fun rememberLocalApiAddresses(
         }
     }
     return addresses
-}
-
-/** ADR-0106 LAN+mutable warning (2026-12-22 maintainer request):
- *  floats as a pinned toast with the Close action above the dock —
- *  never inline in the Permissions card. A dismissal stays dismissed
- *  until the condition itself changes; the reset on inactive makes a
- *  later re-enable warn again. */
-@Composable
-internal fun LocalApiLanMutableWarningEffect(
-    isLan: Boolean,
-    writeEnabled: Boolean,
-    updateEnabled: Boolean,
-    deleteEnabled: Boolean,
-) {
-    val warningActive = isLan &&
-        !LocalApiRules.isReadOnly(writeEnabled, updateEnabled, deleteEnabled)
-    var warningDismissed by remember { mutableStateOf(false) }
-    // Pairing-toast precedent (v0.6.2 e9bc1e5): the pinned warning
-    // never lingers after the reader leaves the screen — hide on
-    // dispose so Settings/Onboarding exits clear it.
-    DisposableEffect(Unit) {
-        onDispose { AppToasts.hide(LocalApiRules.LAN_MUTABLE_WARNING) }
-    }
-    LaunchedEffect(warningActive, warningDismissed) {
-        if (warningActive && !warningDismissed) {
-            AppToasts.show(
-                LocalApiRules.LAN_MUTABLE_WARNING,
-                onDismiss = { warningDismissed = true },
-            )
-        } else {
-            AppToasts.hide(LocalApiRules.LAN_MUTABLE_WARNING)
-            if (!warningActive) warningDismissed = false
-        }
-    }
 }
 
 /** Android 13+ notification permission is asked at this user-initiated
@@ -199,9 +165,10 @@ internal fun LocalApiBindModePicker(
     )
 }
 
-/** Live service readout: error banner (dismiss clears the error),
- *  Starting…, the tabular-mono listening line with the RUNNING
- *  server's committed scopes, or Stopped. */
+/** Live service readout: error banner (dismiss clears the error) or
+ *  Starting…. The Stopped line was removed 2026-12-23 (maintainer
+ *  request) — the Settings Overview readout carries the stopped
+ *  state, and Onboarding's switch carries it on its surface. */
 @Composable
 internal fun LocalApiLiveStatusLine(status: LocalApiUiStatus) {
     val colors = EssenciaTheme.colors
@@ -216,19 +183,7 @@ internal fun LocalApiLiveStatusLine(status: LocalApiUiStatus) {
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
         )
-        status.running -> Text(
-            text = "Listening on ${status.bindAddr} · " +
-                status.scopes.joinToString(" · ") { it.uppercase() },
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-            fontFamily = FontFamily.Monospace,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-        )
-        else -> Text(
-            text = "Stopped",
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-        )
+        else -> Unit
     }
 }
 
@@ -337,16 +292,9 @@ internal fun LocalApiPermissionsSection(
         fontSize = EssenciaTypeSizes.body,
         fontWeight = FontWeight.SemiBold,
     )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-    Text(
-        text = LocalApiRules.scopeSummary(
-            writeEnabled,
-            updateEnabled,
-            deleteEnabled,
-        ),
-        color = colors.textSecondary,
-        fontSize = EssenciaTypeSizes.small,
-    )
+    // The enabled-scope summary line was removed 2026-12-23
+    // (maintainer request): the Settings Overview readout already
+    // carries the committed scope set.
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     SettingsSwitchSection(
         title = "Write",

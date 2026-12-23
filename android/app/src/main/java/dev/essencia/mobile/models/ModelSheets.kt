@@ -51,8 +51,8 @@ internal fun ModelSheets(
                     if (usedBy.isEmpty()) {
                         ""
                     } else {
-                        " It is used in ${usedBy.joinToString(", ")} — " +
-                            "those slots will be cleared."
+                        " It is used in ${usedBy.joinToString(", ")}. " +
+                            "Those slots will be cleared."
                     } +
                     " Remove from app keeps your downloaded file. " +
                     "Delete from phone also deletes that download.",

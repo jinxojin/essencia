@@ -112,6 +112,10 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
     var busy by remember { mutableStateOf(false) }
+    // Download-phase flag (2026-12-23 maintainer request): the button
+    // itself carries the busy state ("Downloading" label + yellow
+    // fill); the status line below never shows a percentage.
+    var downloading by remember { mutableStateOf(false) }
     var available by remember { mutableStateOf<ReleaseInfo?>(null) }
     var status by remember {
         mutableStateOf(
@@ -139,7 +143,7 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
         InstallConfirmationStore.listener = {
             confirmReady = true
             busy = false
-            status = "Ready — tap Install."
+            status = "Ready. Tap Install."
         }
         InstallConfirmationStore.successListener = {
             installing = false
@@ -232,17 +236,17 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
         confirmReady = false
         installing = false
         busy = true
-        status = "Downloading…"
+        downloading = true
+        // The download progress rides the button ("Downloading" label
+        // + yellow fill); the status line below stays empty — the
+        // percentage readout was removed 2026-12-23 (maintainer
+        // request).
+        status = ""
         scope.launch(Dispatchers.IO) {
             try {
-                val apk = AppUpdater.downloadApk(context, release) { done, total ->
-                    status = if (total > 0) {
-                        "Downloading… ${done * 100 / total}%"
-                    } else {
-                        "Downloading…"
-                    }
-                }
+                val apk = AppUpdater.downloadApk(context, release)
                 withContext(Dispatchers.Main) {
+                    downloading = false
                     canInstall = AppUpdater.canRequestInstalls(context)
                     if (!canInstall) {
                         busy = false
@@ -274,6 +278,7 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
                 // unexpected) is status text, never a crash.
                 withContext(Dispatchers.Main) {
                     busy = false
+                    downloading = false
                     status = e.message ?: "Update failed."
                 }
             }
@@ -296,8 +301,11 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
         // (1 line -> 4 lines -> 1 line) resized its slot and pushed
         // both buttons up/down together. Below them, text growth
         // only extends the card downward — buttons never move.
-        // Constant labels (essencia-design-eng): busy is the disabled
-        // state + the status line below, never a text swap.
+        // Busy label swap (2026-12-23 maintainer request, amends the
+        // constant-label rule for this button): the download phase
+        // swaps the label to "Downloading" and fills the button
+        // yellow — the one Execute on this screen; the status line
+        // below carries post-download and error text only.
         EssenciaButton(
             label = "Check for updates",
             modifier = Modifier.fillMaxWidth(),
@@ -330,15 +338,22 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
                                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                                 Uri.parse("package:${context.packageName}"),
                             )
-                            context.startActivity(intent)
+                            // External activities can be absent
+                            // (2026-12-23 Bucket 4): report honestly,
+                            // never crash the page.
+                            val opened = runCatching {
+                                context.startActivity(intent)
+                            }.isSuccess
+                            if (!opened) status = "Settings did not open."
                         },
                     )
                     Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
                 }
                 // ONE button for the whole step (2026-12-14): it
-                // starts as Primary "Download and install" and, once
-                // the installer session is ready to confirm, turns
-                // into the yellow Execute "Install" in place — no
+                // starts as Primary "Download and install", turns
+                // yellow "Downloading" while the download runs, and
+                // once the installer session is ready to confirm,
+                // becomes the yellow Execute "Install" in place — no
                 // separate Confirm button below it. BAL rules still
                 // require the tap (never auto-launch the intent).
                 if (installing) {
@@ -359,11 +374,25 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
                             confirmReady = false
                             if (confirmation != null) {
                                 confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                context.startActivity(confirmation)
-                                installing = true
-                                status = "Installing… confirm in the system dialog."
+                                val opened = runCatching {
+                                    context.startActivity(confirmation)
+                                }.isSuccess
+                                if (opened) {
+                                    installing = true
+                                    status = "Installing… confirm in the system dialog."
+                                } else {
+                                    status = "The installer did not open."
+                                }
                             }
                         },
+                    )
+                } else if (downloading) {
+                    EssenciaButton(
+                        label = "Downloading",
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = EssenciaButtonVariant.Execute,
+                        enabled = false,
+                        onClick = {},
                     )
                 } else {
                     EssenciaButton(
@@ -418,14 +447,17 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             variant = EssenciaButtonVariant.Secondary,
             onClick = {
-                context.startActivity(
-                    Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse(
-                            "https://github.com/jinxojin/essencia/blob/master/THIRD_PARTY_NOTICES.md",
+                val opened = runCatching {
+                    context.startActivity(
+                        Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse(
+                                "https://github.com/jinxojin/essencia/blob/master/THIRD_PARTY_NOTICES.md",
+                            ),
                         ),
-                    ),
-                )
+                    )
+                }.isSuccess
+                if (!opened) status = "The link did not open."
             },
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
@@ -434,12 +466,15 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             variant = EssenciaButtonVariant.Secondary,
             onClick = {
-                context.startActivity(
-                    Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse("https://github.com/jinxojin/essencia"),
-                    ),
-                )
+                val opened = runCatching {
+                    context.startActivity(
+                        Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://github.com/jinxojin/essencia"),
+                        ),
+                    )
+                }.isSuccess
+                if (!opened) status = "The link did not open."
             },
         )
     }

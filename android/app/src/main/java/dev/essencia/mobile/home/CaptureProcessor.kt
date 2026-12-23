@@ -1006,7 +1006,7 @@ fun rememberCaptureProcessor(
         if (granted) {
             processor.startRecording()
         } else {
-            processor.error = "Microphone permission denied — voice notes are unavailable."
+            processor.error = "Microphone permission denied. Voice notes are unavailable."
         }
     }
     SideEffect {

@@ -266,7 +266,7 @@ class CoreAskVaultBackend(
                 }
                 if (System.nanoTime() >= deadline) {
                     throw IllegalStateException(
-                        "Capture processing is still running — ask again once it finishes.",
+                        "Capture processing is still running. Ask again once it finishes.",
                     )
                 }
                 Thread.sleep(ASK_PROCESSING_WAIT_POLL_MS)

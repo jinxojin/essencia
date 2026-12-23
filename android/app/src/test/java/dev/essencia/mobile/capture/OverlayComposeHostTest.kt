@@ -310,19 +310,19 @@ class OverlayComposeHostTest {
     @Test
     fun micDeniedCopyAdaptsToImagePresenceAndReaskAvailability() {
         assertEquals(
-            "Microphone permission denied — allow it in system settings, or switch to text for this screenshot.",
+            "Microphone permission denied. Allow it in system settings, or switch to text for this screenshot.",
             micDeniedMessage(hasImage = true, canRequestInPlace = true),
         )
         assertEquals(
-            "Microphone permission denied — allow it in system settings, or switch to text.",
+            "Microphone permission denied. Allow it in system settings, or switch to text.",
             micDeniedMessage(hasImage = false, canRequestInPlace = true),
         )
         assertEquals(
-            "Microphone permission denied — this screenshot cannot take voice input.",
+            "Microphone permission denied. This screenshot cannot take voice input.",
             micDeniedMessage(hasImage = true, canRequestInPlace = false),
         )
         assertEquals(
-            "Microphone permission denied — voice input is unavailable here.",
+            "Microphone permission denied. Voice input is unavailable here.",
             micDeniedMessage(hasImage = false, canRequestInPlace = false),
         )
     }

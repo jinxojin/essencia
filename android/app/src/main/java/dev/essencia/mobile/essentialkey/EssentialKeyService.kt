@@ -677,7 +677,7 @@ class EssentialKeyService : AccessibilityService() {
                 bitmap.recycle()
                 val core = SyncStateHolder.core
                 if (core == null) {
-                    toast("Essencia workspace is not open yet — open the app once")
+                    toast("Essencia workspace is not open yet. Open the app once")
                     file.delete()
                     return@Thread
                 }

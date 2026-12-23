@@ -186,7 +186,7 @@ internal fun PairingFingerprintRevealSheet(
                         // flagged IS_SENSITIVE and never lands in a preview.
                         val copied = ClipboardWriter.writeSensitiveText(context, code)
                         message = if (copied) {
-                            "Pairing code copied — compare fingerprints on both devices before trusting the pair."
+                            "Pairing code copied. Compare fingerprints on both devices before trusting the pair."
                         } else {
                             "Pairing code not copied. Compare fingerprints on both devices before trusting the pair."
                         }

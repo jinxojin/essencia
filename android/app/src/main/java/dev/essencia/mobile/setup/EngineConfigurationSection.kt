@@ -124,7 +124,7 @@ internal fun EngineConfigurationSection(
                 ),
             )
         },
-        placeholder = "Optional — e.g. Prefer short titles",
+        placeholder = "Optional. Example: Prefer short titles",
         modifier = Modifier.fillMaxWidth(),
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
