@@ -1,8 +1,8 @@
 # Model & engine watch (2026-12-22 maintainer policy): weekly, read-only
-# fetch of latest release tags for the inference engines and the curated
-# sub-4B model repos; opens or updates ONE tracking issue
-# (label: model-engine-watch) only when a new tag appears. Never writes
-# to main, never swaps bundled models — see docs/DEPENDENCY_WATCH.md.
+# fetch of latest release tags for the inference engines (GitHub) and
+# newly published sub-4B model repos (Hugging Face); opens or updates ONE
+# tracking issue (label: model-engine-watch) only when a new entry appears.
+# Never writes to main, never swaps bundled models — see docs/DEPENDENCY_WATCH.md.
 
 name: Model & engine watch
 
@@ -15,62 +15,136 @@ permissions:
   contents: read
   issues: write
 
+concurrency:
+  group: model-engine-watch
+  cancel-in-progress: false
+
 env:
-  WATCH_REPOS: >-
+  GH_REPO: ${{ github.repository }}
+  WATCH_GH_REPOS: >-
     ggml-org/llama.cpp
     google-ai-edge/LiteRT-LM
-    QwenLM/Qwen3
-    google/gemma-3n
+  WATCH_HF_AUTHORS: >-
+    Qwen
+    google
+    litert-community
+    ggml-org
+  # Matches <=4B and sub-1B (e.g. 270M, 0.8B, 1.7B, E2B, E4B, 4B) repo names
+  HF_SUB4B_REGEX: "(^|[-_/])(e?([0-3](\\.[0-9]+)?|4(\\.0)?)b|[0-9]{3}m)([-_/]|$)"
+  HF_LIMIT: "20"
 
 jobs:
   watch:
-    name: latest tags vs tracking issue
+    name: latest releases vs tracking issue
     runs-on: ubuntu-latest
     steps:
-      - name: Fetch latest tags and sync the tracking issue
+      - name: Fetch latest engine tags and sub-4B models, then sync tracking issue
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          new_tags=""
-          for repo in $WATCH_REPOS; do
-            tag=$(gh api "repos/$repo/releases/latest" --jq '.tag_name' 2>/dev/null \
-              || gh api "repos/$repo/tags?per_page=1" --jq '.[0].name' 2>/dev/null \
-              || true)
-            [ -n "${tag:-}" ] && new_tags="${new_tags}${repo} ${tag}\n"
+
+          entries=()
+
+          # 1. Inference engines (GitHub releases, falling back to latest tag)
+          for repo in $WATCH_GH_REPOS; do
+            tag=$(gh api "repos/${repo}/releases/latest" --jq '.tag_name // empty' 2>/dev/null || true)
+            if [ -z "$tag" ]; then
+              tag=$(gh api "repos/${repo}/tags?per_page=1" --jq '.[0].name // empty' 2>/dev/null || true)
+            fi
+            if [ -n "$tag" ]; then
+              entries+=("gh:${repo} ${tag}")
+            else
+              echo "::warning::Could not resolve release or tag for ${repo}"
+            fi
           done
-          issue=$(gh issue list --label model-engine-watch --state open \
-            --json number,body --jq '.[0] // empty')
+
+          # 2. Sub-4B models (Hugging Face recent repos by curated authors)
+          for author in $WATCH_HF_AUTHORS; do
+            models=$(curl -fsSL \
+              "https://huggingface.co/api/models?author=${author}&sort=createdAt&direction=-1&limit=${HF_LIMIT}" \
+              2>/dev/null \
+              | jq -r '.[].id // empty' \
+              | grep -iE "$HF_SUB4B_REGEX" || true)
+            while IFS= read -r model_id; do
+              if [ -n "$model_id" ]; then
+                entries+=("hf:${model_id}")
+              fi
+            done <<< "$models"
+          done
+
+          issue=$(gh issue list \
+            --label model-engine-watch \
+            --state open \
+            --limit 1 \
+            --json number,body \
+            --jq '.[0] // empty')
+
+          body_file=$(mktemp)
+          comment_file=$(mktemp)
+          trap 'rm -f "$body_file" "$comment_file"' EXIT
+
+          # First run: ensure label exists and seed the single tracking issue
           if [ -z "$issue" ]; then
-            if [ -z "$new_tags" ]; then
-              gh label create model-engine-watch --color B0C4DE 2>/dev/null || true
-              gh issue create --label model-engine-watch \
-                --title "chore: model & engine watch" \
-                --body "Tracking issue for inference-engine and sub-4B model release tags. Updated weekly by the model-engine-watch workflow."
-              echo "created tracking issue"
-              exit 0
-            fi
-            body="Tracking issue for inference-engine and sub-4B model release tags. Updated weekly by the model-engine-watch workflow.\n\n## Known tags\n"
-            while IFS= read -r line; do
-              [ -n "$line" ] && body="${body}- ${line}\n"
-            done <<< "$new_tags"
-            number=$(gh issue create --label model-engine-watch \
-              --title "chore: model & engine watch" --body "$body")
-            echo "created tracking issue $number"
+            gh label create model-engine-watch \
+              --color B0C4DE \
+              --description "Weekly inference engine and sub-4B model watch" \
+              2>/dev/null || true
+
+            {
+              echo "Tracking issue for inference-engine release tags and curated sub-4B model repos. Updated weekly by the model-engine-watch workflow."
+              echo ""
+              echo "## Known entries"
+              for entry in "${entries[@]}"; do
+                echo "- ${entry}"
+              done
+            } > "$body_file"
+
+            url=$(gh issue create \
+              --label model-engine-watch \
+              --title "chore: model & engine watch" \
+              --body-file "$body_file")
+            echo "created tracking issue: ${url}"
             exit 0
           fi
-          number=$(echo "$issue" | jq -r '.number')
-          body=$(echo "$issue" | jq -r '.body')
-          added=""
-          while IFS= read -r line; do
-            [ -z "$line" ] && continue
-            if ! echo "$body" | grep -qF "$line"; then
-              added="${added}- ${line}\n"
+
+          # Subsequent runs: diff against existing body, comment + persist new entries
+          number=$(jq -r '.number' <<< "$issue")
+          # Normalize once: a CRLF body would defeat the ^## Known entries$
+          # check below and duplicate the heading on every update.
+          current_body=$(jq -r '.body // ""' <<< "$issue" | tr -d '\r')
+
+          added=()
+          for entry in "${entries[@]}"; do
+            if ! grep -qF -- "- ${entry}" <<< "$current_body"; then
+              added+=("$entry")
             fi
-          done <<< "$new_tags"
-          if [ -z "$added" ]; then
-            echo "no new tags"
+          done
+
+          if [ "${#added[@]}" -eq 0 ]; then
+            echo "no new engine tags or sub-4B models"
             exit 0
           fi
-          gh issue comment "$number" --body "New release tags detected:\n${added}"
-          echo "updated tracking issue $number"
+
+          {
+            echo "New releases / sub-4B models detected:"
+            echo ""
+            for entry in "${added[@]}"; do
+              echo "- ${entry}"
+            done
+          } > "$comment_file"
+
+          {
+            printf '%s\n' "$current_body"
+            if ! grep -q "^## Known entries$" <<< "$current_body"; then
+              echo ""
+              echo "## Known entries"
+            fi
+            for entry in "${added[@]}"; do
+              echo "- ${entry}"
+            done
+          } > "$body_file"
+
+          gh issue comment "$number" --body-file "$comment_file"
+          gh issue edit "$number" --body-file "$body_file"
+          echo "updated tracking issue #${number} (+${#added[@]} entries)"

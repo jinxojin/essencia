@@ -153,7 +153,7 @@ internal fun OnboardingModelStep(
     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
     SettingsCardDescription(
         "On-device AI reads and processes your captures. " +
-            "Pick a tier — the download runs while you finish setup.",
+            "Pick a tier. The download runs while you finish setup.",
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
 
@@ -199,8 +199,8 @@ internal fun OnboardingModelStep(
         if (profile.freeStorageBytes > 0 && selectedBytes != null &&
             profile.freeStorageBytes < selectedBytes && !tierAlreadyInstalled
         ) {
-            "Only ${formatBytes(profile.freeStorageBytes)} free — " +
-                "${formatModelSize(selectedBytes)} needed for this tier."
+            "Only ${formatBytes(profile.freeStorageBytes)} free. " +
+                "This tier needs ${formatModelSize(selectedBytes)}."
         } else {
             null
         }
@@ -259,7 +259,7 @@ internal fun OnboardingModelStep(
         if (profile.meteredNetwork) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             Text(
-                text = "This device is on a metered network — model " +
+                text = "This device is on a metered network. Model " +
                     "downloads use mobile data.",
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
