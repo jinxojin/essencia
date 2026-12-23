@@ -255,7 +255,9 @@ fun SettingsScreen(
     // (2026-12-23 handout): backup imports and model deletes shift
     // bytes while the page is showing.
     LaunchedEffect(page, storageRefreshTick) {
-        if (page == SetupPage.Storage) {
+        // Null page = Settings root (2026-12-23 sweep): returning
+        // there after a model delete refreshes the Storage row too.
+        if (page == SetupPage.Storage || page == null) {
             storage = measureDeviceStorage(context)
         }
     }

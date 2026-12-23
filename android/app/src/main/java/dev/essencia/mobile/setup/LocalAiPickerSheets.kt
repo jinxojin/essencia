@@ -25,7 +25,6 @@ import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.models.ModelsUiState
 import dev.essencia.mobile.models.formatModelSize
-import dev.essencia.mobile.models.rememberModelImportLauncher
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -156,6 +155,9 @@ internal fun TextModelPickerSheet(
     state: ModelsUiState,
     entries: List<CustomTextEntry>,
     onRequestDelete: (PendingModelDelete) -> Unit,
+    // SAF launcher owned by the card (2026-12-23 sweep): the sheet
+    // unmounts on dismiss, so the launcher must outlive it.
+    onImportModel: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -166,7 +168,6 @@ internal fun TextModelPickerSheet(
     val busy = state.downloadingId != null ||
         state.litertDownloading ||
         state.embeddingDownloading
-    val importModel = rememberModelImportLauncher(controller)
 
     EssenciaModalSheet(onDismiss = onDismiss) {
         Text(
@@ -343,7 +344,7 @@ internal fun TextModelPickerSheet(
                 enabled = !busy,
                 onClick = {
                     onDismiss()
-                    importModel()
+                    onImportModel()
                 },
             )
         }

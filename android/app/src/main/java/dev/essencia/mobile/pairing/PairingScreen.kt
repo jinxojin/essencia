@@ -775,45 +775,46 @@ fun PairingScreen(
                 }
             }
         }
-        pendingUnpair?.let { target ->
-            EssenciaModalSheet(onDismiss = { pendingUnpair = null }) {
-                Text(
-                    "Unpair ${target.label}?",
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.body,
-                    fontWeight = FontWeight.SemiBold,
+    }
+    pendingUnpair?.let { target ->
+        EssenciaModalSheet(onDismiss = { pendingUnpair = null }) {
+            Text(
+                "Unpair ${target.label}?",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                "Stop syncing with ${target.label}. Your captures stay " +
+                    "on this phone. Pair again later to resume sync.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+            ) {
+                EssenciaButton(
+                    modifier = Modifier.weight(1f),
+                    label = "Cancel",
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = { pendingUnpair = null },
                 )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                Text(
-                    "Stop syncing with ${target.label}. Your captures stay " +
-                        "on this phone. Pair again later to resume sync.",
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
+                EssenciaButton(
+                    modifier = Modifier.weight(1f),
+                    label = "Unpair",
+                    variant = EssenciaButtonVariant.Destructive,
+                    onClick = {
+                        pendingUnpair = null
+                        unpairPeer(target)
+                    },
                 )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
-                ) {
-                    EssenciaButton(
-                        modifier = Modifier.weight(1f),
-                        label = "Cancel",
-                        variant = EssenciaButtonVariant.Ghost,
-                        onClick = { pendingUnpair = null },
-                    )
-                    EssenciaButton(
-                        modifier = Modifier.weight(1f),
-                        label = "Unpair",
-                        variant = EssenciaButtonVariant.Destructive,
-                        onClick = {
-                            pendingUnpair = null
-                            unpairPeer(target)
-                        },
-                    )
-                }
             }
         }
-    }}
+    }
+}
 
 private const val QR_SIZE_PX = 720
 

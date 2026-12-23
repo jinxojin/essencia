@@ -222,6 +222,10 @@ private fun ActiveModelCard(
     state: ModelsUiState,
     onRequestDelete: (PendingModelDelete) -> Unit,
 ) {
+    // Hoisted out of the picker sheet (2026-12-23 sweep): the sheet
+    // unmounts the moment Import dismisses it, and a launcher living
+    // inside the sheet would drop the SAF result with it.
+    val importModel = rememberModelImportLauncher(controller)
     val litePack = ModelCatalog.PACKS.first { it.id == "lite" }
     val liteName = "Qwen3.5 0.8B Q6_K"
     val liteMeta = "LITE · ${formatModelSize(litePack.totalSizeBytes)} · llama.cpp"
@@ -285,6 +289,7 @@ private fun ActiveModelCard(
                 state = state,
                 entries = entries,
                 onRequestDelete = onRequestDelete,
+                onImportModel = importModel,
                 onDismiss = { showModelPicker = false },
             )
         }

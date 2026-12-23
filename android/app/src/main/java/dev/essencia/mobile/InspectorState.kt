@@ -54,6 +54,10 @@ internal class InspectorState(
                         processor.refreshNotes()
                         session.loadTasks()
                         session.loadCollections()
+                        // Keep the Library Trash pill count fresh on
+                        // MCP trashes (2026-12-23 sweep): no tab-swipe
+                        // reload exists any more.
+                        processor.refreshTrashedNotes()
                     }
                     LocalApiMutationKindFfi.TASK -> session.loadTasks()
                     LocalApiMutationKindFfi.COLLECTION -> {
@@ -86,6 +90,9 @@ internal class InspectorState(
                     processor.refreshNotes()
                     session.loadCollections()
                     session.loadTasks()
+                    // Foreground sync trashes move the Library Trash
+                    // pill count (2026-12-23 sweep).
+                    processor.refreshTrashedNotes()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
