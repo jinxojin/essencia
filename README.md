@@ -34,11 +34,11 @@
 
 ## Screenshots
 
-Four core screens. Every capture stays on your phone.
+Five core screens. Every capture stays on your phone.
 
-| Composer | For You | Ask Vault | Local Models |
-| :---: | :---: | :---: | :---: |
-| <img src="docs/assets/screen-composer.png" width="200" alt="Capture composer with screenshot and text"> | <img src="docs/assets/screen-foryou.png" width="200" alt="For You task list with Today and Upcoming tasks"> | <img src="docs/assets/screen-ask.png" width="200" alt="Ask Vault answer with numbered source citations"> | <img src="docs/assets/screen-models.png" width="200" alt="Local Models settings with semantic search status"> |
+| Composer | For You | Ask Vault | Local Models | Appearance |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/assets/screen-composer.png" width="160" alt="Capture composer with screenshot and text"> | <img src="docs/assets/screen-foryou.png" width="160" alt="For You task list with Today and Upcoming tasks"> | <img src="docs/assets/screen-ask.png" width="160" alt="Ask Vault answer with numbered source citations"> | <img src="docs/assets/screen-models.png" width="160" alt="Local Models settings with semantic search status"> | <img src="docs/assets/screen-appearance.png" width="160" alt="Appearance settings with theme and three app icons"> |
 
 ---
 
