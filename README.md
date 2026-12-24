@@ -17,6 +17,7 @@
   <a href="https://github.com/jinxojin/essencia/releases"><img alt="Android 12+ arm64" src="https://img.shields.io/badge/Android-12%2B%20arm64-111111?style=flat-square&labelColor=262626"></a>
   <a href="LICENSE"><img alt="License GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-111111?style=flat-square&labelColor=262626"></a>
   <a href="#connect-ai-agents-mcp"><img alt="MCP Ready" src="https://img.shields.io/badge/Local%20API-MCP%20%2B%20REST-D71921?style=flat-square&labelColor=262626"></a>
+  <a href="#support"><img alt="Bitcoin tip jar" src="https://img.shields.io/badge/Bitcoin-tip%20jar-FFD400?style=flat-square&labelColor=262626"></a>
 </p>
 
 <p>
@@ -25,7 +26,8 @@
   <a href="#what-essencia-does">Features</a> ·
   <a href="#on-device-models">Local Models</a> ·
   <a href="#connect-ai-agents-mcp">MCP Agents</a> ·
-  <a href="#build-from-source">Build from Source</a>
+  <a href="#build-from-source">Build from Source</a> ·
+  <a href="#support">Support</a>
 </p>
 
 </div>
@@ -34,11 +36,11 @@
 
 ## Screenshots
 
-Five core screens. Every capture stays on your phone.
+Four core screens. Every capture stays on your phone.
 
-| Composer | For You | Ask Vault | Local Models | Appearance |
-| :---: | :---: | :---: | :---: | :---: |
-| <img src="docs/assets/screen-composer.png" width="160" alt="Capture composer with screenshot and text"> | <img src="docs/assets/screen-foryou.png" width="160" alt="For You task list with Today and Upcoming tasks"> | <img src="docs/assets/screen-ask.png" width="160" alt="Ask Vault answer with numbered source citations"> | <img src="docs/assets/screen-models.png" width="160" alt="Local Models settings with semantic search status"> | <img src="docs/assets/screen-appearance.png" width="160" alt="Appearance settings with theme and three app icons"> |
+| Composer | For You | Ask Vault | Local Models |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/assets/screen-composer.png" width="25%" alt="Capture composer with screenshot and text"> | <img src="docs/assets/screen-foryou.png" width="25%" alt="For You task list with Today and Upcoming tasks"> | <img src="docs/assets/screen-ask.png" width="25%" alt="Ask Vault answer with numbered source citations"> | <img src="docs/assets/screen-models.png" width="25%" alt="Local Models settings with semantic search status"> |
 
 ---
 
@@ -86,7 +88,7 @@ You unlock this once. Future updates keep the permission.
 | **On-device AI** | Extracts titles, summaries, tags, OCR text, and dated tasks completely offline. Runs `llama.cpp` + `whisper.cpp` or `LiteRT-LM` (GPU + MTP) with zero cloud calls. |
 | **Hybrid Search & Ask Vault** | Searches titles, notes, transcripts, tags, captions, and links via FTS5. Add the optional multilingual embedding model for semantic search and 3-turn **Ask Vault** Q&A with tappable `[1]` source citations. |
 | **Tasks & Collections** | Groups tasks into Overdue, Today, Tomorrow, and Upcoming with manual due dates, times, and 30-minute reminders. Organize captures in manual or rule-based Collections and export clean Markdown. |
-| **Encrypted P2P Sync** | Pair with **Essencia Desktop** (`open-essential`, companion repo, release soon) or another phone via `ESSA2:` QR code. Syncs directly over encrypted `iroh` QUIC on LAN or Tailscale with no central server. |
+| **Encrypted P2P Sync** | Pair with [Essencia Desktop](https://github.com/jinxojin/essencia-desktop) or another phone via `ESSA2:` QR code. Syncs directly over encrypted `iroh` QUIC on LAN or Tailscale with no central server. |
 | **Local API & MCP** | Expose your phone's vault to desktop AI agents (`OpenCode`, `Claude Code`, `Hermes`, `Antigravity`) over Streamable HTTP or REST. Read-only by default, with opt-in `write`, `update`, and `delete` scopes. |
 
 ---
@@ -220,7 +222,7 @@ Read [`SECURITY.md`](SECURITY.md) for the full threat model and reporting proces
 
 ## Companion App & Roadmap
 
-- **Essencia Desktop** (`open-essential`, Rust + Iced, companion repo, release soon): Pairs with Essencia Mobile over encrypted LAN or Tailscale sync. It shares the same Rust core and database schema.
+- **[Essencia Desktop](https://github.com/jinxojin/essencia-desktop)** (Rust + Iced): Pairs with Essencia Mobile over encrypted LAN or Tailscale sync. It shares the same Rust core and database schema.
 - **Planned post-1.0:** Self-hosted `essencia-node` encrypted mailbox for offline async sync, and long-form Meeting Mode transcription.
 
 ---
@@ -284,6 +286,11 @@ python3 tools/device_bench/run_fixtures.py --suite litert
 
 ## Support
 
-Essencia is free and open source with no ads, accounts, or paid features. If you find it useful and want to support development voluntarily, you can send a Bitcoin tip:
+Essencia is free and open source with no ads, accounts, or paid features. If you find it useful and want to support development voluntarily, you can send a Bitcoin tip.
 
-- **Bitcoin (on-chain):** `bc1qzl5k6fcvt8ddu87gcuz34vhrfs0yzym0mnxhqf`
+> [!TIP]
+> Bitcoin (on-chain) tip jar — copy the address exactly:
+
+```text
+bc1qzl5k6fcvt8ddu87gcuz34vhrfs0yzym0mnxhqf
+```
