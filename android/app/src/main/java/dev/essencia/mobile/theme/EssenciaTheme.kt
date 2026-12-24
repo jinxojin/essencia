@@ -38,10 +38,12 @@ object EssenciaTheme {
 @Composable
 fun EssenciaTheme(
     palette: EssenciaPalette = EssenciaPalette.Dark,
+    iconPack: EssenciaIconPack = EssenciaIconPack.Classic,
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(
         LocalEssenciaColors provides palette.toColorPalette(),
+        LocalEssenciaIconPack provides iconPack,
         content = content,
     )
 }

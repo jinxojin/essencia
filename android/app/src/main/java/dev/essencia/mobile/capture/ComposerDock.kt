@@ -34,17 +34,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Icon
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.core.content.ContextCompat
-import dev.essencia.mobile.R
 import dev.essencia.mobile.components.AppToasts
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -63,7 +63,7 @@ import android.os.Looper
  */
 @Composable
 internal fun ComposerModeToggle(
-    iconRes: Int,
+    icon: UiIcon,
     description: String,
     enabled: Boolean,
     // Filled-container ink (composer yellow bar, ADR-0094);
@@ -85,7 +85,7 @@ internal fun ComposerModeToggle(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painter = painterResource(iconRes),
+            painter = EssenciaIcons.painter(icon),
             contentDescription = null,
             tint = tint?.copy(alpha = if (enabled) 1f else 0.45f)
                 ?: if (enabled) colors.textPrimary else colors.textMuted,
@@ -121,7 +121,7 @@ internal fun ComposerSendButton(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painter = painterResource(R.drawable.ic_arrow_forward),
+            painter = EssenciaIcons.painter(UiIcon.ArrowForward),
             contentDescription = null,
             // Yellow glyph on ink in both states (ADR-0094):
             // the disabled fade tested too faint.
@@ -326,7 +326,7 @@ internal fun VoiceComposer(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ComposerModeToggle(
-                iconRes = R.drawable.ic_keyboard,
+                icon = UiIcon.Keyboard,
                 description = "Text input",
                 enabled = true,
                 tint = colors.essentialYellowInk,
@@ -348,7 +348,7 @@ internal fun VoiceComposer(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ComposerModeToggle(
-                iconRes = R.drawable.ic_keyboard,
+                icon = UiIcon.Keyboard,
                 description = "Text input",
                 enabled = !saving,
                 tint = colors.essentialYellowInk,

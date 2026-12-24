@@ -33,6 +33,7 @@ import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaPillRow
+import dev.essencia.mobile.theme.EssenciaIconPack
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -44,6 +45,8 @@ internal fun SettingsAppearancePage(
     onThemeModeChange: (String) -> Unit,
     extraDark: Boolean,
     onExtraDarkChange: (Boolean) -> Unit,
+    iconPack: EssenciaIconPack,
+    onIconPackChange: (EssenciaIconPack) -> Unit,
     appIcon: AppIcon,
     onAppIconChange: (AppIcon) -> Unit,
 ) {
@@ -81,6 +84,24 @@ internal fun SettingsAppearancePage(
                     (themeMode == "system" && isSystemInDarkTheme()),
                 onCheckedChange = onExtraDarkChange,
             )
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        // Icon style picker (2026-12-24 icon handout): Classic vs the
+        // generated 11x11 Dot Matrix pack. Same pills as the Theme
+        // card — the choice carries itself, no description line.
+        EssenciaCard(padding = EssenciaSpacing.md) {
+            SettingsCardTitle("Icon style")
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+            EssenciaPillRow {
+                EssenciaIconPack.entries.forEach { pack ->
+                    EssenciaPill(
+                        label = pack.label,
+                        selected = pack == iconPack,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onIconPackChange(pack) },
+                    )
+                }
+            }
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         // Launcher icon picker (2026-12-24 handout): three adaptive

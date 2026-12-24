@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import dev.essencia.mobile.library.decodeSampled
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -163,6 +164,7 @@ class CaptureComposerActivity : ComponentActivity() {
             )
         }
         val palette = resolveComposerPalette(this)
+        val iconPack = EssenciaIcons.savedIconPack(this)
         val mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_TEXT
         val imagePath = intent.getStringExtra(EXTRA_IMAGE_PATH).orEmpty()
         val sourceTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
@@ -189,7 +191,7 @@ class CaptureComposerActivity : ComponentActivity() {
             }
         }
         setContent {
-            EssenciaTheme(palette) {
+            EssenciaTheme(palette, iconPack) {
                 ComposerContent(
                     initialMode = mode,
                     imagePath = imagePath,

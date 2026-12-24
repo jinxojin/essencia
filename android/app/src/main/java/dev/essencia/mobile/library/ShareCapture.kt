@@ -58,21 +58,21 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import dev.essencia.mobile.R
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaColorPalette
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -97,15 +97,15 @@ import java.util.Locale
  */
 internal enum class ShareFormat(
     val label: String,
-    val iconRes: Int,
+    val icon: UiIcon,
     val extension: String,
     val mimeType: String,
 ) {
-    IMAGE("Image", R.drawable.ic_share_image, "png", "image/png"),
-    PDF("PDF", R.drawable.ic_share_pdf, "pdf", "application/pdf"),
+    IMAGE("Image", UiIcon.ShareImage, "png", "image/png"),
+    PDF("PDF", UiIcon.SharePdf, "pdf", "application/pdf"),
     MARKDOWN(
         "Markdown",
-        R.drawable.ic_share_markdown,
+        UiIcon.ShareMarkdown,
         "md",
         // text/plain maximizes chooser reach for a .md payload.
         "text/plain",
@@ -688,7 +688,7 @@ fun CaptureShareSheet(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Icon(
-                            painter = painterResource(candidate.iconRes),
+                            painter = EssenciaIcons.painter(candidate.icon),
                             contentDescription = null,
                             tint = colors.textPrimary,
                             modifier = Modifier.size(26.dp),
@@ -716,7 +716,7 @@ fun CaptureShareSheet(
             Box(contentAlignment = Alignment.Center) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_share_upload),
+                        painter = EssenciaIcons.painter(UiIcon.ShareUpload),
                         contentDescription = null,
                         tint = colors.highlightInk,
                         modifier = Modifier.size(20.dp),

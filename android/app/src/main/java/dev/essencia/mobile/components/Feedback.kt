@@ -34,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -48,10 +47,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.sync.AutoSync
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 import kotlinx.coroutines.flow.asStateFlow
 
 /** Banner tones. Error uses Signal Red as an accent dot only. */
@@ -132,9 +133,7 @@ fun EssenciaBanner(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        painter = painterResource(
-                            dev.essencia.mobile.R.drawable.ic_close,
-                        ),
+                        painter = EssenciaIcons.painter(UiIcon.Close),
                         contentDescription = null,
                         tint = colors.textMuted,
                         modifier = Modifier.size(EssenciaSpacing.lg),

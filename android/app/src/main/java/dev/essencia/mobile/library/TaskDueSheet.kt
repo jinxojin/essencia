@@ -21,13 +21,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import dev.essencia.mobile.R
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
@@ -36,9 +34,11 @@ import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.home.taskDueDateTime
 import dev.essencia.mobile.home.taskDueLabel
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 import android.text.format.DateFormat
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -250,7 +250,7 @@ private fun DuePickerRow(
             style = TextStyle(fontFeatureSettings = "tnum"),
         )
         Icon(
-            painter = painterResource(R.drawable.ic_chevron_right),
+            painter = EssenciaIcons.painter(UiIcon.ChevronRight),
             contentDescription = null,
             tint = colors.textMuted,
             modifier = Modifier

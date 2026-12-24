@@ -35,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -53,10 +52,12 @@ import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.home.taskDueLabel
 import dev.essencia.mobile.home.taskIsOverdue
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CollectionFfi
 import uniffi.essencia_core.TaskFfi
@@ -451,9 +452,7 @@ fun CaptureInspectorSheet(
                             ) {
                                 if (completed) {
                                     Icon(
-                                        painter = painterResource(
-                                            dev.essencia.mobile.R.drawable.ic_check,
-                                        ),
+                                        painter = EssenciaIcons.painter(UiIcon.Check),
                                         contentDescription = null,
                                         tint = colors.highlightInk,
                                         modifier = Modifier.size(16.dp),
@@ -498,9 +497,7 @@ fun CaptureInspectorSheet(
                             ) {
                                 if (onSetTaskDue != null) {
                                     Icon(
-                                        painter = painterResource(
-                                            dev.essencia.mobile.R.drawable.ic_calendar,
-                                        ),
+                                        painter = EssenciaIcons.painter(UiIcon.Calendar),
                                         contentDescription = null,
                                         tint = if (overdue) colors.error else colors.textMuted,
                                         modifier = Modifier.size(14.dp),
@@ -527,9 +524,7 @@ fun CaptureInspectorSheet(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                painter = painterResource(
-                                    dev.essencia.mobile.R.drawable.ic_close,
-                                ),
+                                painter = EssenciaIcons.painter(UiIcon.Close),
                                 contentDescription = null,
                                 tint = colors.textMuted,
                                 modifier = Modifier.size(24.dp),

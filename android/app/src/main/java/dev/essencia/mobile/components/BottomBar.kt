@@ -35,7 +35,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -44,17 +43,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 
 /** Top-level destinations in the bottom bar (desktop IA: For you /
  *  Library / Search / Settings). */
-enum class EssenciaDestination(val label: String, val iconRes: Int) {
-    ForYou("For You", dev.essencia.mobile.R.drawable.ic_foryou),
-    Library("Library", dev.essencia.mobile.R.drawable.ic_library),
-    Search("Search", dev.essencia.mobile.R.drawable.ic_search),
-    Settings("Settings", dev.essencia.mobile.R.drawable.ic_settings),
+enum class EssenciaDestination(val label: String, val icon: UiIcon) {
+    ForYou("For You", UiIcon.ForYou),
+    Library("Library", UiIcon.Library),
+    Search("Search", UiIcon.Search),
+    Settings("Settings", UiIcon.Settings),
 }
 
 /** Floating bottom navigation: a stadium-shaped dock on `surfaceRaised`
@@ -250,7 +251,7 @@ fun EssenciaBottomBar(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Icon(
-                        painter = painterResource(tab.iconRes),
+                        painter = EssenciaIcons.painter(tab.icon),
                         contentDescription = tab.label,
                         tint = if (visualSelected) colors.highlightInk else colors.textMuted,
                         modifier = Modifier.size(24.dp),
@@ -322,7 +323,7 @@ private fun SearchDockInput(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painter = painterResource(dev.essencia.mobile.R.drawable.ic_arrow_back),
+                painter = EssenciaIcons.painter(UiIcon.ArrowBack),
                 contentDescription = null,
                 tint = colors.textMuted,
                 modifier = Modifier.size(24.dp),
@@ -402,13 +403,10 @@ private fun SearchDockInput(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painter = painterResource(
-                        if (askGenerating) {
-                            dev.essencia.mobile.R.drawable.ic_close
-                        } else {
-                            // The composer's send glyph (ADR-0094).
-                            dev.essencia.mobile.R.drawable.ic_arrow_forward
-                        },
+                    painter = EssenciaIcons.painter(
+                        // Stop while the answer streams, otherwise the
+                        // composer's send glyph (ADR-0094).
+                        if (askGenerating) UiIcon.Close else UiIcon.ArrowForward,
                     ),
                     contentDescription = null,
                     tint = when {
@@ -436,7 +434,7 @@ private fun SearchDockInput(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        painter = painterResource(dev.essencia.mobile.R.drawable.ic_close),
+                        painter = EssenciaIcons.painter(UiIcon.Close),
                         contentDescription = null,
                         tint = colors.textMuted,
                         modifier = Modifier.size(24.dp),

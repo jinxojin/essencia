@@ -62,6 +62,7 @@ import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.essentialkey.EssentialKeyService
+import dev.essencia.mobile.theme.EssenciaIconPack
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -102,6 +103,8 @@ fun SettingsScreen(
     onThemeModeChange: (String) -> Unit,
     extraDark: Boolean,
     onExtraDarkChange: (Boolean) -> Unit,
+    iconPack: EssenciaIconPack,
+    onIconPackChange: (EssenciaIconPack) -> Unit,
     // Launcher icon picker (2026-12-24 handout): scaffold-owned state,
     // applied through AppIconManager's activity-alias toggles.
     appIcon: AppIcon,
@@ -348,6 +351,8 @@ fun SettingsScreen(
                         onThemeModeChange = onThemeModeChange,
                         extraDark = extraDark,
                         onExtraDarkChange = onExtraDarkChange,
+                        iconPack = iconPack,
+                        onIconPackChange = onIconPackChange,
                         appIcon = appIcon,
                         onAppIconChange = onAppIconChange,
                     )

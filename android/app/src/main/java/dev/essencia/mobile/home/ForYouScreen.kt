@@ -32,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -53,10 +52,12 @@ import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.library.TaskDueSheet
 import dev.essencia.mobile.library.taskHasAnyDue
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -556,9 +557,7 @@ internal fun DueTaskRow(
             ) {
                 if (completed) {
                     Icon(
-                        painter = painterResource(
-                            dev.essencia.mobile.R.drawable.ic_check,
-                        ),
+                        painter = EssenciaIcons.painter(UiIcon.Check),
                         contentDescription = null,
                         tint = colors.highlightInk,
                         modifier = Modifier.size(16.dp),

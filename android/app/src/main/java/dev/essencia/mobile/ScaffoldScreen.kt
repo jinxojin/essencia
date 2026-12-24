@@ -80,6 +80,7 @@ import dev.essencia.mobile.setup.SettingsScreen
 import dev.essencia.mobile.setup.SetupPage
 import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.sync.SyncService
+import dev.essencia.mobile.theme.EssenciaIconPack
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.trash.TrashScreen
@@ -120,6 +121,8 @@ internal fun EssenciaScaffoldScreen(
     extraDark: Boolean,
     onThemeModeChange: (String) -> Unit,
     onExtraDarkChange: (Boolean) -> Unit,
+    iconPack: EssenciaIconPack,
+    onIconPackChange: (EssenciaIconPack) -> Unit,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -979,6 +982,8 @@ internal fun EssenciaScaffoldScreen(
                         extraDark = extraDark,
                         onThemeModeChange = onThemeModeChange,
                         onExtraDarkChange = onExtraDarkChange,
+                        iconPack = iconPack,
+                        onIconPackChange = onIconPackChange,
                         appIcon = appIcon,
                         onAppIconChange = { icon ->
                             AppIconManager.applyAppIcon(context, icon)

@@ -8,8 +8,9 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import dev.essencia.mobile.EssenciaActivity
-import dev.essencia.mobile.R
 import dev.essencia.mobile.essentialkey.EssentialKeyService
+import dev.essencia.mobile.theme.EssenciaIcons
+import dev.essencia.mobile.theme.UiIcon
 
 /**
  * Opt-in ongoing capture notification (ADR-0012, default off):
@@ -48,7 +49,7 @@ object CaptureNotification {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_capture)
+            .setSmallIcon(EssenciaIcons.resource(EssenciaIcons.savedIconPack(context), UiIcon.Capture))
             .setContentTitle("Essencia")
             .setContentText("Capture shortcuts")
             .setOngoing(true)

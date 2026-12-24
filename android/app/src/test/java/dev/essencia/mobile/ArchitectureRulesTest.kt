@@ -286,4 +286,24 @@ class ArchitectureRulesTest {
             violations.isEmpty(),
         )
     }
+
+    @Test
+    fun noDirectUiIconDrawablesOutsideTheme() {
+        // Icon-pack rule (2026-12-24 icon handout): every in-app UI glyph
+        // routes through theme/EssenciaIcons.kt so the Classic and Dot
+        // Matrix packs stay swappable from one place. Launcher assets
+        // (ic_launcher*, ic_shortcut_*, ic_tile) are system surfaces and
+        // stay direct: AppIconManager (adaptive icons) and
+        // EssenciaTileService (Quick Settings tile icon).
+        val violations = scanExcluding(
+            listOf("R.drawable.ic_"),
+            setOf("EssenciaIcons.kt", "AppIconManager.kt", "EssenciaTileService.kt"),
+        )
+        assertTrue(
+            "UI icon drawables must route through theme/EssenciaIcons.kt " +
+                "(launcher/shortcut/tile assets excepted):\n" +
+                violations.joinToString("\n"),
+            violations.isEmpty(),
+        )
+    }
 }

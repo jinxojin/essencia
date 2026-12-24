@@ -55,21 +55,21 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import dev.essencia.mobile.R
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.sync.AutoSync
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaTokens
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -508,7 +508,7 @@ internal fun ComposerContent(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_close),
+                    painter = EssenciaIcons.painter(UiIcon.Close),
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier.size(EssenciaSpacing.lg),
@@ -742,7 +742,7 @@ internal fun ComposerContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ComposerModeToggle(
-                        iconRes = R.drawable.ic_microphone,
+                        icon = UiIcon.Microphone,
                         description = "Voice input",
                         enabled = !busy && !cancelling && !exiting,
                         tint = colors.essentialYellowInk,

@@ -11,14 +11,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.UiIcon
 
 /**
  * Shared expand/collapse chevron (post-v0.6.2 dedup): 48.dp touch
@@ -56,7 +57,7 @@ internal fun EssenciaChevronToggle(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painter = painterResource(dev.essencia.mobile.R.drawable.ic_chevron_down),
+            painter = EssenciaIcons.painter(UiIcon.ChevronDown),
             contentDescription = null,
             tint = colors.textMuted,
             modifier = Modifier

@@ -3,14 +3,21 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Share upload: solid up-arrow over a tray bar (system tints
-         the fill); the Share button glyph in the inspector share
-         sheet, modeled on the reference share UI the maintainer
-         pointed at (Essential Space). -->
+    <!-- Share upload: 2.0 stroke up-arrow over a 2.0 tray
+         (system tints the stroke); the Share button glyph in
+         the inspector share sheet, normalized to the outline
+         weight of the action set. -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M12,3 L19,10 L14.5,10 L14.5,14.5 L9.5,14.5 L9.5,10 L5,10 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="M12,3.5 L12,14.5 M6.5,9 L12,3.5 L17.5,9" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M4,16 L7,16 L7,18.5 L17,18.5 L17,16 L20,16 L20,21 L4,21 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineJoin="miter"
+        android:pathData="M4.5,16.5 L4.5,20.5 L19.5,20.5 L19.5,16.5" />
 </vector>

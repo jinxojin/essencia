@@ -19,6 +19,8 @@ import com.journeyapps.barcodescanner.DecoratedBarcodeView
 import com.journeyapps.barcodescanner.DefaultDecoderFactory
 import com.journeyapps.barcodescanner.camera.CameraSettings
 import dev.essencia.mobile.R
+import dev.essencia.mobile.theme.EssenciaIcons
+import dev.essencia.mobile.theme.UiIcon
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -348,7 +350,7 @@ class PairingCaptureActivity : CaptureActivity() {
             background = ContextCompat.getDrawable(context, R.drawable.bg_exposure_label)
             setPadding(dp(14f), dp(10f), dp(14f), dp(10f))
             addView(ImageView(this@PairingCaptureActivity).apply {
-                setImageResource(R.drawable.ic_exposure)
+                setImageResource(EssenciaIcons.resource(EssenciaIcons.savedIconPack(this@PairingCaptureActivity), UiIcon.Exposure))
                 layoutParams = LinearLayout.LayoutParams(dp(20f), dp(20f))
             })
             addView(label)

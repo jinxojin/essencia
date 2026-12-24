@@ -26,7 +26,6 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -35,10 +34,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 
 /**
  * Flat card surface (docs/COMPONENTS.md §2): `surface` fill, 1.dp
@@ -171,7 +172,7 @@ fun EssenciaBackHeader(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painter = painterResource(dev.essencia.mobile.R.drawable.ic_arrow_back),
+                painter = EssenciaIcons.painter(UiIcon.ArrowBack),
                 contentDescription = null,
                 tint = colors.textPrimary,
                 modifier = Modifier.size(EssenciaSpacing.xl),

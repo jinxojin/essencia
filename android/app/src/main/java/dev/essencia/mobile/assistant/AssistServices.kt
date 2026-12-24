@@ -30,6 +30,7 @@ import dev.essencia.mobile.capture.resolveComposerPalette
 import dev.essencia.mobile.capture.resolveOutlineOrigin
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.essentialkey.EssentialKeyService
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaPalette
 import dev.essencia.mobile.theme.EssenciaTheme
 
@@ -99,10 +100,11 @@ class EssenciaAssistSession(
         treeOwner.attachTo(composeView)
 
         palette = resolveComposerPalette(context)
+        val iconPack = EssenciaIcons.savedIconPack(context)
         composeView.setContent {
             val mode = composerMode
             if (mode != null && screenshotResolved) {
-                EssenciaTheme(palette) {
+                EssenciaTheme(palette, iconPack) {
                     ComposerContent(
                         initialMode = mode,
                         imagePath = "",

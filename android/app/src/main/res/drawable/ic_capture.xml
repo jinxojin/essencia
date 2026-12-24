@@ -3,12 +3,13 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Capture ring with center dot (system tints the fill). -->
+    <!-- Capture ring with center dot: 2.0 ring, r=4.2 dot
+         (system tints the fill); Settings > Capture row glyph. -->
     <path
         android:fillColor="#FFFFFF"
         android:fillType="evenOdd"
-        android:pathData="M12,2 A10,10 0 1,1 11.99,2 Z M12,7 A5,5 0 1,0 12.01,7 Z" />
+        android:pathData="M12,2.5 A9.5,9.5 0 1,1 11.99,2.5 Z M12,4.5 A7.5,7.5 0 1,0 12.01,4.5 Z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M12,10.5 A1.5,1.5 0 1,1 11.99,10.5 Z" />
+        android:pathData="M12,7.8 A4.2,4.2 0 1,1 11.99,7.8 Z" />
 </vector>

@@ -26,7 +26,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,10 +36,12 @@ import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.essentialkey.EssentialKeyService
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 
 
 /** Selector labels omit "Screenshot" (ADR-0038 amendment). */
@@ -95,42 +96,42 @@ internal fun essentialGestureLabel(gesture: String): String = when (gesture) {
 internal enum class SetupPage(
     val label: String,
     val subtitle: String,
-    val iconRes: Int,
+    val icon: UiIcon,
 ) {
     Appearance(
         "Appearance",
         "Theme & Extra Dark",
-        dev.essencia.mobile.R.drawable.ic_appearance,
+        UiIcon.Appearance,
     ),
     LocalAi(
         "Local Models",
         "Models & engine",
-        dev.essencia.mobile.R.drawable.ic_brain,
+        UiIcon.Brain,
     ),
     Capture(
         "Capture",
         "Essential Key & shortcuts",
-        dev.essencia.mobile.R.drawable.ic_capture,
+        UiIcon.Capture,
     ),
     Storage(
         "Storage",
         "Usage, backup & trash",
-        dev.essencia.mobile.R.drawable.ic_floppy,
+        UiIcon.Floppy,
     ),
     Sync(
         "Sync",
         "Pairing & devices",
-        dev.essencia.mobile.R.drawable.ic_sync,
+        UiIcon.Sync,
     ),
     LocalApi(
         "Local API",
         "MCP & local HTTP",
-        dev.essencia.mobile.R.drawable.ic_api,
+        UiIcon.Api,
     ),
     About(
         "About",
         "Version info",
-        dev.essencia.mobile.R.drawable.ic_about,
+        UiIcon.About,
     ),
 }
 
@@ -161,7 +162,7 @@ internal fun SetupMenuRow(entry: SetupPage, value: String, onClick: () -> Unit) 
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painter = painterResource(entry.iconRes),
+                painter = EssenciaIcons.painter(entry.icon),
                 contentDescription = null,
                 tint = colors.textPrimary,
                 modifier = Modifier.size(24.dp),
@@ -198,7 +199,7 @@ internal fun SetupMenuRow(entry: SetupPage, value: String, onClick: () -> Unit) 
         )
         Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
         Icon(
-            painter = painterResource(dev.essencia.mobile.R.drawable.ic_chevron_right),
+            painter = EssenciaIcons.painter(UiIcon.ChevronRight),
             contentDescription = null,
             tint = colors.textMuted,
             modifier = Modifier.size(24.dp),
@@ -271,7 +272,7 @@ internal fun EssentialGestureRow(
         )
         Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
         Icon(
-            painter = painterResource(dev.essencia.mobile.R.drawable.ic_chevron_right),
+            painter = EssenciaIcons.painter(UiIcon.ChevronRight),
             contentDescription = null,
             tint = colors.textMuted,
             modifier = Modifier.size(24.dp),
@@ -363,7 +364,7 @@ internal fun SettingsMonoPanel(
             // Compact corner glyph (2026-12-22 field feedback, second
             // pass): 24dp so the panel keeps its original height.
             Icon(
-                painter = painterResource(dev.essencia.mobile.R.drawable.ic_copy),
+                painter = EssenciaIcons.painter(UiIcon.Copy),
                 contentDescription = copyDescription,
                 tint = colors.textSecondary,
                 modifier = Modifier

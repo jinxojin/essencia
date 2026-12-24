@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.width
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.android.ide.common.rendering.api.SessionParams
+import dev.essencia.mobile.theme.EssenciaIconPack
 import dev.essencia.mobile.theme.EssenciaPalette
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -31,6 +32,22 @@ class BottomBarScreenshotTest {
     fun forYouSelected() {
         paparazzi.snapshot {
             EssenciaTheme(EssenciaPalette.Dark) {
+                Box(modifier = Modifier.width(360.dp)) {
+                    EssenciaBottomBar(
+                        destination = EssenciaDestination.ForYou,
+                        onSelect = {},
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun forYouSelectedDotMatrix() {
+        // Dot Matrix pack (2026-12-24 icon handout): the same selected-
+        // pill dock with the generated 11x11 glyphs.
+        paparazzi.snapshot {
+            EssenciaTheme(EssenciaPalette.Dark, iconPack = EssenciaIconPack.DotMatrix) {
                 Box(modifier = Modifier.width(360.dp)) {
                     EssenciaBottomBar(
                         destination = EssenciaDestination.ForYou,

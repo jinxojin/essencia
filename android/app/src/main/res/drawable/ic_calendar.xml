@@ -3,9 +3,24 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Solid calendar glyph (system tints the fill); manual due-date edit
-         affordance on linked-task rows. -->
+    <!-- Calendar: 2.0 frame with a mid rule and a 2.0
+         crossbar (system tints the stroke); the previous
+         heavy solid was replaced by the outline weight. -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M7,2 L9,2 L9,4 L15,4 L15,2 L17,2 L17,4 L19,4 C20.1,4 21,4.9 21,6 L21,19 C21,20.1 20.1,21 19,21 L5,21 C3.9,21 3,20.1 3,19 L3,6 C3,4.9 3.9,4 5,4 L7,4 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineJoin="miter"
+        android:pathData="M4,4 L20,4 L20,20 L4,20 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:pathData="M4,10 L20,10" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineCap="square"
+        android:pathData="M7.5,2 L7.5,6 M16.5,2 L16.5,6" />
 </vector>

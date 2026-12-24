@@ -16,6 +16,8 @@ import dev.essencia.mobile.home.TaskReminderScheduler
 import dev.essencia.mobile.identity.loadIdentityOrNull
 import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.sync.SyncStateHolder
+import dev.essencia.mobile.theme.EssenciaIcons
+import dev.essencia.mobile.theme.UiIcon
 import dev.essencia.mobile.widget.NextTaskWidgetRefresher
 import java.io.File
 import java.util.concurrent.Executors
@@ -375,7 +377,7 @@ class LocalApiService : Service() {
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             // Branded API glyph (2026-12-22 capture): the platform
             // upload arrow read as a placeholder in the status bar.
-            .setSmallIcon(dev.essencia.mobile.R.drawable.ic_api)
+            .setSmallIcon(EssenciaIcons.resource(EssenciaIcons.savedIconPack(this), UiIcon.Api))
             .setContentTitle("Essencia local API")
             .setContentText(text)
             .setOngoing(ongoing)

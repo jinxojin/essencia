@@ -22,6 +22,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.core.view.WindowInsetsControllerCompat
 import android.content.Intent
 import androidx.compose.ui.graphics.toArgb
+import dev.essencia.mobile.theme.EssenciaIconPack
 import dev.essencia.mobile.theme.EssenciaPalette
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.toColorPalette
@@ -56,6 +57,7 @@ class EssenciaActivity : ComponentActivity() {
     /** Theme preference (Settings > Appearance): system/light/dark + extra dark. */
     private val themeModeState = mutableStateOf("system")
     private val extraDarkState = mutableStateOf(false)
+    private val iconPackState = mutableStateOf(EssenciaIconPack.Classic)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,6 +70,7 @@ class EssenciaActivity : ComponentActivity() {
         val themePrefs = getSharedPreferences("essencia_theme", MODE_PRIVATE)
         themeModeState.value = themePrefs.getString("theme_mode", "system") ?: "system"
         extraDarkState.value = themePrefs.getBoolean("extra_dark", false)
+        iconPackState.value = EssenciaIconPack.fromPref(themePrefs.getString("icon_pack", null))
         // Launch flash fix (2026-12-15): paint the window with the
         // resolved palette canvas before the first frame so dark
         // palettes never flash the starting window's white. Mirrors
@@ -147,7 +150,7 @@ class EssenciaActivity : ComponentActivity() {
                     controller.isAppearanceLightNavigationBars = lightBars
                 }
             }
-            EssenciaTheme(palette) {
+            EssenciaTheme(palette, iconPackState.value) {
                 val colors = EssenciaTheme.colors
                 Box(
                     modifier = Modifier
@@ -172,6 +175,11 @@ class EssenciaActivity : ComponentActivity() {
                         onExtraDarkChange = { enabled ->
                             extraDarkState.value = enabled
                             themePrefs.edit().putBoolean("extra_dark", enabled).apply()
+                        },
+                        iconPack = iconPackState.value,
+                        onIconPackChange = { pack ->
+                            iconPackState.value = pack
+                            themePrefs.edit().putString("icon_pack", pack.prefValue).apply()
                         },
                     )
                 }

@@ -27,6 +27,7 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaPalette
 import dev.essencia.mobile.theme.EssenciaTheme
 
@@ -279,9 +280,10 @@ internal class OverlayComposeHost(
 
         val params = buildLayoutParams()
         val palette = resolveComposerPalette(context)
+        val iconPack = EssenciaIcons.savedIconPack(context)
 
         composeView.setContent {
-            EssenciaTheme(palette) {
+            EssenciaTheme(palette, iconPack) {
                 content(
                     { cancelHandler = it },
                     { alpha -> updateAlpha(alpha) },

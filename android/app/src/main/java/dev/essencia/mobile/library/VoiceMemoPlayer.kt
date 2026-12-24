@@ -31,7 +31,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -42,10 +41,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.essencia.mobile.R
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 import java.io.File
 import kotlinx.coroutines.delay
 
@@ -389,12 +389,8 @@ internal fun VoiceMemoPlayer(
             contentAlignment = Alignment.CenterStart,
         ) {
             Icon(
-                painter = painterResource(
-                    if (playing) {
-                        R.drawable.ic_pause
-                    } else {
-                        R.drawable.ic_play
-                    },
+                painter = EssenciaIcons.painter(
+                    if (playing) UiIcon.Pause else UiIcon.Play,
                 ),
                 contentDescription = null,
                 tint = colors.textMuted,

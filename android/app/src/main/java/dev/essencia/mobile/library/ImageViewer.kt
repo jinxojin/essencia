@@ -29,16 +29,17 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 import java.io.File
 
 /** Max pinch zoom in the image viewer. */
@@ -220,7 +221,7 @@ internal fun CaptureImageViewer(file: File?, onClose: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painter = painterResource(dev.essencia.mobile.R.drawable.ic_arrow_back),
+                    painter = EssenciaIcons.painter(UiIcon.ArrowBack),
                     contentDescription = null,
                     tint = colors.textPrimary,
                     modifier = Modifier.size(24.dp),

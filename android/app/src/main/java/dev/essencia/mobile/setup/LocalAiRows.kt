@@ -21,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -34,10 +33,12 @@ import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaProgressBar
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 
 /** Collapsed selector box (2026-12-23 overhaul): the active model's
  *  name + mono meta (+ optional subline) behind one full-width tap
@@ -106,7 +107,7 @@ internal fun ModelSelectorBox(
         }
         Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
         Icon(
-            painter = painterResource(dev.essencia.mobile.R.drawable.ic_chevron_right),
+            painter = EssenciaIcons.painter(UiIcon.ChevronRight),
             contentDescription = null,
             tint = colors.textMuted,
             modifier = Modifier.size(EssenciaSpacing.lg),
@@ -251,7 +252,7 @@ internal fun ManagedModelFileRow(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painter = painterResource(dev.essencia.mobile.R.drawable.ic_delete),
+                painter = EssenciaIcons.painter(UiIcon.Delete),
                 contentDescription = null,
                 tint = colors.textMuted,
                 modifier = Modifier.size(EssenciaSpacing.lg),

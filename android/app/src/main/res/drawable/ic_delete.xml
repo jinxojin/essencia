@@ -3,9 +3,18 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Solid trash can (system tints the fill); quiet delete
-         affordance on the active model rows. -->
+    <!-- Trash can: 2.0 stroke lid, handle and tapered body
+         (system tints the stroke); the previous heavy solid
+         now matches the outline weight of the action set. -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M9.4,3.2 L14.6,3.2 L15.8,4.4 L20,4.4 L20,6.4 L4,6.4 L4,4.4 L8.2,4.4 Z M6,8.4 L18,8.4 L18,19.2 C18,20.4 17,21.4 15.8,21.4 L8.2,21.4 C7,21.4 6,20.4 6,19.2 Z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:pathData="M4,6.4 L20,6.4 M8.2,6.4 L8.2,4.4 L15.8,4.4 L15.8,6.4" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineJoin="miter"
+        android:pathData="M6,8.4 L7,21.4 L17,21.4 L18,8.4" />
 </vector>

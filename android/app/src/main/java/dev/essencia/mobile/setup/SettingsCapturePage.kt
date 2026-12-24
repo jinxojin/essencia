@@ -33,7 +33,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -42,7 +41,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import dev.essencia.mobile.R
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
@@ -53,9 +51,11 @@ import dev.essencia.mobile.components.EssenciaPillRow
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.home.TaskReminderScheduler
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -532,9 +532,7 @@ internal fun SettingsCapturePage(
                     )
                     if (selected) {
                         Icon(
-                            painter = painterResource(
-                                R.drawable.ic_check,
-                            ),
+                            painter = EssenciaIcons.painter(UiIcon.Check),
                             contentDescription = null,
                             tint = colors.textPrimary,
                             modifier = Modifier.size(24.dp),
