@@ -1,7 +1,6 @@
 package dev.essencia.mobile.search
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,9 +8,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
@@ -44,6 +46,12 @@ private val ASK_EXAMPLE_QUESTIONS = listOf(
     "What is due this week?",
     "Summarize my latest voice memo",
 )
+
+/** Bottom clearance for the floating dock overlay (ADR-0015) plus the
+ *  Search | Ask Vault switcher above it, shared by idle, no-model, and
+ *  active conversation states so content always clears the capsule. */
+private val AskDockBottomClearance =
+    EssenciaSpacing.xxxl + EssenciaSpacing.xxxl + EssenciaSpacing.lg
 
 /**
  * Ask Vault conversation view (ADR-0109 §5, phase 5): the ephemeral,
@@ -80,56 +88,68 @@ fun AskVaultView(
         when (state.phase) {
             // Honest no-model state: nothing retrieved, nothing
             // generated — one tap to the install page.
-            AskVaultPhase.NoModel -> Box(
-                // weight(1f): centers inside the space left by the
-                // header row (fillMaxSize would overflow the column).
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center,
+            AskVaultPhase.NoModel -> Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(
+                        top = EssenciaSpacing.xl,
+                        bottom = AskDockBottomClearance,
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Top,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    EssenciaEmptyState(
-                        title = "No text model installed",
-                        body = "Ask Vault answers only from your vault, " +
-                            "on-device. Install a text model to start asking.",
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                    EssenciaButton(
-                        label = "Open Local Models",
-                        onClick = onOpenLocalModels,
-                        variant = EssenciaButtonVariant.Primary,
-                    )
-                }
+                EssenciaEmptyState(
+                    title = "No text model installed",
+                    body = "Ask Vault answers only from your vault, " +
+                        "on-device. Install a text model to start asking.",
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                EssenciaButton(
+                    label = "Open Local Models",
+                    onClick = onOpenLocalModels,
+                    variant = EssenciaButtonVariant.Primary,
+                )
             }
-            // Fresh session: centered invitation + example pills.
-            AskVaultPhase.Idle -> Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center,
+            // Fresh session: top-aligned, scrollable invitation +
+            // example pills with clearance for the floating switcher
+            // and dock (IME padding is already applied by ScaffoldScreen).
+            AskVaultPhase.Idle -> Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(
+                        top = EssenciaSpacing.xl,
+                        bottom = AskDockBottomClearance,
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Top,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    EssenciaEmptyState(
-                        title = "Ask your vault",
-                        body = "Get a grounded answer from your captures " +
-                            "and tasks. Everything stays on this device.",
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        // Center each row of example pills beneath the
-                        // centered "Ask your vault" heading — a wrapped
-                        // full-width FlowRow left-aligns rows by default.
-                        horizontalArrangement = Arrangement.spacedBy(
-                            EssenciaSpacing.sm,
-                            Alignment.CenterHorizontally,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                    ) {
-                        ASK_EXAMPLE_QUESTIONS.forEach { question ->
-                            EssenciaPill(
-                                label = question,
-                                selected = false,
-                                onClick = { onExampleQuestion(question) },
-                            )
-                        }
+                EssenciaEmptyState(
+                    title = "Ask your vault",
+                    body = "Get a grounded answer from your captures " +
+                        "and tasks. Everything stays on this device.",
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    // Center each row of example pills beneath the
+                    // centered "Ask your vault" heading — a wrapped
+                    // full-width FlowRow left-aligns rows by default.
+                    horizontalArrangement = Arrangement.spacedBy(
+                        EssenciaSpacing.sm,
+                        Alignment.CenterHorizontally,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                ) {
+                    ASK_EXAMPLE_QUESTIONS.forEach { question ->
+                        EssenciaPill(
+                            label = question,
+                            selected = false,
+                            onClick = { onExampleQuestion(question) },
+                        )
                     }
                 }
             }
@@ -188,7 +208,7 @@ private fun AskConversation(
         // pills scroll completely clear of both.
         contentPadding = PaddingValues(
             top = EssenciaSpacing.sm,
-            bottom = EssenciaSpacing.xxxl + EssenciaSpacing.xxxl + EssenciaSpacing.lg,
+            bottom = AskDockBottomClearance,
         ),
         verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
     ) {
