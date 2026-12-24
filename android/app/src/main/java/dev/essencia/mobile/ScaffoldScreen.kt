@@ -136,31 +136,17 @@ internal fun EssenciaScaffoldScreen(
     // Search state is scaffold-owned (ADR-0016): the query feeds both the
     // dock's search-input mode and SearchScreen's results — one field,
     // one state. `searchActive` is true only while that dock input is
-    // shown; it activates on tap/drag-end onto Search and concludes when
-    // the user leaves the Search tab or dismisses search (dock back
-    // arrow / system back), never merely on query submit.
+    // shown; it activates on tap/drag-end onto Search and collapses on
+    // the dock back arrow / system Back, never merely on query submit.
     var searchQuery by remember { mutableStateOf("") }
     var searchActive by remember { mutableStateOf(false) }
     // Ask Vault dock mode (ADR-0109 §5, phase 5): while true the Search
     // tab renders the grounded Q&A view and the dock holds the Ask
-    // field. The floating SearchModeSwitcher owns the mode; the reset
-    // paths are concludeSearch (leaving the tab / closing search), the
-    // tab-open activation reset, and the tag click (2026-12-24
-    // switcher handout).
+    // field. The floating SearchModeSwitcher owns the mode. Leaving the
+    // Search tab preserves the mode only while Ask Vault inference is
+    // hot (askModeAfterLeavingSearch, 2026-12-24 handout); the tag click
+    // and the Local Models CTA reset it explicitly.
     var askMode by remember { mutableStateOf(false) }
-    val concludeSearch: () -> Unit = {
-        searchActive = false
-        searchQuery = ""
-        askMode = false
-    }
-    // Shared tab-select semantics (dock tap and content swipe):
-    // leaving the Search tab concludes search (ADR-0016).
-    // Arriving on Search by swipe does not activate the dock
-    // input — that stays tap-driven, so no keyboard surprise.
-    val selectDestination: (EssenciaDestination) -> Unit = { tab ->
-        destination = tab
-        if (tab != EssenciaDestination.Search) concludeSearch()
-    }
     // Focus lives with the scaffold (real window): when search activates,
     // the dock input composes and this requests focus after apply. The
     // dock itself never requests focus (keeps host renders input-free).
@@ -189,13 +175,6 @@ internal fun EssenciaScaffoldScreen(
     // to the detail page the user came from.
     var settingsPageName by remember { mutableStateOf<String?>(null) }
     var inspectorId by remember { mutableStateOf<String?>(null) }
-
-    // Finger-tracking tab transition + dock commit animation state lives
-    // in TabSwipeContainer.kt.
-    val tabSwipe = rememberTabSwipeState(
-        destination = destination,
-        selectDestination = selectDestination,
-    )
 
     LaunchedEffect(Unit) {
         session.openWorkspace()
@@ -328,6 +307,44 @@ internal fun EssenciaScaffoldScreen(
             temporalHint = { question -> hasTemporalHint(question) },
         )
     }
+    // Search-mode handlers live here (2026-12-24 handout), below the
+    // controller they read: the live Generating phase decides whether
+    // leaving the Search tab preserves the mode.
+    val isAskHot: () -> Boolean = {
+        askVaultController.state.value.phase == AskVaultPhase.Generating
+    }
+    // Collapse the typing dock without touching the mode: the back
+    // arrow / system Back hide the keyboard and keep the user in the
+    // current mode, so a streaming or completed answer stays readable.
+    // The switcher and the second BackHandler switch modes.
+    val closeSearchDock: () -> Unit = {
+        searchActive = false
+        searchQuery = ""
+    }
+    // Shared tab-select semantics (dock tap and content swipe): leaving
+    // the Search tab collapses the dock and preserves the mode only
+    // while Ask Vault inference is hot. The check fires only on the
+    // Search -> other-tab hop, so browsing other tabs never wipes a
+    // preserved mode. Arriving on Search by swipe does not activate
+    // the dock input — that stays tap-driven, no keyboard surprise.
+    val selectDestination: (EssenciaDestination) -> Unit = { tab ->
+        val leavingSearch =
+            destination == EssenciaDestination.Search && tab != EssenciaDestination.Search
+        destination = tab
+        if (leavingSearch) {
+            closeSearchDock()
+            askMode = askModeAfterLeavingSearch(
+                currentAskMode = askMode,
+                askGenerating = isAskHot(),
+            )
+        }
+    }
+    // Finger-tracking tab transition + dock commit animation state lives
+    // in TabSwipeContainer.kt.
+    val tabSwipe = rememberTabSwipeState(
+        destination = destination,
+        selectDestination = selectDestination,
+    )
     // Narrow streaming isolation (2026-12-23 smoothness handout): the
     // dock and the inspector need only the Generating flag, so the
     // scaffold collects a derived boolean — Ask Vault token streaming
@@ -856,14 +873,15 @@ internal fun EssenciaScaffoldScreen(
                     )
                 }
                 EssenciaDestination.Search -> {
-                    // System Back (2026-12-24 switcher handout): with the
-                    // typing dock open, Back concludes search in one step
-                    // in both modes (the dock's back arrow does the same);
-                    // with the 4-tab bar showing, Back returns to Search
-                    // from Ask Vault before exiting the app. While the
-                    // keyboard is up the IME consumes the first back
-                    // press itself, so these catch the next one.
-                    BackHandler(enabled = searchActive) { concludeSearch() }
+                    // System Back (2026-12-24 handout): with the typing
+                    // dock open, Back collapses it in one step in both
+                    // modes and keeps the current mode (the dock's back
+                    // arrow does the same); with the 4-tab bar showing,
+                    // Back returns to Search from Ask Vault before
+                    // exiting the app. While the keyboard is up the IME
+                    // consumes the first back press itself, so these
+                    // catch the next one.
+                    BackHandler(enabled = searchActive) { closeSearchDock() }
                     BackHandler(enabled = !searchActive && askMode) { askMode = false }
                     if (askMode) {
                         // Grounded Ask Vault session (ADR-0109 §5): the
@@ -884,9 +902,12 @@ internal fun EssenciaScaffoldScreen(
                             },
                             onOpenLocalModels = {
                                 // Settings > Local Models (ADR-0109 §5
-                                // no-model CTA): leaving Search concludes
-                                // it (askMode/query reset with it).
-                                concludeSearch()
+                                // no-model CTA): leaving Search resets
+                                // the mode explicitly (2026-12-24
+                                // handout — an explicit reset, never a
+                                // hot-inference preserve).
+                                closeSearchDock()
+                                askMode = false
                                 destination = EssenciaDestination.Settings
                                 settingsPageName = SetupPage.LocalAi.name
                             },
@@ -1166,17 +1187,15 @@ internal fun EssenciaScaffoldScreen(
                 searchActive = searchActive && destination == EssenciaDestination.Search,
                 searchQuery = searchQuery,
                 onSearchQueryChange = { searchQuery = it },
-                // The back arrow always concludes search in both modes
-                // (2026-12-24 handout): mode switching belongs to the
-                // switcher above the dock.
-                onCloseSearch = concludeSearch,
-                // Opening the Search dock defaults to Search mode
-                // (2026-12-24 handout): a stale Ask selection from the
-                // capsule never reopens the dock in Ask Vault.
-                onActivateSearch = {
-                    askMode = false
-                    searchActive = true
-                },
+                // The back arrow collapses the typing dock in both
+                // modes and keeps the current mode (2026-12-24
+                // handout): mode switching belongs to the switcher
+                // above the dock.
+                onCloseSearch = closeSearchDock,
+                // Never clobbers askMode (2026-12-24 handout): the dock
+                // opens in whichever mode the capsule shows — preserved
+                // Ask Vault when inference was hot, Search otherwise.
+                onActivateSearch = { searchActive = true },
                 searchFocusRequester = searchFocusRequester,
                 askMode = askMode,
                 askGenerating = askGenerating,
@@ -1210,6 +1229,18 @@ internal fun EssenciaScaffoldScreen(
         )
     }
 }
+
+/**
+ * Mode carried across a Search-tab leave: while Ask Vault inference is
+ * running, preserve whichever mode the user left in (Ask Vault stays
+ * Ask Vault; Search stays Search so background generation never hijacks
+ * a Search user). When inference is idle, reset to Search so the next
+ * tab open defaults to Search.
+ */
+internal fun askModeAfterLeavingSearch(
+    currentAskMode: Boolean,
+    askGenerating: Boolean,
+): Boolean = if (askGenerating) currentAskMode else false
 
 /**
  * Ask Vault tab island (2026-12-23 smoothness handout): collects the

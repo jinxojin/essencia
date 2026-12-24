@@ -1,6 +1,8 @@
 package dev.essencia.mobile.setup
 
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -11,12 +13,16 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -37,10 +44,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.essencia.mobile.BuildConfig
+import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
+import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -55,6 +64,12 @@ import kotlinx.coroutines.withContext
 
 /** Strong ease-out for the install block's entrance (essencia-design-eng). */
 private val UpdateEaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+
+/** Public on-chain support address (2026-12-24 handout): voluntary
+ *  Bitcoin tips only, quiet Secondary chrome — never an accent CTA,
+ *  and never a FUNDING.yml entry (GitHub rejects raw addresses). */
+private const val ESSENCIA_BITCOIN_ADDRESS =
+    "bc1qzl5k6fcvt8ddu87gcuz34vhrfs0yzym0mnxhqf"
 
 /**
  * About + in-app self-update (ADR-0092): manual, foreground-only
@@ -475,6 +490,68 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
                     )
                 }.isSuccess
                 if (!opened) status = "The link did not open."
+            },
+        )
+    }
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+
+    // Quiet voluntary support (2026-12-24 handout): the one Bitcoin
+    // address with tap-to-copy, Secondary chrome only. The copy toast
+    // is independent of the App update card's status state.
+    EssenciaCard(padding = EssenciaSpacing.md) {
+        SettingsCardTitle("Support Essencia")
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        SettingsCardDescription(
+            "Essencia is free and open source with no ads or paid " +
+                "features. If you want to support development, you " +
+                "can send a voluntary Bitcoin tip.",
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        EssenciaDivider()
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Text(
+            "BITCOIN (ON-CHAIN)",
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.caption,
+            fontFamily = FontFamily.Monospace,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        val addressShape = RoundedCornerShape(EssenciaRadius.small)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(addressShape)
+                .background(colors.surfaceRaised, addressShape)
+                .border(1.dp, colors.dividerSubtle, addressShape)
+                .padding(EssenciaSpacing.md),
+        ) {
+            SelectionContainer {
+                Text(
+                    text = ESSENCIA_BITCOIN_ADDRESS,
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        EssenciaButton(
+            label = "Copy Bitcoin address",
+            variant = EssenciaButtonVariant.Secondary,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                context.getSystemService(ClipboardManager::class.java)
+                    ?.setPrimaryClip(
+                        ClipData.newPlainText(
+                            "Essencia Bitcoin address",
+                            ESSENCIA_BITCOIN_ADDRESS,
+                        ),
+                    )
+                AppToasts.notify(
+                    context = context,
+                    text = "Bitcoin address copied.",
+                    showCopy = false,
+                )
             },
         )
     }

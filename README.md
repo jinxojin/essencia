@@ -279,3 +279,11 @@ python3 tools/device_bench/run_fixtures.py --suite litert
 - [`docs/DEVICE_VERIFICATION.md`](docs/DEVICE_VERIFICATION.md) — hardware test log
 - [`docs/decisions/README.md`](docs/decisions/README.md) — architecture decision index
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — open-source licenses and notices
+
+---
+
+## Support
+
+Essencia is free and open source with no ads, accounts, or paid features. If you find it useful and want to support development voluntarily, you can send a Bitcoin tip:
+
+- **Bitcoin (on-chain):** `bc1qzl5k6fcvt8ddu87gcuz34vhrfs0yzym0mnxhqf`
