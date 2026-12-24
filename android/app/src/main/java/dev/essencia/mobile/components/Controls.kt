@@ -453,12 +453,18 @@ fun EssenciaSwitch(
                 .size(width = 44.dp, height = 24.dp)
                 .clip(CircleShape)
                 .background(if (checked) colors.highlightFill else colors.surfaceRaised)
-                .border(1.dp, colors.dividerStrong, CircleShape),
+                .then(
+                    if (!checked) {
+                        Modifier.border(1.dp, colors.dividerStrong, CircleShape)
+                    } else {
+                        Modifier
+                    },
+                ),
             contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
             Box(
                 modifier = Modifier
-                    .padding(horizontal = EssenciaSpacing.xs)
+                    .padding(horizontal = 3.dp)
                     .size(18.dp)
                     .clip(CircleShape)
                     .background(if (checked) colors.background else colors.textMuted),

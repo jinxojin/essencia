@@ -3,13 +3,10 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Contrast circle: 2.0 ring with the right half filled
-         (system tints the fill); Settings > Appearance row glyph. -->
+    <!-- Half-filled circle: one evenOdd path (full r=10 disk minus the
+         left r=8 semicircle) — no shared boundary, no anti-alias seam. -->
     <path
         android:fillColor="#FFFFFF"
         android:fillType="evenOdd"
-        android:pathData="M12,2 A10,10 0 1,1 11.99,2 Z M12,4 A8,8 0 1,0 12.01,4 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M12,4 A8,8 0 0,1 12,20 Z" />
+        android:pathData="M12,2a10,10 0 1,0 0,20a10,10 0 1,0 0,-20z M12,4a8,8 0 0,0 0,16z" />
 </vector>
