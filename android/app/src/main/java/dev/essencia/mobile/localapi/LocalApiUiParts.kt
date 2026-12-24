@@ -154,11 +154,9 @@ internal fun LocalApiBindModePicker(
     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
     Text(
         text = if (bindMode == LocalApiBindMode.LOOPBACK) {
-            "Allow connections from this phone only. From a " +
-                "computer, run: adb forward tcp:$port tcp:$port"
+            "This phone only. PC: adb forward tcp:$port tcp:$port"
         } else {
-            "Allow connections from devices on your network. " +
-                "Use only on trusted Wi-Fi or Tailscale."
+            "Trusted Wi-Fi or Tailscale only."
         },
         color = colors.textSecondary,
         fontSize = EssenciaTypeSizes.small,
@@ -221,9 +219,7 @@ internal fun LocalApiEndpointSection(
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
     Text(
-        text = "Copy this setup prompt into your MCP agent. " +
-            "Paste the token separately when requested; the " +
-            "prompt omits the token.",
+        text = "Setup prompt omits the token.",
         color = colors.textSecondary,
         fontSize = EssenciaTypeSizes.small,
     )
@@ -242,8 +238,7 @@ internal fun LocalApiEndpointSection(
     if (isLan && selectedHost == LocalApiRules.LAN_HOST_PLACEHOLDER) {
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
-            text = "No LAN or Tailscale address is visible yet. " +
-                "Connect to the network, then $emptyLanHint.",
+            text = "No LAN address visible. Connect, then $emptyLanHint.",
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
         )
@@ -298,8 +293,7 @@ internal fun LocalApiPermissionsSection(
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     SettingsSwitchSection(
         title = "Write",
-        description = "Allow clients to create captures, tasks, " +
-            "and collections.",
+        description = "Create captures, tasks, and collections.",
         checked = writeEnabled,
         enabled = enabled,
         onCheckedChange = onWriteChange,
@@ -309,8 +303,7 @@ internal fun LocalApiPermissionsSection(
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     SettingsSwitchSection(
         title = "Update",
-        description = "Allow clients to edit captures and tasks, " +
-            "rename collections, and restore items from Trash.",
+        description = "Edit items, rename collections, restore from Trash.",
         checked = updateEnabled,
         enabled = enabled,
         onCheckedChange = onUpdateChange,
@@ -320,8 +313,7 @@ internal fun LocalApiPermissionsSection(
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     SettingsSwitchSection(
         title = "Delete",
-        description = "Allow clients to move captures to Trash " +
-            "and delete tasks and collections.",
+        description = "Trash captures; delete tasks and collections.",
         checked = deleteEnabled,
         enabled = enabled,
         onCheckedChange = onDeleteChange,

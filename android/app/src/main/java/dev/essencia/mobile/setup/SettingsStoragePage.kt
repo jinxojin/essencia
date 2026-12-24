@@ -246,7 +246,7 @@ internal fun SettingsStoragePage(
 
     val backupMediaSummaryText: String? = backupMediaSummary?.let { summary ->
         if (summary.fileCount == 0u && summary.missingCount == 0u) {
-            "No media files on this device yet."
+            "No media files yet."
         } else {
             buildString {
                 append(
@@ -254,10 +254,7 @@ internal fun SettingsStoragePage(
                         "${formatBytes(summary.totalBytes.toLong())}.",
                 )
                 if (summary.missingCount > 0u) {
-                    append(
-                        " ${summary.missingCount} referenced " +
-                            "files are missing on this device.",
-                    )
+                    append(" ${summary.missingCount} missing.")
                 }
             }
         }
@@ -288,11 +285,6 @@ internal fun SettingsStoragePage(
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Backup")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "Export notes, tasks, and collections to backup.json. " +
-                "Import merges changes and keeps local edits.",
-        )
         if (backupExporting || backupImporting) {
             // Plain busy line only (2026-12-15): no yellow pill —
             // the disabled controls carry the state.
@@ -306,9 +298,7 @@ internal fun SettingsStoragePage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         SettingsSwitchSection(
             title = "Include images and voice",
-            description = "Copy media files into media/. Off " +
-                "exports text only." +
-                (backupMediaSummaryText?.let { " $it" } ?: ""),
+            description = backupMediaSummaryText.orEmpty(),
             checked = backupIncludeMedia,
             enabled = coreAvailable && !backupExporting && !backupImporting,
             onCheckedChange = { enabled ->
@@ -400,10 +390,6 @@ internal fun SettingsStoragePage(
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Trash")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "Restore deleted captures or delete them permanently.",
-        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         EssenciaButton(
             label = if (trashCount == 1) "Open trash (1 item)" else "Open trash ($trashCount items)",

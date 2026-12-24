@@ -143,14 +143,11 @@ internal fun SettingsCapturePage(
         Text(
             when {
                 !accessibilityOn ->
-                    "Enable this service to use Essential Key " +
-                        "presses and the volume-down shortcut."
+                    "Off. Needed for Essential Key and volume shortcut."
                 nothingPackages.isNotEmpty() && !singlePressFreed ->
-                    "Service is active. Single press stays with " +
-                        "Nothing until you free it."
+                    "Active. Single press still held by Nothing."
                 else ->
-                    "Service is active. Essential Key presses and " +
-                        "the volume-down shortcut are ready."
+                    "Active."
             },
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
@@ -170,8 +167,7 @@ internal fun SettingsCapturePage(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 Text(
-                    "If the option is disabled, open App info, " +
-                        "allow restricted settings, then return.",
+                    "If disabled, allow restricted settings in App info.",
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.caption,
                 )
@@ -215,8 +211,7 @@ internal fun SettingsCapturePage(
         if (!singleFreed) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
-                "Free single press in the Nothing section to " +
-                    "assign an action.",
+                "Free single press below to assign.",
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.caption,
             )
@@ -254,17 +249,11 @@ internal fun SettingsCapturePage(
     // 3. Every other way to start a capture, in one card.
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Other capture methods")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "Configure assistant, volume, voice, clipboard, " +
-                "notification, and reminder captures.",
-        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         SettingsCardTitle("Assistant action")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
-            "Set the action for holding the power button when " +
-                "Essencia is the default assistant.",
+            "Power button hold action.",
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
         )
@@ -308,8 +297,7 @@ internal fun SettingsCapturePage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Volume-down shortcut",
-            description = "Double-press for text. Press and hold " +
-                "for voice.",
+            description = "Double-press: text · Hold: voice",
             checked = volumeShortcut,
             onCheckedChange = { enabled ->
                 onVolumeShortcutChange(enabled)
@@ -321,8 +309,6 @@ internal fun SettingsCapturePage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Hold to talk",
-            description = "Hold to record and release to send. " +
-                "Off sends on tap.",
             checked = holdToTalk,
             onCheckedChange = { enabled ->
                 onHoldToTalkChange(enabled)
@@ -334,8 +320,6 @@ internal fun SettingsCapturePage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Clipboard suggestions",
-            description = "Show capture prompts for copied text " +
-                "or images only inside Essencia.",
             checked = clipboardSuggest,
             onCheckedChange = { enabled ->
                 onClipboardSuggestChange(enabled)
@@ -347,8 +331,6 @@ internal fun SettingsCapturePage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Capture notification",
-            description = "Show text, voice, and open actions " +
-                "in the notification shade.",
             checked = captureNotif,
             onCheckedChange = { enabled ->
                 if (enabled && notifPermissionNeeded) {
@@ -363,9 +345,7 @@ internal fun SettingsCapturePage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Task reminders",
-            description = "Send an alert 30 minutes before a task " +
-                "is due. Requires notification and exact-alarm " +
-                "access.",
+            description = "Alert 30 minutes before due.",
             checked = taskReminders,
             onCheckedChange = { enabled ->
                 taskReminders = enabled
@@ -400,10 +380,9 @@ internal fun SettingsCapturePage(
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             Text(
                 if (singlePressFreed) {
-                    "Single press is available for Essencia."
+                    "Ready."
                 } else {
-                    "Optional. Other press patterns work without " +
-                        "this change."
+                    "Optional. Other presses work without this."
                 },
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
@@ -449,24 +428,16 @@ internal fun SettingsCapturePage(
             }
             if (!singlePressFreed) {
                 Text(
-                    "Open App info for Essential Space, then " +
-                        "select Disable.",
+                    "Disable Essential Space in App info.",
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.small,
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 Text(
-                    "Advanced: free it from a computer (ADB, one-time)",
+                    "ADB (one-time)",
                     color = colors.textPrimary,
                     fontSize = EssenciaTypeSizes.body,
                     fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                Text(
-                    "Disable the packages for user 0. Use enable " +
-                        "to restore them.",
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 SettingsMonoPanel(
@@ -478,11 +449,7 @@ internal fun SettingsCapturePage(
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 Text(
-                    "You can also use Wireless debugging in " +
-                        "Developer options. Pair and connect " +
-                        "first, then run the same commands. These " +
-                        "commands disable the apps for this user " +
-                        "without deleting data.",
+                    "Also works with Wireless debugging. Keeps app data.",
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.caption,
                 )
@@ -656,12 +623,6 @@ private fun InstalledAppPickerSheet(
             color = colors.textPrimary,
             fontSize = EssenciaTypeSizes.body,
             fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        Text(
-            "Choose the app this press opens.",
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaTextField(

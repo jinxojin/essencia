@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Spacer
@@ -172,21 +171,13 @@ internal fun SettingsLocalApiPage() {
         // foreground-service description are gone, and the card
         // description stays under the combined title.
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Local MCP server",
-                    color = EssenciaTheme.colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.body,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                Text(
-                    text = "Expose vault tools over a local port. " +
-                        "Restrict bind address and read/write scopes.",
-                    color = EssenciaTheme.colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
-                )
-            }
+            Text(
+                text = "Local MCP server",
+                color = EssenciaTheme.colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
             Spacer(modifier = Modifier.width(EssenciaSpacing.md))
             EssenciaSwitch(
                 checked = status.running || status.starting,
@@ -238,9 +229,7 @@ internal fun SettingsLocalApiPage() {
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "Every request requires this bearer token. Android " +
-                "Keystore encrypts the token, and Essencia never " +
-                "logs it.",
+            "Bearer token · Android Keystore.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         val currentToken = token

@@ -104,7 +104,7 @@ internal enum class SetupPage(
     ),
     LocalAi(
         "Local Models",
-        "Processing & model packs",
+        "Models & engine",
         dev.essencia.mobile.R.drawable.ic_brain,
     ),
     Capture(
@@ -114,7 +114,7 @@ internal enum class SetupPage(
     ),
     Storage(
         "Storage",
-        "Models, audio & trash",
+        "Usage, backup & trash",
         dev.essencia.mobile.R.drawable.ic_floppy,
     ),
     Sync(
@@ -287,7 +287,7 @@ internal fun EssentialGestureRow(
 @Composable
 internal fun SettingsSwitchSection(
     title: String,
-    description: String,
+    description: String = "",
     checked: Boolean,
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,

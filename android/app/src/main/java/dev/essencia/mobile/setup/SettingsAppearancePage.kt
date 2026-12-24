@@ -45,7 +45,7 @@ internal fun SettingsAppearancePage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Extra dark",
-            description = "Use pure black for dark mode on OLED screens.",
+            description = "Pure black on OLED.",
             checked = extraDark,
             enabled = themeMode == "dark" ||
                 (themeMode == "system" && isSystemInDarkTheme()),

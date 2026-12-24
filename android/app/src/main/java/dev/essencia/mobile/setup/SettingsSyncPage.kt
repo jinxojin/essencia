@@ -178,19 +178,11 @@ internal fun SettingsSyncPage(
     }
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Paired devices")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "Sync encrypted vault changes between paired devices " +
-                "over your local network.",
-        )
         if (peers.isEmpty()) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            SettingsCardDescription(
-                "No paired devices. Pair this phone with your " +
-                    "computer to sync notes and processed captures.",
-            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            SettingsCardDescription("No paired devices.")
         } else {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             peers.forEachIndexed { index, peer ->
                 if (index > 0) {
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
@@ -255,9 +247,6 @@ internal fun SettingsSyncPage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         SettingsSwitchSection(
             title = "Sync images",
-            description = "Send and receive images with paired " +
-                "devices. Off keeps images local until you turn " +
-                "this on again.",
             checked = syncImagesPref,
             onCheckedChange = { setSyncPrefs(it, syncAudioPref, allowRelayPref) },
         )
@@ -266,9 +255,6 @@ internal fun SettingsSyncPage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         SettingsSwitchSection(
             title = "Sync voice",
-            description = "Send and receive voice recordings with " +
-                "paired devices. Off keeps recordings local until " +
-                "you turn this on again.",
             checked = syncAudioPref,
             onCheckedChange = { setSyncPrefs(syncImagesPref, it, allowRelayPref) },
         )
@@ -279,9 +265,7 @@ internal fun SettingsSyncPage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         SettingsSwitchSection(
             title = "Allow relay (VPN & 5G)",
-            description = "Connect to paired devices over VPN or " +
-                "mobile data. Traffic stays encrypted and accepts " +
-                "paired devices only.",
+            description = "Encrypted · paired devices only.",
             checked = allowRelayPref,
             onCheckedChange = { setSyncPrefs(syncImagesPref, syncAudioPref, it) },
         )
@@ -292,9 +276,7 @@ internal fun SettingsSyncPage(
             SettingsCardTitle("Sync problems")
             Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
             SettingsCardDescription(
-                "Essencia skipped sync events that failed to " +
-                    "apply. Review them here; Essencia does not " +
-                    "retry skipped events automatically.",
+                "Skipped events are not retried automatically.",
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             SettingsMonoPanel(
@@ -317,8 +299,7 @@ internal fun SettingsSyncPage(
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         SettingsSwitchSection(
             title = "Background Wi-Fi sync",
-            description = "Sync over Wi-Fi every 15 minutes while " +
-                "Essencia is closed. Increases battery use.",
+            description = "Every 15 minutes · uses more battery.",
             checked = backgroundSync,
             onCheckedChange = { enabled ->
                 backgroundSync = enabled

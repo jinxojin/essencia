@@ -94,22 +94,7 @@ internal fun EngineConfigurationSection(
         update(next)
     }
 
-    Text(
-        "Configure on-device model parameters. Automatic defaults " +
-            "work for most tasks.",
-        color = colors.textSecondary,
-        fontSize = EssenciaTypeSizes.small,
-    )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
     SettingsCardTitle("Extra instructions")
-    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-    Text(
-        "Append custom rules to the built-in prompt without " +
-            "changing the output format. Example: prefer short " +
-            "titles.",
-        color = colors.textSecondary,
-        fontSize = EssenciaTypeSizes.small,
-    )
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     EssenciaTextField(
         value = config.extraInstructions,
@@ -132,9 +117,7 @@ internal fun EngineConfigurationSection(
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     EngineChoiceRow(
         title = "Context size",
-        description = "Set the maximum input tokens per run. Auto " +
-            "(4,096) fits standard captures; larger values use more " +
-            "memory and time.",
+        description = "Auto = 4,096 tokens",
         options = EngineConfig.CONTEXT_OPTIONS,
         labels = listOf("Auto", "8,192", "16,384"),
         selected = config.contextTokens,
@@ -145,9 +128,7 @@ internal fun EngineConfigurationSection(
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     EngineChoiceRow(
         title = "Reply length",
-        description = "Set the maximum output tokens per reply. " +
-            "Auto (1,024) fits summaries and tasks; larger values " +
-            "allow longer replies.",
+        description = "Auto = 1,024 tokens",
         options = EngineConfig.MAX_TOKEN_OPTIONS,
         labels = listOf("512", "Auto", "2,048"),
         selected = config.maxTokens,
@@ -166,15 +147,14 @@ internal fun EngineConfigurationSection(
         SettingsCardTitle("Reasoning")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         Text(
-            "Disabled for the Lite (0.8B) pack.",
+            "Disabled for Lite (0.8B).",
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
         )
     } else {
         SettingsSwitchSection(
             title = "Reasoning",
-            description = "Run brief reasoning before JSON output. " +
-                "Off by default to reduce battery use and latency.",
+            description = "Uses more battery and latency.",
             checked = config.enableReasoning,
             onCheckedChange = { enabled ->
                 apply(config.copy(enableReasoning = enabled))
@@ -186,21 +166,12 @@ internal fun EngineConfigurationSection(
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     EngineChoiceRow(
         title = "Temperature",
-        description = "Control output randomness. Use 0.1 for " +
-            "consistent titles and tasks, 0.3 for balanced output, " +
-            "or 0.6 for varied wording.",
         options = EngineConfig.TEMPERATURE_OPTIONS,
         labels = listOf("0.1", "0.3", "0.6"),
         selected = config.temperature,
         onSelect = { apply(config.copy(temperature = it)) },
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    Text(
-        "Run check selects the thread count and backend for this " +
-            "device and model.",
-        color = colors.textSecondary,
-        fontSize = EssenciaTypeSizes.caption,
-    )
     if (config != EngineConfig()) {
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaButton(
@@ -218,7 +189,7 @@ internal fun EngineConfigurationSection(
 @Composable
 private fun <T> EngineChoiceRow(
     title: String,
-    description: String,
+    description: String = "",
     options: List<T>,
     labels: List<String>,
     selected: T,
@@ -226,12 +197,14 @@ private fun <T> EngineChoiceRow(
 ) {
     val colors = EssenciaTheme.colors
     SettingsCardTitle(title)
-    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-    Text(
-        description,
-        color = colors.textSecondary,
-        fontSize = EssenciaTypeSizes.small,
-    )
+    if (description.isNotBlank()) {
+        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+        Text(
+            description,
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.small,
+        )
+    }
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     EssenciaPillRow(modifier = Modifier.fillMaxWidth()) {
         options.forEachIndexed { index, option ->

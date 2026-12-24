@@ -157,13 +157,6 @@ internal fun SettingsLocalAiPage(
             state = state,
             onRequestDelete = { pendingModelDelete = it },
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        Text(
-            "Essencia downloads models only when you request them. " +
-                "Text, speech, and vision run on this device.",
-            color = EssenciaTheme.colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-        )
     }
 
     ModelSheets(
@@ -333,11 +326,6 @@ private fun TextVisionModelCard(
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Text/Vision model")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "Run text and image analysis on this device. Select a model " +
-                "before you start local queries.",
-        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
 
         if (textPackDownloading || state.litertDownloading) {
@@ -476,10 +464,6 @@ private fun SpeechRecognitionCard(
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Speech recognition")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "Whisper transcribes voice captures on this phone.",
-        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
 
         if (speechDownloading) {
@@ -542,12 +526,6 @@ private fun SemanticSearchCard(
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Semantic search")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "Rank search results by meaning with an on-device " +
-                "embedding model. Indexing runs while Essencia is " +
-                "open.",
-        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         if (state.embeddingDownloading) {
             DownloadProgressRow(
@@ -626,11 +604,6 @@ private fun EngineCheckCard(
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Engine check & diagnostics")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "Benchmark the active text model on this device and " +
-                "save the fastest valid settings.",
-        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
 
         val benchSummary = state.benchSummary
@@ -640,7 +613,7 @@ private fun EngineCheckCard(
             Text(
                 // Second sentence (auto-run note) removed
                 // 2026-12-22 (maintainer request).
-                "Not run yet for this configuration.",
+                "Not run yet.",
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.small,
             )
@@ -719,8 +692,6 @@ private fun EngineCheckCard(
 
                 SettingsSwitchSection(
                     title = "Process captures automatically",
-                    description = "Process on-device right after capture. " +
-                        "Off = manual only.",
                     checked = autoProcess,
                     onCheckedChange = { enabled ->
                         onAutoProcessChange(enabled)
@@ -733,8 +704,7 @@ private fun EngineCheckCard(
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 SettingsSwitchSection(
                     title = "Warm engine on capture",
-                    description = "Load the models when a capture starts, " +
-                        "so processing is instant. Off = load on app open.",
+                    description = "Load models when capture starts.",
                     checked = gesturePrewarm,
                     onCheckedChange = { enabled ->
                         onGesturePrewarmChange(enabled)
@@ -747,8 +717,7 @@ private fun EngineCheckCard(
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 SettingsSwitchSection(
                     title = "Keep engine always on",
-                    description = "Never unload the models while Essencia " +
-                        "is open. Off = unload after 120s idle.",
+                    description = "Off unloads after 120s idle.",
                     checked = engineAlwaysOn,
                     onCheckedChange = { enabled ->
                         onEngineAlwaysOnChange(enabled)
@@ -762,10 +731,7 @@ private fun EngineCheckCard(
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 SettingsSwitchSection(
                     title = "Auto-discard irrelevant screenshots",
-                    description = "Hide screenshots that the model " +
-                        "marks irrelevant. Files stay on this " +
-                        "device, and you can restore them from the " +
-                        "inspector.",
+                    description = "Hide only. Restore in the inspector.",
                     checked = autoDiscardScreenshots,
                     onCheckedChange = { enabled ->
                         autoDiscardScreenshots = enabled
@@ -822,11 +788,6 @@ private fun ManageModelFilesCard(
 
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Manage model files")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "Review disk usage and delete downloaded or imported " +
-                "model files from this phone.",
-        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
         // Total local model disk usage (tabular mono) — computed by

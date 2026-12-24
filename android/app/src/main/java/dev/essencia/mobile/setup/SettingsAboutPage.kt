@@ -110,12 +110,6 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
     // touched by the guide.
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Setup guide")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "Open the first-run setup guide for local models, " +
-                "capture, sync pairing, and Local API. You can " +
-                "skip any step.",
-        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         EssenciaButton(
             label = "Open setup guide",
@@ -304,9 +298,7 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
         SettingsCardTitle("App update")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "Check public GitHub releases only when you tap Check " +
-                "for updates. Essencia verifies the APK checksum " +
-                "before the installer opens.",
+            "Manual GitHub check · checksum verified.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         EssenciaDivider()
@@ -450,9 +442,7 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
         SettingsCardTitle("Open-source licenses")
         Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
         SettingsCardDescription(
-            "Essencia uses the GPL-3.0-or-later license. Open " +
-                "Third-party notices for MPL-2.0 terms and UniFFI " +
-                "source links.",
+            "GPL-3.0-or-later · UniFFI portions MPL-2.0.",
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         EssenciaDivider()
