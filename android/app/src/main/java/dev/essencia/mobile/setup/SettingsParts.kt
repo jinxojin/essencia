@@ -100,7 +100,7 @@ internal enum class SetupPage(
 ) {
     Appearance(
         "Appearance",
-        "Theme & Extra Dark",
+        "Theme & icons",
         UiIcon.Appearance,
     ),
     LocalAi(

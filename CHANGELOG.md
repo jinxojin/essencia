@@ -4,6 +4,12 @@ All notable changes to Essencia Mobile are documented here. Entries match the an
 
 ## [Unreleased]
 
+### Features
+- UI icon packs (`bf0cf94`): Settings > Appearance adds an Icon style card with Classic and Dot Matrix (11x11) packs. All 29 Classic UI icons share one 24dp geometric weight. `scripts/gen_icons.py` generates the 29 Dot Matrix drawables from 11x11 grids. `EssenciaIcons` switches icons live across Compose screens and capture hosts. `ArchitectureRulesTest` blocks direct UI icon drawable references.
+
+### CI & Docs
+- Desktop companion and README polish (`4cf0b44`, `4ab604b`): scripts, CI, parity tests, and docs now reference `essencia-desktop` instead of `open-essential`. The README drops `screen-appearance.png`, uses an equal-width 4-column screenshot table, links to `jinxojin/essencia-desktop`, and highlights the Bitcoin Support callout.
+
 ## [v0.6.4] — 2026-12-24
 
 ### Features
