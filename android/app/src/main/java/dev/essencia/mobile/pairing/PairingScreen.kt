@@ -413,7 +413,7 @@ fun PairingScreen(
             ),
     ) {
         // Settings drill-down back header (ADR-0035); system Back is
-        // handled by the scaffold swap in MainActivity.
+        // handled by the scaffold swap in EssenciaActivity.
         EssenciaBackHeader(groupLabel = "Sync", onBack = onBack)
         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 

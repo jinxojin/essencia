@@ -74,6 +74,8 @@ import dev.essencia.mobile.search.CoreAskVaultBackend
 import dev.essencia.mobile.search.CoreEmbeddingBackend
 import dev.essencia.mobile.search.EmbeddingIndexer
 import dev.essencia.mobile.search.SearchScreen
+import dev.essencia.mobile.setup.AppIcon
+import dev.essencia.mobile.setup.AppIconManager
 import dev.essencia.mobile.setup.SettingsScreen
 import dev.essencia.mobile.setup.SetupPage
 import dev.essencia.mobile.sync.AutoSync
@@ -110,7 +112,7 @@ internal fun EssenciaScaffoldScreen(
     captureModeState: MutableState<String?>,
     pendingImageUrisState: MutableState<List<Uri>>,
     /** Cold-launch capture payload flag (ADR-0108 phase 4), computed once
-      *  by MainActivity from the launch intent — the onboarding gate must
+      *  by EssenciaActivity from the launch intent — the onboarding gate must
       *  never be fooled by the scaffold's later consumption of the
       *  payload states above. */
     launchCapturePayload: Boolean,
@@ -174,6 +176,11 @@ internal fun EssenciaScaffoldScreen(
     // Pairing full-screen swaps — which unmount SettingsScreen — return
     // to the detail page the user came from.
     var settingsPageName by remember { mutableStateOf<String?>(null) }
+    // Launcher icon (2026-12-24 handout): one-shot alias-state read,
+    // then live local state; taps apply through AppIconManager.
+    var appIcon by remember {
+        mutableStateOf(AppIconManager.currentAppIcon(context))
+    }
     var inspectorId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
@@ -972,6 +979,11 @@ internal fun EssenciaScaffoldScreen(
                         extraDark = extraDark,
                         onThemeModeChange = onThemeModeChange,
                         onExtraDarkChange = onExtraDarkChange,
+                        appIcon = appIcon,
+                        onAppIconChange = { icon ->
+                            AppIconManager.applyAppIcon(context, icon)
+                            appIcon = icon
+                        },
                         pageName = settingsPageName,
                         onPageChange = { settingsPageName = it },
                         onClipboardSuggestChange = { enabled ->

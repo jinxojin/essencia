@@ -12,7 +12,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import dev.essencia.mobile.MainActivity
+import dev.essencia.mobile.EssenciaActivity
 import dev.essencia.mobile.identity.loadIdentityOrNull
 import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import java.io.File
@@ -208,7 +208,7 @@ object TaskReminderScheduler {
         val openIntent = PendingIntent.getActivity(
             context,
             0,
-            Intent(context, MainActivity::class.java).apply {
+            Intent(context, EssenciaActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

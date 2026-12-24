@@ -18,7 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
-import dev.essencia.mobile.MainActivity
+import dev.essencia.mobile.EssenciaActivity
 import dev.essencia.mobile.capture.CaptureComposerActivity
 import dev.essencia.mobile.capture.ComposerContent
 import dev.essencia.mobile.capture.OverlayRootLayout
@@ -167,7 +167,7 @@ class EssenciaAssistSession(
             }
             return
         }
-        openMode(MainActivity.MODE_NOTE)
+        openMode(EssenciaActivity.MODE_NOTE)
         hide()
     }
 
@@ -283,9 +283,9 @@ class EssenciaAssistSession(
     }
 
     private fun openMode(mode: String) {
-        val intent = Intent(context, MainActivity::class.java).apply {
+        val intent = Intent(context, EssenciaActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            putExtra(MainActivity.EXTRA_MODE, mode)
+            putExtra(EssenciaActivity.EXTRA_MODE, mode)
         }
         try {
             startAssistantActivity(intent)

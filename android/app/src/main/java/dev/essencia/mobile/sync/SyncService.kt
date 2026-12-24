@@ -291,7 +291,7 @@ class SyncService : Service() {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, dev.essencia.mobile.MainActivity::class.java),
+            Intent(this, dev.essencia.mobile.EssenciaActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)

@@ -4,7 +4,7 @@
          starting window/splash paints the Light parent's white
          windowBackground for a frame before Compose draws the dark
          canvas — the visible white flash on dark-mode launches.
-         Light values live in values/themes.xml; MainActivity also
+         Light values live in values/themes.xml; EssenciaActivity also
          paints the resolved palette canvas in onCreate for the
          app-dark-with-system-light case. -->
     <style name="Theme.Essencia" parent="android:Theme.Material.Light.NoActionBar">

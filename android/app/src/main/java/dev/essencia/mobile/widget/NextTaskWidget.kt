@@ -7,7 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
-import dev.essencia.mobile.MainActivity
+import dev.essencia.mobile.EssenciaActivity
 import dev.essencia.mobile.R
 import dev.essencia.mobile.home.pendingTasks
 import dev.essencia.mobile.home.taskDueDateTime
@@ -142,7 +142,7 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
         // 2026-12-14: morph-from-source only here).
         //
         // CLEAR_TASK (2026-12-15, regression fix): a plain NEW_TASK
-        // launch to an already-existing MainActivity task is a
+        // launch to an already-existing EssenciaActivity task is a
         // task-to-front transition — no launch bounds, so the
         // start/end morph source vanished whenever the app task
         // was alive in recents. Clearing the task makes every
@@ -153,7 +153,7 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
         val openApp = PendingIntent.getActivity(
             context,
             0,
-            Intent(context, MainActivity::class.java).apply {
+            Intent(context, EssenciaActivity::class.java).apply {
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TASK,

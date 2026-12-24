@@ -7,7 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
-import dev.essencia.mobile.MainActivity
+import dev.essencia.mobile.EssenciaActivity
 import dev.essencia.mobile.R
 import dev.essencia.mobile.essentialkey.EssentialKeyService
 
@@ -44,7 +44,7 @@ object CaptureNotification {
         val openApp = PendingIntent.getActivity(
             context,
             0,
-            Intent(context, MainActivity::class.java),
+            Intent(context, EssenciaActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -91,7 +91,7 @@ class CaptureActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         when (intent?.action) {
             CaptureNotification.ACTION_OPEN_APP ->
-                openMode(context, MainActivity.MODE_NOTE)
+                openMode(context, EssenciaActivity.MODE_NOTE)
             CaptureNotification.ACTION_SCREENSHOT_TEXT ->
                 captureWithMode(context, CaptureComposerActivity.MODE_TEXT)
             CaptureNotification.ACTION_SCREENSHOT_VOICE ->
@@ -112,11 +112,11 @@ class CaptureActionReceiver : BroadcastReceiver() {
     }
 
     private fun openMode(context: Context, mode: String) {
-        val intent = Intent(context, MainActivity::class.java).apply {
+        val intent = Intent(context, EssenciaActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP,
             )
-            putExtra(MainActivity.EXTRA_MODE, mode)
+            putExtra(EssenciaActivity.EXTRA_MODE, mode)
         }
         context.startActivity(intent)
     }

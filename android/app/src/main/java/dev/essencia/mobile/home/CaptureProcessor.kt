@@ -23,7 +23,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import dev.essencia.mobile.MainActivity
+import dev.essencia.mobile.EssenciaActivity
 import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.ClipboardSuggestion
 import dev.essencia.mobile.capture.EngineAlwaysOn
@@ -1096,9 +1096,9 @@ fun rememberCaptureProcessor(
         val mode = captureModeState.value ?: return@LaunchedEffect
         handle ?: return@LaunchedEffect
         captureModeState.value = null
-        if (mode == MainActivity.MODE_VOICE) {
+        if (mode == EssenciaActivity.MODE_VOICE) {
             processor.requestVoiceCapture()
-        } else if (mode == MainActivity.MODE_SYNC) {
+        } else if (mode == EssenciaActivity.MODE_SYNC) {
             currentOnSyncRequest()
         }
         // MODE_NOTE ("Open Essencia") and anything else: opening the

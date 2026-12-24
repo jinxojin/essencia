@@ -26,7 +26,7 @@ import dev.essencia.mobile.theme.EssenciaPalette
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.toColorPalette
 
-class MainActivity : ComponentActivity() {
+class EssenciaActivity : ComponentActivity() {
 
     companion object {
         /** Capture-entry mode extra understood by the scaffold (ADR-0012). */

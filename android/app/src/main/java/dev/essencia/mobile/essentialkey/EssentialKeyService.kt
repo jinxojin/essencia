@@ -18,7 +18,7 @@ import android.provider.Settings
 import android.view.Display
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
-import dev.essencia.mobile.MainActivity
+import dev.essencia.mobile.EssenciaActivity
 import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.CaptureComposerActivity
 import dev.essencia.mobile.capture.ComposerContent
@@ -324,7 +324,7 @@ class EssentialKeyService : AccessibilityService() {
                 pushToTalkSource = pushToTalkSource,
             )
             // Open Essencia only — no capture, no pre-warm.
-            GestureAction.OPEN_APP -> openMode(MainActivity.MODE_NOTE)
+            GestureAction.OPEN_APP -> openMode(EssenciaActivity.MODE_NOTE)
             // Unrelated system actions (2026-12-14): no capture.
             GestureAction.CAMERA -> openCamera()
             GestureAction.FLASHLIGHT -> toggleFlashlight()
@@ -373,12 +373,12 @@ class EssentialKeyService : AccessibilityService() {
     }
 
     private fun openMode(mode: String) {
-        val intent = android.content.Intent(this, MainActivity::class.java).apply {
+        val intent = android.content.Intent(this, EssenciaActivity::class.java).apply {
             addFlags(
                 android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
                     android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP,
             )
-            putExtra(MainActivity.EXTRA_MODE, mode)
+            putExtra(EssenciaActivity.EXTRA_MODE, mode)
         }
         startActivity(intent)
     }

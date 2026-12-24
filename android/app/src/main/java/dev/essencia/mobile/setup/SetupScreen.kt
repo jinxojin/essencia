@@ -102,6 +102,10 @@ fun SettingsScreen(
     onThemeModeChange: (String) -> Unit,
     extraDark: Boolean,
     onExtraDarkChange: (Boolean) -> Unit,
+    // Launcher icon picker (2026-12-24 handout): scaffold-owned state,
+    // applied through AppIconManager's activity-alias toggles.
+    appIcon: AppIcon,
+    onAppIconChange: (AppIcon) -> Unit,
     // Drill-down page hoisted to the scaffold (ADR-0035) so returning
     // from the full-screen Trash/Pairing swaps (and tab switches)
     // lands back on the detail page the user came from.
@@ -344,6 +348,8 @@ fun SettingsScreen(
                         onThemeModeChange = onThemeModeChange,
                         extraDark = extraDark,
                         onExtraDarkChange = onExtraDarkChange,
+                        appIcon = appIcon,
+                        onAppIconChange = onAppIconChange,
                     )
                     SetupPage.LocalAi -> SettingsLocalAiPage(
                         controller = modelsController,

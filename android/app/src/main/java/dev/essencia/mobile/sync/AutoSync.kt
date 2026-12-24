@@ -13,9 +13,9 @@ import java.util.concurrent.atomic.AtomicLong
  * refcount logic is unit-testable on the host).
  *
  * A single foreground boolean breaks activity transitions: launching
- * `CaptureComposerActivity` over `MainActivity` pauses the latter, so
+ * `CaptureComposerActivity` over `EssenciaActivity` pauses the latter, so
  * its `markBackground` used to cancel a debounce runnable that the
- * composer had just scheduled, and the returning `MainActivity`
+ * composer had just scheduled, and the returning `EssenciaActivity`
  * never re-fired it. Counting resumed activities fixes the ordering:
  * the count only reaches zero when the last resumed activity pauses
  * (the app actually went to the background).
@@ -118,7 +118,7 @@ internal fun inboundRevisionAdvanced(previous: ULong, current: ULong): Boolean =
  * Foreground state is a resumed-activity reference count
  * ([ResumedActivityCounter.resumedCount], clamped at 0) rather than a
  * single boolean: closing `CaptureComposerActivity` back to
- * `MainActivity` decrements 2 -> 1 and must never cancel a pending
+ * `EssenciaActivity` decrements 2 -> 1 and must never cancel a pending
  * debounce, while the last activity pausing (1 -> 0) still cancels
  * it so no sync starts off-screen. The 0 -> 1 transition (app opened
  * / returned to foreground) additionally schedules one silent sync so
