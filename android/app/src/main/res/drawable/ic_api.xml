@@ -3,11 +3,13 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Local endpoint hub: 2.0 center ring, 2.0 spokes, and four
-         terminal nodes (system tints the fill);
-         Settings > Local API row glyph. -->
+    <!-- Local endpoint hub: 2.0 center ring, 2.0 spokes, and four centered terminal nodes. -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:pathData="M9.5,12a2.5,2.5 0 1,0 5,0a2.5,2.5 0 1,0 -5,0z M12,5 L12,9.5 M12,14.5 L12,19 M5,12 L9.5,12 M14.5,12 L19,12" />
     <path
         android:fillColor="#FFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M12,8.8 A3.2,3.2 0 1,1 11.99,8.8 Z M12,10.8 A1.2,1.2 0 1,0 12.01,10.8 Z M11,4.6 L13,4.6 L13,8.8 L11,8.8 Z M11,15.2 L13,15.2 L13,19.4 L11,19.4 Z M4.6,11 L8.8,11 L8.8,13 L4.6,13 Z M15.2,11 L19.4,11 L19.4,13 L15.2,13 Z M10.7,3.3 A1.3,1.3 0 1,1 10.71,3.3 Z M10.7,20.7 A1.3,1.3 0 1,1 10.71,20.7 Z M2,12 A1.3,1.3 0 1,1 2.01,12 Z M19.4,12 A1.3,1.3 0 1,1 19.41,12 Z" />
+        android:pathData="M10.4,3.6a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M10.4,20.4a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M2,12a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M18.8,12a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z" />
 </vector>
