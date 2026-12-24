@@ -1,12 +1,22 @@
 package dev.essencia.mobile.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -398,21 +408,48 @@ private fun SearchDockInput(
             // question is blank and nothing is generating. Always a
             // 48.dp circle so the weighted field never resizes.
             val sendEnabled = !askGenerating && query.isNotBlank()
+            // Send/Stop morph (2026-12-24 micro-interactions handout):
+            // the fill and tint tween between the three states and the
+            // glyph twists 90 degrees into the Stop cross — one
+            // continuous morph, never a snap. The press compression
+            // shares this interaction source.
+            val sendInteraction = remember { MutableInteractionSource() }
+            val actionFill by animateColorAsState(
+                targetValue = when {
+                    sendEnabled -> colors.essentialYellow
+                    askGenerating -> colors.highlightFill
+                    else -> Color.Transparent
+                },
+                animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                label = "askActionFill",
+            )
+            val actionTint by animateColorAsState(
+                targetValue = when {
+                    sendEnabled -> colors.essentialYellowInk
+                    askGenerating -> colors.highlightInk
+                    else -> colors.textMuted
+                },
+                animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                label = "askActionTint",
+            )
+            val actionTwist by animateFloatAsState(
+                targetValue = if (askGenerating) 90f else 0f,
+                animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                label = "askActionTwist",
+            )
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            sendEnabled -> colors.essentialYellow
-                            askGenerating -> colors.highlightFill
-                            else -> Color.Transparent
-                        },
-                        CircleShape,
+                    .essenciaPressScale(
+                        sendInteraction,
+                        enabled = askGenerating || sendEnabled,
+                        pressedScale = 0.92f,
                     )
+                    .clip(CircleShape)
+                    .background(actionFill, CircleShape)
                     .then(
                         if (askGenerating || sendEnabled) {
-                            Modifier.clickable {
+                            Modifier.clickable(interactionSource = sendInteraction) {
                                 // Send confirms the question; Stop is a
                                 // plain tap (2026-12-24 interactions handout).
                                 if (askGenerating) {
@@ -432,20 +469,35 @@ private fun SearchDockInput(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    painter = EssenciaIcons.painter(
-                        // Stop while the answer streams, otherwise the
-                        // composer's send glyph (ADR-0094).
-                        if (askGenerating) UiIcon.Close else UiIcon.ArrowForward,
-                    ),
-                    contentDescription = null,
-                    tint = when {
-                        sendEnabled -> colors.essentialYellowInk
-                        askGenerating -> colors.highlightInk
-                        else -> colors.textMuted
+                AnimatedContent(
+                    targetState = askGenerating,
+                    transitionSpec = {
+                        (fadeIn(tween(150, easing = EssenciaMotion.EaseOut)) +
+                            scaleIn(
+                                animationSpec = tween(160, easing = EssenciaMotion.EaseOut),
+                                initialScale = 0.72f,
+                            )) togetherWith
+                            (fadeOut(tween(110)) +
+                                scaleOut(
+                                    animationSpec = tween(110),
+                                    targetScale = 0.72f,
+                                ))
                     },
-                    modifier = Modifier.size(24.dp),
-                )
+                    label = "askActionIcon",
+                ) { generating ->
+                    Icon(
+                        painter = EssenciaIcons.painter(
+                            // Stop while the answer streams, otherwise the
+                            // composer's send glyph (ADR-0094).
+                            if (generating) UiIcon.Close else UiIcon.ArrowForward,
+                        ),
+                        contentDescription = null,
+                        tint = actionTint,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .graphicsLayer { rotationZ = actionTwist },
+                    )
+                }
             }
         } else {
             // The Clear slot appears only while the query is non-empty:
@@ -454,12 +506,26 @@ private fun SearchDockInput(
             // its full trailing width. The dock's locked 64.dp inner
             // height is untouched — it comes from the field's 56.dp cap +
             // the xs vertical row padding (ADR-0019), not these slots.
-            if (query.isNotEmpty()) {
+            // Entrance/exit scales the circle in and out cleanly
+            // (2026-12-24 micro-interactions handout); the press
+            // compression shares this interaction source.
+            val clearInteraction = remember { MutableInteractionSource() }
+            AnimatedVisibility(
+                visible = query.isNotEmpty(),
+                enter = fadeIn(tween(140, easing = EssenciaMotion.EaseOut)) +
+                    scaleIn(
+                        animationSpec = tween(160, easing = EssenciaMotion.EaseOut),
+                        initialScale = 0.78f,
+                    ),
+                exit = fadeOut(tween(110)) +
+                    scaleOut(animationSpec = tween(110), targetScale = 0.78f),
+            ) {
                 Box(
                     modifier = Modifier
                         .size(48.dp)
+                        .essenciaPressScale(clearInteraction, pressedScale = 0.92f)
                         .clip(CircleShape)
-                        .clickable {
+                        .clickable(interactionSource = clearInteraction) {
                             haptics.perform(EssenciaHaptic.Tap)
                             onQueryChange("")
                         }

@@ -1,5 +1,19 @@
 package dev.essencia.mobile.home
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,10 +43,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -46,6 +62,7 @@ import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCollapsingSection
 import dev.essencia.mobile.components.EssenciaHaptic
+import dev.essencia.mobile.components.EssenciaMotion
 import dev.essencia.mobile.components.essenciaPressScale
 import dev.essencia.mobile.components.rememberEssenciaHaptics
 import dev.essencia.mobile.components.rememberScrollCollapseState
@@ -66,6 +83,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import uniffi.essencia_core.TaskFfi
 
 /**
@@ -444,7 +462,14 @@ private fun DueTasksSection(
             EssenciaEmptyState(title = emptyTitle, body = emptyBody)
         }
     } else {
-        EssenciaCard {
+        EssenciaCard(
+            // Smooth height collapse (2026-12-24 micro-interactions
+            // handout): the card shrinks as completed rows leave after
+            // their check-off beat, instead of snapping.
+            modifier = Modifier.animateContentSize(
+                animationSpec = tween(EssenciaMotion.ENTER_MS, easing = EssenciaMotion.EaseOut),
+            ),
+        ) {
             tasks.forEachIndexed { index, task ->
                 if (index > 0) {
                     EssenciaDivider()
@@ -471,13 +496,45 @@ private fun PendingTasksHero(pending: List<TaskFfi>, overdue: Int) {
     val count = pending.size
     EssenciaCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = count.toString(),
-                color = colors.textDisplay,
-                fontSize = EssenciaTypeSizes.display,
-                fontFamily = FontFamily.Monospace,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-            )
+            // Odometer roll (2026-12-24 micro-interactions handout): the
+            // count rolls vertically in the direction of the change,
+            // clipped inside its tnum box so the label never shifts.
+            AnimatedContent(
+                targetState = count,
+                transitionSpec = {
+                    val enter: androidx.compose.animation.EnterTransition
+                    val exit: androidx.compose.animation.ExitTransition
+                    if (targetState > initialState) {
+                        enter = fadeIn(tween(140)) +
+                            slideInVertically(
+                                animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                            ) { it / 2 }
+                        exit = fadeOut(tween(110)) +
+                            slideOutVertically(
+                                animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                            ) { -it / 2 }
+                    } else {
+                        enter = fadeIn(tween(140)) +
+                            slideInVertically(
+                                animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                            ) { -it / 2 }
+                        exit = fadeOut(tween(110)) +
+                            slideOutVertically(
+                                animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                            ) { it / 2 }
+                    }
+                    (enter togetherWith exit).using(SizeTransform(clip = true))
+                },
+                label = "pendingCountRoll",
+            ) { targetCount ->
+                Text(
+                    text = targetCount.toString(),
+                    color = colors.textDisplay,
+                    fontSize = EssenciaTypeSizes.display,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+            }
             Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -540,6 +597,24 @@ internal fun DueTaskRow(
     // toggle; the 24.dp square compresses, the 48.dp hit area holds.
     val haptics = rememberEssenciaHaptics()
     val checkboxInteraction = remember { MutableInteractionSource() }
+    // Check-off choreography (2026-12-24 micro-interactions handout):
+    // completing plays a CHECK_BEAT_MS visual beat (fill, title strike,
+    // checkmark pop) before the row leaves its open bucket, so the
+    // completion is visible. Reopening from Past is instant. A second
+    // tap while the beat runs is ignored.
+    val scope = rememberCoroutineScope()
+    var pendingComplete by remember(task.id, completed) { mutableStateOf(false) }
+    val visualCompleted = completed || pendingComplete
+    val boxFill by animateColorAsState(
+        targetValue = if (visualCompleted) colors.highlightFill else colors.surfaceRaised,
+        animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+        label = "taskCheckFill",
+    )
+    val titleColor by animateColorAsState(
+        targetValue = if (visualCompleted) colors.textMuted else colors.textPrimary,
+        animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+        label = "taskTitleColor",
+    )
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
@@ -548,10 +623,20 @@ internal fun DueTaskRow(
                 .clickable(
                     interactionSource = checkboxInteraction,
                     onClick = {
-                        haptics.perform(
-                            if (completed) EssenciaHaptic.ToggleOff else EssenciaHaptic.ToggleOn,
-                        )
-                        onToggle()
+                        if (!pendingComplete) {
+                            haptics.perform(
+                                if (completed) EssenciaHaptic.ToggleOff else EssenciaHaptic.ToggleOn,
+                            )
+                            if (completed) {
+                                onToggle()
+                            } else {
+                                pendingComplete = true
+                                scope.launch {
+                                    delay(EssenciaMotion.CHECK_BEAT_MS)
+                                    onToggle()
+                                }
+                            }
+                        }
                     },
                 )
                 .semantics {
@@ -566,21 +651,11 @@ internal fun DueTaskRow(
                     .size(24.dp)
                     .essenciaPressScale(checkboxInteraction, pressedScale = 0.92f)
                     .clip(RoundedCornerShape(EssenciaRadius.small))
-                    .background(
-                        if (completed) colors.highlightFill else colors.surfaceRaised,
-                        RoundedCornerShape(EssenciaRadius.small),
-                    )
+                    .background(boxFill, RoundedCornerShape(EssenciaRadius.small))
                     .border(1.dp, colors.dividerStrong, RoundedCornerShape(EssenciaRadius.small)),
                 contentAlignment = Alignment.Center,
             ) {
-                if (completed) {
-                    Icon(
-                        painter = EssenciaIcons.painter(UiIcon.Check),
-                        contentDescription = null,
-                        tint = colors.highlightInk,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
+                TaskCheckMark(visible = visualCompleted, tint = colors.highlightInk)
             }
         }
         Column(
@@ -591,9 +666,9 @@ internal fun DueTaskRow(
         ) {
             Text(
                 text = task.title.ifBlank { "(untitled task)" },
-                color = if (completed) colors.textMuted else colors.textPrimary,
+                color = titleColor,
                 fontSize = EssenciaTypeSizes.body,
-                textDecoration = if (completed) TextDecoration.LineThrough else TextDecoration.None,
+                textDecoration = if (visualCompleted) TextDecoration.LineThrough else TextDecoration.None,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -613,5 +688,43 @@ internal fun DueTaskRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+}
+
+/**
+ * Checkmark pop + subtle settle rotation inside the 24dp checkbox
+ * square (2026-12-24 micro-interactions handout): the glyph scales in
+ * from 0.5 while rotating -18 degrees to rest, and fades/scales out on
+ * uncheck. Its own composable so the AnimatedVisibility call never
+ * competes with the Row/Column scope overloads from the row nesting.
+ */
+@Composable
+private fun TaskCheckMark(
+    visible: Boolean,
+    tint: androidx.compose.ui.graphics.Color,
+) {
+    val checkRotation by animateFloatAsState(
+        targetValue = if (visible) 0f else -18f,
+        animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+        label = "taskCheckRotation",
+    )
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(120, easing = EssenciaMotion.EaseOut)) +
+            scaleIn(
+                animationSpec = tween(160, easing = EssenciaMotion.EaseOut),
+                initialScale = 0.5f,
+            ),
+        exit = fadeOut(tween(100)) +
+            scaleOut(animationSpec = tween(100), targetScale = 0.6f),
+    ) {
+        Icon(
+            painter = EssenciaIcons.painter(UiIcon.Check),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier
+                .size(16.dp)
+                .graphicsLayer { rotationZ = checkRotation },
+        )
     }
 }

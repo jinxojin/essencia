@@ -4,12 +4,19 @@ import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -62,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaMotion
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.theme.EssenciaIcons
@@ -594,7 +602,46 @@ internal fun ComposerContent(
                 return@DockInsetColumn
             }
 
-            if (composerMode == CaptureComposerActivity.MODE_VOICE) {
+            // Text <-> Voice cross-glide (2026-12-24 micro-interactions
+            // handout): a fast directional 16dp glide inside the locked
+            // 56dp row — both modes are exact 56dp rows (ADR-0047), so
+            // SizeTransform(clip = false) keeps the dock height locked.
+            // The outgoing VoiceComposer stays composed ~110ms while it
+            // fades; its switchingToText flag disarms the send/mode
+            // buttons instantly, so a rapid tap during the crossfade can
+            // never submit a discarded recording.
+            AnimatedContent(
+                targetState = composerMode == CaptureComposerActivity.MODE_VOICE,
+                transitionSpec = {
+                    val slidePx = with(density) { 16.dp.toPx() }.toInt()
+                    val enter: androidx.compose.animation.EnterTransition
+                    val exit: androidx.compose.animation.ExitTransition
+                    if (targetState) {
+                        // Text -> Voice: incoming from +16dp, outgoing to -16dp.
+                        enter = fadeIn(
+                            tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                        ) + slideInHorizontally(
+                            animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                        ) { slidePx }
+                        exit = fadeOut(tween(110)) + slideOutHorizontally(
+                            animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                        ) { -slidePx }
+                    } else {
+                        // Voice -> Text: reversed.
+                        enter = fadeIn(
+                            tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                        ) + slideInHorizontally(
+                            animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                        ) { -slidePx }
+                        exit = fadeOut(tween(110)) + slideOutHorizontally(
+                            animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                        ) { slidePx }
+                    }
+                    (enter togetherWith exit).using(SizeTransform(clip = false))
+                },
+                label = "composerModeSwap",
+            ) { isVoice ->
+                if (isVoice) {
                 VoiceComposer(
                     hasImage = hasImage,
                     // Hold-to-talk (ADR-0065) arms ONLY a voice
@@ -804,6 +851,13 @@ internal fun ComposerContent(
                         // blank send saves the (possibly cropped)
                         // screenshot capture with no text attached.
                         enabled = !busy && !cancelling && !exiting,
+                        // Arrow snaps to the checkmark concurrently
+                        // during the first 130ms of the 200ms dock
+                        // exit (2026-12-24 micro-interactions handout)
+                        // — submitTextDraft flips exiting/busy
+                        // synchronously for the icon tap and IME
+                        // Send/Done alike; zero added exit delay.
+                        submitted = exiting,
                         onClick = { submitTextDraft() },
                     )
                 }
@@ -812,6 +866,7 @@ internal fun ComposerContent(
                 // explicit row height in voice mode), so the
                 // dock is 64dp in both and every element sits on
                 // the dock's vertical centre.
+                }
             }
         }
     }

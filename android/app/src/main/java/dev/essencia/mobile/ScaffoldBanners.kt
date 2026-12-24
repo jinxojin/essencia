@@ -1,6 +1,7 @@
 package dev.essencia.mobile
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -20,6 +21,10 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +41,7 @@ import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.capture.ClipboardKind
 import dev.essencia.mobile.capture.clipboardPreviewDisplay
+import dev.essencia.mobile.components.EssenciaMotion
 import dev.essencia.mobile.home.CaptureProcessor
 import dev.essencia.mobile.home.formatElapsed
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -125,14 +131,21 @@ internal fun ScaffoldFloatingBanners(
         // whichever tab the user lands on; Capture/Dismiss own
         // the handled-state dedup in the processor.
         val suggestion = processor.clipboardSuggestion
+        // Hold the last non-null suggestion (2026-12-24
+        // micro-interactions handout): the card keeps its content
+        // through the exit slide-out instead of flashing empty.
+        var renderedSuggestion by remember { mutableStateOf(suggestion) }
+        if (suggestion != null) renderedSuggestion = suggestion
         AnimatedVisibility(
             visible = suggestion != null,
-            enter = fadeIn() +
-                slideInVertically { it / 2 },
-            exit = fadeOut() +
-                slideOutVertically { it / 2 },
+            enter = fadeIn(tween(EssenciaMotion.ENTER_MS, easing = EssenciaMotion.EaseOut)) +
+                slideInVertically(
+                    animationSpec = tween(EssenciaMotion.ENTER_MS, easing = EssenciaMotion.EaseOut),
+                ) { it / 2 },
+            exit = fadeOut(tween(EssenciaMotion.EXIT_MS)) +
+                slideOutVertically(animationSpec = tween(EssenciaMotion.EXIT_MS)) { it / 2 },
         ) {
-            suggestion?.let { suggestion ->
+            renderedSuggestion?.let { suggestion ->
                 // Clipboard card (ADR-0089): no section label
                 // (2026-12-15); Capture & Process is the one
                 // documented unequal-pair exception — Execute
@@ -176,35 +189,50 @@ internal fun ScaffoldFloatingBanners(
         // bottom overlay above the dock (2026-12-22 maintainer
         // request) — dismissible, with the fallback button inside
         // the same banner, never inline in content.
-        processor.engineFallbackNotice?.let { fallbackNotice ->
-            // Side-by-side text actions (2026-12-22 maintainer
-            // spec): llama.cpp wider (weight 1.5), the close
-            // action thinner (1.0) — the documented unequal-pair
-            // exception, mirroring the clipboard card. The
-            // banner's × is replaced by the text button.
-            EssenciaBanner(
-                message = fallbackNotice,
-                tone = EssenciaBannerTone.Error,
-                action = {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
-                    ) {
-                        EssenciaButton(
-                            label = "Use llama.cpp (Stable)",
-                            modifier = Modifier.weight(1.5f),
-                            variant = EssenciaButtonVariant.Primary,
-                            onClick = { processor.fallbackToStableEngine() },
-                        )
-                        EssenciaButton(
-                            label = "Close",
-                            modifier = Modifier.weight(1f),
-                            variant = EssenciaButtonVariant.Ghost,
-                            onClick = { processor.engineFallbackNotice = null },
-                        )
-                    }
-                },
-            )
+        // Same entrance/exit + last-non-null pattern as the clipboard
+        // card (2026-12-24 micro-interactions handout).
+        val fallbackNotice = processor.engineFallbackNotice
+        var renderedFallback by remember { mutableStateOf(fallbackNotice) }
+        if (fallbackNotice != null) renderedFallback = fallbackNotice
+        AnimatedVisibility(
+            visible = fallbackNotice != null,
+            enter = fadeIn(tween(EssenciaMotion.ENTER_MS, easing = EssenciaMotion.EaseOut)) +
+                slideInVertically(
+                    animationSpec = tween(EssenciaMotion.ENTER_MS, easing = EssenciaMotion.EaseOut),
+                ) { it / 2 },
+            exit = fadeOut(tween(EssenciaMotion.EXIT_MS)) +
+                slideOutVertically(animationSpec = tween(EssenciaMotion.EXIT_MS)) { it / 2 },
+        ) {
+            renderedFallback?.let { renderedNotice ->
+                // Side-by-side text actions (2026-12-22 maintainer
+                // spec): llama.cpp wider (weight 1.5), the close
+                // action thinner (1.0) — the documented unequal-pair
+                // exception, mirroring the clipboard card. The
+                // banner's × is replaced by the text button.
+                EssenciaBanner(
+                    message = renderedNotice,
+                    tone = EssenciaBannerTone.Error,
+                    action = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                        ) {
+                            EssenciaButton(
+                                label = "Use llama.cpp (Stable)",
+                                modifier = Modifier.weight(1.5f),
+                                variant = EssenciaButtonVariant.Primary,
+                                onClick = { processor.fallbackToStableEngine() },
+                            )
+                            EssenciaButton(
+                                label = "Close",
+                                modifier = Modifier.weight(1f),
+                                variant = EssenciaButtonVariant.Ghost,
+                                onClick = { processor.engineFallbackNotice = null },
+                            )
+                        }
+                    },
+                )
+            }
         }
         AppToastHost()
     }

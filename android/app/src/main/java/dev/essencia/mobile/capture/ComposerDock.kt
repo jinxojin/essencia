@@ -6,6 +6,13 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -40,6 +47,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.components.AppToasts
+import dev.essencia.mobile.components.EssenciaHaptic
+import dev.essencia.mobile.components.EssenciaMotion
+import dev.essencia.mobile.components.essenciaPressScale
+import dev.essencia.mobile.components.rememberEssenciaHaptics
 import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -72,16 +83,25 @@ internal fun ComposerModeToggle(
     onClick: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
+    // Press compression + Tick detent (2026-12-24 micro-interactions
+    // handout): one shared interaction source drives both; the detent
+    // fires before the mode switch.
+    val interaction = remember { MutableInteractionSource() }
+    val haptics = rememberEssenciaHaptics()
     Box(
         modifier = Modifier
             .size(EssenciaSpacing.xxl)
+            .essenciaPressScale(interaction, enabled = enabled, pressedScale = 0.92f)
             .clip(CircleShape)
             .semantics { contentDescription = description }
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
                 enabled = enabled,
-            ) { onClick() },
+            ) {
+                haptics.perform(EssenciaHaptic.Tick)
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -100,34 +120,64 @@ internal fun ComposerModeToggle(
  * Execute — with the Essential-Yellow forward-arrow glyph.
  * Disabled (nothing to send / save in flight) is conveyed by
  * the glyph alone being inert — the fill stays ink.
+ *
+ * [submitted] morphs the arrow into a checkmark (2026-12-24
+ * micro-interactions handout): the glyph snaps over during the
+ * first 130ms of the send exit — zero added delay to the exit
+ * window (ADR-0051 timings untouched).
  */
 @Composable
 internal fun ComposerSendButton(
     enabled: Boolean,
+    submitted: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
+    // Press compression + Confirm detent share one interaction source
+    // (2026-12-24 micro-interactions handout).
+    val interaction = remember { MutableInteractionSource() }
+    val haptics = rememberEssenciaHaptics()
     Box(
         modifier = Modifier
             .size(EssenciaSpacing.xxl)
+            .essenciaPressScale(interaction, enabled = enabled, pressedScale = 0.92f)
             .clip(CircleShape)
             .background(colors.essentialYellowInk)
             .semantics { contentDescription = "Send" }
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
                 enabled = enabled,
-            ) { onClick() },
+            ) {
+                haptics.perform(EssenciaHaptic.Confirm)
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            painter = EssenciaIcons.painter(UiIcon.ArrowForward),
-            contentDescription = null,
-            // Yellow glyph on ink in both states (ADR-0094):
-            // the disabled fade tested too faint.
-            tint = colors.essentialYellow,
-            modifier = Modifier.size(EssenciaSpacing.lg),
-        )
+        AnimatedContent(
+            targetState = submitted,
+            transitionSpec = {
+                (fadeIn(tween(110, easing = EssenciaMotion.EaseOut)) +
+                    scaleIn(
+                        animationSpec = tween(130, easing = EssenciaMotion.EaseOut),
+                        initialScale = 0.55f,
+                    )) togetherWith
+                    (fadeOut(tween(80)) +
+                        scaleOut(animationSpec = tween(80), targetScale = 0.65f))
+            },
+            label = "composerSendMorph",
+        ) { done ->
+            Icon(
+                painter = EssenciaIcons.painter(
+                    if (done) UiIcon.Check else UiIcon.ArrowForward,
+                ),
+                contentDescription = null,
+                // Yellow glyph on ink in both states (ADR-0094):
+                // the disabled fade tested too faint.
+                tint = colors.essentialYellow,
+                modifier = Modifier.size(EssenciaSpacing.lg),
+            )
+        }
     }
 }
 
@@ -159,6 +209,12 @@ internal fun VoiceComposer(
     var submitted by remember { mutableStateOf(false) }
     var saveSucceeded by remember { mutableStateOf(false) }
     var recordingFile by remember { mutableStateOf<File?>(null) }
+    // Set the moment the keyboard toggle is tapped (2026-12-24
+    // micro-interactions handout): the mode cross-glide keeps this
+    // composer composed ~110ms while it fades out, and the send/mode
+    // buttons disable instantly so a rapid tap during the crossfade
+    // can never submit a discarded recording.
+    var switchingToText by remember { mutableStateOf(false) }
     // Set when this composer leaves composition. A background
     // start() that lands after dispose raced the dispose-stop (the
     // recorder lock makes stop() and start() atomic but cannot order
@@ -328,9 +384,12 @@ internal fun VoiceComposer(
             ComposerModeToggle(
                 icon = UiIcon.Keyboard,
                 description = "Text input",
-                enabled = true,
+                enabled = !switchingToText,
                 tint = colors.essentialYellowInk,
-                onClick = onSwitchToText,
+                onClick = {
+                    switchingToText = true
+                    onSwitchToText()
+                },
             )
             Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
             Text(
@@ -350,9 +409,12 @@ internal fun VoiceComposer(
             ComposerModeToggle(
                 icon = UiIcon.Keyboard,
                 description = "Text input",
-                enabled = !saving,
+                enabled = !saving && !switchingToText,
                 tint = colors.essentialYellowInk,
-                onClick = onSwitchToText,
+                onClick = {
+                    switchingToText = true
+                    onSwitchToText()
+                },
             )
             Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
             // Live timer + square-segment level meter in the
@@ -384,7 +446,10 @@ internal fun VoiceComposer(
             // entries submit through the same path on key-lift
             // (ADR-0065) — the button stays as the fallback.
             ComposerSendButton(
-                enabled = recording && !saving,
+                enabled = recording && !saving && !switchingToText,
+                // Arrow snaps to the checkmark the moment the save is
+                // committed (2026-12-24 micro-interactions handout).
+                submitted = submitted || saving,
                 onClick = { submitRecording() },
             )
         }

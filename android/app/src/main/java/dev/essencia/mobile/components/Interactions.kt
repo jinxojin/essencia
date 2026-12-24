@@ -83,7 +83,26 @@ fun rememberEssenciaHaptics(): EssenciaHaptics {
     return remember(view) { EssenciaHaptics(view) }
 }
 
-private val EssenciaPressEasing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+/**
+ * Shared motion tokens (2026-12-24 micro-interactions handout): one
+ * easing and one duration scale for every choreographed beat, so
+ * press, morph, enter, and exit read as one motion family. Strong
+ * ease-out everywhere — fast snap, calm settle, zero bounce (the
+ * mobile motion law); the dock's settle springs and the composer's
+ * ENTRY_SPRING/EXIT timings keep their own ADR-owned specs.
+ */
+object EssenciaMotion {
+    /** Strong ease-out (0.23, 1, 0.32, 1): fast snap, calm settle, zero bounce. */
+    val EaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+
+    const val PRESS_MS = 120
+    const val MORPH_MS = 160
+    const val ENTER_MS = 200
+    const val EXIT_MS = 140
+
+    /** Brief visual beat so a completed task visibly checks before leaving an open bucket. */
+    const val CHECK_BEAT_MS = 180L
+}
 
 /**
  * Same-frame subtle press compression (120ms strong ease-out, rest state 1.0f).
@@ -97,7 +116,7 @@ fun Modifier.essenciaPressScale(
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed && enabled) pressedScale else 1f,
-        animationSpec = tween(120, easing = EssenciaPressEasing),
+        animationSpec = tween(EssenciaMotion.PRESS_MS, easing = EssenciaMotion.EaseOut),
         label = "essenciaPressScale",
     )
     graphicsLayer {
