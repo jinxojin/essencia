@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -787,20 +788,10 @@ private fun ManageModelFilesCard(
         state.litertImports.size
 
     EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Manage model files")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-
-        // Total local model disk usage (tabular mono) — computed by
-        // ModelsController on its IO dispatcher, never here.
-        SettingsStorageRow(
-            label = "Local model files",
-            size = state.modelDirUsageLabel,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        // Expandable per-file list (mono count gating the toggle).
-        // The whole row toggles (2026-12-23 polish handout).
+        // Header row (2026-12-24 handout): the title carries the
+        // total disk usage (tabular mono) and the expand toggle;
+        // the whole row toggles, same gesture as the old
+        // Installed-files row.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -809,7 +800,7 @@ private fun ManageModelFilesCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "Installed files",
+                "Manage model files",
                 color = colors.textPrimary,
                 fontSize = EssenciaTypeSizes.body,
                 fontWeight = FontWeight.SemiBold,
@@ -817,13 +808,14 @@ private fun ManageModelFilesCard(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                "$installedCount",
+                state.modelDirUsageLabel,
                 color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.caption,
+                fontSize = EssenciaTypeSizes.small,
                 fontFamily = FontFamily.Monospace,
                 style = TextStyle(fontFeatureSettings = "tnum"),
                 maxLines = 1,
             )
+            Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
             EssenciaChevronToggle(
                 expanded = state.showImportedFiles,
                 contentDescription = if (state.showImportedFiles) {
