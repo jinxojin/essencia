@@ -1,14 +1,10 @@
 package dev.essencia.mobile.components
 
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,13 +27,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -83,12 +77,33 @@ fun EssenciaButton(
     enabled: Boolean = true,
 ) {
     val colors = EssenciaTheme.colors
-    val buttonModifier = modifier.heightIn(min = 48.dp)
+    // Tiered haptics + shared press scale (2026-12-24 interactions handout):
+    // one interaction source drives the 0.97 compression and the haptic tier
+    // fires right before the action. Execute confirms, Destructive rejects,
+    // everything else taps.
+    val haptics = rememberEssenciaHaptics()
+    val interaction = remember { MutableInteractionSource() }
+    val hapticTier = when (variant) {
+        EssenciaButtonVariant.Execute -> EssenciaHaptic.Confirm
+        EssenciaButtonVariant.Destructive -> EssenciaHaptic.Reject
+        EssenciaButtonVariant.Primary,
+        EssenciaButtonVariant.Secondary,
+        EssenciaButtonVariant.Ghost,
+        -> EssenciaHaptic.Tap
+    }
+    val handleClick = {
+        haptics.perform(hapticTier)
+        onClick()
+    }
+    val buttonModifier = modifier
+        .heightIn(min = 48.dp)
+        .essenciaPressScale(interaction, enabled = enabled)
     when (variant) {
         EssenciaButtonVariant.Ghost -> TextButton(
-            onClick = onClick,
+            onClick = handleClick,
             modifier = buttonModifier,
             enabled = enabled,
+            interactionSource = interaction,
             shape = CircleShape,
             contentPadding = PaddingValues(
                 horizontal = EssenciaSpacing.lg,
@@ -117,9 +132,10 @@ fun EssenciaButton(
         }
 
         EssenciaButtonVariant.Destructive -> Button(
-            onClick = onClick,
+            onClick = handleClick,
             modifier = buttonModifier,
             enabled = enabled,
+            interactionSource = interaction,
             shape = CircleShape,
             border = BorderStroke(1.dp, colors.error),
             contentPadding = PaddingValues(
@@ -161,9 +177,10 @@ fun EssenciaButton(
                 else -> colors.textPrimary
             }
             Button(
-                onClick = onClick,
+                onClick = handleClick,
                 modifier = buttonModifier,
                 enabled = enabled,
+                interactionSource = interaction,
                 shape = CircleShape,
                 border = if (variant == EssenciaButtonVariant.Secondary) {
                     BorderStroke(1.dp, colors.dividerStrong)
@@ -221,18 +238,11 @@ fun EssenciaPill(
     // custom pressable, same frame as the finger, 120ms strong
     // ease-out; released springs back. Rest state is unchanged.
     // (Dock tabs and capture surfaces are deliberately excluded —
-    // finished designs, maintainer call 2026-12-14.)
+    // finished designs, maintainer call 2026-12-14.) The shared
+    // [essenciaPressScale] + a light Tick detent (2026-12-24
+    // interactions handout) replace the inline scale block.
+    val haptics = rememberEssenciaHaptics()
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.97f else 1f,
-        animationSpec = tween(120, easing = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)),
-        label = "pillPressScale",
-    )
-    val pressModifier = Modifier.graphicsLayer {
-        scaleX = pressScale
-        scaleY = pressScale
-    }
     val content: @Composable () -> Unit = {
         Box(
             modifier = Modifier.padding(
@@ -276,11 +286,14 @@ fun EssenciaPill(
                     // (ADR-0080 accessibility pass).
                     this.selected = selected
                 }
-                .then(pressModifier)
+                .essenciaPressScale(interaction, enabled = enabled)
                 .clickable(
                     enabled = enabled,
                     interactionSource = interaction,
-                    onClick = onClick,
+                    onClick = {
+                        haptics.perform(EssenciaHaptic.Tick)
+                        onClick()
+                    },
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -304,11 +317,14 @@ fun EssenciaPill(
                     // (ADR-0080 accessibility pass).
                     this.selected = selected
                 }
-                .then(pressModifier)
+                .essenciaPressScale(interaction, enabled = enabled)
                 .clickable(
                     enabled = enabled,
                     interactionSource = interaction,
-                    onClick = onClick,
+                    onClick = {
+                        haptics.perform(EssenciaHaptic.Tick)
+                        onClick()
+                    },
                 ),
             content = content,
         )
@@ -430,6 +446,7 @@ fun EssenciaSwitch(
     contentDescription: String? = null,
 ) {
     val colors = EssenciaTheme.colors
+    val haptics = rememberEssenciaHaptics()
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
@@ -440,7 +457,15 @@ fun EssenciaSwitch(
                 role = Role.Switch,
                 indication = null,
                 interactionSource = interaction,
-            ) { onCheckedChange(!checked) }
+            ) {
+                // Tiered snap (2026-12-24 interactions handout): the
+                // direction-specific constant fires before the change.
+                val next = !checked
+                haptics.perform(
+                    if (next) EssenciaHaptic.ToggleOn else EssenciaHaptic.ToggleOff,
+                )
+                onCheckedChange(next)
+            }
             .semantics {
                 if (contentDescription != null) {
                     this.contentDescription = contentDescription
@@ -451,6 +476,9 @@ fun EssenciaSwitch(
         Box(
             modifier = Modifier
                 .size(width = 44.dp, height = 24.dp)
+                // Compression stays on the inner track: the 48.dp outer
+                // touch target never moves.
+                .essenciaPressScale(interaction, enabled = enabled, pressedScale = 0.95f)
                 .clip(CircleShape)
                 .background(if (checked) colors.highlightFill else colors.surfaceRaised)
                 .then(

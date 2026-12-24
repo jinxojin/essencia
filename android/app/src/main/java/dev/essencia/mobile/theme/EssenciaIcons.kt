@@ -132,11 +132,34 @@ object EssenciaIcons {
         UiIcon.ShareUpload to R.drawable.ic_share_upload_dot,
     )
 
-    /** Pure routing: the drawable id for [icon] in [pack]. */
+    /** Inactive (unselected) dock twins (2026-12-24 dock-pair handout):
+     *  outlined/hollow counterparts of the 4 filled/bold dock glyphs, on
+     *  the exact same footprint. Icons without an entry always resolve to
+     *  their single active drawable, whatever [selected] says. */
+    private val classicInactive: Map<UiIcon, Int> = mapOf(
+        UiIcon.ForYou to R.drawable.ic_foryou_outline,
+        UiIcon.Library to R.drawable.ic_library_outline,
+        UiIcon.Search to R.drawable.ic_search_outline,
+        UiIcon.Settings to R.drawable.ic_settings_outline,
+    )
+
+    private val dotMatrixInactive: Map<UiIcon, Int> = mapOf(
+        UiIcon.ForYou to R.drawable.ic_foryou_outline_dot,
+        UiIcon.Library to R.drawable.ic_library_outline_dot,
+        UiIcon.Search to R.drawable.ic_search_outline_dot,
+        UiIcon.Settings to R.drawable.ic_settings_outline_dot,
+    )
+
+    /** Pure routing: the drawable id for [icon] in [pack]. [selected]
+      *  picks the filled/bold active glyph (default — every non-dock call
+      *  site and the 29-icon contact sheet stay untouched) or the hollow
+      *  inactive twin for the 4 dock destinations. */
     @DrawableRes
-    fun resource(pack: EssenciaIconPack, icon: UiIcon): Int = when (pack) {
-        EssenciaIconPack.Classic -> classic.getValue(icon)
-        EssenciaIconPack.DotMatrix -> dotMatrix.getValue(icon)
+    fun resource(pack: EssenciaIconPack, icon: UiIcon, selected: Boolean = true): Int = when (pack) {
+        EssenciaIconPack.Classic ->
+            if (selected) classic.getValue(icon) else classicInactive[icon] ?: classic.getValue(icon)
+        EssenciaIconPack.DotMatrix ->
+            if (selected) dotMatrix.getValue(icon) else dotMatrixInactive[icon] ?: dotMatrix.getValue(icon)
     }
 
     /** The active pack in the current composition. */
@@ -145,7 +168,8 @@ object EssenciaIcons {
 
     /** Painter for [icon] in the active pack — the screen-facing call. */
     @Composable
-    fun painter(icon: UiIcon): Painter = painterResource(resource(pack(), icon))
+    fun painter(icon: UiIcon, selected: Boolean = true): Painter =
+        painterResource(resource(pack(), icon, selected))
 
     /** Reads the saved pack from the same `essencia_theme` prefs the
      *  activities use — for non-Composable sites (notifications, plain

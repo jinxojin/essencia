@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Sliders with hollow rings (inactive dock state; same y=7/12/17 tracks and knob centers). -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="square"
+        android:pathData="M3,7 L12.8,7 M17.2,7 L21,7 M3,12 L5.8,12 M10.2,12 L21,12 M3,17 L14.8,17 M19.2,17 L21,17" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.8"
+        android:pathData="M12.9,7a2.1,2.1 0 1,0 4.2,0a2.1,2.1 0 1,0 -4.2,0z M5.9,12a2.1,2.1 0 1,0 4.2,0a2.1,2.1 0 1,0 -4.2,0z M14.9,17a2.1,2.1 0 1,0 4.2,0a2.1,2.1 0 1,0 -4.2,0z" />
+</vector>

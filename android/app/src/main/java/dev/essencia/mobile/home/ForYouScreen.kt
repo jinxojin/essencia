@@ -3,6 +3,7 @@ package dev.essencia.mobile.home
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,9 @@ import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCollapsingSection
+import dev.essencia.mobile.components.EssenciaHaptic
+import dev.essencia.mobile.components.essenciaPressScale
+import dev.essencia.mobile.components.rememberEssenciaHaptics
 import dev.essencia.mobile.components.rememberScrollCollapseState
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
@@ -531,12 +535,25 @@ internal fun DueTaskRow(
     // semantics, never red for a past due label.
     val completed = task.status == "completed"
     val overdue = !completed && taskIsOverdue(task, now)
+    // Tiered snap + subtle compression (2026-12-24 interactions
+    // handout): the direction-specific haptic fires before the
+    // toggle; the 24.dp square compresses, the 48.dp hit area holds.
+    val haptics = rememberEssenciaHaptics()
+    val checkboxInteraction = remember { MutableInteractionSource() }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
                 .size(48.dp)
                 .clip(CircleShape)
-                .clickable { onToggle() }
+                .clickable(
+                    interactionSource = checkboxInteraction,
+                    onClick = {
+                        haptics.perform(
+                            if (completed) EssenciaHaptic.ToggleOff else EssenciaHaptic.ToggleOn,
+                        )
+                        onToggle()
+                    },
+                )
                 .semantics {
                     contentDescription =
                         if (completed) "Reopen task: ${task.title}"
@@ -547,6 +564,7 @@ internal fun DueTaskRow(
             Box(
                 modifier = Modifier
                     .size(24.dp)
+                    .essenciaPressScale(checkboxInteraction, pressedScale = 0.92f)
                     .clip(RoundedCornerShape(EssenciaRadius.small))
                     .background(
                         if (completed) colors.highlightFill else colors.surfaceRaised,

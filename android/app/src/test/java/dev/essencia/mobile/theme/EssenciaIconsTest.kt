@@ -20,6 +20,37 @@ class EssenciaIconsTest {
     }
 
     @Test
+    fun dockIconsHaveDistinctActiveAndInactiveDrawablesInBothPacks() {
+        // 2026-12-24 dock-pair handout: the 4 dock destinations carry an
+        // active (filled/bold) and an inactive (outlined/hollow) twin in
+        // both packs; every other glyph ignores the selected flag.
+        val dockIcons = listOf(UiIcon.ForYou, UiIcon.Library, UiIcon.Search, UiIcon.Settings)
+        for (icon in dockIcons) {
+            for (pack in EssenciaIconPack.entries) {
+                assertNotEquals(
+                    "$icon needs distinct active/inactive drawables in $pack",
+                    EssenciaIcons.resource(pack, icon, selected = true),
+                    EssenciaIcons.resource(pack, icon, selected = false),
+                )
+            }
+            assertNotEquals(
+                "packs must differ for inactive $icon",
+                EssenciaIcons.resource(EssenciaIconPack.Classic, icon, selected = false),
+                EssenciaIcons.resource(EssenciaIconPack.DotMatrix, icon, selected = false),
+            )
+        }
+        for (icon in listOf(UiIcon.Copy, UiIcon.Sync)) {
+            for (pack in EssenciaIconPack.entries) {
+                assertEquals(
+                    "non-dock $icon must ignore the selected flag in $pack",
+                    EssenciaIcons.resource(pack, icon, selected = true),
+                    EssenciaIcons.resource(pack, icon, selected = false),
+                )
+            }
+        }
+    }
+
+    @Test
     fun prefParsingFallsBackToClassic() {
         assertEquals(EssenciaIconPack.Classic, EssenciaIconPack.fromPref(null))
         assertEquals(EssenciaIconPack.Classic, EssenciaIconPack.fromPref(""))

@@ -126,11 +126,17 @@ fun EssenciaBottomBar(
     onStopAsk: () -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
+    // Tiered haptics (2026-12-24 interactions handout): tab taps are
+    // crisp Taps, quarter-crossing scrubs are light Ticks. The dock's
+    // own settle spring owns the pill motion — no press scale stacks
+    // here (maintainer constraint).
+    val haptics = rememberEssenciaHaptics()
     // Drag-to-select reads the latest values without restarting the gesture
     // detector when the selection changes mid-drag.
     val currentDestination by rememberUpdatedState(destination)
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentOnActivateSearch by rememberUpdatedState(onActivateSearch)
+    val currentHaptics by rememberUpdatedState(haptics)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -193,6 +199,9 @@ fun EssenciaBottomBar(
                             )
                             val tab = EssenciaDestination.entries[index]
                             if (tab != currentDestination) {
+                                // Scrub detent: crossing a quarter fires a
+                                // light Tick, like a dial clicking over.
+                                currentHaptics.perform(EssenciaHaptic.Tick)
                                 currentOnSelect(tab)
                             }
                             change.consume()
@@ -234,6 +243,12 @@ fun EssenciaBottomBar(
                             CircleShape,
                         )
                         .clickable {
+                            // Re-tapping the current tab is silent, except
+                            // Search: re-tapping it re-activates the dock
+                            // input (ADR-0016), so it always confirms.
+                            if (tab != destination || tab == EssenciaDestination.Search) {
+                                haptics.perform(EssenciaHaptic.Tap)
+                            }
                             onSelect(tab)
                             // Tap-to-Search activates the dock search input
                             // (ADR-0016); re-tapping Search while it is the
@@ -251,7 +266,10 @@ fun EssenciaBottomBar(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Icon(
-                        painter = EssenciaIcons.painter(tab.icon),
+                        // Active (filled/bold) vs inactive (outlined/hollow)
+                        // twin in lockstep with the pill highlight (2026-12-24
+                        // dock-pair handout); both twins share one footprint.
+                        painter = EssenciaIcons.painter(tab.icon, selected = visualSelected),
                         contentDescription = tab.label,
                         tint = if (visualSelected) colors.highlightInk else colors.textMuted,
                         modifier = Modifier.size(24.dp),
@@ -294,6 +312,7 @@ private fun SearchDockInput(
     onStopAsk: () -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
+    val haptics = rememberEssenciaHaptics()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -313,7 +332,10 @@ private fun SearchDockInput(
             modifier = Modifier
                 .size(48.dp)
                 .clip(CircleShape)
-                .clickable { onClose() }
+                .clickable {
+                    haptics.perform(EssenciaHaptic.Tap)
+                    onClose()
+                }
                 .semantics {
                     // Mode switching belongs to SearchModeSwitcher: the
                     // back arrow always concludes search and restores the
@@ -391,7 +413,15 @@ private fun SearchDockInput(
                     .then(
                         if (askGenerating || sendEnabled) {
                             Modifier.clickable {
-                                if (askGenerating) onStopAsk() else onSubmitAsk()
+                                // Send confirms the question; Stop is a
+                                // plain tap (2026-12-24 interactions handout).
+                                if (askGenerating) {
+                                    haptics.perform(EssenciaHaptic.Tap)
+                                    onStopAsk()
+                                } else {
+                                    haptics.perform(EssenciaHaptic.Confirm)
+                                    onSubmitAsk()
+                                }
                             }
                         } else {
                             Modifier
@@ -429,7 +459,10 @@ private fun SearchDockInput(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .clickable { onQueryChange("") }
+                        .clickable {
+                            haptics.perform(EssenciaHaptic.Tap)
+                            onQueryChange("")
+                        }
                         .semantics { contentDescription = "Clear search" },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -463,6 +496,7 @@ fun SearchModeSwitcher(
     modifier: Modifier = Modifier,
 ) {
     val colors = EssenciaTheme.colors
+    val haptics = rememberEssenciaHaptics()
     Row(
         modifier = modifier
             .clip(CircleShape)
@@ -499,7 +533,14 @@ fun SearchModeSwitcher(
                         if (selected) colors.highlightFill else Color.Transparent,
                         CircleShape,
                     )
-                    .clickable { onSelectAskMode(isAsk) }
+                    .clickable {
+                        // Mode detent: only a real switch fires (re-tap of
+                        // the selected pill is silent).
+                        if (isAsk != askMode) {
+                            haptics.perform(EssenciaHaptic.Tick)
+                        }
+                        onSelectAskMode(isAsk)
+                    }
                     .semantics {
                         role = Role.Tab
                         this.selected = selected

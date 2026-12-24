@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Generate the 29 Dot Matrix (11x11) icon drawables for the app UI.
+"""Generate the 33 Dot Matrix (11x11) icon drawables for the app UI.
+
+29 glyphs + 4 inactive dock variants (the active/inactive pairs for
+For You, Library, Search, and Settings share one 11x11 footprint).
 
 Every ic_*_dot.xml shares one geometry spec so the pack reads as one
 family: 24x24 viewport, live box 2.0..22.0, cell pitch 20/11, dot
@@ -8,7 +11,7 @@ The 11 core grids (dock + settings) are canonical; the 18 action and
 media grids are authored on the same canvas.
 
 Usage:
-    python3 scripts/gen_icons.py             # write the 29 drawables
+    python3 scripts/gen_icons.py             # write the 33 drawables
     python3 scripts/gen_icons.py --check     # exit 0 iff files are current
     python3 scripts/gen_icons.py --preview   # print the grids as ASCII
 """
@@ -30,7 +33,7 @@ RADIUS = 0.73
 INSET = 2.0
 
 GRIDS: dict[str, list[str]] = {
-    # Dock (4).
+    # Dock active (selected) — filled / bold variants.
     "foryou": [
         "...........",
         ".....#.....",
@@ -60,6 +63,61 @@ GRIDS: dict[str, list[str]] = {
     "search": [
         "...........",
         "..#####....",
+        ".#######...",
+        ".##...##...",
+        ".##...##...",
+        ".#######...",
+        "..#####....",
+        "......##...",
+        ".......##..",
+        "........##.",
+        "...........",
+    ],
+    "settings": [
+        "..###......",
+        ".#########.",
+        "..###......",
+        "...........",
+        "......###..",
+        ".#########.",
+        "......###..",
+        "...........",
+        "...###.....",
+        ".#########.",
+        "...###.....",
+    ],
+    # Dock inactive (unselected) — hollow / lighter variants on the exact
+    # same footprint (2026-12-24 dock-pair handout): zero positional jump
+    # when the tab selection flips.
+    "foryou_outline": [
+        "...........",
+        ".....#.....",
+        ".....#.....",
+        "....#.#....",
+        "...#...#...",
+        ".##.....##.",
+        "...#...#...",
+        "....#.#....",
+        ".....#.....",
+        ".....#.....",
+        "...........",
+    ],
+    "library_outline": [
+        ".....#.....",
+        "...##.##...",
+        ".##.....##.",
+        "...##.##...",
+        ".....#.....",
+        ".#.......#.",
+        "..##...##..",
+        ".....#.....",
+        ".#.......#.",
+        "..##...##..",
+        ".....#.....",
+    ],
+    "search_outline": [
+        "...........",
+        "..#####....",
         ".#.....#...",
         ".#.....#...",
         ".#.....#...",
@@ -70,7 +128,7 @@ GRIDS: dict[str, list[str]] = {
         ".........#.",
         "...........",
     ],
-    "settings": [
+    "settings_outline": [
         "...#.......",
         ".#########.",
         "...#.......",
