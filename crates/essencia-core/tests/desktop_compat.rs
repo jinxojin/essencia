@@ -1,6 +1,6 @@
 //! Cross-repo guard: the copied desktop migrations must stay byte-identical.
 //!
-//! `migrations/0001..0007` are copies of `open-essential/migrations/`. If the
+//! `migrations/0001..0007` are copies of `essencia-desktop/migrations/`. If the
 //! desktop team revises them, this test fails locally until they are re-copied
 //! (and the sync migration is reviewed against the change). It skips cleanly
 //! when the desktop checkout is absent, so CI and fresh clones still pass.
@@ -22,7 +22,7 @@ const SHARED: [&str; 7] = [
 fn desktop_migrations() -> Option<PathBuf> {
     let root = std::env::var_os("ESSENCIA_DESKTOP_REPO")
         .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../open-essential"));
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../essencia-desktop"));
     let dir = root.join("migrations");
     dir.is_dir().then_some(dir)
 }

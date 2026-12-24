@@ -166,7 +166,7 @@ a physical device. These cover Essential Key gestures, microphone, camera
 torch, and LAN discovery. See `docs/DEVICE_VERIFICATION.md`.
 
 `python3 scripts/gen_tokens.py --check` reads the desktop sibling checkout at
-`../open-essential/design/TOKENS.toml`. The check fails when that file is
+`../essencia-desktop/design/TOKENS.toml`. The check fails when that file is
 missing. CI and `scripts/release-gate.sh --host` skip the check cleanly when
 the file is missing and `ESSENCIA_DESKTOP_REPO` is unset. Point the script at
 another copy with `ESSENCIA_DESKTOP_REPO` or `--input` if you keep the
@@ -174,7 +174,7 @@ desktop repo elsewhere.
 
 ## Conventions & Architecture Guardrails
 
-- **Cross-repo parity:** Essencia Mobile and **Essencia Desktop** (`open-essential`) share `essencia-core`, the sync wire protocol, extraction prompts, and design tokens. Migrations `0001..0007` are byte copies of the desktop files. Never edit them. `0008_sync_columns.sql` adds sync columns. `0009_local_search_index.sql` builds a local-only search index. Add a new numbered migration for schema changes, and call out any shared contract or prompt change in your PR description.
+- **Cross-repo parity:** Essencia Mobile and **Essencia Desktop** (`essencia-desktop`) share `essencia-core`, the sync wire protocol, extraction prompts, and design tokens. Migrations `0001..0007` are byte copies of the desktop files. Never edit them. `0008_sync_columns.sql` adds sync columns. `0009_local_search_index.sql` builds a local-only search index. Add a new numbered migration for schema changes, and call out any shared contract or prompt change in your PR description.
 - **No warning suppression:** Fix lint and compiler warnings directly rather than adding `@Suppress` or `#[allow(...)]`.
 - **Minimal dependencies:** Do not add new Cargo or Gradle dependencies without discussing the trade-off first.
 - **Commits:** Use concise Conventional Commits (`feat(...)`, `fix(...)`, `refactor(...)`, `test(...)`, `docs(...)`, `build(...)`). Keep changes focused and exclude generated/local artifacts (`dist/`, `__pycache__/`, `.keystore`).

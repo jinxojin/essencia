@@ -9,7 +9,7 @@
 //! than through the desktop snapshot schema.
 //!
 //! Format semantics (file names, frontmatter, section layout, slug
-//! rules) mirror `open-essential/src/services/export.rs` as studied
+//! rules) mirror `essencia-desktop/src/services/export.rs` as studied
 //! for parity; the code here is written against the core domain
 //! types. No I/O: the shell decides where files land (a timestamped
 //! folder under a user-picked location on Android).

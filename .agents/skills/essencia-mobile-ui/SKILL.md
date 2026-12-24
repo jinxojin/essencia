@@ -613,6 +613,6 @@ official docs):
   https://m3.material.io/foundations/usability/overview
   https://m3.material.io/foundations/layout/layout-overview
 - Essencia's own coded system (canonical where sources disagree):
-  `~/Projects/open-essential/design/TOKENS.toml`,
+  `~/Projects/essencia-desktop/design/TOKENS.toml`,
   `docs/DESIGN_SYSTEM.md`, `docs/COMPONENTS.md`,
   `.agents/skills/essencia-compose-design/SKILL.md`

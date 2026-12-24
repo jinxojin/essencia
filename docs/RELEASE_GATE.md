@@ -67,7 +67,7 @@ silence a warning with `#[allow(...)]` to pass this gate (`AGENTS.md` rule 4).
 desktop `design/TOKENS.toml`. Fix it by regenerating, then mirror the
 desktop change per the parity rule in `AGENTS.md`. The gate skips this
 check with a `skip` row when the desktop sibling checkout
-(`../open-essential/design/TOKENS.toml`) is absent and
+(`../essencia-desktop/design/TOKENS.toml`) is absent and
 `ESSENCIA_DESKTOP_REPO` is unset; set `ESSENCIA_DESKTOP_REPO` to point
 the check at another copy, and an invalid path fails loudly.
 

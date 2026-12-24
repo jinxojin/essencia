@@ -9,7 +9,7 @@ Read `docs/DESIGN_SYSTEM.md` and `docs/COMPONENTS.md` before writing Compose UI.
 For screen layout, hierarchy, states, and UX patterns (where things go, not
 just token values), also load `.agents/skills/essencia-mobile-ui/SKILL.md` —
 this skill owns tokens/mechanical rules, that one owns mobile UX.
-The desktop repo's `../open-essential/design/TOKENS.toml` is the **single source
+The desktop repo's `../essencia-desktop/design/TOKENS.toml` is the **single source
 of truth** for every color hex, spacing step, radius, and type size.
 
 ## §0 Mechanical rules — violation is a bug, never a taste choice

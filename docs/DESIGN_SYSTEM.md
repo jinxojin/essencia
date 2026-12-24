@@ -8,7 +8,7 @@ hairlines, Essential Yellow execute CTA, restrained red signal, dot-matrix
 texture); it is referenced as concepts only — zero proprietary assets or
 Nothing typefaces are shipped (see `THIRD_PARTY_NOTICES.md`).
 
-**Single source of truth:** `../open-essential/design/TOKENS.toml`.
+**Single source of truth:** `../essencia-desktop/design/TOKENS.toml`.
 `android/app/src/main/java/dev/essencia/mobile/theme/Tokens.kt` MUST be
 generated from or test-verified against `TOKENS.toml` — never hand-drift hex
 values in Compose screens.
@@ -99,7 +99,7 @@ Every screen must render cleanly in **Light**, **Dark**, and **Extra Dark
 | `essentialYellowInk` | `#111111` | `#111111` | `#111111` | Text/icon on Essential Yellow |
 | `accent` | `#D71921` | `#D71921` | `#D71921` | Signal red: recording dot, hard-delete (text on background uses `accentText`/`error`) |
 
-*(Exact complete token table is defined in `../open-essential/design/TOKENS.toml`;
+*(Exact complete token table is defined in `../essencia-desktop/design/TOKENS.toml`;
 keep `theme/Tokens.kt` verified against it via unit test.)*
 
 ## 2. Radii & motion

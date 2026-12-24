@@ -1,7 +1,7 @@
 # DESKTOP_HANDOFF.md — asks for the Essencia Desktop team
 
 Written by the mobile repo lead, 2026-12-10, under the coordination
-protocol in `docs/PRINCIPLES.md`. The desktop repo (`open-essential`) is
+protocol in `docs/PRINCIPLES.md`. The desktop repo (`essencia-desktop`) is
 maintained separately; **nothing here edits it**. Each item names the
 desktop touchpoint, why it matters for compatibility, and an acceptance
 test. Priority order is D1 → D4 → D2 → D3 → D5…, grouped in phases.

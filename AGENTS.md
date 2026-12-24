@@ -2,7 +2,7 @@
 
 Always-loaded rules for any agent (human or AI) working in this repository.
 This file is the mobile half of a two-repo brain: read
-`../open-essential/AGENTS.md`, `docs/ARCHITECTURE.md`, `TASKS.md`,
+`../essencia-desktop/AGENTS.md`, `docs/ARCHITECTURE.md`, `TASKS.md`,
 `docs/DESIGN_SYSTEM.md`, `docs/COMPONENTS.md`, `docs/DESIGN_SYNC.md`
 (mobile↔desktop parity register), and `docs/decisions/` before
 cross-cutting or UI changes. Nothing here overrides the desktop's ADRs; where
@@ -29,7 +29,7 @@ capabilities — record unknowns as unknown and stop.
    contract (AI extraction `SYSTEM_PROMPT`, model presets, `design/TOKENS.toml`
    parity, `essencia-core`/`essencia-transport`, migrations, backup schema,
    reminders, or user-facing parity features), keep desktop
-   (`../open-essential`) and mobile in lockstep: mirror the change in
+   (`../essencia-desktop`) and mobile in lockstep: mirror the change in
    both repos when orchestrated jointly, or record the exact discrepancy/action
    in `docs/DESIGN_SYNC.md` and `TASKS.md` in the **same commit**. Update
    `docs/DESIGN_SYNC.md` whenever a gap closes so the register never goes stale.

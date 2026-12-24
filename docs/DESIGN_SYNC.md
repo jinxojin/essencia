@@ -93,7 +93,7 @@ read there, never restate from memory).
 | Hold-to-talk | Hold = voice (hotkey) | Hold-to-submit latch (ADR-0065) | Same job, mobile form |
 | Local AI delivery | Managed localhost servers, auto-installed binaries, External mode, GPU/CPU target, hardware probe + 4 preset tiers | Embedded engines, Lite/Standard packs, custom imports/presets, CPU engine-check, Engine configuration; **mobile-only** invisible 3-tier `SYSTEM_PROMPT` prefix cache (RAM snapshot → disk `cacheDir/prefix_cache/<key>.bin` → cold prefill; survives process death + RAM-only 120 s idle unload; `prefix_cache_source` telemetry) | **Different form**; same outcomes (local extraction, honest fallback) |
 | Inference engine selector | llama.cpp only (single engine, no selector) | llama.cpp (Stable, default — untouched) vs LiteRT-LM (Experimental): Gemma 4 E2B `.litertlm` bundle under `models/litert/`, routed through the same pipeline.rs/extraction.rs stages via the UniFFI `ExternalLlmDriver` bridge; whisper stays the universal audio engine (2026-12-19) | **Mobile-only platform feature** (desktop has no LiteRT-LM path); extraction contract identical |
-| Nothing Essential MCP | Full OAuth client, pending-change queue | None; `mcp:*` rows never sync (D6). Mobile *exposes* an MCP + HTTP **server** (ADR-0105 Local API; ADR-0106 adds opt-in `write`/`update`/`delete` scopes, all default OFF = read-only) — distinct from the desktop MCP client | **Desktop-only** (client); mobile-only server surface |
+| Nothing Essential MCP | Removed 2026-12-24: cloud MCP integration deleted from desktop (see Log) | None; `mcp:*` rows never sync (D6). Mobile *exposes* an MCP + HTTP **server** (ADR-0105 Local API; ADR-0106 adds opt-in `write`/`update`/`delete` scopes, all default OFF = read-only), unaffected | **Desktop removed its client**; mobile-only server surface |
 | Peer-sync UI | Settings peer-sync surface (D11); ESSA2 code + scannable QR, paste-to-pair (Phase 6b) | Settings > Sync + pairing; QR + copyable text + paste entry (ADR-0088) | **Converged** (2026-12-16): both directions of code transfer live; real phone↔desktop LAN pairing + sync convergence verified 2026-12-13 (108 captures / 37 tasks, TASKS §M3) |
 | Pairing payload format | ESSA2 compact binary via shared core (v1 decode retained, Phase 6b) | ESSA2 compact binary via shared core; v1 decode retained (ADR-0091) | **Same codec** (core-owned); converged — desktop ships ESSA2 encode + QR |
 | Vault adoption on conflict | Merge / two-step erase offer (ADR-0090, Phase 6b) | Merge (core `rewrap_vault` re-seals phone log to peer vault) or erase-phone choice (ADR-0090) | **Same** (converged 2026-12-16: desktop ships the mirror merge/erase offer) |
@@ -121,3 +121,13 @@ read there, never restate from memory).
   docs); cross-repo *changes* still follow the PRINCIPLES
   coordination protocol — this register records state, it does
   not edit desktop.
+
+## Log
+
+- **2026-12-24**: Desktop (`essencia-desktop`) removed its Nothing
+  Essential Space cloud MCP integration: `src/integrations/mcp`,
+  `services/mcp.rs`, `app/mcp_runtime.rs`, `handlers/mcp.rs`, the
+  Settings > Integrations tab, and `docs/MCP_SPEC.md` are deleted.
+  No shared contract changed as a result: design tokens, migrations,
+  and `essencia-core` wire constants are untouched, so mobile needs
+  no follow-up.

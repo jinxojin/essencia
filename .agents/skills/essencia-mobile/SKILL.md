@@ -15,12 +15,12 @@ Loaded for Rust core, transport, FFI, and Android platform work in
 - Changing `migrations/*.sql`, the sync wire format, HLC, dual-stamp logic, or crypto.
 - Adding UniFFI exports (`src/ffi.rs`) or regenerating Kotlin bindings.
 - Working on Android capture entry points, the Essential Key remapper, or foreground sync plumbing.
-- Reviewing whether a change affects desktop compatibility (`~/Projects/open-essential`).
+- Reviewing whether a change affects desktop compatibility (`~/Projects/essencia-desktop`).
 
 ## Hard rules
 
 1. **Schema is desktop-owned.** `migrations/0001..0007` are byte copies; re-copy
-   from `~/Projects/open-essential/migrations/` instead of editing. Sync
+   from `~/Projects/essencia-desktop/migrations/` instead of editing. Sync
    additions live in additive migrations at the next free shared number
    (`0008_sync_columns.sql`, see ADR-0001 & ADR-0005). `migrate()` respects
    `_sqlx_migrations` max version as a read-only floor. Entity + `sync_events`
@@ -93,5 +93,5 @@ Loaded for Rust core, transport, FFI, and Android platform work in
   canonical radius 20, `0092` in-app self-update;
   `0006` FFI transport surface slices 1–7 done, `0007` QR pairing
   dependencies).
-- `../open-essential/design/TOKENS.toml` — canonical visual tokens (read-only
+- `../essencia-desktop/design/TOKENS.toml` — canonical visual tokens (read-only
   reference; never edit desktop files from this repo).

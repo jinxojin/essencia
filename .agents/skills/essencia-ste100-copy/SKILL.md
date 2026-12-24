@@ -172,5 +172,5 @@ wrong reason.
 - ADRs, `docs/decisions/`, and `docs/ARCHITECTURE.md` are engineering prose.
   The linter does not scan them; do not rewrite them under this skill.
 - Code identifiers, type names, and CLI flags never change for copy reasons.
-- Desktop copy lives in `~/Projects/open-essential`. Cross-repo user-facing
+- Desktop copy lives in `~/Projects/essencia-desktop`. Cross-repo user-facing
   parity goes through `docs/DESIGN_SYNC.md` and `TASKS.md` in the same commit.

@@ -26,7 +26,7 @@ class TokensParityTest {
             ?.let { return it }
         var dir: File? = File(System.getProperty("user.dir"))
         while (dir != null) {
-            val direct = File(dir, "open-essential/design/TOKENS.toml")
+            val direct = File(dir, "essencia-desktop/design/TOKENS.toml")
             if (direct.isFile) return direct
             dir = dir.parentFile
         }

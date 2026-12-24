@@ -146,11 +146,11 @@ run_gate_a() {
     # neither ESSENCIA_DESKTOP_REPO nor the default sibling file exists —
     # same pattern as the CI hygiene job. An explicit ESSENCIA_DESKTOP_REPO
     # always runs the check, so an invalid path fails loudly.
-    if [ -n "${ESSENCIA_DESKTOP_REPO:-}" ] || [ -f ../open-essential/design/TOKENS.toml ]; then
+    if [ -n "${ESSENCIA_DESKTOP_REPO:-}" ] || [ -f ../essencia-desktop/design/TOKENS.toml ]; then
         run_check A "tokens-parity" python3 scripts/gen_tokens.py --check
     else
         note_row A "tokens-parity" "skip" \
-            "desktop sibling checkout absent (../open-essential/design/TOKENS.toml)"
+            "desktop sibling checkout absent (../essencia-desktop/design/TOKENS.toml)"
     fi
 
     if [ "$STE100_STRICT" -eq 1 ]; then

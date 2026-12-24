@@ -3,7 +3,7 @@ package dev.essencia.mobile.models
 /**
  * Preset model packs (ADR-0008): **Lite** and **Standard**, mirroring
  * the desktop app's preset definitions
- * (`open-essential/src/integrations/ai/catalog.rs`) so a model
+ * (`essencia-desktop/src/integrations/ai/catalog.rs`) so a model
  * downloaded on one platform is the same artifact on the other:
  *
  * - **Lite** — desktop Lite: Qwen 3.5 0.8B Q6_K + fp16 vision

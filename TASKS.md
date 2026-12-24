@@ -384,11 +384,11 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 ## M4 — Desktop interop — ◐ in progress (coordination with desktop team)
 Coordination protocol: `docs/PRINCIPLES.md` §Coordination. Mobile lead does
 not edit the desktop repo; items below record the desktop side's
-landed phases (open-essential commits, read-only observed) and what
+landed phases (essencia-desktop commits, read-only observed) and what
 remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
 - [x] Desktop adopting `essencia-core` (pure domain/HLC/crypto/sync
   parts) + `0008_sync_columns.sql`. ✅ Desktop Phase A (`2b378df`):
-  `open-essential` depends on `../essencia-mobile/crates/essencia-core`
+  `essencia-desktop` depends on `../essencia-mobile/crates/essencia-core`
   (`--no-default-features`) with shared sync vectors; 0005–0007 landed.
 - [x] Desktop dual-write: entity + sealed event in one SQLx transaction
   (PRINCIPLES §4). ✅ Phase A3+B1 (`8ba76c0`). Media blob files to a

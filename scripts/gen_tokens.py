@@ -268,7 +268,7 @@ def default_input() -> Path:
         candidate = Path(env) / "design" / "TOKENS.toml"
         if candidate.is_file():
             return candidate
-    return REPO_ROOT.parent / "open-essential" / "design" / "TOKENS.toml"
+    return REPO_ROOT.parent / "essencia-desktop" / "design" / "TOKENS.toml"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -279,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
         "--input",
         type=Path,
         default=None,
-        help="desktop design/TOKENS.toml (default: sibling open-essential checkout)",
+        help="desktop design/TOKENS.toml (default: sibling essencia-desktop checkout)",
     )
     parser.add_argument(
         "--output",

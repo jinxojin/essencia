@@ -9,7 +9,7 @@
 - [ ] Android build and unit tests pass (`cd android && ./gradlew assembleDebug lintDebug testDebugUnitTest`)
 - [ ] Tested on a physical device (`dev.essencia.mobile.debug` / **Essencia Dev**) when UI, gestures, audio, camera, or sync changed. Note the device and Android version.
 
-## Cross-Repo Parity (`open-essential`)
+## Cross-Repo Parity (`essencia-desktop`)
 
 - [ ] Does not affect shared contracts (`essencia-core`, migrations `0001..0009`, sync protocol, prompts, design tokens)
 - [ ] Shared contract changed — corresponding desktop follow-up noted below:

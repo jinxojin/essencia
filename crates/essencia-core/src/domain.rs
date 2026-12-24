@@ -1,7 +1,7 @@
 //! Domain records shared by Essencia Desktop and Essencia Mobile.
 //!
 //! Field names and value domains mirror the desktop SQLite schema
-//! (`open-essential/migrations/0001..0007`) so the two storages can hold the
+//! (`essencia-desktop/migrations/0001..0007`) so the two storages can hold the
 //! same rows. Every record additionally carries a [`SyncStamp`]: the HLC of the
 //! last write, the device that produced it, and a tombstone flag. That triple
 //! is what the sync log uses to resolve concurrent edits; it is additive to the

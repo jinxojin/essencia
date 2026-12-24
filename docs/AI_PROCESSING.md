@@ -2,8 +2,8 @@
 
 How Essencia Desktop processes captures with local AI, and how mobile
 mirrors it (ADR-0008). Sources studied 2026-12-11:
-`open-essential/src/integrations/ai/{llm,whisper,catalog}.rs`,
-`open-essential/src/services/ai.rs`, `…/services/datetime.rs`.
+`essencia-desktop/src/integrations/ai/{llm,whisper,catalog}.rs`,
+`essencia-desktop/src/services/ai.rs`, `…/services/datetime.rs`.
 The X0D4N fork referenced in early planning is not available locally;
 desktop is the behavioral reference (same product, same prompts).
 

@@ -2,7 +2,7 @@
 
 Adopted 2026-12-10 (mobile repo lead). This is the normative framework for
 `essencia-mobile` and the shared contract with Essencia Desktop
-(`~/Projects/open-essential`). `AGENTS.md` in each repo carries the
+(`~/Projects/essencia-desktop`). `AGENTS.md` in each repo carries the
 always-loaded short rules; this file is the reasoning they point at.
 Where this file and a desktop ADR disagree, the desktop ADR wins until a
 new ADR records the divergence (per mobile `AGENTS.md`).
@@ -153,7 +153,7 @@ pre-M1 decision).
 
 ## Coordination protocol with the desktop repo
 
-Desktop (`open-essential`) and mobile (`essencia-mobile`) move in
+Desktop (`essencia-desktop`) and mobile (`essencia-mobile`) move in
 **bidirectional lockstep** on all shared contracts (design tokens,
 migrations, `essencia-core` / `essencia-transport`, AI extraction
 `SYSTEM_PROMPT` and model presets, backup format, due-task reminders,

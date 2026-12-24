@@ -17,7 +17,7 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 - **`Tokens.kt`** — Public token API; canonical values delegated from the
   generated `GeneratedTokens.kt` (`scripts/gen_tokens.py`), mobile-only
   tokens live here; verified by unit test against desktop
-  `../open-essential/design/TOKENS.toml`.
+  `../essencia-desktop/design/TOKENS.toml`.
 
 ## 2. Surfaces & layout (`components/Surfaces.kt`)
 

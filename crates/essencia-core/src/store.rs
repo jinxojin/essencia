@@ -1,6 +1,6 @@
 //! SQLite storage for one Essencia workspace.
 //!
-//! The schema is the desktop schema (`open-essential/migrations/0001..0007`)
+//! The schema is the desktop schema (`essencia-desktop/migrations/0001..0007`)
 //! applied verbatim, plus `0008_sync_columns.sql` (HLC tombstone triple +
 //! `sync_events` log) and `0009_local_search_index.sql` (ADR-0109 Phase 1:
 //! expanded `captures_fts` + local-only `capture_embeddings`, zero synced

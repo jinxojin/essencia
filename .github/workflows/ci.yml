@@ -22,14 +22,14 @@ jobs:
         with:
           persist-credentials: false
       # gen_tokens.py reads the desktop sibling checkout
-      # (open-essential/design/TOKENS.toml), which hosted runners
+      # (essencia-desktop/design/TOKENS.toml), which hosted runners
       # never have; skip cleanly there — same pattern as
       # TokensParityTest.kt ("Sibling checkout absent (CI/fresh
       # clone): skip cleanly"). scripts/release-gate.sh enforces it
       # on hosts with the sibling checkout.
       - name: Token parity check
         run: |
-          if [ -f ../open-essential/design/TOKENS.toml ]; then
+          if [ -f ../essencia-desktop/design/TOKENS.toml ]; then
             python3 scripts/gen_tokens.py --check
           else
             echo "desktop sibling checkout absent — token parity enforced by scripts/release-gate.sh"
