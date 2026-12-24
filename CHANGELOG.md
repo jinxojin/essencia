@@ -4,6 +4,30 @@ All notable changes to Essencia Mobile are documented here. Entries match the an
 
 ## [Unreleased]
 
+## [v0.6.4] — 2026-12-24
+
+### Features
+- Search and Ask Vault switcher (`6be5777`, `c57b073`, `e1f8fee`): a floating `Search | Ask Vault` capsule sits above the dock on the Search tab. The capsule and the dock rise together when the typing dock opens. A typed query survives the switch. The switch never auto-submits. The dock back arrow always concludes search. Opening the tab resets the mode to Search. Ask Vault keeps the mode while inference is `Generating` (`askModeAfterLeavingSearch`, 4 unit tests). The Ask Vault empty state scrolls above the dock.
+- App icon picker (`cdece8b`, `148da21`): Settings > Appearance offers 3 launcher icons: Pica, Pixel, and Bust. Each icon is an `activity-alias` toggle. The picker applies one choice and reports the result.
+- Support card (`c57b073`): Settings > About gains a Support Essencia card. It shows the Bitcoin address in a selectable mono box. A Secondary Copy button copies the address. The README gains a Support section.
+- Local Models reorg (`525bad6`, `d7ed32d`): Cards 1-3 become `ModelSelectorBox` cards over pure picker sheets. A tap selects and downloads. Card 5 becomes Manage model files, with disk usage and confirm-gated delete for every installed file. A semantic GGUF probe classifies embedding models ahead of the text arm. Text and projector imports open a companion prompt sheet. Both files pair into one active llama.cpp preset.
+- Destructive-action safety nets (`51b5620`): the toast gains an action slot. Trash undo restores an inspector delete. Confirm sheets guard task delete, device unpair, and model delete.
+- Discoverability (`a6cfc59`, `94a951b`): For You gains a "No date" pill for tasks with no due date. A collection long-press menu shows a hint caption. Pair and Sync move into the Paired devices card. The Local API port opens a tap-to-edit sheet. Task due pills follow the 12/24-hour system format. Guarded `startActivity` calls show an honest status line.
+- Masonry and app smoothness (`2d524cd`): bitmap keys are content-addressed with zero syscalls. Layout and draw-only pill collapse read a `FloatState`. A WebP disk thumb cache prunes at `32 MB`. Ask Vault streaming isolates to its tab. Tab swipes no longer reload SQLite.
+
+### Bug Fixes
+- UX trap sweep (`dd46048`): onboarding drops the MCP auto-finish. Continue works after a backup import. The inspector resyncs drafts and shows the body before the transcript. Search tracks settled queries with a `Searching…` state. Ask Vault links task chips. Storage sizes compute honestly with a refresh action.
+- Post-pass regressions (`eabd6dc`): the Unpair confirm sheet opens standalone. The model-import launcher outlives the picker sheet. MCP mutations and inbound sync refresh Trash counts.
+- Pairing and probe hardening (`d7ed32d`): pairing mismatch errors render as a banner inside the pairing sheet. A signed `INT32` pooling probe keeps text models out of the embeddings arm. Deleting a semantic GGUF drops the resident embedder and resets the index counts.
+
+### Refactors
+- File splits (`c272432`): 5 oversized Kotlin UI files split into smaller units. `ScaffoldScreen.kt` yields `ScaffoldBanners.kt` and `search/CoreAskVaultBackend.kt`. Behavior, copy, tokens, and goldens stay the same.
+- Settings copy (`a9c320e`, `1c1db79`): the card and switch descriptions shrink across 7 pages. The Manage model files header puts size and the expand toggle beside the title.
+
+### CI & Docs
+- Fast PR feedback (`33ae8e2`, `434e9d2`, `78ad2c9`): a parallel hygiene job runs token parity and the STE100 lint. `android.yml` runs on pull requests with read-only permissions. Inline cleanup replaces the free-disk-space action. CI checks match local Gate A. Design-system guards join `ArchitectureRulesTest`.
+- Contributor docs (`f539b27`, `148da21`): CONTRIBUTING.md gains a repo map and a first-contribution guide. CODE_OF_CONDUCT.md adds a private reporting channel. `.github/CODEOWNERS` sets default ownership. The Local Models screenshot refreshes.
+
 ## [v0.6.3] — 2026-12-23
 
 ### Features
