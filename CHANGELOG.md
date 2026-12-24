@@ -5,6 +5,7 @@ All notable changes to Essencia Mobile are documented here. Entries match the an
 ## [Unreleased]
 
 ### Features
+- Choreographed micro-interactions (`19a4f16`): checking off a task plays a short check beat before the row leaves, and the pending counter rolls. The Ask Vault Send button morphs into Stop, the Search clear button scales in and out, the Search mode capsule slides in above the dock, and the capture composer glides between text and voice while its send arrow turns into a checkmark. All motion settles cleanly at rest.
 - Tiered haptics and dock icon pairs (`11cb858`): buttons, pills, switches, task checkboxes, and picker tiles give tiered haptic feedback and a subtle press compression. The four bottom dock tabs show a filled glyph when selected and an outlined glyph when not, in both Classic and Dot Matrix packs.
 - UI icon packs (`bf0cf94`): Settings > Appearance adds an Icon style card with Classic and Dot Matrix (11x11) packs. All 29 Classic UI icons share one 24dp geometric weight. `scripts/gen_icons.py` generates the 29 Dot Matrix drawables from 11x11 grids. `EssenciaIcons` switches icons live across Compose screens and capture hosts. `ArchitectureRulesTest` blocks direct UI icon drawable references.
 
