@@ -97,9 +97,9 @@ class BottomBarScreenshotTest {
 
     @Test
     fun searchInputDockAskMode() {
-        // ADR-0109 §5 phase 5: Ask mode swaps the trailing clear slot +
-        // Ask bubble for the Send/Stop slot (highlightFill here — the
-        // typed question makes Send actionable); the inner row keeps the
+        // ADR-0109 §5 phase 5: Ask mode swaps the trailing clear slot
+        // for the Send/Stop slot (highlightFill here — the typed
+        // question makes Send actionable); the inner row keeps the
         // 64.dp locked height (ADR-0019).
         paparazzi.snapshot {
             EssenciaTheme(EssenciaPalette.Dark) {
@@ -136,6 +136,38 @@ class BottomBarScreenshotTest {
                         askMode = true,
                         askGenerating = true,
                         searchFieldCanFocus = false,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun searchModeSwitcherSearchSelected() {
+        // 2026-12-24 switcher handout: the Search tab's floating capsule
+        // with Search selected (Dark) — highlightFill pill + highlightInk.
+        paparazzi.snapshot {
+            EssenciaTheme(EssenciaPalette.Dark) {
+                Box(modifier = Modifier.width(360.dp)) {
+                    SearchModeSwitcher(
+                        askMode = false,
+                        onSelectAskMode = {},
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun searchModeSwitcherAskSelectedLight() {
+        // Ask Vault selected (Light): the same capsule with the second
+        // pill highlighted.
+        paparazzi.snapshot {
+            EssenciaTheme(EssenciaPalette.Light) {
+                Box(modifier = Modifier.width(360.dp)) {
+                    SearchModeSwitcher(
+                        askMode = true,
+                        onSelectAskMode = {},
                     )
                 }
             }

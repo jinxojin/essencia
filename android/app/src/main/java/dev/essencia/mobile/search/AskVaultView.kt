@@ -50,8 +50,8 @@ private val ASK_EXAMPLE_QUESTIONS = listOf(
  * local-only grounded Q&A rendered on the Search tab while the dock is
  * in Ask mode. Monochrome token chrome only (no accent fills, no
  * effects): a quiet `ASK VAULT` label (the New/Find header buttons were
- * removed 2026-12-22 per capture — the dock's back arrow leaves Ask
- * mode), honest states — NoModel with the Settings > Local Models CTA,
+ * removed 2026-12-22 per capture — the switcher above the dock owns
+ * mode switching), honest states — NoModel with the Settings > Local Models CTA,
  * Idle with three tappable example pills, streamed turn cards with
  * prior turns, a copyable Failed banner — and tappable source citation
  * pills (compact, cited ones highlighted) that open the exact capture
@@ -72,8 +72,9 @@ fun AskVaultView(
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         // Quiet header: mono section label only (2026-12-22 capture —
-        // the New/Find ghost buttons are gone; the dock's back arrow
-        // is the way out of Ask mode).
+        // the New/Find ghost buttons are gone). The floating switcher
+        // above the dock switches modes (2026-12-24 handout); the dock's
+        // back arrow closes search.
         EssenciaSectionLabel("ASK VAULT")
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         when (state.phase) {
@@ -181,11 +182,13 @@ private fun AskConversation(
     LazyColumn(
         state = listState,
         modifier = modifier,
-        // Bottom clearance for the floating dock overlay (ADR-0015),
-        // same rhythm as the search result list.
+        // Bottom clearance for the floating dock overlay (ADR-0015) +
+        // the Search | Ask Vault switcher above it (2026-12-24
+        // handout), same rhythm as the search result list: the SOURCES
+        // pills scroll completely clear of both.
         contentPadding = PaddingValues(
             top = EssenciaSpacing.sm,
-            bottom = EssenciaSpacing.xxxl + EssenciaSpacing.xl,
+            bottom = EssenciaSpacing.xxxl + EssenciaSpacing.xxxl + EssenciaSpacing.lg,
         ),
         verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
     ) {

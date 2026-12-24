@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -42,6 +43,7 @@ import dev.essencia.mobile.components.TabSwipeContainer
 import dev.essencia.mobile.components.rememberTabSwipeState
 import dev.essencia.mobile.components.EssenciaBottomBar
 import dev.essencia.mobile.components.EssenciaDestination
+import dev.essencia.mobile.components.SearchModeSwitcher
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
@@ -141,7 +143,10 @@ internal fun EssenciaScaffoldScreen(
     var searchActive by remember { mutableStateOf(false) }
     // Ask Vault dock mode (ADR-0109 §5, phase 5): while true the Search
     // tab renders the grounded Q&A view and the dock holds the Ask
-    // field; reset by concludeSearch (leaving the tab / closing search).
+    // field. The floating SearchModeSwitcher owns the mode; the reset
+    // paths are concludeSearch (leaving the tab / closing search), the
+    // tab-open activation reset, and the tag click (2026-12-24
+    // switcher handout).
     var askMode by remember { mutableStateOf(false) }
     val concludeSearch: () -> Unit = {
         searchActive = false
@@ -755,10 +760,11 @@ internal fun EssenciaScaffoldScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Content carries the side margins + IME padding (fields stay
-        // above the keyboard). The floating dock overlays this box pinned
-        // to the bottom on top of the content (see EssenciaBottomBar) —
-        // except in Search-input mode (ADR-0016), where the dock itself
-        // carries imePadding and rises with the keyboard.
+        // above the keyboard). The floating dock stack overlays this box
+        // pinned to the bottom on top of the content (see
+        // EssenciaBottomBar) — except in Search-input mode (ADR-0016),
+        // where the dock stack Column carries imePadding and rises with
+        // the keyboard.
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -850,14 +856,15 @@ internal fun EssenciaScaffoldScreen(
                     )
                 }
                 EssenciaDestination.Search -> {
-                    // System back: in Ask mode it returns to Find first
-                    // (the dock's Ask field/session stay untouched); the
-                    // next back concludes search (tabs restored, query
-                    // cleared) instead of exiting the app (ADR-0016).
-                    // While the keyboard is up the IME consumes the first
-                    // back press itself, so these catch the next one.
-                    BackHandler(enabled = searchActive && !askMode) { concludeSearch() }
-                    BackHandler(enabled = searchActive && askMode) { askMode = false }
+                    // System Back (2026-12-24 switcher handout): with the
+                    // typing dock open, Back concludes search in one step
+                    // in both modes (the dock's back arrow does the same);
+                    // with the 4-tab bar showing, Back returns to Search
+                    // from Ask Vault before exiting the app. While the
+                    // keyboard is up the IME consumes the first back
+                    // press itself, so these catch the next one.
+                    BackHandler(enabled = searchActive) { concludeSearch() }
+                    BackHandler(enabled = !searchActive && askMode) { askMode = false }
                     if (askMode) {
                         // Grounded Ask Vault session (ADR-0109 §5): the
                         // ephemeral conversation replaces the Find
@@ -1123,16 +1130,14 @@ internal fun EssenciaScaffoldScreen(
         }
         }
         }
-        EssenciaBottomBar(
-            destination = destination,
-            onSelect = { tabSwipe.selectDestinationAnimated(it) },
-            // Highlight anticipates the swipe target (2026-12-15):
-            // moves at the deadzone, settles when the gesture ends.
-            highlightDestination = tabSwipe.highlightDestination,
-            // Search-input mode only (ADR-0016): the dock carries
-            // imePadding and rises with the keyboard; in tab mode the
-            // modifier has no IME padding at all — pinned at the bottom
-            // and covered while typing, unchanged from ADR-0015.
+        // Floating dock stack (2026-12-24 switcher handout): the
+        // Search | Ask Vault switcher floats above the dock on the
+        // Search tab. Both sit in one bottom-aligned Column, so the
+        // dock's existing `sm` top padding floats the capsule cleanly
+        // above it and a single `imePadding` on the Column rises the
+        // switcher + dock together as one locked unit when the typing
+        // dock opens (search mode only, ADR-0016).
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .then(
@@ -1142,36 +1147,66 @@ internal fun EssenciaScaffoldScreen(
                         Modifier
                     },
                 ),
-            searchActive = searchActive && destination == EssenciaDestination.Search,
-            searchQuery = searchQuery,
-            onSearchQueryChange = { searchQuery = it },
-            // Ask mode: the dock back arrow returns to Find (the query
-            // survives for follow-up); Find mode concludes search
-            // (ADR-0016) and clears it.
-            onCloseSearch = {
-                if (askMode) askMode = false else concludeSearch()
-            },
-            onActivateSearch = { searchActive = true },
-            searchFocusRequester = searchFocusRequester,
-            // Ask Vault dock mode (ADR-0109 §5): toggling with a
-            // non-empty query carries it straight into the session and
-            // clears the field for the follow-up. `askGenerating` is
-            // the scaffold's narrow derived flag (2026-12-23 handout).
-            askMode = askMode,
-            askGenerating = askGenerating,
-            onToggleAskMode = {
-                askMode = true
-                submitSearchAsAsk()
-            },
-            onSubmitAsk = submitSearchAsAsk,
-            onStopAsk = { askVaultController.stop() },
-        )
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (destination == EssenciaDestination.Search) {
+                SearchModeSwitcher(
+                    askMode = askMode,
+                    // Pure mode switch (2026-12-24 handout): the typed
+                    // query survives the switch, never auto-submitted.
+                    onSelectAskMode = { targetAsk -> askMode = targetAsk },
+                )
+            }
+            EssenciaBottomBar(
+                destination = destination,
+                onSelect = { tabSwipe.selectDestinationAnimated(it) },
+                // Highlight anticipates the swipe target (2026-12-15):
+                // moves at the deadzone, settles when the gesture ends.
+                highlightDestination = tabSwipe.highlightDestination,
+                searchActive = searchActive && destination == EssenciaDestination.Search,
+                searchQuery = searchQuery,
+                onSearchQueryChange = { searchQuery = it },
+                // The back arrow always concludes search in both modes
+                // (2026-12-24 handout): mode switching belongs to the
+                // switcher above the dock.
+                onCloseSearch = concludeSearch,
+                // Opening the Search dock defaults to Search mode
+                // (2026-12-24 handout): a stale Ask selection from the
+                // capsule never reopens the dock in Ask Vault.
+                onActivateSearch = {
+                    askMode = false
+                    searchActive = true
+                },
+                searchFocusRequester = searchFocusRequester,
+                askMode = askMode,
+                askGenerating = askGenerating,
+                onSubmitAsk = submitSearchAsAsk,
+                onStopAsk = { askVaultController.stop() },
+            )
+        }
         // Floating bottom overlay (2026-12-15): clipboard card +
         // global toast stacked just above the dock — every banner/
         // toast in the app floats here, never inline in content.
+        // Search tab (2026-12-24 handout): extra clearance keeps the
+        // banners above the Search | Ask Vault switcher, and the
+        // Column's imePadding rides them above the keyboard while the
+        // typing dock is open.
         ScaffoldFloatingBanners(
             processor = processor,
-            modifier = Modifier.align(Alignment.BottomCenter),
+            extraBottomPadding = if (destination == EssenciaDestination.Search) {
+                EssenciaSpacing.xxxl + EssenciaSpacing.sm
+            } else {
+                0.dp
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .then(
+                    if (searchActive && destination == EssenciaDestination.Search) {
+                        Modifier.imePadding()
+                    } else {
+                        Modifier
+                    },
+                ),
         )
     }
 }

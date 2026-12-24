@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -40,6 +41,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -70,21 +72,23 @@ enum class EssenciaDestination(val label: String, val iconRes: Int) {
  *  Search quarter, never by scrubbing through it), the same stadium dock
  *  transforms into the search input and the tab row is replaced by
  *  back-arrow + the shared [searchQuery] field + clear affordance; the
- *  scaffold adds `imePadding` to this dock's modifier in that mode only,
- *  so it rises with the keyboard and sits directly above it. Everywhere
- *  else (all other tabs, all other text entry) the dock stays pinned and
- *  ignores the IME, exactly as before. The scaffold owns the query: this
- *  composable only renders/edits it via [onSearchQueryChange];
- *  [onCloseSearch] concludes search (the scaffold restores the tab row
- *  and clears the query).
+ *  scaffold groups this dock with [SearchModeSwitcher] in one
+ *  bottom-aligned Column and adds `imePadding` to that Column in this
+ *  mode only, so the switcher + dock rise with the keyboard as one
+ *  locked unit. Everywhere else (all other tabs, all other text entry)
+ *  the dock stays pinned and ignores the IME, exactly as before. The
+ *  scaffold owns the query: this composable only renders/edits it via
+ *  [onSearchQueryChange]; [onCloseSearch] concludes search (the
+ *  scaffold restores the tab row and clears the query).
  *
- *  Ask Vault mode (ADR-0109 §5, phase 5): [askMode] swaps the dock's
- *  trailing affordances — Find mode trails the Ask bubble ([ic_ask],
- *  [onToggleAskMode]); Ask mode swaps the field to the "Ask your vault…"
- *  question input (IME Send) and trails one Send/Stop slot
- *  ([onSubmitAsk]/[onStopAsk], [askGenerating] selects the icon). The
- *  scaffold owns the ask session; the inner dock height stays locked at
- *  64.dp in both modes (ADR-0019). */
+ *  Ask Vault mode (ADR-0109 §5, phase 5): [askMode] is owned by the
+ *  scaffold's floating [SearchModeSwitcher] (the Search tab's two-pill
+ *  capsule above this dock), never by a dock affordance. Ask mode swaps
+ *  the field to the "Ask your vault…" question input (IME Send) and
+ *  trails one Send/Stop slot ([onSubmitAsk]/[onStopAsk], [askGenerating]
+ *  selects the icon); Find mode trails only the conditional Clear slot.
+ *  The dock's back arrow always concludes search in both modes. The
+ *  inner dock height stays locked at 64.dp in both modes (ADR-0019). */
 @Composable
 fun EssenciaBottomBar(
     destination: EssenciaDestination,
@@ -110,13 +114,13 @@ fun EssenciaBottomBar(
     // input pipeline — see BottomBarScreenshotTest). Always true on
     // device.
     searchFieldCanFocus: Boolean = true,
-    // Ask Vault dock mode (ADR-0109 §5, phase 5): all defaulted so
-    // existing callers (tab dock, search goldens) are untouched.
+    // Ask Vault dock mode (ADR-0109 §5, phase 5): the scaffold's floating
+    // SearchModeSwitcher owns the mode; all defaulted so existing callers
+    // (tab dock, search goldens) are untouched.
     askMode: Boolean = false,
     /** True while a grounded answer streams — selects the dock's Stop
       *  affordance in Ask mode. */
     askGenerating: Boolean = false,
-    onToggleAskMode: () -> Unit = {},
     onSubmitAsk: () -> Unit = {},
     onStopAsk: () -> Unit = {},
 ) {
@@ -149,7 +153,6 @@ fun EssenciaBottomBar(
                 canFocus = searchFieldCanFocus,
                 askMode = askMode,
                 askGenerating = askGenerating,
-                onToggleAskMode = onToggleAskMode,
                 onSubmitAsk = onSubmitAsk,
                 onStopAsk = onStopAsk,
             )
@@ -267,16 +270,16 @@ fun EssenciaBottomBar(
  *  with the tab row replaced by a close affordance, the shared query
  *  field ([EssenciaTextField] — the one search field, bound to the
  *  scaffold-owned query), and a clear affordance while the query is
- *  non-empty. The back arrow concludes search ([onClose]); clearing
- *  the text does not.
+ *  non-empty. The back arrow always concludes search ([onClose]) and
+ *  restores the tab row in both modes; mode switching lives in the
+ *  scaffold's floating [SearchModeSwitcher]. Clearing the text does not
+ *  conclude search.
  *
  *  Ask mode (ADR-0109 §5, phase 5): [askMode] keeps the same 64.dp row
  *  (ADR-0019) but swaps the field to the "Ask your vault…" question
  *  input (IME Send submits via [onSubmitAsk]) and replaces the clear
- *  slot + Ask bubble with one Send/Stop slot — Stop while
- *  [askGenerating], Send otherwise (highlightFill/highlightInk when
- *  actionable). The back arrow hands the mode decision to the
- *  scaffold's [onClose] (Ask mode returns to Find). */
+ *  slot with one Send/Stop slot — Stop while [askGenerating], Send
+ *  otherwise (highlightFill/highlightInk when actionable). */
 @Composable
 private fun SearchDockInput(
     query: String,
@@ -286,7 +289,6 @@ private fun SearchDockInput(
     canFocus: Boolean,
     askMode: Boolean = false,
     askGenerating: Boolean = false,
-    onToggleAskMode: () -> Unit = {},
     onSubmitAsk: () -> Unit = {},
     onStopAsk: () -> Unit = {},
 ) {
@@ -312,9 +314,10 @@ private fun SearchDockInput(
                 .clip(CircleShape)
                 .clickable { onClose() }
                 .semantics {
-                    // Ask mode returns to Find (the scaffold's mode-aware
-                    // onClose); Find mode concludes search (ADR-0016).
-                    contentDescription = if (askMode) "Back to search" else "Close search"
+                    // Mode switching belongs to SearchModeSwitcher: the
+                    // back arrow always concludes search and restores the
+                    // 4-tab bar (ADR-0016, 2026-12-24 switcher handout).
+                    contentDescription = "Close search"
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -418,12 +421,11 @@ private fun SearchDockInput(
             }
         } else {
             // The Clear slot appears only while the query is non-empty:
-            // the always-reserved 48.dp box squeezed "Search captures &
-            // tasks…" into ellipsis beside the Ask bubble on a real phone
-            // (ADR-0109 polish, USB test). The dock's locked 64.dp inner
+            // with the Ask bubble removed (2026-12-24 switcher handout —
+            // mode switching lives in SearchModeSwitcher) the field keeps
+            // its full trailing width. The dock's locked 64.dp inner
             // height is untouched — it comes from the field's 56.dp cap +
-            // the xs vertical row padding (ADR-0019), not these fixed
-            // 48.dp slots.
+            // the xs vertical row padding (ADR-0019), not these slots.
             if (query.isNotEmpty()) {
                 Box(
                     modifier = Modifier
@@ -441,21 +443,78 @@ private fun SearchDockInput(
                     )
                 }
             }
-            // Ask bubble (ADR-0109 §5): carries the typed query into Ask
-            // mode (the scaffold submits + clears on toggle).
+        }
+    }
+}
+
+/** Floating Search | Ask Vault mode switcher (2026-12-24 switcher
+ *  handout): the Search tab's two-pill segmented capsule, grouped with
+ *  [EssenciaBottomBar] in the scaffold's bottom-aligned Column — the
+ *  `sm` top padding of the dock floats this capsule cleanly above it,
+ *  and both rise together with the keyboard when the typing dock is
+ *  open. Replaces the dock's hidden Ask bubble: switching modes keeps
+ *  the typed query intact and never auto-submits (the user submits with
+ *  Send / IME Send). Same stadium chrome as the dock: `surfaceRaised`
+ *  fill + `1.dp` `dividerSubtle` hairline, zero shadow; the selected
+ *  pill takes `highlightFill` + `highlightInk` with the dock's settle
+ *  spring (ADR-0071 semantics, never an accent block in Light). */
+@Composable
+fun SearchModeSwitcher(
+    askMode: Boolean,
+    onSelectAskMode: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = EssenciaTheme.colors
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(colors.surfaceRaised, CircleShape)
+            .border(1.dp, colors.dividerSubtle, CircleShape)
+            .padding(EssenciaSpacing.xs)
+            .selectableGroup(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (isAsk in listOf(false, true)) {
+            val selected = isAsk == askMode
+            // Settle scale matching EssenciaBottomBar's tab pills: the
+            // incoming highlight springs 0.96 -> 1.0, the outgoing eases
+            // back.
+            val scale by animateFloatAsState(
+                targetValue = if (selected) 1f else 0.96f,
+                animationSpec = spring(
+                    dampingRatio = 0.65f,
+                    stiffness = Spring.StiffnessMedium,
+                ),
+                label = "searchModeSettle",
+            )
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    // 40.dp pill + xs capsule padding = ~48.dp capsule:
+                    // compact above the 64.dp dock.
+                    .heightIn(min = 40.dp)
                     .clip(CircleShape)
-                    .clickable { onToggleAskMode() }
-                    .semantics { contentDescription = "Ask your vault" },
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .background(
+                        if (selected) colors.highlightFill else Color.Transparent,
+                        CircleShape,
+                    )
+                    .clickable { onSelectAskMode(isAsk) }
+                    .semantics {
+                        role = Role.Tab
+                        this.selected = selected
+                    }
+                    .padding(horizontal = EssenciaSpacing.md, vertical = EssenciaSpacing.xs),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    painter = painterResource(dev.essencia.mobile.R.drawable.ic_ask),
-                    contentDescription = null,
-                    tint = colors.textMuted,
-                    modifier = Modifier.size(24.dp),
+                Text(
+                    text = if (isAsk) "Ask Vault" else "Search",
+                    color = if (selected) colors.highlightInk else colors.textMuted,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
                 )
             }
         }

@@ -65,13 +65,16 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   **Search-input mode (ADR-0016):** while `searchActive` is true the same
   stadium dock replaces the tab row with back-arrow (`onCloseSearch`) +
   the shared `searchQuery` field (`EssenciaTextField`, `singleLine`,
-  height capped at its natural `56.dp`) + clear-X (`ic_close`, icon/tap only while the
-  query is non-empty — its 48dp slot is always reserved so the field
-  never resizes/shifts between empty and typed states), and the
-  scaffold adds `imePadding()` to the dock modifier in this mode only, so
-  the dock rises with the keyboard and sits directly above it. Activation
-  is tap on Search or a drag that *ends* on Search (never scrub-through);
-  concluding (leave tab / back arrow / system Back) restores tab mode and
+  height capped at its natural `56.dp`) + a clear-X (`ic_close`) that
+  appears only while the query is non-empty — the field keeps its full
+  trailing width otherwise. The back arrow always concludes search in
+  both modes (2026-12-24: mode switching moved to `SearchModeSwitcher`).
+  The scaffold groups the dock with `SearchModeSwitcher` in one
+  bottom-aligned Column and adds `imePadding()` to that Column in this
+  mode only, so the switcher + dock rise with the keyboard as one locked
+  unit. Activation is tap on Search or a drag that *ends* on Search
+  (never scrub-through); both reset `askMode` to Search. Concluding
+  (leave tab / back arrow / system Back) restores tab mode and
   clears the query — submitting does not conclude. Both modes occupy
   identical stadium bounds (ADR-0019: search row padding `xs` + the
   field's internal 56dp ≈ the tab row's 48dp content + `sm` padding), so
@@ -86,7 +89,23 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   while the question is actionable (non-blank, not generating; 2026-12-22
   maintainer rule), Stop keeps the quiet `highlightFill`, blank/idle stays
   muted chrome. The Ask Vault view carries no header buttons (2026-12-22:
-  New/Find removed — the dock's back arrow leaves Ask mode).
+  New/Find removed). The floating switcher owns mode switching
+  (2026-12-24): switching keeps the typed query and never auto-submits.
+
+- **`SearchModeSwitcher(askMode, onSelectAskMode, modifier)`** — Floating
+  two-pill capsule (`Search` | `Ask Vault`) above the dock on the Search
+  tab (2026-12-24 switcher handout). The scaffold groups it with
+  `EssenciaBottomBar` in one bottom-aligned Column: the dock's `sm` top
+  padding floats the capsule above the dock, and one `imePadding()` on
+  the Column rises both together when the typing dock opens. Same
+  stadium chrome as the dock: `surfaceRaised` fill, `1.dp`
+  `dividerSubtle` hairline, zero shadow. Each pill is a `40.dp`
+  `CircleShape` target (≈48dp capsule with the `xs` padding) with the
+  dock's settle spring; the selected pill takes `highlightFill` +
+  `highlightInk` (ADR-0071 semantics, `Role.Tab` + selected semantics).
+  Pure mode switch: the typed query survives, and the user submits with
+  Send / IME Send. `SearchDockInput` no longer embeds the `ic_ask`
+  bubble — the asset is deleted.
 
 - **Floating bottom CTA (onboarding, 2026-12-22):** the first-install tour
   (ADR-0108) renders exactly one primary action as a full-width button

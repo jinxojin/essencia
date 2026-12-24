@@ -25,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.AppToastHost
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaBanner
@@ -96,10 +98,14 @@ internal fun ScaffoldRecordChrome(processor: CaptureProcessor) {
 
 /** Floating bottom overlay (2026-12-15): clipboard card +
  *  global toast stacked just above the dock — every banner/
- *  toast in the app floats here, never inline in content. */
+ *  toast in the app floats here, never inline in content.
+ *  [extraBottomPadding] lifts the stack above the Search tab's
+ *  floating SearchModeSwitcher (2026-12-24 handout) without
+ *  shifting the banners on any other tab. */
 @Composable
 internal fun ScaffoldFloatingBanners(
     processor: CaptureProcessor,
+    extraBottomPadding: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val colors = EssenciaTheme.colors
@@ -109,7 +115,7 @@ internal fun ScaffoldFloatingBanners(
             .padding(
                 start = EssenciaSpacing.md,
                 end = EssenciaSpacing.md,
-                bottom = EssenciaSpacing.xxxl + EssenciaSpacing.md,
+                bottom = EssenciaSpacing.xxxl + EssenciaSpacing.md + extraBottomPadding,
             ),
         verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
     ) {

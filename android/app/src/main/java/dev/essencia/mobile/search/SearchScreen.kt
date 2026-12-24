@@ -181,9 +181,11 @@ fun SearchScreen(
                 ) {
                     EssenciaEmptyState(
                         title = "Search captures & tasks",
+                        // Points at the switcher (2026-12-24 handout):
+                        // Ask Vault is a mode of the Search tab now.
                         body = "Type in the search bar to find notes, " +
-                            "transcripts, tags, or tasks, or ask your " +
-                            "vault.",
+                            "transcripts, tags, or tasks, or switch to " +
+                            "Ask Vault.",
                     )
                 }
             }
@@ -242,11 +244,13 @@ private fun SearchResultList(
     val localNow = remember(now) { LocalDateTime.ofInstant(now, ZoneId.systemDefault()) }
     LazyColumn(
         modifier = modifier,
-        // Bottom clearance for the floating dock overlay (ADR-0015);
-        // sm top so the first header/card breathes below the dock input.
+        // Bottom clearance for the floating dock overlay (ADR-0015) +
+        // the Search | Ask Vault switcher above it (2026-12-24
+        // handout); sm top so the first header/card breathes below the
+        // dock input.
         contentPadding = PaddingValues(
             top = EssenciaSpacing.sm,
-            bottom = EssenciaSpacing.xxxl + EssenciaSpacing.xl,
+            bottom = EssenciaSpacing.xxxl + EssenciaSpacing.xxxl + EssenciaSpacing.lg,
         ),
     ) {
         if (visibleTasks.isNotEmpty()) {
