@@ -71,6 +71,7 @@ import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaSectionLabel
+import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.library.TaskDueSheet
 import dev.essencia.mobile.library.taskHasAnyDue
 import dev.essencia.mobile.theme.EssenciaIcons
@@ -461,7 +462,11 @@ private fun DueTasksSection(
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     if (tasks.isEmpty()) {
         if (emptyTitle != null) {
-            EssenciaEmptyState(title = emptyTitle, body = emptyBody)
+            EssenciaEmptyState(
+                title = emptyTitle,
+                body = emptyBody,
+                mascot = PicaMascotPose.ForYou,
+            )
         }
     } else {
         EssenciaCard(

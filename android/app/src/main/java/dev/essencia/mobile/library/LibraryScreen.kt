@@ -53,6 +53,7 @@ import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaCollapsingSection
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaPill
+import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.components.rememberScrollCollapseState
 import dev.essencia.mobile.home.CaptureProcessor
 import dev.essencia.mobile.theme.EssenciaRadius
@@ -365,6 +366,7 @@ fun LibraryScreen(
                 EssenciaEmptyState(
                     title = "No collections yet",
                     body = "Tap New below to create one.",
+                    mascot = PicaMascotPose.Library,
                 )
             } else {
                 Column(
@@ -559,6 +561,7 @@ fun LibraryScreen(
                         "Toggle membership from a capture's inspector."
                     else -> "Switch the filter or capture something new."
                 },
+                mascot = if (showTrash) PicaMascotPose.Trash else PicaMascotPose.Library,
             )
             if (!showTrash && !membersComplete &&
                 processor.hasMoreNotes && notes.isNotEmpty()

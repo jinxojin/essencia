@@ -146,6 +146,7 @@ run_gate_a() {
     # catches drift between the drawables and their generator (no
     # sibling-checkout dependency, always runs).
     run_check A "icons-check" python3 scripts/gen_icons.py --check
+    run_check A "mascots-check" python3 scripts/gen_mascots.py --check
     # gen_tokens.py needs the desktop sibling checkout. Skip cleanly when
     # neither ESSENCIA_DESKTOP_REPO nor the default sibling file exists —
     # same pattern as the CI hygiene job. An explicit ESSENCIA_DESKTOP_REPO

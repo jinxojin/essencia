@@ -5,9 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,8 +20,12 @@ import androidx.compose.material3.Text
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,6 +38,7 @@ import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaStatusChip
+import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -100,7 +107,7 @@ fun AskVaultView(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Top,
             ) {
-                EssenciaEmptyState(
+                ImeAwareAskEmptyState(
                     title = "No text model installed",
                     body = "Ask Vault answers only from your vault, " +
                         "on-device. Install a text model to start asking.",
@@ -121,13 +128,13 @@ fun AskVaultView(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(
-                        top = EssenciaSpacing.xl,
+                        top = EssenciaSpacing.md,
                         bottom = AskDockBottomClearance,
                     ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Top,
             ) {
-                EssenciaEmptyState(
+                ImeAwareAskEmptyState(
                     title = "Ask your vault",
                     body = "Get a grounded answer from your captures " +
                         "and tasks. Everything stays on this device.",
@@ -162,6 +169,31 @@ fun AskVaultView(
             )
         }
     }
+}
+
+/**
+ * Isolated IME-aware empty-state wrapper for Ask Vault. Reads
+ * `WindowInsets.ime` in a leaf scope via `derivedStateOf` so only
+ * the open/closed boolean transition triggers recomposition (never
+ * per-frame inset animation ticks), and omits the mascot while the
+ * soft keyboard is open so all example prompt chips sit above the
+ * floating Search | Ask Vault capsule without scrolling.
+ */
+@Composable
+private fun ImeAwareAskEmptyState(
+    title: String,
+    body: String,
+) {
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    val imeVisible by remember(density, ime) {
+        derivedStateOf { ime.getBottom(density) > 0 }
+    }
+    EssenciaEmptyState(
+        title = title,
+        body = body,
+        mascot = if (imeVisible) null else PicaMascotPose.Ask,
+    )
 }
 
 /** Turn cards + failure banner + source pills. The current turn renders

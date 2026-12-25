@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -212,6 +213,7 @@ fun EssenciaEmptyState(
     title: String,
     body: String,
     modifier: Modifier = Modifier,
+    mascot: PicaMascotPose? = null,
 ) {
     val colors = EssenciaTheme.colors
     Column(
@@ -220,6 +222,10 @@ fun EssenciaEmptyState(
             .padding(horizontal = EssenciaSpacing.lg, vertical = EssenciaSpacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        if (mascot != null) {
+            PicaMascot(pose = mascot)
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        }
         Text(
             text = title,
             color = colors.textPrimary,

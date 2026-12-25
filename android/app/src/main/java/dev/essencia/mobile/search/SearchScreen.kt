@@ -37,6 +37,7 @@ import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaSectionLabel
+import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.home.DueTaskRow
 import dev.essencia.mobile.library.captureCardMetaDate
 import dev.essencia.mobile.library.capturePreview
@@ -193,6 +194,7 @@ fun SearchScreen(
                         body = "Type in the search bar to find notes, " +
                             "transcripts, tags, or tasks, or switch to " +
                             "Ask Vault.",
+                        mascot = PicaMascotPose.Search,
                     )
                 }
             }
@@ -213,6 +215,7 @@ fun SearchScreen(
                     EssenciaEmptyState(
                         title = "No matches",
                         body = "Nothing matches \u201C$query\u201D. Try a different word.",
+                        mascot = PicaMascotPose.Search,
                     )
                 }
             }

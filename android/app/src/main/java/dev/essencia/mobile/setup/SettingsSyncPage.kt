@@ -1,5 +1,6 @@
 package dev.essencia.mobile.setup
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -13,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -23,6 +25,8 @@ import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
+import dev.essencia.mobile.components.PicaMascot
+import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.sync.BackgroundSyncScheduler
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -179,8 +183,16 @@ internal fun SettingsSyncPage(
     EssenciaCard(padding = EssenciaSpacing.md) {
         SettingsCardTitle("Paired devices")
         if (peers.isEmpty()) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            SettingsCardDescription("No paired devices.")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = EssenciaSpacing.md),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                PicaMascot(pose = PicaMascotPose.Sync)
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                SettingsCardDescription("No paired devices.")
+            }
         } else {
             Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             peers.forEachIndexed { index, peer ->

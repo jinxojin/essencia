@@ -33,6 +33,7 @@ import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaModalSheet
+import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.library.captureCardMetaDate
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -192,6 +193,7 @@ fun TrashScreen(
             EssenciaEmptyState(
                 title = "Trash is empty",
                 body = "Notes you trash will wait here for a second look.",
+                mascot = PicaMascotPose.Trash,
             )
         } else {
             LazyColumn(
