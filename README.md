@@ -89,7 +89,7 @@ You unlock this once. Future updates keep the permission.
 | **Hybrid Search & Ask Vault** | Searches titles, notes, transcripts, tags, captions, and links via FTS5. Add the optional multilingual embedding model for semantic search and 3-turn **Ask Vault** Q&A with tappable `[1]` source citations. |
 | **Tasks & Collections** | Groups tasks into Overdue, Today, Tomorrow, Future, No date, and Past with manual due dates and 30-minute reminders. Organize captures in collections and export Markdown. |
 | **Encrypted P2P Sync** | Pair with [Essencia Desktop](https://github.com/jinxojin/essencia-desktop) or another phone via `ESSA2:` QR code. Syncs directly over encrypted `iroh` QUIC on LAN or Tailscale with no central server. |
-| **Local API & MCP** | Expose your phone's vault to desktop AI agents (`OpenCode`, `Claude Code`, `Hermes`, `Antigravity`) over Streamable HTTP or REST. Read-only by default, with opt-in `write`, `update`, and `delete` scopes. |
+| **Local API & MCP** | Expose your phone's vault to desktop AI agents (`OpenCode`, `Claude Code`, `Codex`, `ChatGPT`, `Pi`, `Hermes`, `Antigravity`) over Streamable HTTP or REST. Read-only by default, with opt-in `write`, `update`, and `delete` scopes. |
 
 ---
 
@@ -103,10 +103,10 @@ On non-Nothing phones, trigger captures with Volume-down, Default Assistant, the
 
 | Press pattern | Default action | Works without disabling Nothing apps |
 | :--- | :--- | :--- |
-| **Single press** | Assistant action | No (optional ADB step in **Settings > Capture**) |
+| **Single press** | Screenshot + text | No (optional ADB step in **Settings > Capture**) |
 | **Press and hold** | Screenshot + voice | Yes |
-| **Double press** | Screenshot + text | Yes |
-| **Triple press** | Open Essencia | Yes |
+| **Double press** | Open Essencia | Yes |
+| **Triple press** | None | Yes |
 
 **Available shortcut actions:**
 
@@ -147,7 +147,7 @@ Turn on **Settings > Local API** to connect external agents to your phone over U
 - **Authenticated only:** Every request checks `Authorization: Bearer <token>` and rejects cross-origin browser calls.
 
 <details>
-<summary><strong>Client config snippets (OpenCode, Claude Code, Hermes, Antigravity)</strong></summary>
+<summary><strong>Client config snippets (OpenCode, Claude Code, Codex, ChatGPT, Pi, Hermes, Antigravity)</strong></summary> <!-- ste100-ignore: external MCP client name -->
 
 Copy the endpoint URL and bearer token from **Settings > Local API**. Replace `127.0.0.1` with your phone's Tailscale or LAN IP if you do not use `adb forward`.
 
@@ -181,6 +181,37 @@ Copy the endpoint URL and bearer token from **Settings > Local API**. Replace `1
   }
 }
 ```
+
+**Pi** (`~/.pi/agent/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "essencia": {
+      "url": "http://127.0.0.1:8765/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+You can also run:
+
+```sh
+pi mcp add essencia --url http://127.0.0.1:8765/mcp --bearer-token-env-var ESSENCIA_TOKEN
+```
+
+**Codex** (`~/.codex/config.toml`), with `export ESSENCIA_TOKEN="<token>"`:
+
+```toml
+[mcp_servers.essencia]
+url = "http://127.0.0.1:8765/mcp"
+bearer_token_env_var = "ESSENCIA_TOKEN"
+```
+
+**ChatGPT** (Web and Desktop Developer Mode): <!-- ste100-ignore: external MCP client name -->
+
+ChatGPT custom MCP connectors require a remote HTTPS URL and OAuth (or no authentication). They cannot send a static bearer header to `127.0.0.1`. Expose Essencia through an HTTPS reverse proxy or OAuth-to-bearer shim (for example, Tailscale Funnel with an OAuth proxy that forwards `Authorization: Bearer <token>`). Then add your HTTPS `/mcp` URL under **Settings > Connectors > Add custom MCP server** (Developer Mode). <!-- ste100-ignore: external MCP client name -->
 
 **Hermes** (`~/.hermes/config.yaml`):
 

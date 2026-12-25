@@ -57,13 +57,21 @@ capabilities — record unknowns as unknown and stop.
    the prior `v*` tag (grouped by Features, Fixes, Refactors, and CI/Docs)
    rather than a bare `"Release vX.Y.Z"` line. `.github/workflows/release.yml`
    surfaces this tag changelog in the published GitHub Release notes.
-8. **Auto-update GitHub docs for pushed commits (delegated).** Whenever
-   commits are pushed (or prepared for push), update all affected GitHub and
-   maintainer docs (`README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`,
-   `docs/DESIGN_SYNC.md`, `docs/DEVICE_VERIFICATION.md`, `TASKS.md`, and any
-   affected tool/subproject README) strictly from the actual diff. When an
-   orchestrator delegates work via `opencode-worker`, delegate the doc update
-   pass as well so repository documentation never drifts behind `origin/master`.
+8. **Unconditional doc, skill, and screenshot sync.** Before finishing or
+   pushing any change (regardless of execution mode — direct, executor, swarm,
+   or worker — never skip doc-sync when not delegating), update every affected
+   doc, skill, and screenshot strictly from the actual diff:
+   - `CaptureAccessibles` / defaults / UI screens / Settings copy → `README.md`,
+     `docs/COMPONENTS.md`, `.agents/skills/essencia-mobile-ui/SKILL.md`, and
+     retake affected `docs/assets/screen-*.png` (verify visually; no stale
+     defaults, contradictions, or private/clipboard data).
+   - AI prompts (`SYSTEM_PROMPT`) / model packs / Local API →
+     `docs/AI_PROCESSING.md`, `README.md`, `docs/DESIGN_SYNC.md`,
+     `.agents/skills/essencia-mobile/SKILL.md`.
+   - `Cargo.toml` / `build.gradle.kts` deps → ADR first +
+     `THIRD_PARTY_NOTICES.md`.
+   - New or superseding ADRs → `docs/decisions/README.md`.
+   Avoid hardcoded rule/test counts in prose headings or summaries.
 9. **Zero-regression gate (worker and orchestrator).** Before finishing or
    accepting ANY code change (whether authored directly or delegated), read the
    **full** `git diff` of every modified production file — never rely on
@@ -293,7 +301,9 @@ android/app/src/main/java/dev/essencia/mobile/
                              DesktopCaptureCard) + CaptureInspectorSheet
   search/                    SearchScreen (result rows for the scaffold-owned
                              query; the field itself is the bottom dock's
-                             search-input mode, ADR-0016)
+                             search-input mode, ADR-0016), AskVaultView,
+                             AskVaultController, CoreAskVaultBackend, and
+                             EmbeddingIndexer
   setup/                     SettingsScreen: grouped menu (Appearance / Local
                              Models / Capture / Storage / Sync / Local API /
                              About) with per-group drill-down detail pages,
@@ -337,6 +347,8 @@ cargo test -p essencia-core --no-default-features
 cargo test -p essencia-transport --features iroh
 cargo build --release
 python3 scripts/gen_tokens.py --check          # desktop TOKENS.toml parity
+python3 scripts/gen_icons.py --check           # generated vector icon parity
+python3 scripts/gen_mascots.py --check         # generated Pica mascot parity
 python3 scripts/check-ste100-docs.py           # user-facing copy (ASD-STE100)
 ```
 

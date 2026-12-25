@@ -72,6 +72,30 @@ class KeyGestureClassifierTest {
     }
 
     @Test
+    fun gestureDefaultsMatchUpdatedMapping() {
+        assertEquals(
+            CaptureAccessibles.ACTION_SCREENSHOT_TEXT,
+            CaptureAccessibles.gestureDefault(CaptureAccessibles.GESTURE_SINGLE),
+        )
+        assertEquals(
+            CaptureAccessibles.ACTION_SCREENSHOT_VOICE,
+            CaptureAccessibles.gestureDefault(CaptureAccessibles.GESTURE_HOLD),
+        )
+        assertEquals(
+            CaptureAccessibles.ACTION_OPEN_APP,
+            CaptureAccessibles.gestureDefault(CaptureAccessibles.GESTURE_DOUBLE),
+        )
+        assertEquals(
+            CaptureAccessibles.ACTION_NONE,
+            CaptureAccessibles.gestureDefault(CaptureAccessibles.GESTURE_TRIPLE),
+        )
+        assertEquals(
+            CaptureAccessibles.ACTION_NONE,
+            CaptureAccessibles.gestureDefault("unknown"),
+        )
+    }
+
+    @Test
     fun essentialSinglePressIsIgnored() {
         val c = KeyGestureClassifier(KeySource.ESSENTIAL)
         assertTrue(c.onDown(0, 0)) // essential events always consumed

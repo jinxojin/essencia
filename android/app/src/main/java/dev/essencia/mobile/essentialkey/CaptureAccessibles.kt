@@ -76,12 +76,13 @@ object CaptureAccessibles {
         else -> fallback
     }
 
-    /** Default action per gesture (ADR-0038 mapping). */
+    /** Default action per gesture: single -> Text, hold -> Voice,
+     *  double -> Open Essencia, triple -> None. */
     fun gestureDefault(gesture: String): String = when (gesture) {
-        GESTURE_SINGLE -> ACTION_ASSISTANT
+        GESTURE_SINGLE -> ACTION_SCREENSHOT_TEXT
         GESTURE_HOLD -> ACTION_SCREENSHOT_VOICE
-        GESTURE_DOUBLE -> ACTION_SCREENSHOT_TEXT
-        GESTURE_TRIPLE -> ACTION_OPEN_APP
+        GESTURE_DOUBLE -> ACTION_OPEN_APP
+        GESTURE_TRIPLE -> ACTION_NONE
         else -> ACTION_NONE
     }
 
