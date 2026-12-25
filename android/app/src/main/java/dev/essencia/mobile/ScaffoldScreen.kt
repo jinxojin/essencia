@@ -302,9 +302,15 @@ internal fun EssenciaScaffoldScreen(
             onActiveConfigChange = { processor.unloadEngine() },
             // Invariant: a deleted embedding model must not keep
             // serving cached query vectors — clear the indexer's LRU
-            // when the delete lands (ADR-0109 §3).
+            // when the delete lands (ADR-0109 §3). A semantic switch
+            // or delete also stops the in-flight backfill burst: the
+            // old model's vectors must never keep landing after the
+            // switch (2026-12-24 audit).
             onEmbeddingDeleted = {
-                askIndexerHolder.indexer?.let { indexer -> indexer.queryCache.clear() }
+                askIndexerHolder.indexer?.let { indexer ->
+                    indexer.queryCache.clear()
+                    indexer.cancelBackfill()
+                }
             },
         )
     }
@@ -830,8 +836,8 @@ internal fun EssenciaScaffoldScreen(
                     ForYouScreen(
                         tasks = session.tasks,
                         trashedCaptureIds = session.trashedCaptureIds,
-                        onToggleTask = { task ->
-                            session.toggleTask(task, processor)
+                        onToggleTask = { task, beatMs ->
+                            session.toggleTask(task, processor, beatDelayMs = beatMs)
                         },
                         onOpenCapture = { captureId ->
                             // May name a capture beyond the loaded
@@ -951,7 +957,9 @@ internal fun EssenciaScaffoldScreen(
                                     }
                                 } ?: emptyList()
                             },
-                            onToggleTask = { session.toggleTask(it, processor) },
+                            onToggleTask = { task, beatMs ->
+                                session.toggleTask(task, processor, beatDelayMs = beatMs)
+                            },
                             onOpenCaptureId = { inspectorId = it },
                         )
                     }
@@ -1134,9 +1142,12 @@ internal fun EssenciaScaffoldScreen(
                 smartMembershipIds = inspectorState.inspectorContext?.smartCollectionIds?.toSet()
                     ?: emptySet(),
                 onToggleTask = { task ->
-                    session.toggleTask(task, processor) {
+                    // Named onUpdated (2026-12-24 audit): the trailing
+                    // lambda now binds to beatDelayMs, so the reload
+                    // callback must stay named.
+                    session.toggleTask(task, processor, onUpdated = {
                         inspectorState.reloadInspectorContext(inspectorNote.id)
-                    }
+                    })
                 },
                 onDeleteTask = { task ->
                     session.deleteTask(task, processor) {
@@ -1254,7 +1265,18 @@ internal fun EssenciaScaffoldScreen(
             } else {
                 0.dp
             },
-            animationSpec = tween(EssenciaMotion.ENTER_MS, easing = EssenciaMotion.EaseOut),
+            // Match the capsule's own timing per direction (2026-12-24
+            // audit): the stack lifts on ENTER_MS and settles back on
+            // EXIT_MS, the same spec the switcher's slide uses, instead
+            // of tweening the shrink at the slower enter speed.
+            animationSpec = tween(
+                if (destination == EssenciaDestination.Search) {
+                    EssenciaMotion.ENTER_MS
+                } else {
+                    EssenciaMotion.EXIT_MS
+                },
+                easing = EssenciaMotion.EaseOut,
+            ),
             label = "bannerSearchClearance",
         )
         ScaffoldFloatingBanners(

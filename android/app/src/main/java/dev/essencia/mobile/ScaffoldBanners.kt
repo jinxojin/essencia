@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -134,8 +135,12 @@ internal fun ScaffoldFloatingBanners(
         // Hold the last non-null suggestion (2026-12-24
         // micro-interactions handout): the card keeps its content
         // through the exit slide-out instead of flashing empty.
+        // SideEffect (2026-12-24 audit): the hold updates land after
+        // composition, never as a mid-composition state write.
         var renderedSuggestion by remember { mutableStateOf(suggestion) }
-        if (suggestion != null) renderedSuggestion = suggestion
+        SideEffect {
+            if (suggestion != null) renderedSuggestion = suggestion
+        }
         AnimatedVisibility(
             visible = suggestion != null,
             enter = fadeIn(tween(EssenciaMotion.ENTER_MS, easing = EssenciaMotion.EaseOut)) +
@@ -192,8 +197,12 @@ internal fun ScaffoldFloatingBanners(
         // Same entrance/exit + last-non-null pattern as the clipboard
         // card (2026-12-24 micro-interactions handout).
         val fallbackNotice = processor.engineFallbackNotice
+        // SideEffect (2026-12-24 audit): same hold-after-composition
+        // contract as the clipboard card above.
         var renderedFallback by remember { mutableStateOf(fallbackNotice) }
-        if (fallbackNotice != null) renderedFallback = fallbackNotice
+        SideEffect {
+            if (fallbackNotice != null) renderedFallback = fallbackNotice
+        }
         AnimatedVisibility(
             visible = fallbackNotice != null,
             enter = fadeIn(tween(EssenciaMotion.ENTER_MS, easing = EssenciaMotion.EaseOut)) +
@@ -221,7 +230,16 @@ internal fun ScaffoldFloatingBanners(
                                 label = "Use llama.cpp (Stable)",
                                 modifier = Modifier.weight(1.5f),
                                 variant = EssenciaButtonVariant.Primary,
-                                onClick = { processor.fallbackToStableEngine() },
+                                // Guard (2026-12-24 audit): during the
+                                // exit slide the banner still shows the
+                                // held notice after the engine already
+                                // switched — a second tap must not fire
+                                // the fallback twice.
+                                onClick = {
+                                    if (processor.engineFallbackNotice != null) {
+                                        processor.fallbackToStableEngine()
+                                    }
+                                },
                             )
                             EssenciaButton(
                                 label = "Close",

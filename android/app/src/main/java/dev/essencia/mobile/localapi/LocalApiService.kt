@@ -159,6 +159,14 @@ class LocalApiService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Icon-pack refresh (2026-12-24 audit): re-post the ongoing
+        // notification with the new pack's glyph. The server, the
+        // startId ownership, and any in-flight start/stop stay
+        // untouched — this action never restarts anything.
+        if (intent?.action == ACTION_REFRESH_NOTIFICATION) {
+            runCatching { executor.execute { refreshNotificationForIconPack() } }
+            return START_NOT_STICKY
+        }
         latestStartId.set(startId)
         // Must reach the foreground state promptly after
         // startForegroundService, before any validation below.
@@ -338,6 +346,29 @@ class LocalApiService : Service() {
         stopSelfResult(startId)
     }
 
+    /** Re-posts the running notification with the current icon-pack
+      *  glyph (2026-12-24 audit). Uses live [status.scopes] so a
+      *  temporary override (e.g. ADR-0108 phase 4 read-only start)
+      *  never reverts to persisted settings. A stopped server has no
+      *  notification to refresh — the call is a no-op. */
+    private fun refreshNotificationForIconPack() {
+        val status = LocalApiStateHolder.status.value
+        if (!status.running) return
+        val liveScopes = status.scopes.mapTo(mutableSetOf()) { it.lowercase() }
+        notifyNow(
+            buildNotification(
+                "Listening on ${status.bindAddr} · " +
+                    LocalApiRules.scopeChipLabel(
+                        write = "write" in liveScopes,
+                        update = "update" in liveScopes,
+                        delete = "delete" in liveScopes,
+                    ),
+                ongoing = true,
+            ),
+            ongoing = true,
+        )
+    }
+
     private fun notifyNow(notification: android.app.Notification, ongoing: Boolean = false) {
         // Ongoing updates go through startForeground, which is exempt
         // from the POST_NOTIFICATIONS runtime permission: on Android
@@ -446,6 +477,12 @@ class LocalApiService : Service() {
 
     companion object {
         const val ACTION_STOP = "dev.essencia.mobile.localapi.STOP"
+
+        /** Icon-pack switch refresh (2026-12-24 audit): rebuild and
+          *  re-post the ongoing notification with the new pack's glyph.
+          *  The server itself never restarts for this action. */
+        const val ACTION_REFRESH_NOTIFICATION =
+            "dev.essencia.mobile.localapi.REFRESH_NOTIFICATION"
 
         /** ADR-0108 phase 4 onboarding override: bind mode name for this
           *  start only (never persisted to LocalApiStore). */

@@ -23,6 +23,7 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -391,15 +392,21 @@ internal class WorkspaceSession(
     }
 
     /** Complete an open task / reopen a completed one, shared by For You
-     *  and the capture inspector. */
+     *  and the capture inspector. [beatDelayMs] plays the row's visual
+     *  check-off beat first (2026-12-24 audit): the delay runs in this
+     *  scaffold-owned scope, so the toggle still lands when the row
+     *  leaves composition mid-beat (tab switch, scroll-off, reorder,
+     *  close) — a row-scoped delay used to drop it silently. */
     fun toggleTask(
         task: TaskFfi,
         processor: CaptureProcessor,
         onUpdated: suspend (TaskFfi) -> Unit = {},
+        beatDelayMs: Long = 0L,
     ) {
         val current = handle ?: return
         scope.launch {
             try {
+                if (beatDelayMs > 0) delay(beatDelayMs)
                 val updated = withContext(Dispatchers.IO) {
                     current.setTaskStatus(
                         task.id,

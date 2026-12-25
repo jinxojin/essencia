@@ -568,6 +568,163 @@ class ModelsControllerTest {
         filesDir.deleteRecursively()
     }
 
+    @Test
+    fun useSpeechModelPreservesActivePackAndBenchAndSupportsExplicitNull() {
+        val filesDir = tempDir()
+        val customDir = File(filesDir, "models/custom").apply { mkdirs() }
+        File(customDir, "whisper-mine.bin").writeBytes(byteArrayOf(1))
+        val context = FakeModelsContext(filesDir)
+        val registry = ModelRegistry(context)
+        val custom = CustomModel(
+            displayName = "My Whisper",
+            fileName = "whisper-mine.bin",
+            kind = CustomModelKind.WHISPER_BIN,
+            sizeBytes = 1,
+        )
+        registry.addCustom(custom)
+        registry.activatePack("lite")
+        registry.benchSummary = "4 threads · cpu"
+        registry.benchBackend = "cpu"
+        registry.benchThreads = 4
+        registry.benchThreadsBatch = 2
+
+        val controller = ModelsController(
+            context = context,
+            scope = CoroutineScope(Job() + Dispatchers.Default),
+            transport = { null },
+            onActiveConfigChange = {},
+        )
+        val customRef = ModelRegistry.customRef(custom.fileName)
+        controller.useSpeechModel(customRef)
+
+        assertEquals("pack:lite", registry.activeConfigKey)
+        assertEquals("pack:lite", controller.state.value.activeConfigKey)
+        assertEquals("pack:lite", controller.state.value.activeTextModelKey)
+        assertTrue(controller.isPackActive("lite"))
+        assertTrue(registry.presets().isEmpty())
+        assertEquals("4 threads · cpu", registry.benchSummary)
+        assertEquals("cpu", registry.benchBackend)
+        assertEquals(4, registry.benchThreads)
+        assertEquals(2, registry.benchThreadsBatch)
+        assertEquals(customRef, registry.slotRef(ModelTask.SPEECH))
+        assertEquals(customRef, controller.state.value.activeSpeechRef)
+        assertEquals("My Whisper", controller.state.value.activeSpeechModelName)
+        assertEquals("Active speech model", controller.usedByLine(custom))
+
+        // Explicit null clears speech without falling back to Lite pack's Whisper.
+        controller.useSpeechModel(null)
+        assertEquals("pack:lite", registry.activeConfigKey)
+        assertEquals("pack:lite", controller.state.value.activeTextModelKey)
+        assertTrue(controller.isPackActive("lite"))
+        assertEquals("4 threads · cpu", registry.benchSummary)
+        assertEquals("cpu", registry.benchBackend)
+        assertEquals(4, registry.benchThreads)
+        assertEquals(2, registry.benchThreadsBatch)
+        assertNull(registry.slotRef(ModelTask.SPEECH))
+        assertNull(controller.state.value.activeSpeechRef)
+        assertNull(controller.state.value.activeSpeechModelName)
+        assertEquals("Unused", controller.usedByLine(custom))
+
+        // Re-select custom speech, then remove it: explicit flag stays true
+        // so the slot stays cleared instead of falling back to Lite pack.
+        controller.useSpeechModel(customRef)
+        assertEquals(customRef, registry.slotRef(ModelTask.SPEECH))
+        registry.removeCustom(custom.fileName)
+        assertNull(registry.slotRef(ModelTask.SPEECH))
+
+        filesDir.deleteRecursively()
+    }
+
+    @Test
+    fun downloadChannelsAreMutuallyExclusiveAndPreserveCancelFlag() {
+        val filesDir = tempDir()
+        val context = FakeModelsContext(filesDir)
+        val model = ModelCatalog.PACKS.first().models.first()
+
+        // Manual queue dispatchers keep launched coroutines parked until
+        // we inspect the busy guards and cancel state.
+        val scopeQueue = ArrayDeque<Runnable>()
+        val ioQueue = ArrayDeque<Runnable>()
+        val heldScopeDispatcher = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                scopeQueue.addLast(block)
+            }
+        }
+        val heldIoDispatcher = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                ioQueue.addLast(block)
+            }
+        }
+        val controller = ModelsController(
+            context = context,
+            scope = CoroutineScope(Job() + heldScopeDispatcher),
+            transport = { null },
+            onActiveConfigChange = {},
+            ioDispatcher = heldIoDispatcher,
+        )
+
+        fun drainQueues() {
+            while (scopeQueue.isNotEmpty() || ioQueue.isNotEmpty()) {
+                while (scopeQueue.isNotEmpty()) scopeQueue.removeFirst().run()
+                while (ioQueue.isNotEmpty()) ioQueue.removeFirst().run()
+            }
+        }
+
+        // Direction 1: startDownloads active blocks downloadLitertBuiltin
+        // and downloadEmbedding, and neither clears cancelFlag.
+        controller.startDownloads(listOf(model), null)
+        assertEquals(model.id, controller.state.value.downloadingId)
+        controller.cancelDownloads()
+        assertNull(controller.downloadLitertBuiltin())
+        assertFalse(controller.state.value.litertDownloading)
+        controller.downloadEmbedding()
+        assertFalse(controller.state.value.embeddingDownloading)
+        drainQueues()
+        assertNull(controller.state.value.downloadingId)
+        assertEquals("Download cancelled.", controller.state.value.message)
+
+        // Direction 2: downloadLitertBuiltin active blocks startDownloads
+        // and downloadEmbedding. Step scopeQueue once so the coroutine
+        // enters try/finally and parks at its first IO suspension.
+        val litertJob = requireNotNull(controller.downloadLitertBuiltin())
+        assertTrue(controller.state.value.litertDownloading)
+        scopeQueue.removeFirst().run()
+        assertTrue(controller.state.value.litertDownloading)
+        controller.startDownloads(listOf(model), null)
+        assertNull(controller.state.value.downloadingId)
+        controller.downloadEmbedding()
+        assertFalse(controller.state.value.embeddingDownloading)
+        litertJob.cancel()
+        drainQueues()
+        assertFalse(controller.state.value.litertDownloading)
+
+        filesDir.deleteRecursively()
+    }
+
+    @Test
+    fun hasEnoughFreeSpaceEnforcesHeadroomAndHandlesUnknownOrOverflow() {
+        assertTrue(hasEnoughFreeSpace(declaredSizeBytes = null, availableBytes = 0L))
+        assertTrue(hasEnoughFreeSpace(declaredSizeBytes = -1L, availableBytes = 0L))
+        assertTrue(
+            hasEnoughFreeSpace(
+                declaredSizeBytes = 100_000_000L,
+                availableBytes = 100_000_000L + STORAGE_HEADROOM_BYTES,
+            ),
+        )
+        assertFalse(
+            hasEnoughFreeSpace(
+                declaredSizeBytes = 100_000_000L,
+                availableBytes = 100_000_000L + STORAGE_HEADROOM_BYTES - 1L,
+            ),
+        )
+        assertFalse(
+            hasEnoughFreeSpace(
+                declaredSizeBytes = Long.MAX_VALUE,
+                availableBytes = 1_000_000_000L,
+            ),
+        )
+    }
+
     /** Polls [condition] until true or a 5 s deadline; fails on timeout. */
     private fun awaitCondition(condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5_000

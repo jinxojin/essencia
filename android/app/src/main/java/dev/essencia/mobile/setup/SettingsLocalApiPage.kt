@@ -41,6 +41,7 @@ import dev.essencia.mobile.components.SecureScreenEffect
 import dev.essencia.mobile.localapi.LocalApiBindMode
 import dev.essencia.mobile.localapi.LocalApiBindModePicker
 import dev.essencia.mobile.localapi.LocalApiEndpointSection
+import dev.essencia.mobile.localapi.LocalApiLanMutableWarningEffect
 import dev.essencia.mobile.localapi.LocalApiLiveStatusLine
 import dev.essencia.mobile.localapi.LocalApiPermissionsSection
 import dev.essencia.mobile.localapi.LocalApiRules
@@ -107,6 +108,16 @@ internal fun SettingsLocalApiPage() {
             token = store.loadToken()
         }
     }
+
+    // ADR-0106 LAN+mutable warning floats as a pinned toast above the
+    // dock (2026-12-22 maintainer request) — the shared effect owns
+    // show/hide/dismiss; no inline banner lives in this page.
+    LocalApiLanMutableWarningEffect(
+        isLan = isLan,
+        writeEnabled = settings.writeEnabled,
+        updateEnabled = settings.updateEnabled,
+        deleteEnabled = settings.deleteEnabled,
+    )
 
     val startLocalApi = rememberLocalApiStarter()
 

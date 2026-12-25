@@ -30,6 +30,14 @@ enum class LocalApiBindMode {
  */
 object LocalApiRules {
 
+    /** ADR-0106 LAN+mutable warning copy — floats as a pinned toast
+     *  with a Close action on both the Settings page and the
+     *  onboarding Permissions box (2026-12-22 maintainer request;
+     *  restored 2026-12-24 audit, STE100-concise). */
+    const val LAN_MUTABLE_WARNING =
+        "LAN bind lets network devices change your vault with the token. " +
+            "Switch to Loopback or turn off Write, Update, and Delete."
+
     /** Default TCP port (matches the ADR-0105 loopback example). */
     const val DEFAULT_PORT = 8765
     const val MIN_PORT = 1024

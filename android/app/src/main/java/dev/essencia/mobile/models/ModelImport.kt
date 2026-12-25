@@ -1,5 +1,8 @@
 package dev.essencia.mobile.models
 
+import java.io.InputStream
+import java.io.OutputStream
+
 /**
  * Custom model file validation (ADR-0008 §4): magic-byte sniffing for
  * GGUF and whisper.cpp ggml files, plus a GGUF header probe that
@@ -40,6 +43,64 @@ object ModelImport {
         val be = header[0] == 'g'.code.toByte() && header[1] == 'g'.code.toByte() &&
             header[2] == 'm'.code.toByte() && header[3] == 'l'.code.toByte()
         return le || be
+    }
+
+    /** Pre-copy pick guard (2026-12-24 audit): rejects an obvious bad
+     *  pick before its bytes stream into internal storage. Checks the
+     *  provider-declared size plus [STORAGE_HEADROOM_BYTES] against the
+     *  target's free space (only when the size is known), then the file
+     *  extension against the first magic bytes ([header] is what the
+     *  stream already yielded; shorter than 4 for tiny files). An
+     *  extension outside the two known families keeps the post-copy
+     *  magic detection. Returns the user-facing error message, or null
+     *  when the pick passes. Pure — JVM-testable. */
+    fun precheckPick(
+        fileName: String,
+        declaredSizeBytes: Long?,
+        availableBytes: Long,
+        header: ByteArray,
+    ): String? {
+        if (!hasEnoughFreeSpace(declaredSizeBytes, availableBytes)) {
+            return "Import failed. Free up space, then pick the file again."
+        }
+        val lower = fileName.lowercase()
+        return when {
+            lower.endsWith(".gguf") && !isGguf(header) ->
+                "That file is not a GGUF model. Pick a .gguf file."
+            lower.endsWith(".bin") && !isWhisperBin(header) ->
+                "That file is not a speech model. Pick a .bin file."
+            else -> null
+        }
+    }
+
+    /** Reads up to 4 magic bytes from [input], looping over SAF short
+     *  reads (2026-12-25 review fix: a single `read(header)` can return
+     *  fewer than 4 bytes from a ContentProvider stream). Returns the
+     *  exact bytes read — an empty array at immediate EOF, never a
+     *  zero-padded buffer. Pure — JVM-testable. */
+    fun readHeader(input: InputStream): ByteArray {
+        val header = ByteArray(4)
+        var len = 0
+        while (len < header.size) {
+            val read = input.read(header, len, header.size - len)
+            if (read < 0) break
+            len += read
+        }
+        return header.copyOf(len)
+    }
+
+    /** Writes the [readHeader] bytes to [output] FIRST, then copies the
+     *  rest of [input] (2026-12-25 review fix: a bare header read before
+     *  `copyTo` silently stripped the first 4 bytes of every imported
+     *  model). Call only after [precheckPick] passes so a rejected pick
+     *  never writes anything. Pure — JVM-testable. */
+    fun writeHeaderAndCopy(
+        header: ByteArray,
+        input: InputStream,
+        output: OutputStream,
+    ) {
+        if (header.isNotEmpty()) output.write(header)
+        input.copyTo(output)
     }
 
     /** Task/kind pairing rules (ADR-0008 §4, refined 2026-12-15):

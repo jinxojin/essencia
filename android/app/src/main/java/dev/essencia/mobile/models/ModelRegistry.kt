@@ -112,6 +112,18 @@ class ModelRegistry(context: Context) {
             editor.commit()
         }
 
+    /** Persists an explicit standalone speech ref (catalog id,
+     *  `custom:<fileName>`, or `null` to turn speech off). Setting
+     *  [KEY_ACTIVE_SPEECH_EXPLICIT] keeps an explicit `null` from
+     *  falling back to the active pack's Whisper model. */
+    fun setActiveSpeechRef(ref: String?) {
+        val editor = prefs.edit()
+            .putBoolean(KEY_ACTIVE_SPEECH_EXPLICIT, true)
+        if (ref == null) editor.remove(KEY_ACTIVE_SPEECH)
+        else editor.putString(KEY_ACTIVE_SPEECH, ref)
+        editor.commit()
+    }
+
     /**
      * Builtin pack currently governing the active text model, or null
      * when a preset/custom selection has no catalog pack. Presets
@@ -230,6 +242,14 @@ class ModelRegistry(context: Context) {
         // preset/pack lookup, so catalog E5 and custom GGUF imports
         // resolve through the same path.
         if (task == ModelTask.EMBEDDING) return activeEmbeddingRef
+        // Standalone speech choice (including explicit null when the
+        // last speech model is deleted) wins over preset/pack lookup
+        // while keeping backwards compatibility when unset.
+        if (task == ModelTask.SPEECH &&
+            prefs.getBoolean(KEY_ACTIVE_SPEECH_EXPLICIT, false)
+        ) {
+            return prefs.getString(KEY_ACTIVE_SPEECH, null)
+        }
         val config = activeConfigKey
         return if (config.startsWith("preset:")) {
             presetById(config.removePrefix("preset:"))?.refFor(task)
@@ -337,6 +357,11 @@ class ModelRegistry(context: Context) {
             if (prefs.getString(key, null) == customRef(fileName)) {
                 editor.remove(key)
             }
+        }
+        if (prefs.getBoolean(KEY_ACTIVE_SPEECH_EXPLICIT, false) &&
+            prefs.getString(KEY_ACTIVE_SPEECH, null) == customRef(fileName)
+        ) {
+            editor.remove(KEY_ACTIVE_SPEECH)
         }
         editor.commit()
         // A deleted custom file that was the active semantic model
@@ -466,6 +491,8 @@ class ModelRegistry(context: Context) {
         private const val KEY_PRESETS = "presets"
         private const val KEY_ACTIVE_CONFIG = "active_config"
         private const val KEY_ACTIVE_EMBEDDING = "active_embedding_ref"
+        private const val KEY_ACTIVE_SPEECH = "active_speech_ref"
+        private const val KEY_ACTIVE_SPEECH_EXPLICIT = "active_speech_explicit"
         private const val KEY_MIGRATED_V1 = "migrated_presets_v1"
         private const val KEY_OVERRIDE_TEXT = "override_text"
         private const val KEY_OVERRIDE_SPEECH = "override_speech"

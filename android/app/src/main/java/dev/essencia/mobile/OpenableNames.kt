@@ -23,3 +23,26 @@ internal fun openableDisplayName(context: Context, uri: Uri): String? = runCatch
         if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
     }
 }.getOrNull()
+
+/**
+ * The one shared SIZE lookup for picked URIs (model-import free-space
+ * precheck, 2026-12-24 audit): the first row's [OpenableColumns.SIZE],
+ * or null when absent/unreadable — failures degrade to "size unknown",
+ * never throw into the caller.
+ */
+internal fun openableSizeBytes(context: Context, uri: Uri): Long? = runCatching {
+    context.contentResolver.query(
+        uri,
+        arrayOf(OpenableColumns.SIZE),
+        null,
+        null,
+        null,
+    )?.use { cursor ->
+        val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+        if (index >= 0 && cursor.moveToFirst() && !cursor.isNull(index)) {
+            cursor.getLong(index)
+        } else {
+            null
+        }
+    }
+}.getOrNull()

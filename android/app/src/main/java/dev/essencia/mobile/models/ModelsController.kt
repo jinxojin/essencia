@@ -6,6 +6,7 @@ import android.content.IntentSender
 import android.net.Uri
 import android.provider.MediaStore
 import dev.essencia.mobile.openableDisplayName
+import dev.essencia.mobile.openableSizeBytes
 import dev.essencia.mobile.setup.formatBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -24,9 +25,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_mobile.TransportHandle
 
-/** Name of the dedicated preset carrying the active Whisper
- *  (speech) selection — the Speech card activates it internally. */
-internal const val SPEECH_PRESET_NAME = "Speech"
+/** Free-space headroom required above a download or import size. */
+internal const val STORAGE_HEADROOM_BYTES = 50_000_000L
+
+/** Returns true when [availableBytes] holds [declaredSizeBytes] plus
+ *  [headroomBytes], or when the provider did not report a size. */
+internal fun hasEnoughFreeSpace(
+    declaredSizeBytes: Long?,
+    availableBytes: Long,
+    headroomBytes: Long = STORAGE_HEADROOM_BYTES,
+): Boolean {
+    if (declaredSizeBytes == null || declaredSizeBytes < 0L) return true
+    return availableBytes - headroomBytes >= declaredSizeBytes
+}
 
 /** Whisper base catalog id queued by [ModelsController.installStandardTier]
  *  (ADR-0108 phase 3 onboarding entry point): the Lite pack's speech
@@ -413,6 +424,11 @@ class ModelsController(
                 "Unused"
             }
         }
+        if (custom.kind == CustomModelKind.WHISPER_BIN &&
+            state.value.activeSpeechRef == ref
+        ) {
+            return "Active speech model"
+        }
         val hits = state.value.presets.flatMap { preset ->
             ModelTask.entries.mapNotNull { task ->
                 if (preset.refFor(task) == ref) {
@@ -422,7 +438,11 @@ class ModelsController(
                 }
             }
         }
-        return if (hits.isEmpty()) "Not in any preset" else "In: ${hits.joinToString(", ")}"
+        return if (hits.isEmpty()) {
+            if (custom.kind == CustomModelKind.WHISPER_BIN) "Unused" else "Not in any preset"
+        } else {
+            "In: ${hits.joinToString(", ")}"
+        }
     }
 
     // -- State transitions ------------------------------------------------
@@ -706,36 +726,17 @@ class ModelsController(
         return "$base-$counter"
     }
 
-    /** Activate a Whisper model for transcription (Speech card) without
-      *  touching the active text/vision picks: a dedicated "Speech"
-      *  preset carries the speech ref plus copies of the current
-      *  text/vision slots. Speech changes never reset the text bench
-      *  (the rule keys on the text model only). */
+    /** Activate a Whisper model for transcription (Speech card) or
+      *  pass `null` to turn speech off, without mutating the active
+      *  pack/preset or text bench calibration. */
     fun useSpeechModel(ref: String?) {
-        val textRef = registry.slotRef(ModelTask.TEXT)
-        val visionRef = registry.slotRef(ModelTask.VISION)
-        val existing = registry.presets().firstOrNull { it.name == SPEECH_PRESET_NAME }
-        val presetId = if (existing != null) {
-            registry.updatePreset(
-                existing.copy(textRef = textRef, visionRef = visionRef, speechRef = ref),
-            )
-            existing.id
-        } else {
-            val preset = ModelPreset(
-                id = java.util.UUID.randomUUID().toString(),
-                name = SPEECH_PRESET_NAME,
-                textRef = textRef,
-                speechRef = ref,
-                visionRef = visionRef,
-            )
-            registry.addPreset(preset)
-            preset.id
-        }
-        registry.activatePreset(presetId)
+        registry.setActiveSpeechRef(ref)
         _state.update {
-            it.withConfigRefresh(
-                activeConfigKey = registry.activeConfigKey,
-                benchSummary = registry.benchSummary,
+            it.copy(
+                activeSpeechRef = ref,
+                activeSpeechModelName = ref?.let { r ->
+                    slotDisplayName(r, registry.customs())
+                },
             )
         }
         onActiveConfigChange()
@@ -780,7 +781,7 @@ class ModelsController(
      */
     fun startDownloads(queue: List<CatalogModel>, completionMessage: String?) {
         if (_state.value.downloadingId != null || _state.value.embeddingDownloading ||
-            queue.isEmpty()
+            _state.value.litertDownloading || queue.isEmpty()
         ) {
             return
         }
@@ -864,7 +865,11 @@ class ModelsController(
       *  sequential callers ([installStandardTier]) can join it, or
       *  null when a bundle download is already running. */
     fun downloadLitertBuiltin(): Job? {
-        if (_state.value.litertDownloading || _state.value.embeddingDownloading) return null
+        if (_state.value.litertDownloading || _state.value.embeddingDownloading ||
+            _state.value.downloadingId != null
+        ) {
+            return null
+        }
         cancelFlag.set(false)
         _state.update { it.copy(litertDownloading = true, litertProgress = 0f) }
         val modelFile = LiteRtPreset.modelFile(modelsDir)
@@ -1163,13 +1168,19 @@ class ModelsController(
                 }
                 when (prompt.missingPart) {
                     GgufPart.VISION -> {
-                        if (imported.kind != CustomModelKind.GGUF_VISION) {
+                        // Legacy unprobed GGUF serves text+vision
+                        // (pre-probe imports, ModelImport doc): it may
+                        // pair as the projector half (2026-12-24 audit).
+                        if (imported.kind != CustomModelKind.GGUF_VISION &&
+                            imported.kind != CustomModelKind.GGUF
+                        ) {
                             throw ModelDownloadException(companionMismatch(imported, vision = true))
                         }
                         registry.addCustom(imported)
                         _state.update { it.copy(customs = registry.customs()) }
                         val textRef = ModelRegistry.customRef(prompt.imported.fileName)
                         val visionRef = ModelRegistry.customRef(imported.fileName)
+                        val previousKey = state.value.activeTextModelKey
                         val existing = registry.presets().firstOrNull {
                             it.textRef == textRef
                         }
@@ -1197,6 +1208,10 @@ class ModelsController(
                             appContext,
                             prompt.imported.fileName,
                         )
+                        // Bench-reset rule parity with the TEXT arm
+                        // (2026-12-24 audit): a real pairing switch
+                        // clears the old calibration, a no-op keeps it.
+                        resetBenchCalibrationIfNeeded(previousKey, "preset:$presetId")
                         _state.update {
                             it.withConfigRefresh(
                                 activeConfigKey = registry.activeConfigKey,
@@ -1321,6 +1336,12 @@ class ModelsController(
     ): Pair<CustomModel, Boolean> {
         customDir.mkdirs()
         val displayName = openableDisplayName(appContext, uri) ?: "model"
+        // Pre-copy guard (2026-12-24 audit): declared size against the
+        // target's free space, extension against the first magic bytes —
+        // a bad pick never streams into internal storage. The size
+        // lookup degrades to "unknown" when the provider reports none.
+        val declaredSize = openableSizeBytes(appContext, uri)
+        val availableBytes = ModelsDiskProbe.availableStorageBytes(customDir)
         var fileName = ModelImport.safeFileName(displayName)
         var target = File(customDir, fileName)
         var counter = 2
@@ -1332,7 +1353,24 @@ class ModelsController(
         onTarget(target)
         val input = appContext.contentResolver.openInputStream(uri)
             ?: throw ModelDownloadException("could not open selected file")
-        input.use { stream -> target.outputStream().use { stream.copyTo(it) } }
+        input.use { stream ->
+            // Header read + prefix-preserving copy (2026-12-25 review
+            // fix): read up to 4 magic bytes (SAF short-read safe),
+            // precheck them, then write those exact bytes to the target
+            // before streaming the rest — the imported file keeps every
+            // byte. A rejected pick writes nothing at all.
+            val header = ModelImport.readHeader(stream)
+            val rejection = ModelImport.precheckPick(
+                fileName = displayName,
+                declaredSizeBytes = declaredSize,
+                availableBytes = availableBytes,
+                header = header,
+            )
+            if (rejection != null) throw ModelDownloadException(rejection)
+            target.outputStream().use { out ->
+                ModelImport.writeHeaderAndCopy(header, stream, out)
+            }
+        }
         val header = target.inputStream().use { stream ->
             // 16 MiB window: magic check needs 4 bytes, the GGUF
             // text/projector/semantic probe needs the header
@@ -1421,7 +1459,14 @@ class ModelsController(
                             "Only .litertlm files can be imported here.",
                         )
                     }
-                    LiteRtPreset.storageDir(modelsDir).mkdirs()
+                    val litertDir = LiteRtPreset.storageDir(modelsDir)
+                    val declaredSize = openableSizeBytes(appContext, uri)
+                    val availableBytes = ModelsDiskProbe.availableStorageBytes(litertDir)
+                    if (!hasEnoughFreeSpace(declaredSize, availableBytes)) {
+                        throw ModelDownloadException(
+                            "Not enough free space on this phone for $displayName.",
+                        )
+                    }
                     val dest = LiteRtImport.uniqueImportFile(modelsDir, displayName)
                     target = dest
                     val input = appContext.contentResolver.openInputStream(uri)
@@ -1541,11 +1586,25 @@ class ModelsController(
 
     /** Remove an imported `.litertlm` bundle (built-in file untouched;
       *  the store reverts the selection when the removed file was
-      *  active). */
+      *  active). The controller follows that revert: the active key,
+      *  bench calibration, and resident engine stay honest
+      *  (2026-12-24 audit). */
     fun removeLitertImport(fileName: String) {
         scope.launch {
-            val removed = withContext(ioDispatcher) {
-                EngineConfigStore.removeImportedLiteRt(appContext, modelsDir, fileName)
+            val previousKey = state.value.activeTextModelKey
+            var removed = false
+            val newKey = withContext(ioDispatcher) {
+                removed = EngineConfigStore.removeImportedLiteRt(appContext, modelsDir, fileName)
+                if (removed) currentTextModelKey() else previousKey
+            }
+            // Active-selection revert (2026-12-24 audit): follow the
+            // store's built-in fallback, reset the bench calibration on
+            // a real change, and drop the resident engine so the
+            // deleted bundle never keeps serving.
+            if (removed && newKey != previousKey) {
+                resetBenchCalibrationIfNeeded(previousKey, newKey)
+                _state.update { it.copy(activeTextModelKey = newKey) }
+                onActiveConfigChange()
             }
             setMessage(
                 if (removed) "Removed $fileName." else "Could not remove $fileName.",

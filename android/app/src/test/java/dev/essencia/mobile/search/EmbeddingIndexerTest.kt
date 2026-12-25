@@ -12,6 +12,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.EmbedInputFfi
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * JVM coverage for the ADR-0109 phase 3 indexer seams: the background
@@ -50,12 +52,16 @@ class EmbeddingIndexerTest {
     )
 
     /** In-memory [EmbeddingIndexBackend]: serves scripted staleness
-     *  batches and records every call for assertions. */
+     *  batches and records every call for assertions. [onEmbed] runs
+     *  inside every [embedText] call so a test can flip the active
+     *  semantic model mid-embed (the 2026-12-24 race). */
     private inner class FakeBackend(
         private var inputsRemaining: Int = 0,
         private val embedFails: Boolean = false,
+        private val onEmbed: (() -> Unit)? = null,
     ) : EmbeddingIndexBackend {
         val upserts = mutableListOf<Triple<String, String, String>>()
+        val listModelIds = mutableListOf<String>()
         var listCalls = 0
         var ftsCalls = 0
         var hybridCalls = 0
@@ -66,6 +72,7 @@ class EmbeddingIndexerTest {
 
         override fun listEmbedInputs(modelId: String, limit: UInt): List<EmbedInputFfi> {
             listCalls++
+            listModelIds += modelId
             val batch = (1..inputsRemaining.coerceAtMost(limit.toInt())).map { index ->
                 EmbedInputFfi(
                     captureId = "cap-$index",
@@ -105,6 +112,7 @@ class EmbeddingIndexerTest {
         override fun embedText(isQuery: Boolean, text: String): List<Float> {
             if (embedFails) throw IllegalStateException("embedding engine unavailable")
             embedCalls++
+            onEmbed?.invoke()
             return listOf(0.25f, 0.75f)
         }
     }
@@ -115,6 +123,7 @@ class EmbeddingIndexerTest {
         installed: Boolean = true,
         processing: Boolean = false,
         recording: Boolean = false,
+        activeModel: () -> String = { "builtin-e5" },
     ) = EmbeddingIndexer(
         scope = scope,
         backend = backend,
@@ -128,6 +137,7 @@ class EmbeddingIndexerTest {
         ioDispatcher = Dispatchers.Default,
         // Long idle window: these tests never wait for the 45 s timer.
         idleUnloadDelayMs = 60_000L,
+        activeModelId = activeModel,
     )
 
     // -- canRunBackgroundIndex gating ------------------------------------
@@ -263,6 +273,27 @@ class EmbeddingIndexerTest {
         }
     }
 
+    @Test
+    fun searchFallsBackToFTSAcrossAMidEmbedModelSwitch() {
+        runBlocking {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.Default + job)
+            var activeRef = "model-a"
+            val backend = FakeBackend { activeRef = "model-b" }
+            val indexer = testIndexer(scope, backend, activeModel = { activeRef })
+            val results = indexer.searchHybridOrFts("hello", 100u)
+            assertEquals(listOf("cap-fts"), results.map { it.id })
+            assertEquals(1, backend.embedCalls)
+            assertEquals(1, backend.ftsCalls)
+            assertEquals(0, backend.hybridCalls)
+            assertEquals(0, indexer.queryCache.size)
+            assertNull(indexer.queryCache.get("model-a", "hello"))
+            assertNull(indexer.queryCache.get("model-b", "hello"))
+            indexer.dispose()
+            job.cancel()
+        }
+    }
+
     // -- EmbeddingIndexer: backfill loop -----------------------------------
 
     @Test
@@ -304,6 +335,65 @@ class EmbeddingIndexerTest {
             assertEquals(0, backend.embedCalls)
             job.cancel()
         }
+    }
+
+    // -- EmbeddingIndexer: model-switch race + cancellation (2026-12-24) --
+
+    @Test
+    fun backfillNeverUpsertsAcrossAMidBurstModelSwitch() {
+        runBlocking {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.Default + job)
+            var activeRef = "model-a"
+            // The switch lands inside the first embedText call.
+            val backend = FakeBackend(inputsRemaining = 4) { activeRef = "model-b" }
+            val indexer = testIndexer(scope, backend, activeModel = { activeRef })
+            indexer.runBackfill()
+            // The staleness query and every upsert carry the pinned
+            // batch id: the burst stops at the post-embed re-check, so
+            // not one model-b row exists and no second batch is read.
+            assertEquals(listOf("model-a"), backend.listModelIds)
+            assertEquals(1, backend.listCalls)
+            assertEquals(1, backend.embedCalls)
+            assertTrue(
+                "no upsert may carry the new model's id: ${backend.upserts}",
+                backend.upserts.all { it.second == "model-a" },
+            )
+            assertTrue(
+                "the post-embed re-check must stop the burst: ${backend.upserts}",
+                backend.upserts.isEmpty(),
+            )
+            indexer.dispose()
+            job.cancel()
+        }
+    }
+
+    @Test
+    fun cancelBackfillStopsAnInFlightBurst() {
+        val job = Job()
+        val scope = CoroutineScope(Dispatchers.Default + job)
+        val reachedEmbed = CountDownLatch(1)
+        val releaseEmbed = CountDownLatch(1)
+        val backend = FakeBackend(inputsRemaining = 50) {
+            reachedEmbed.countDown()
+            releaseEmbed.await()
+        }
+        val indexer = testIndexer(scope, backend)
+        indexer.maybeBackfill()
+        assertTrue("the burst reached its first embed", reachedEmbed.await(5, TimeUnit.SECONDS))
+        indexer.cancelBackfill()
+        // The cancelled burst stops at its next suspension point: the
+        // 50-row queue never drains. An uncancelled burst would run all
+        // 50 fast embeds well under 2 s, so the window also catches a
+        // broken cancelBackfill instead of passing on an early read.
+        releaseEmbed.countDown()
+        val deadline = System.currentTimeMillis() + 2_000
+        while (backend.upserts.size < 10 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50)
+        }
+        assertTrue("cancelBackfill must stop the in-flight burst", backend.upserts.size < 10)
+        indexer.dispose()
+        job.cancel()
     }
 
     @Test

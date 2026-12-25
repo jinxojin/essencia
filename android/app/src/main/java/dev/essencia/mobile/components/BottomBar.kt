@@ -89,8 +89,10 @@ enum class EssenciaDestination(val label: String, val icon: UiIcon) {
  *  locked unit. Everywhere else (all other tabs, all other text entry)
  *  the dock stays pinned and ignores the IME, exactly as before. The
  *  scaffold owns the query: this composable only renders/edits it via
- *  [onSearchQueryChange]; [onCloseSearch] concludes search (the
- *  scaffold restores the tab row and clears the query).
+ *  [onSearchQueryChange]; the dock's back arrow calls [onCloseSearch]
+ *  in both Find and Ask modes (the scaffold closes the dock back to
+ *  the tab row and clears the query; the Ask mode itself is the
+ *  switcher's, not this dock's).
  *
  *  Ask Vault mode (ADR-0109 §5, phase 5): [askMode] is owned by the
  *  scaffold's floating [SearchModeSwitcher] (the Search tab's two-pill

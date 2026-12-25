@@ -46,9 +46,15 @@ object AppIconManager {
     fun currentAppIcon(context: Context): AppIcon =
         resolveAppIcon { icon -> isAliasEnabled(context, icon) }
 
-    /** Switch to [target]: no-op when it is already current. */
+    /** Switch to [target]: no-op only when [target] is current and no
+      *  other alias is enabled (2026-12-24 audit: enum-order resolution
+      *  alone could leave a stale extra icon enabled next to the
+      *  target, so the others are always disabled on a real switch). */
     fun applyAppIcon(context: Context, target: AppIcon) {
-        if (currentAppIcon(context) == target) return
+        val othersEnabled = AppIcon.entries.any {
+            it != target && isAliasEnabled(context, it)
+        }
+        if (currentAppIcon(context) == target && !othersEnabled) return
         applyOrder(target).forEach { (icon, state) ->
             context.packageManager.setComponentEnabledSetting(
                 ComponentName(context.packageName, icon.aliasClassName),

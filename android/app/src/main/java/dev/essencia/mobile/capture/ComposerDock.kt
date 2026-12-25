@@ -193,6 +193,13 @@ internal fun VoiceComposer(
     onRecorderReady: (VoiceRecorder) -> Unit,
     onFinish: () -> Unit,
     onSwitchToText: () -> Unit,
+    // True while this slot is the composer's live voice mode
+    // (2026-12-24 audit): the send/mode buttons read the parent's live
+    // mode, never a latched flag. AnimatedContent re-enters the exiting
+    // Voice slot on a rapid Voice->Text->Voice toggle and reuses its
+    // state; a latched "switchingToText" stayed true on re-entry and
+    // left the composer stuck with every button disabled.
+    isActiveSlot: () -> Boolean,
     onSave: (File, Long, (Boolean) -> Unit) -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -209,12 +216,11 @@ internal fun VoiceComposer(
     var submitted by remember { mutableStateOf(false) }
     var saveSucceeded by remember { mutableStateOf(false) }
     var recordingFile by remember { mutableStateOf<File?>(null) }
-    // Set the moment the keyboard toggle is tapped (2026-12-24
-    // micro-interactions handout): the mode cross-glide keeps this
-    // composer composed ~110ms while it fades out, and the send/mode
-    // buttons disable instantly so a rapid tap during the crossfade
-    // can never submit a discarded recording.
-    var switchingToText by remember { mutableStateOf(false) }
+    // The 2026-12-24 audit removed the latched `switchingToText` flag:
+    // the send/mode buttons now read [isActiveSlot] (the parent's live
+    // mode), which disarms them the moment the mode flips to text and
+    // re-arms them when AnimatedContent re-enters this slot — a latch
+    // survived the re-entry and stuck every button disabled.
     // Set when this composer leaves composition. A background
     // start() that lands after dispose raced the dispose-stop (the
     // recorder lock makes stop() and start() atomic but cannot order
@@ -288,11 +294,15 @@ internal fun VoiceComposer(
     }
 
     // Background-start landing (see startRecording): if the composer
-    // already disposed, this start won the race against the
-    // dispose-stop — undo it (stop + delete) instead of recording
-    // live over the next mode.
+    // already disposed or left the active slot, this start won the race
+    // against the stop — undo it (stop + delete) and reset local meter
+    // state instead of recording live over the next mode.
     fun handleStarted(file: File) {
-        if (disposed.get()) {
+        if (disposed.get() || !isActiveSlot()) {
+            recording = false
+            recordingFile = null
+            elapsedMs = 0L
+            level = 0f
             discardStartedRecording(recorder, file)
         } else {
             onRecordingStarted(file)
@@ -307,10 +317,44 @@ internal fun VoiceComposer(
         onSwitchToText()
     }
 
+    // Leaving voice mode discards the recording (ADR-0042) — the stop
+    // must not wait for the exit slide's dispose (2026-12-24 audit):
+    // a rapid Voice->Text->Voice toggle re-enters this composer
+    // WITHOUT dispose, so the discard runs here and re-arms the mic
+    // only when the slot is live again. Stop, delete, and the
+    // conditional restart share one coroutine: no start/stop ordering
+    // race on re-entry. A real exit still lands the dispose-stop
+    // (idempotent) for anything this coroutine had not finished.
+    // The restart guard (2026-12-25 review fix): only a live,
+    // non-denied, non-disposed slot with the mic permission granted
+    // may re-arm — a denied or disposed composer would orphan the
+    // recording or fail silently. The discard also resets the meter
+    // readouts so the next recording starts from a clean state.
+    fun discardRecordingForModeSwitch() {
+        val discardFile = recordingFile
+        val wasSaved = saveSucceeded
+        recordingFile = null
+        recording = false
+        elapsedMs = 0L
+        level = 0f
+        scope.launch {
+            withContext(Dispatchers.IO) { runCatching { recorder.stop() } }
+            deleteUnsubmittedRecording(discardFile, wasSaved)
+            val micGranted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (isActiveSlot() && !denied && !disposed.get() && micGranted) {
+                startRecording(context, recorder, ::handleStarted, onFailed = ::handleStartFailed)
+            }
+        }
+    }
+
     val hasRegistryOwner = LocalActivityResultRegistryOwner.current != null
     val requestMicPermission = rememberMicPermissionRequester(
         hasRegistryOwner = hasRegistryOwner,
     ) { granted ->
+        if (disposed.get() || !isActiveSlot()) return@rememberMicPermissionRequester
         if (granted) {
             startRecording(
                 context,
@@ -384,11 +428,11 @@ internal fun VoiceComposer(
             ComposerModeToggle(
                 icon = UiIcon.Keyboard,
                 description = "Text input",
-                enabled = !switchingToText,
+                enabled = isActiveSlot(),
                 tint = colors.essentialYellowInk,
                 onClick = {
-                    switchingToText = true
                     onSwitchToText()
+                    discardRecordingForModeSwitch()
                 },
             )
             Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
@@ -409,11 +453,11 @@ internal fun VoiceComposer(
             ComposerModeToggle(
                 icon = UiIcon.Keyboard,
                 description = "Text input",
-                enabled = !saving && !switchingToText,
+                enabled = !saving && isActiveSlot(),
                 tint = colors.essentialYellowInk,
                 onClick = {
-                    switchingToText = true
                     onSwitchToText()
+                    discardRecordingForModeSwitch()
                 },
             )
             Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
@@ -446,7 +490,7 @@ internal fun VoiceComposer(
             // entries submit through the same path on key-lift
             // (ADR-0065) — the button stays as the fallback.
             ComposerSendButton(
-                enabled = recording && !saving && !switchingToText,
+                enabled = recording && !saving && isActiveSlot(),
                 // Arrow snaps to the checkmark the moment the save is
                 // committed (2026-12-24 micro-interactions handout).
                 submitted = submitted || saving,

@@ -1,10 +1,15 @@
 package dev.essencia.mobile.models
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -312,5 +317,169 @@ class ModelImportTest {
         assertTrue(ModelImport.kindSupportsTask(CustomModelKind.GGUF, ModelTask.VISION))
         assertTrue(ModelImport.kindSupportsTask(CustomModelKind.WHISPER_BIN, ModelTask.SPEECH))
         assertFalse(ModelImport.kindSupportsTask(CustomModelKind.WHISPER_BIN, ModelTask.TEXT))
+    }
+
+    // -- precheckPick (2026-12-24 audit): the pre-copy guard ---------
+
+    @Test
+    fun precheckRejectsDeclaredSizeAboveFreeSpace() {
+        val error = ModelImport.precheckPick(
+            fileName = "model.gguf",
+            declaredSizeBytes = 5_000_000_000L,
+            availableBytes = 1_000_000_000L,
+            header = "GGUF".toByteArray(),
+        )
+        assertNotNull(error)
+        assertTrue("error names the failed action: $error", error!!.contains("Import failed"))
+        assertTrue("error gives the next action: $error", error.lowercase().contains("free up space"))
+    }
+
+    @Test
+    fun precheckPassesWhenSizeUnknownOrFitsWithHeadroom() {
+        assertNull(
+            ModelImport.precheckPick("model.gguf", null, 0L, "GGUF".toByteArray()),
+        )
+        assertNull(
+            ModelImport.precheckPick(
+                "model.gguf",
+                500L,
+                1_000L + STORAGE_HEADROOM_BYTES,
+                "GGUF".toByteArray(),
+            ),
+        )
+        // Exactly at the free-space + headroom bound passes.
+        assertNull(
+            ModelImport.precheckPick(
+                "model.gguf",
+                1_000L,
+                1_000L + STORAGE_HEADROOM_BYTES,
+                "GGUF".toByteArray(),
+            ),
+        )
+    }
+
+    @Test
+    fun precheckRejectsSizeInsideHeadroomOrOverflow() {
+        val insideHeadroom = ModelImport.precheckPick(
+            fileName = "model.gguf",
+            declaredSizeBytes = 1_000L,
+            availableBytes = 1_000L + STORAGE_HEADROOM_BYTES - 1L,
+            header = "GGUF".toByteArray(),
+        )
+        assertNotNull(insideHeadroom)
+        assertTrue(insideHeadroom!!.contains("Import failed"))
+
+        val overflow = ModelImport.precheckPick(
+            fileName = "model.gguf",
+            declaredSizeBytes = Long.MAX_VALUE,
+            availableBytes = 1_000_000_000L,
+            header = "GGUF".toByteArray(),
+        )
+        assertNotNull(overflow)
+        assertTrue(overflow!!.contains("Import failed"))
+    }
+
+    @Test
+    fun precheckRejectsExtensionMagicMismatch() {
+        // .gguf without the GGUF magic.
+        assertNotNull(
+            ModelImport.precheckPick("model.gguf", null, 0L, "nope".toByteArray()),
+        )
+        // .bin without the ggml magic (either byte order fails).
+        assertNotNull(
+            ModelImport.precheckPick("voice.bin", null, 0L, "GGUF".toByteArray()),
+        )
+        // A tiny .gguf file (short header) cannot carry the magic.
+        assertNotNull(
+            ModelImport.precheckPick("model.gguf", null, 0L, byteArrayOf('G'.code.toByte())),
+        )
+    }
+
+    @Test
+    fun precheckPassesMatchingExtensionAndMagic() {
+        assertNull(
+            ModelImport.precheckPick("model.gguf", null, 0L, "GGUF".toByteArray()),
+        )
+        // Little-endian ggml (6c 6d 67 67).
+        assertNull(
+            ModelImport.precheckPick("voice.bin", null, 0L, byteArrayOf(0x6c, 0x6d, 0x67, 0x67)),
+        )
+        // ASCII-order ggml.
+        assertNull(
+            ModelImport.precheckPick("voice.bin", null, 0L, "ggml".toByteArray()),
+        )
+        // Unknown extension keeps the post-copy magic detection.
+        assertNull(ModelImport.precheckPick("model", null, 0L, byteArrayOf()))
+        assertNull(ModelImport.precheckPick("notes.txt", null, 0L, "junk".toByteArray()))
+    }
+
+    // -- readHeader + writeHeaderAndCopy (2026-12-25 review fix) ------
+
+    /** A stream that hands out at most [perRead] bytes per read call,
+     *  the short-read behaviour SAF ContentProvider streams show. */
+    private class ShortReadInputStream(
+        private val data: ByteArray,
+        private val perRead: Int,
+    ) : InputStream() {
+        private var offset = 0
+        override fun read(): Int =
+            if (offset < data.size) data[offset++].toInt() and 0xFF else -1
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (offset >= data.size) return -1
+            val n = minOf(len, perRead, data.size - offset)
+            data.copyInto(b, off, offset, offset + n)
+            offset += n
+            return n
+        }
+    }
+
+    @Test
+    fun headerReadAndCopyPreserveEveryByte() {
+        val payload = "GGUF".toByteArray() + ByteArray(64) { (it % 251).toByte() }
+        // One stream, as copyAndProbeCustom wires it: readHeader consumes
+        // the magic, writeHeaderAndCopy writes those bytes then the rest.
+        val stream = ByteArrayInputStream(payload)
+        val header = ModelImport.readHeader(stream)
+        assertArrayEquals("GGUF".toByteArray(), header)
+        val out = ByteArrayOutputStream()
+        ModelImport.writeHeaderAndCopy(header, stream, out)
+        assertArrayEquals(
+            "the copied file must keep the magic bytes and every body byte",
+            payload,
+            out.toByteArray(),
+        )
+    }
+
+    @Test
+    fun shortReadsStillYieldTheFullMagicHeader() {
+        val payload = "ggml".toByteArray() + ByteArray(32) { (it % 127).toByte() }
+        // One byte per read: the loop must accumulate all 4.
+        val stream = ShortReadInputStream(payload, perRead = 1)
+        val header = ModelImport.readHeader(stream)
+        assertArrayEquals("ggml".toByteArray(), header)
+        assertTrue(ModelImport.isWhisperBin(header))
+        val out = ByteArrayOutputStream()
+        ModelImport.writeHeaderAndCopy(header, stream, out)
+        assertArrayEquals(payload, out.toByteArray())
+    }
+
+    @Test
+    fun emptyStreamYieldsEmptyHeaderAndCopiesNothing() {
+        val header = ModelImport.readHeader(ByteArrayInputStream(ByteArray(0)))
+        assertEquals(0, header.size)
+        val out = ByteArrayOutputStream()
+        ModelImport.writeHeaderAndCopy(header, ByteArrayInputStream(ByteArray(0)), out)
+        assertEquals(0, out.size())
+    }
+
+    @Test
+    fun tinyStreamKeepsExactlyWhatItHad() {
+        val payload = byteArrayOf(0x47, 0x48) // "GH" — fewer than 4 bytes
+        val stream = ByteArrayInputStream(payload)
+        val header = ModelImport.readHeader(stream)
+        assertArrayEquals(payload, header)
+        val out = ByteArrayOutputStream()
+        ModelImport.writeHeaderAndCopy(header, stream, out)
+        assertArrayEquals(payload, out.toByteArray())
     }
 }

@@ -180,6 +180,28 @@ class EssenciaActivity : ComponentActivity() {
                         onIconPackChange = { pack ->
                             iconPackState.value = pack
                             themePrefs.edit().putString("icon_pack", pack.prefValue).apply()
+                            // Icon-pack switch (2026-12-24 audit): a posted
+                            // notification keeps the glyph it was built
+                            // with — re-post the capture notification only
+                            // when enabled, and refresh the Local API
+                            // notification only while the service runs.
+                            if (dev.essencia.mobile.essentialkey.CaptureAccessibles
+                                    .notificationEnabled(this@EssenciaActivity)
+                            ) {
+                                dev.essencia.mobile.capture.CaptureNotification.show(this@EssenciaActivity)
+                            }
+                            if (dev.essencia.mobile.localapi.LocalApiStateHolder.status.value.running) {
+                                runCatching {
+                                    startService(
+                                        android.content.Intent(
+                                            this@EssenciaActivity,
+                                            dev.essencia.mobile.localapi.LocalApiService::class.java,
+                                        ).setAction(
+                                            dev.essencia.mobile.localapi.LocalApiService.ACTION_REFRESH_NOTIFICATION,
+                                        ),
+                                    )
+                                }
+                            }
                         },
                     )
                 }

@@ -38,6 +38,11 @@ internal fun ModelSheets(
                 }
             }
         }
+        // Active semantic warning (2026-12-24 audit): the embedding
+        // slot is not a preset slot, so usedBy never lists it — say
+        // so before the removal.
+        val activeSemantic = state.activeEmbeddingRef == ref
+        val activeSpeech = state.activeSpeechRef == ref
         EssenciaModalSheet(onDismiss = { controller.requestDeleteCustom(null) }) {
             Text(
                 "Remove model?",
@@ -53,6 +58,18 @@ internal fun ModelSheets(
                     } else {
                         " It is used in ${usedBy.joinToString(", ")}. " +
                             "Those slots will be cleared."
+                    } +
+                    if (activeSemantic) {
+                        " This file is the active semantic model. " +
+                            "Search falls back to plain text after removal."
+                    } else {
+                        ""
+                    } +
+                    if (activeSpeech && usedBy.none { it.contains("(speech)") }) {
+                        " This file is the active speech model. " +
+                            "Voice transcription turns off until you pick another speech model."
+                    } else {
+                        ""
                     } +
                     " Remove from app keeps your downloaded file. " +
                     "Delete from phone also deletes that download.",

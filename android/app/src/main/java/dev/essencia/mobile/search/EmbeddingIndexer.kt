@@ -229,6 +229,14 @@ class EmbeddingIndexer(
         backfillJob = scope.launch { runBackfill() }
     }
 
+    /** Stops an in-flight backfill burst (2026-12-24 audit): a semantic
+     *  model switch or delete must not keep landing the old model's
+     *  vectors. The next trigger (resume, save, refresh) re-arms the
+     *  burst against the active model. */
+    fun cancelBackfill() {
+        backfillJob?.cancel()
+    }
+
     /**
      * One backfill pass: release the competing engines, then embed in
      * batches of [batchSize] via the core's `listEmbedInputs` payloads,
@@ -245,9 +253,12 @@ class EmbeddingIndexer(
                 val batchModelId = modelId
                 // Check SQLite staleness BEFORE releasing the resident
                 // LLM (ADR-0011): an already-fresh index must never evict
-                // a warm capture engine on resume or note refresh.
+                // a warm capture engine on resume or note refresh. The
+                // staleness query pins [batchModelId] (2026-12-24 audit):
+                // the batch rows and their upserts must all carry the one
+                // id pinned above.
                 val inputs = withContext(ioDispatcher) {
-                    backend.listEmbedInputs(modelId, batchSize)
+                    backend.listEmbedInputs(batchModelId, batchSize)
                 }
                 if (inputs.isEmpty()) break
                 if (!didWork) {
@@ -264,6 +275,11 @@ class EmbeddingIndexer(
                     val vector = withContext(ioDispatcher) {
                         backend.embedText(isQuery = false, text = input.text)
                     }
+                    // Re-check after the engine call (2026-12-24 audit):
+                    // a semantic switch landing mid-embed must never
+                    // upsert this batch's vectors under the new model's
+                    // id.
+                    if (modelId != batchModelId) return
                     withContext(ioDispatcher) {
                         backend.upsertCaptureEmbedding(
                             captureId = input.captureId,
@@ -306,7 +322,8 @@ class EmbeddingIndexer(
         if (!isModelInstalled() || !searchIdle) {
             return withContext(ioDispatcher) { backend.ftsSearch(trimmed, limit) }
         }
-        val cached = queryCache.get(modelId, trimmed)
+        val queryModelId = modelId
+        val cached = queryCache.get(queryModelId, trimmed)
         val vector = if (cached != null) {
             cached
         } else {
@@ -319,13 +336,18 @@ class EmbeddingIndexer(
                 backend.ftsSearch(trimmed, limit)
             }
             engineResident = true
-            queryCache.put(modelId, trimmed, computed)
             scheduleIdleUnload()
+            if (modelId != queryModelId) {
+                return withContext(ioDispatcher) {
+                    backend.ftsSearch(trimmed, limit)
+                }
+            }
+            queryCache.put(queryModelId, trimmed, computed)
             computed
         }
         val hybrid = runCatching {
             withContext(ioDispatcher) {
-                backend.hybridSearch(trimmed, vector, modelId, limit)
+                backend.hybridSearch(trimmed, vector, queryModelId, limit)
             }
         }.getOrNull() ?: return withContext(ioDispatcher) {
             backend.ftsSearch(trimmed, limit)

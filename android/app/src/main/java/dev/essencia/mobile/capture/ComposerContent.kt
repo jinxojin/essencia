@@ -250,6 +250,10 @@ internal fun ComposerContent(
         dockEntryReady = true
     }
     var exiting by remember { mutableStateOf(false) }
+    // True when the only thing "submitted" was an empty no-image
+    // dismiss (2026-12-24 audit): the send button must never flash its
+    // checkmark for a send that saved nothing.
+    var emptyDismiss by remember { mutableStateOf(false) }
     // Three-layer parallel exit (ADR-0051 amendment, 2026-12-21):
     // dock glides out 0–200ms, shrunk image slides right 55–285ms,
     // stationary black backdrop fades 115–285ms. The coroutineScope
@@ -606,10 +610,12 @@ internal fun ComposerContent(
             // handout): a fast directional 16dp glide inside the locked
             // 56dp row — both modes are exact 56dp rows (ADR-0047), so
             // SizeTransform(clip = false) keeps the dock height locked.
-            // The outgoing VoiceComposer stays composed ~110ms while it
-            // fades; its switchingToText flag disarms the send/mode
-            // buttons instantly, so a rapid tap during the crossfade can
-            // never submit a discarded recording.
+            // The outgoing VoiceComposer stays composed ~160ms while it
+            // slides out; its buttons read [isActiveSlot] (the parent's
+            // live mode), so they disarm the instant the mode flips to
+            // text and re-arm when AnimatedContent re-enters the slot
+            // (2026-12-24 audit) — a rapid tap can never submit a
+            // discarded recording, and a re-entry never sticks.
             AnimatedContent(
                 targetState = composerMode == CaptureComposerActivity.MODE_VOICE,
                 transitionSpec = {
@@ -664,6 +670,9 @@ internal fun ComposerContent(
                         }
                     },
                     onSwitchToText = { composerMode = CaptureComposerActivity.MODE_TEXT },
+                    // Live mode read (2026-12-24 audit): the slot's
+                    // buttons follow the parent mode, never a latch.
+                    isActiveSlot = { composerMode == CaptureComposerActivity.MODE_VOICE },
                     onSave = { file, durationMs, done ->
                         // Frame-1 exit (ADR-0051 amendment,
                         // 2026-12-21): done(true) flips the dock's
@@ -738,7 +747,9 @@ internal fun ComposerContent(
                         // No-screenshot entry with nothing
                         // typed (widget, ADR-0097): there
                         // is no screenshot to save either,
-                        // so send just dismisses.
+                        // so send just dismisses — no
+                        // checkmark flash (2026-12-24 audit).
+                        emptyDismiss = true
                         exiting = true
                         return
                     }
@@ -857,7 +868,9 @@ internal fun ComposerContent(
                         // — submitTextDraft flips exiting/busy
                         // synchronously for the icon tap and IME
                         // Send/Done alike; zero added exit delay.
-                        submitted = exiting,
+                        // An empty no-image dismiss saved nothing, so
+                        // it never shows the checkmark (2026-12-24 audit).
+                        submitted = exiting && !emptyDismiss,
                         onClick = { submitTextDraft() },
                     )
                 }

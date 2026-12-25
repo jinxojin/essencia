@@ -775,12 +775,19 @@ private fun ManageModelFilesCard(
     val litePack = ModelCatalog.PACKS.first { it.id == "lite" }
     val liteTextModels = litePack.models.filter { it.task != ModelTask.SPEECH }
     // Text+projector bytes only (2026-12-23 audit): Whisper stays in
-    // the Speech card's accounting.
+    // the Speech card's accounting. "Installed" means the whole Lite
+    // pack (2026-12-24 audit): one model installed must not read as
+    // the pack being installed — [LocalAiPickerSheets] TextModelPickerSheet
+    // already uses `all` for the same pack.
+    val liteInstalledModels = liteTextModels.filter { it.id in state.installedIds }
     val liteSize = liteTextModels.sumOf { it.sizeBytes }
-    val liteInstalled = liteTextModels.any { it.id in state.installedIds }
+    val liteInstalled = liteTextModels.isNotEmpty() &&
+        liteInstalledModels.size == liteTextModels.size
+    val litePartial = liteInstalledModels.isNotEmpty() && !liteInstalled
+    val liteInstalledSize = liteInstalledModels.sumOf { it.sizeBytes }
     val installedSpeech = speechOptions(state)
         .filter { it.installed && it.catalogModel != null }
-    val installedCount = (if (liteInstalled) 1 else 0) +
+    val installedCount = (if (liteInstalled || litePartial) 1 else 0) +
         (if (state.litertBuiltinInstalled) 1 else 0) +
         installedSpeech.size +
         (if (state.embeddingBuiltinInstalled) 1 else 0) +
@@ -836,22 +843,44 @@ private fun ManageModelFilesCard(
                 )
             }
             // 1. Lite tier (text + projector files; Whisper stays).
-            if (liteInstalled) {
+            // Partial installs stay visible here so orphan files can
+            // be deleted cleanly instead of being trapped on disk.
+            if (liteInstalled || litePartial) {
+                val displayedSize = if (liteInstalled) liteSize else liteInstalledSize
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 EssenciaDivider()
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 ManagedModelFileRow(
-                    name = "Qwen3.5 0.8B Q6_K",
-                    meta = "LITE · ${formatModelSize(liteSize)} · llama.cpp",
-                    deleteDescription = "Delete Lite",
+                    name = if (liteInstalled) {
+                        "Qwen3.5 0.8B Q6_K"
+                    } else {
+                        "Lite (incomplete)"
+                    },
+                    meta = "LITE · ${formatModelSize(displayedSize)} · llama.cpp",
+                    deleteDescription = if (liteInstalled) {
+                        "Delete Lite"
+                    } else {
+                        "Delete partial Lite files"
+                    },
                     onRemove = {
                         onRequestDelete(
                             PendingModelDelete(
-                                title = "Delete Lite?",
-                                detail = "Delete Lite " +
-                                    "(${formatModelSize(liteSize)}) " +
-                                    "from this device? You can download " +
-                                    "it again later.",
+                                title = if (liteInstalled) {
+                                    "Delete Lite?"
+                                } else {
+                                    "Delete partial Lite files?"
+                                },
+                                detail = if (liteInstalled) {
+                                    "Delete Lite " +
+                                        "(${formatModelSize(displayedSize)}) " +
+                                        "from this device? You can download " +
+                                        "it again later."
+                                } else {
+                                    "Delete the incomplete Lite files " +
+                                        "(${formatModelSize(displayedSize)}) " +
+                                        "from this device? You can download " +
+                                        "Lite again later."
+                                },
                                 confirmLabel = "Delete",
                                 onConfirm = {
                                     controller.deletePackTierFiles("lite")

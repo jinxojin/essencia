@@ -28,6 +28,7 @@ import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.localapi.LocalApiBindMode
 import dev.essencia.mobile.localapi.LocalApiBindModePicker
 import dev.essencia.mobile.localapi.LocalApiEndpointSection
+import dev.essencia.mobile.localapi.LocalApiLanMutableWarningEffect
 import dev.essencia.mobile.localapi.LocalApiLiveStatusLine
 import dev.essencia.mobile.localapi.LocalApiPermissionsSection
 import dev.essencia.mobile.localapi.LocalApiRules
@@ -167,6 +168,16 @@ internal fun OnboardingMcpStep(
     val isLan = bindMode == LocalApiBindMode.LAN
     val selectedHost = LocalApiRules.snippetHostFromEntries(bindMode, localAddresses)
     val endpointUrl = LocalApiRules.mcpEndpointUrl(selectedHost, settings.port)
+    // ADR-0106 LAN+mutable warning floats as a pinned toast above the
+    // dock (2026-12-22 maintainer request): dismissal stays dismissed
+    // until the condition changes; the reset on inactive makes a
+    // later re-enable warn again.
+    LocalApiLanMutableWarningEffect(
+        isLan = isLan,
+        writeEnabled = scopeWrite,
+        updateEnabled = scopeUpdate,
+        deleteEnabled = scopeDelete,
+    )
     val alternateHost = if (isLan) {
         LocalApiRules.alternateLanHostFromEntries(localAddresses, selectedHost)
     } else {

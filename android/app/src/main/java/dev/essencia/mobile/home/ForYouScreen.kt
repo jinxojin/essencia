@@ -41,9 +41,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,7 +83,6 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import uniffi.essencia_core.TaskFfi
 
 /**
@@ -105,7 +104,7 @@ import uniffi.essencia_core.TaskFfi
 fun ForYouScreen(
     tasks: List<TaskFfi>,
     trashedCaptureIds: Set<String> = emptySet(),
-    onToggleTask: (TaskFfi) -> Unit,
+    onToggleTask: (TaskFfi, Long) -> Unit,
     onOpenCapture: (String) -> Unit,
     onSetTaskDue: (TaskFfi, LocalDate, LocalTime?) -> Unit = { _, _, _ -> },
     onClearTaskDue: (TaskFfi) -> Unit = {},
@@ -371,7 +370,10 @@ fun ForYouScreen(
             EssenciaButton(
                 label = "Delete task",
                 modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Destructive,
+                // Sheet opener, not the permanent delete: Signal Red is
+                // reserved for the confirm sheet's final action (design
+                // §0.3, 2026-12-24 audit).
+                variant = EssenciaButtonVariant.Secondary,
                 onClick = {
                     selectedStandaloneTask = null
                     pendingDeleteTask = target
@@ -451,7 +453,7 @@ private fun DueTasksSection(
     now: LocalDateTime,
     emptyTitle: String? = null,
     emptyBody: String = "",
-    onToggleTask: (TaskFfi) -> Unit,
+    onToggleTask: (TaskFfi, Long) -> Unit,
     onOpenTask: (TaskFfi) -> Unit,
 ) {
     Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
@@ -474,12 +476,17 @@ private fun DueTasksSection(
                 if (index > 0) {
                     EssenciaDivider()
                 }
-                DueTaskRow(
-                    task = task,
-                    now = now,
-                    onToggle = { onToggleTask(task) },
-                    onOpen = { onOpenTask(task) },
-                )
+                // Keyed by task.id (2026-12-24 audit): a reorder or a
+                // bucket refill never rebinds this row's identity to a
+                // different task mid check-off beat.
+                key(task.id) {
+                    DueTaskRow(
+                        task = task,
+                        now = now,
+                        onToggle = { beatMs -> onToggleTask(task, beatMs) },
+                        onOpen = { onOpenTask(task) },
+                    )
+                }
             }
         }
     }
@@ -584,7 +591,7 @@ private fun PendingTasksHero(pending: List<TaskFfi>, overdue: Int) {
 internal fun DueTaskRow(
     task: TaskFfi,
     now: LocalDateTime,
-    onToggle: () -> Unit,
+    onToggle: (Long) -> Unit,
     onOpen: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -601,9 +608,21 @@ internal fun DueTaskRow(
     // completing plays a CHECK_BEAT_MS visual beat (fill, title strike,
     // checkmark pop) before the row leaves its open bucket, so the
     // completion is visible. Reopening from Past is instant. A second
-    // tap while the beat runs is ignored.
-    val scope = rememberCoroutineScope()
+    // tap while the beat runs is ignored. The beat delay travels with
+    // the toggle callback (2026-12-24 audit): the write lands in the
+    // scaffold-owned session scope, so a tab switch, scroll-off,
+    // reorder, or close inside the beat never drops the toggle — a
+    // row-scoped delay used to cancel it silently.
     var pendingComplete by remember(task.id, completed) { mutableStateOf(false) }
+    // Safety reset: if toggleTask fails asynchronously or returns early
+    // without flipping [completed], clear the optimistic beat so the
+    // checkbox never gets stuck checked and unresponsive.
+    LaunchedEffect(pendingComplete) {
+        if (pendingComplete) {
+            kotlinx.coroutines.delay(EssenciaMotion.CHECK_BEAT_MS + 1_500L)
+            pendingComplete = false
+        }
+    }
     val visualCompleted = completed || pendingComplete
     val boxFill by animateColorAsState(
         targetValue = if (visualCompleted) colors.highlightFill else colors.surfaceRaised,
@@ -628,12 +647,14 @@ internal fun DueTaskRow(
                                 if (completed) EssenciaHaptic.ToggleOff else EssenciaHaptic.ToggleOn,
                             )
                             if (completed) {
-                                onToggle()
+                                onToggle(0L)
                             } else {
                                 pendingComplete = true
-                                scope.launch {
-                                    delay(EssenciaMotion.CHECK_BEAT_MS)
-                                    onToggle()
+                                try {
+                                    onToggle(EssenciaMotion.CHECK_BEAT_MS)
+                                } catch (e: Exception) {
+                                    pendingComplete = false
+                                    throw e
                                 }
                             }
                         }

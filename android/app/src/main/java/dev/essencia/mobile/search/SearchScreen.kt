@@ -2,7 +2,9 @@ package dev.essencia.mobile.search
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,15 +12,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,7 +97,7 @@ fun SearchScreen(
     trashedCaptureIds: Set<String> = emptySet(),
     taskRefreshKey: Any? = Unit,
     onSearchTasks: suspend (String) -> List<TaskFfi> = { emptyList() },
-    onToggleTask: (TaskFfi) -> Unit = {},
+    onToggleTask: (TaskFfi, Long) -> Unit = { _, _ -> },
     onOpenCaptureId: (String) -> Unit = {},
 ) {
     val effectiveNow = now ?: remember { java.time.Instant.now() }
@@ -175,10 +182,10 @@ fun SearchScreen(
             query.isBlank() -> {
                 // Centered in the tab (2026-12-15): title + subtext
                 // sit mid-screen, not hugging the top under the dock.
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
+                // Scrollable + bottom clearance (2026-12-24 audit): the
+                // floating SearchModeSwitcher + dock stack never sits
+                // over the state, and tall content scrolls.
+                SearchStateBox {
                     EssenciaEmptyState(
                         title = "Search captures & tasks",
                         // Points at the switcher (2026-12-24 handout):
@@ -192,10 +199,7 @@ fun SearchScreen(
             results.isEmpty() && visibleTasks.isEmpty() && searching -> {
                 // Quiet in-flight readout instead of the "No matches"
                 // flash while the debounce/search runs.
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
+                SearchStateBox {
                     Text(
                         "Searching…",
                         color = EssenciaTheme.colors.textSecondary,
@@ -205,10 +209,7 @@ fun SearchScreen(
                 }
             }
             results.isEmpty() && visibleTasks.isEmpty() -> {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
+                SearchStateBox {
                     EssenciaEmptyState(
                         title = "No matches",
                         body = "Nothing matches \u201C$query\u201D. Try a different word.",
@@ -230,12 +231,40 @@ fun SearchScreen(
     }
 }
 
+/** Scrollable centered container for the Search tab's blank,
+ *  searching, and no-matches states (2026-12-24 audit). The bottom
+ *  clearance matches [SearchResultList] and AskVaultView: the floating
+ *  SearchModeSwitcher + dock stack never sits over the content. The
+ *  min-height keeps the 2026-12-15 mid-screen centering when the
+ *  content fits, and lets tall content (large fonts) scroll instead of
+ *  clipping. */
+@Composable
+private fun ColumnScope.SearchStateBox(content: @Composable () -> Unit) {
+    val clearance = EssenciaSpacing.xxxl + EssenciaSpacing.xxxl + EssenciaSpacing.lg
+    BoxWithConstraints(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = clearance)
+                // Clamp (2026-12-25 review fix): a compact/IME/split-screen
+                // viewport can shrink below the clearance, and a negative
+                // min height throws — coerce to 0.dp instead.
+                .requiredHeightIn(min = (maxHeight - clearance).coerceAtLeast(0.dp)),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            content()
+        }
+    }
+}
+
 @Composable
 private fun SearchResultList(
     visibleTasks: List<TaskFfi>,
     results: List<CaptureFfi>,
     onOpenNote: (CaptureFfi) -> Unit,
-    onToggleTask: (TaskFfi) -> Unit,
+    onToggleTask: (TaskFfi, Long) -> Unit,
     onOpenCaptureId: (String) -> Unit,
     now: java.time.Instant,
     modifier: Modifier = Modifier,
@@ -264,12 +293,17 @@ private fun SearchResultList(
                         if (index > 0) {
                             EssenciaDivider()
                         }
-                        DueTaskRow(
-                            task = task,
-                            now = localNow,
-                            onToggle = { onToggleTask(task) },
-                            onOpen = { task.captureId?.let(onOpenCaptureId) },
-                        )
+                        // Keyed by task.id (matching ForYouScreen): row
+                        // check-off animations never bleed across rows
+                        // when visibleTasks shrinks or reorders mid-beat.
+                        key(task.id) {
+                            DueTaskRow(
+                                task = task,
+                                now = localNow,
+                                onToggle = { beatMs -> onToggleTask(task, beatMs) },
+                                onOpen = { task.captureId?.let(onOpenCaptureId) },
+                            )
+                        }
                     }
                 }
             }
