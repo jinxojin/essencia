@@ -1,8 +1,8 @@
 # TASKS.md — Essencia Mobile roadmap
 
 Each milestone gates on `cargo fmt --check`, `cargo check`,
-`cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`
-(Android adds `./gradlew lintDebug testDebugUnitTest`).
+`cargo clippy -p essencia-core -p essencia-transport -p essencia-inference -p essencia-local-api -p essencia-mobile-ffi --all-targets -- -D warnings`, `cargo test`
+(skip `--all-features` unless host Vulkan/OpenCL headers are present; Android adds `./gradlew lintDebug testDebugUnitTest`).
 
 ## Framework — ✅ adopted 2026-12-10 (`docs/PRINCIPLES.md`, ADR-0003)
 - [x] Canonical name locked: **Essencia** (node: `essencia-node`); "Essentia"
@@ -54,7 +54,7 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [x] `SyncEngine`: stamp local edits, seal into the log, page outbound
   batches, apply peer batches (dedupe → conflict rule → write), header stamps
   win over payload stamps.
-- [x] Shared migrations `0001..0007` (copied) + additive `0008_sync_columns.sql`.
+- [x] Shared migrations `0001..0008` (copied, incl. `0008_sync_columns.sql`) + mobile-only `0009_local_search_index.sql` (ADR-0109, deferred on desktop).
 - [x] `rusqlite` store with FTS5 search, tag rewrite, event paging, peer table.
 - [x] `ESSA1:` QR pairing payload + human fingerprint.
 - [x] UniFFI boundary; `cdylib` builds and Kotlin bindings generate (verified).
@@ -68,7 +68,7 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [x] FFI `CoreHandle`: open DB, capture/task/collection/event save+list,
   FTS search, tombstone delete, outbound/apply batch JSON, paired devices
   (store list methods added; Kotlin bindings generation verified).
-- [x] Gradle project (Kotlin 2.2.20, Compose BOM 2025.09.00, AGP 8.13.2,
+- [x] Gradle project (Kotlin 2.4.21, Compose BOM 2025.09.00, AGP 8.13.2,
   minSdk 31 / target 36); debug+release APKs assemble with
   `libessencia_core.so` (arm64-v8a + x86_64); lint + unit tests pass.
 - [x] `cargo-ndk` + `uniffi-bindgen` Gradle tasks wiring `essencia-core`
@@ -82,7 +82,7 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   Sync/Models/Storage/Trash/About; desktop six-tab parity still open.
   **Superseded 2026-12-11 by the desktop-IA adoption (ADR-0013):** tabs are
   now For You / Library / Search / Settings (Settings sections Appearance /
-  Capture / Local AI / Sync / Storage / About), with Trash, Models, and
+  Capture / Local Models / Sync / Storage / Local API / About), with Trash, Models, and
   Pairing as Settings sub-screens; the bottom bar is a floating rounded dock
   with equal-quarter tabs, overlaid pinned on the content and ignoring
   the keyboard (ADR-0015, superseding ADR-0014's in-flow/rise layout) —
@@ -207,7 +207,7 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   "Use Standard" halves (greyed "… selected" when active), single
   chevron, ingredient models in two columns when expanded; Custom
   models list behind a "Manage imported files" toggle with count.
-- [x] Local AI spacing density ✅ 2026-12-12 (ADR-0083): page-wide
+- [x] Local Models spacing density ✅ 2026-12-12 (ADR-0083, then named Local AI): page-wide
   tighter rhythm — cards pad `md`, inter-card gaps `md`, divider
   groups `sm`+hairline+`sm`, no `lg`/`xl` vertical spacing on the
   page; DESIGN_SYSTEM §5 + UI skill updated (global tokens unchanged).
@@ -215,7 +215,7 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   2026-12-12 (ADR-0084): Capture page rebuilt as Accessibility
   status → Essential Key presses → Other capture methods →
   optional Nothing single-press section (Intelligence toolkit
-  demoted to an explained optional alternative); Local AI gains
+  demoted to an explained optional alternative); Local Models gains
   an Engine configuration card (extra prompt instructions appended
   to the built-in prompt, context Auto/8,192/16,384, reply length,
   temperature, reset) plumbed prefs → FFI → pipeline; defaults =
@@ -233,7 +233,7 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   FFI. Library smart filtering still future work.
 - [x] Experimental inference engine selector ✅ 2026-12-19:
   llama.cpp (Stable, default — untouched) vs LiteRT-LM
-  (Experimental) in Settings > Local AI; the Gemma 4 E2B
+  (Experimental) in Settings > Local Models; the Gemma 4 E2B
   `gemma-4-E2B-it.litertlm` bundle (pinned HF metadata,
   `models/litert/`) routes through the same pipeline stages via
   the UniFFI `ExternalLlmDriver` bridge (`LiteRtEngineDriver`,

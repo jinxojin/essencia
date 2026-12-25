@@ -87,7 +87,7 @@ You unlock this once. Future updates keep the permission.
 | **Essential Key remapper** | Remap single, hold, double, and triple presses to captures or system shortcuts. Toggle flashlight, cycle sound mode, toggle Do not disturb, open the camera, or open any app. |
 | **On-device AI** | Extracts titles, summaries, tags, OCR text, and dated tasks completely offline. Runs `llama.cpp` + `whisper.cpp` or `LiteRT-LM` (GPU + MTP) with zero cloud calls. |
 | **Hybrid Search & Ask Vault** | Searches titles, notes, transcripts, tags, captions, and links via FTS5. Add the optional multilingual embedding model for semantic search and 3-turn **Ask Vault** Q&A with tappable `[1]` source citations. |
-| **Tasks & Collections** | Groups tasks into Overdue, Today, Tomorrow, and Upcoming with manual due dates, times, and 30-minute reminders. Organize captures in manual or rule-based Collections and export clean Markdown. |
+| **Tasks & Collections** | Groups tasks into Overdue, Today, Tomorrow, Future, No date, and Past with manual due dates and 30-minute reminders. Organize captures in collections and export Markdown. |
 | **Encrypted P2P Sync** | Pair with [Essencia Desktop](https://github.com/jinxojin/essencia-desktop) or another phone via `ESSA2:` QR code. Syncs directly over encrypted `iroh` QUIC on LAN or Tailscale with no central server. |
 | **Local API & MCP** | Expose your phone's vault to desktop AI agents (`OpenCode`, `Claude Code`, `Hermes`, `Antigravity`) over Streamable HTTP or REST. Read-only by default, with opt-in `write`, `update`, and `delete` scopes. |
 
@@ -250,7 +250,7 @@ Debug builds install side by side as **`dev.essencia.mobile.debug` (Essencia Dev
 Cargo.toml                     Rust workspace (crates/*)
 crates/essencia-core/          Shared Rust core (SQLite, FTS5, crypto, sync, UniFFI)
 crates/essencia-transport/     Sealed-byte transports (iroh P2P, mDNS LAN, blobs)
-crates/essencia-inference/     On-device AI (llama.cpp + whisper.cpp, Prompt v9c)
+crates/essencia-inference/     On-device AI (llama.cpp + whisper.cpp, Prompt v9)
 crates/essencia-local-api/     Local HTTP + MCP server (hyper, ADR-0105/0106 scopes)
 crates/essencia-mobile-ffi/    Android cdylib bridge
 crates/essencia-whisper-ffi/   dlopen whisper.cpp facade

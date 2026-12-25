@@ -34,7 +34,7 @@ body:
     id: device_os
     attributes:
       label: Device model & Android version
-      placeholder: e.g. Nothing Phone (3a) / Android 16
+      placeholder: e.g. Nothing Phone (3a) / Android 17
     validations:
       required: true
   - type: dropdown

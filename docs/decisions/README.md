@@ -43,13 +43,13 @@ Reading guidance:
 | [0005](0005-capture-ai-dual-stamp-split.md) | Capture dual-stamp split — user group vs AI group | accepted (no status line) |
 | [0006](0006-ffi-transport-surface.md) | FFI transport surface — Rust-owned session behind a blocking bridge | accepted (no status line) |
 | [0007](0007-qr-pairing-dependencies.md) | QR pairing dependencies — ZXing core + zxing-android-embedded | accepted (no status line) |
-| [0008](0008-on-device-processing.md) | On-device capture processing — model packs, custom import, manual trigger | accepted (no status line) |
+| [0008](0008-on-device-processing.md) | On-device capture processing — model packs, custom import, manual trigger | accepted (no status line); manual-trigger superseded by `0010` |
 | [0009](0009-screenshot-testing.md) | Host-rendered screenshot tests (Paparazzi) for agent-verifiable UI | accepted (no status line) |
 | [0010](0010-automatic-processing.md) | Automatic on-device processing on capture completion | accepted (no status line) |
 | [0011](0011-prewarm-engine.md) | Pre-warm resident engines on capture engagement | accepted (no status line) |
 | [0012](0012-capture-accessibles.md) | Capture accessibles — Essential Key/hotkeys, notification, default assistant | accepted (no status line) |
 | [0013](0013-desktop-ia-adoption.md) | Desktop IA adoption — For You / Library / Search / Setup tabs | accepted (no status line) |
-| [0014](0014-floating-dock-setup-drilldown.md) | Floating bottom dock + Setup drill-down refinements | accepted (no status line) |
+| [0014](0014-floating-dock-setup-drilldown.md) | Floating bottom dock + Setup drill-down refinements | accepted (no status line); in-flow dock placement superseded by `0015` |
 | [0015](0015-overlay-dock-pinned.md) | Overlay dock pinned to the bottom (ignores the keyboard) | accepted (no status line) |
 | [0016](0016-search-dock-input.md) | Search-input dock mode (Search-tab exception to the pinned dock) | accepted (no status line) |
 | [0017](0017-foryou-home.md) | For You becomes a home screen (no in-app capture) | accepted (no status line) |
@@ -74,7 +74,7 @@ Reading guidance:
 | [0036](0036-settings-tightening-search-oneline-workspace-backup.md) | Settings tightening, one-line search previews, workspace backup | Accepted (2026-12-11). Follows maintainer feedback on |
 | [0037](0037-configurable-essential-key-gestures.md) | Configurable Essential Key gestures | Accepted (2026-12-11). Extends ADR-0012 (capture |
 | [0038](0038-screenshot-input-combos.md) | Screenshot actions always continue into text/voice input | Accepted (2026-12-11). Supersedes the action vocabulary of |
-| [0039](0039-standalone-composer-activity.md) | Standalone composer activity for screenshot+input | Accepted (2026-12-12). Amends ADR-0038 (combo flows). |
+| [0039](0039-standalone-composer-activity.md) | Standalone composer activity for screenshot+input | Accepted (2026-12-12). Amends ADR-0038 (combo flows). Hardware-key/assistant entry points superseded by `0103`. |
 | [0040](0040-composer-bottom-sheet-presentation.md) | Composer presented as a bottom sheet, not full-screen | Accepted (2026-12-12). Amends ADR-0039 (presentation only; |
 | [0041](0041-composer-no-preview-equal-sheet-heights.md) | Composer drops the screenshot preview; equal sheet heights | Accepted (2026-12-12). Amends ADR-0040 (presentation). |
 | [0042](0042-composer-message-row.md) | Composer as a message row (mode toggle + yellow send) | Accepted (2026-12-12). Amends ADR-0039/0040/0041 |
@@ -93,7 +93,7 @@ Reading guidance:
 | [0055](0055-meter-gain-cancel-reverse-gentler-entry.md) | 2× meter gain; cancel reverses entry; gentler entry spring | Accepted (2026-12-12). Amends ADR-0048/0051/0052 motion. |
 | [0056](0056-aligned-deshrink-draw-phase-motion.md) | Screen-aligned deshrink; draw-phase animatable reads | Accepted (2026-12-12). Amends ADR-0051/0052/0055 motion. |
 | [0057](0057-sequenced-dock-entry-thinning-crop-border.md) | Sequenced dock entry; crop border thins out on exit | Accepted (2026-12-12). Amends ADR-0049/0051/0055/0056 motion. |
-| [0058](0058-hide-status-bar-in-composer.md) | Hide the status bar during the composer presentation | Accepted (2026-12-12). Amends ADR-0049 presentation. |
+| [0058](0058-hide-status-bar-in-composer.md) | Hide the status bar during the composer presentation | Accepted (2026-12-12). Amends ADR-0049 presentation. Hardware-key/assistant entry points superseded by `0103`. |
 | [0059](0059-bar-insets-decoupled-from-composer-layout.md) | Composer layout decoupled from live bar insets | Accepted (2026-12-12). Amends ADR-0058 implementation. |
 | [0060](0060-compositor-surface-shrink.md) | Compositor-surface shrink (draw-once SurfaceView + pre-decode) | Accepted (2026-12-12). Amends ADR-0051/0052/0056 motion |
 | [0061](0061-image-padding-frame-radius.md) | More air around the shrunk image; rounded crop frame | Accepted (2026-12-12). Amends ADR-0060 presentation. |
@@ -107,8 +107,8 @@ Reading guidance:
 | [0069](0069-due-label-slots.md) | Dynamic due labels + predefined today slots | Accepted (2026-12-12). Amends the mobile port of desktop |
 | [0070](0070-foryou-due-sections.md) | For You shows overdue / today / upcoming; events discarded | Accepted (2026-12-12). Amends ADR-0017's For You composition |
 | [0071](0071-light-highlight-grey.md) | Light-mode highlights are grey, not black | Accepted (2026-12-12), Light value amended by ADR-0072 |
-| [0072](0072-grey-strong-highlight.md) | One darker grey level for highlights (`greyStrong`) | Accepted (2026-12-12). Amends ADR-0071's Light value. |
-| [0073](0073-light-highlight-white-ink.md) | White ink on the Light highlight grey | Accepted (2026-12-12). Amends ADR-0071/0072's Light ink. |
+| [0072](0072-grey-strong-highlight.md) | One darker grey level for highlights (`greyStrong`) | Accepted (2026-12-12). Amends ADR-0071's Light value. Light value superseded by `0074`. |
+| [0073](0073-light-highlight-white-ink.md) | White ink on the Light highlight grey | Accepted (2026-12-12). Amends ADR-0071/0072's Light ink. Light value superseded by `0074`. |
 | [0074](0074-light-highlight-yellow.md) | Light highlights are Essential Yellow with ink text | Accepted (2026-12-12). Supersedes the Light values in |
 | [0075](0075-backup-import-trash-retention.md) | Backup import (merge) + Trash retention & empty-trash | Accepted (2026-12-12). Completes ADR-0036's backup pair |
 | [0076](0076-capture-list-paging.md) | Capture list paging, workspace kind counts, hybrid search | accepted (2026-12-12) |
@@ -133,7 +133,7 @@ Reading guidance:
 | [0095](0095-canonical-radius-20.md) | Canonical `radius.medium` overwritten 8 → 20 on both platforms (desktop TOKENS.toml + mirror, mobile token); ADR-0094 radius divergence closed, same radius scale restored | accepted (2026-12-14) |
 | [0096](0096-backup-media-folder.md) | Backup gains default-on media export: sidecar `media/<hash>` folder beside unchanged `backup.json` v1, folder-based verified import; mobile-ahead of desktop's records-only exporter | accepted (2026-12-14) |
 | [0097](0097-homescreen-widgets.md) | Homescreen widgets (2×2): most-upcoming-task (live vault read, no plaintext snapshot) + Text/Voice quick capture via the standalone composer’s new no-screenshot branch; framework RemoteViews, no new dependency | accepted (2026-12-14) |
-| [0098](0098-prompt-writing-style-divergence.md) | Mobile extraction prompt gains a writing-style block (divergence) | accepted (2026-12-15) |
+| [0098](0098-prompt-writing-style-divergence.md) | Mobile extraction prompt gains a writing-style block (divergence) | accepted (2026-12-15); converged into shared Prompt v9 (`docs/DESIGN_SYNC.md`) |
 | [0099](0099-task-reminders.md) | Opt-in due-task reminders (exact-alarm chain) | accepted (2026-12-15) |
 | [0100](0100-mpl-uniffi-review.md) | MPL-2.0 `uniffi` review — Larger Work under GPL-3.0 permitted, distribution duties recorded | accepted (2026-12-15) |
 | [0101](0101-gpu-backend-spike.md) | GPU backend spike — Vulkan crashes, OpenCL slower than CPU; CPU remains the shipped engine | accepted (2026-12-15) |

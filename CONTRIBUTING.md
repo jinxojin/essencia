@@ -22,7 +22,7 @@ you change a shared contract.
 
 | Package | Role |
 | --- | --- |
-| `MainActivity.kt`, `ScaffoldScreen.kt` | Thin host, workspace-open, and tab shell. |
+| `EssenciaActivity.kt`, `ScaffoldScreen.kt` | Thin host, workspace-open, and tab shell. |
 | `onboarding/` | First-install onboarding flow (ADR-0108). |
 | `home/` | ForYou home tab and capture processing. |
 | `library/` | Library list and capture inspector. |

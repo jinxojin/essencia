@@ -57,6 +57,8 @@ Checks, each of which must exit 0:
 | cargo-test-workspace | `cargo test --workspace` |
 | cargo-test-core-nodeps | `cargo test -p essencia-core --no-default-features` |
 | cargo-test-transport-iroh | `cargo test -p essencia-transport --features iroh` |
+| icons-check | `python3 scripts/gen_icons.py --check` |
+| mascots-check | `python3 scripts/gen_mascots.py --check` |
 | tokens-parity | `python3 scripts/gen_tokens.py --check` |
 | ste100 | `python3 scripts/check-ste100-docs.py` |
 

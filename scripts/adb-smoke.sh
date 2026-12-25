@@ -26,7 +26,7 @@
 #   SMOKE_JANKY_PCT_MAX   janky-frame ceiling for C4   (default 20)
 #   SMOKE_MEM_PSS_KB_MAX  TOTAL PSS ceiling for C5     (default 1572864 = 1.5 GB)
 #   SMOKE_TIMEOUT         per-fixture-case wait for C3 (default 180)
-#   PERF_DIR              device-perf.sh output dir    (default /tmp/opencode)
+#   PERF_DIR              device-perf.sh output dir    (default ${TMPDIR:-/tmp}/essencia-perf)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -42,7 +42,7 @@ SUITE="llama"
 JANKY_PCT_MAX="${SMOKE_JANKY_PCT_MAX:-20}"
 MEM_PSS_KB_MAX="${SMOKE_MEM_PSS_KB_MAX:-1572864}"
 FIXTURE_TIMEOUT="${SMOKE_TIMEOUT:-180}"
-export PERF_DIR="${PERF_DIR:-/tmp/opencode}"
+export PERF_DIR="${PERF_DIR:-${TMPDIR:-/tmp}/essencia-perf}"
 # device-perf.sh defaults to the release package; hand it the package this
 # run targets so C4 never snapshots the wrong app.
 export ESSENCIA_PKG="$PKG"

@@ -145,9 +145,8 @@ pairing/UniFFI), `essencia-transport` (framing/cursors/iroh session),
   its local path after blob fetch/verify. Desktop media dir becomes a
   content-addressed blob store (`media/blobs/<hash>`) for synced items.
 - **Status (mobile):** blob transport done (`essencia-transport::blobs` +
-  gated blob phase, §6); the `audio_asset` core domain field is **not yet
-  added** — payloads still carry `audio_path` verbatim, so shells must not
-  treat it as transferable until D9 lands in core + migration. Tracked
+  gated blob phase, §6); `audio_asset: Option<String>` is now present on
+  `Capture` (`crates/essencia-core/src/domain.rs:176`). Tracked
   below as a pre-release core change alongside D10.
 - **Acceptance:** voice memo captured on desktop plays on phone and
   vice versa; corrupt blob (hash mismatch) is rejected + surfaced.

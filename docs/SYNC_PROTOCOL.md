@@ -28,7 +28,7 @@ Payloads emitted today are `ESSA2:` + url-safe unpadded base64 of the compact bi
   "x25519_public": "…32 bytes b64…",
   "vault_key": "…32 bytes b64…",
   "node_id": "…iroh EndpointId or null…",
-  "server_url": "https://essentia.home.arpa or null",
+  "server_url": "https://essencia.home.arpa or null",
   "created_at": 1799999999
 }
 ```
@@ -142,8 +142,8 @@ Attempts run only in user-visible sessions (no polling/push). In order:
    discovery via `bind_endpoint_lan` (`_essencia-sync._tcp.local.`, TXT =
    device/node/addrs only, ADR-0004), node id exchanged at pairing, and
    the connection's remote `EndpointId` authenticated against
-   `paired_devices` before applying. Same-host discovery is tested; the
-   real phone↔desktop LAN gate is still open.
+   `paired_devices` before applying. Same-host discovery is tested, and the
+   real phone↔desktop LAN gate passed on 2026-12-13 (see `TASKS.md` §M3).
 2. **Internet direct via iroh relay — explicit opt-in only** (n0 or a
    user/self-hosted relay URL). Blobs are addressed by BLAKE3 and verified
    after transfer, so a relay can withhold but never corrupt. `iroh-blobs`
@@ -172,7 +172,7 @@ Large payloads (audio WAV, screenshots) are **not** inlined in events:
 
 1. Hash the file: `blake3`.
 2. Upload as a content-addressed blob (`iroh-blobs` or node HTTP PUT).
-3. Emit the capture event referencing `image_asset = <hash>` / `audio_path`
+3. Emit the capture event referencing `image_asset = <hash>` / `audio_asset = <hash>`
    last-writer-wins metadata only.
 4. Receiver fetches by hash, verifies, then rewrites the local path.
 

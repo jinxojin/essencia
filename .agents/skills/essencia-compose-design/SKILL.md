@@ -111,6 +111,11 @@ of truth** for every color hex, spacing step, radius, and type size.
 7. **Icons & text honesty.**
    - Use bundled monochrome vector drawables (`res/drawable/ic_*.xml`, 24dp
      viewport, `1.75dp` rounded stroke) — never unverified Unicode glyphs.
+     Dual **Classic** and **Dot Matrix** icon packs live behind `EssenciaIcons`
+     (`scripts/gen_icons.py --check`, 33 generated `ic_*_dot.xml` drawables
+     including active/inactive dock tab pairs); empty-state animated mascots use
+     `PicaMascot` (`mascot_pica_*.xml`, `scripts/gen_mascots.py --check`, 18
+     drawables).
    - Error and sync status banners MUST be user-selectable (`SelectionContainer`)
      or include a one-tap Copy button.
    - Section labels are 1–3 plain uppercase words (`"SYNC"`, `"STORAGE"`,

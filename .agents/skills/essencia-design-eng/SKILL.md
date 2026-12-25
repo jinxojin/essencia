@@ -56,13 +56,17 @@ ease-in-out. Constant progress (processing orbit, meters) →
 linear. **Never ease-in for UI** — it delays the exact moment the
 user is watching.
 
-Compose equivalents of Emil's custom curves (prefer these over
-stock `FastOutSlowInEasing` for new motion):
+Shared motion constants live in `components/Interactions.kt` (`EssenciaMotion`):
 
 ```kotlin
-val EssenciaEaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)      // strong out
-val EssenciaEaseInOut = CubicBezierEasing(0.77f, 0f, 0.175f, 1f)   // strong in-out
-val EssenciaEaseDrawer = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)   // sheets/drawers
+object EssenciaMotion {
+    val EaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
+    const val PRESS_MS = 120
+    const val MORPH_MS = 160
+    const val ENTER_MS = 200
+    const val EXIT_MS = 140
+    const val CHECK_BEAT_MS = 180L
+}
 ```
 
 ### 4. Duration

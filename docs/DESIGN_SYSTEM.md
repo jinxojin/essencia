@@ -73,9 +73,15 @@ checkable by grep/inspection alone (see
    centered `EssenciaEmptyState` primitive. On phone widths, stack title +
    metadata vertically rather than cramping 3-item horizontal rows; wrap chip
    rows cleanly with `FlowRow` at `EssenciaSpacing.xs`.
-9. **Icon discipline.** All UI icons are monochrome Android vector drawables
+9. **Icon discipline & motion.** All UI icons are monochrome Android vector drawables
    (`res/drawable/ic_*.xml`, `24dp` viewport, `1.75dp` rounded stroke) tinted
-   from `EssenciaTheme.colors` — never unverified Unicode emoji/symbols.
+   from `EssenciaTheme.colors` — never unverified Unicode emoji/symbols. Dual
+   **Classic** and **Dot Matrix** packs live behind `EssenciaIcons`
+   (`scripts/gen_icons.py --check`, 33 generated `ic_*_dot.xml` drawables
+   including active/inactive dock tab pairs). Empty states use `PicaMascot`
+   (`scripts/gen_mascots.py --check`, 18 drawables). Shared motion constants
+   live in `EssenciaMotion` (`components/Interactions.kt`), paired with tiered
+   haptics and `Modifier.Node` press scaling (`PressScaleNode`).
 10. **Accessibility & reduced motion.** WCAG 2.1 AA contrast across all 3
     palettes, full font-scale support, TalkBack semantics on all controls, and
     respect system reduced-motion (`ANIMATOR_DURATION_SCALE == 0`).
@@ -143,12 +149,14 @@ by default; the persisted choice lives in Settings > Appearance (System /
 Light / Dark, plus Extra Dark).
 
 **For You sections (ADR-0017, amended ADR-0069/0070).** Hero (live
-pending count, stated once — no label above the number) → OVERDUE
+pending count, stated once — no label above the number) → **6** filter pills
+(`Overdue`, `Today`, `Tomorrow`, `Future`, `No date`, `Past`) → OVERDUE
 TASKS (due yesterday and earlier; only when any) → TODAY'S TASKS
 (always rendered) → UPCOMING TASKS (due tomorrow and later; only
-when any). Due labels derive live from the structured `due_at` at
-the current time, never the stored extraction-time string. There is
-no events surface and no in-app capture on this tab.
+when any) → NO DATE (undated open tasks; only when any). Due labels derive
+live from the structured `due_at` at the current time, never the stored
+extraction-time string. There is no events surface and no in-app capture on
+this tab.
 
 **Processing state (ADR-0066/0067).** A processing Library card has
 no badge or label: its border tints Essential Yellow and a glowing

@@ -4,7 +4,7 @@ name: Release APK
 # the arm64 release APK and publish it — as a full release for stable
 # tags (so the updater's Stable channel sees it) or a prerelease for
 # suffixed tags like v1.0.0-rc.1. Iterations use the 0.x line with
-# the third digit bumped per ship (v0.1.1, v0.1.2, …) until the
+# the third digit bumped per ship (v0.6.3, v0.6.4, …) until the
 # maintainer calls the line ready to publish as 1.x.
 # Signing is optional-by-secret: when ESSENCIA_KEYSTORE_BASE64 and
 # friends are configured the APK is signed with them; otherwise the
@@ -89,7 +89,7 @@ jobs:
             # Dispatch dry-run: base version must stay > 0.0.0 or
             # the derived versionCode is 0 and Gradle rejects the
             # configuration before any signing task runs.
-            TAG="v0.1.0-dev.${{ github.run_number }}"
+            TAG="v0.6.0-dev.${{ github.run_number }}"
           fi
           VERSION="${TAG#v}"
           CORE="${VERSION%%-*}"
@@ -168,7 +168,7 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-      - name: Publish GitHub prerelease (tag pushes only)
+      - name: Publish GitHub release (tag pushes only)
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}

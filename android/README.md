@@ -12,7 +12,7 @@ secret AES-GCM-wrapped under an Android Keystore key, see
 `identity/DeviceIdentityStore.kt`) and opens the on-disk workspace DB
 (`filesDir/essencia.db`). The shell is the desktop-IA app (For You /
 Library / Search / Settings, ADR-0013) with on-device AI processing
-(model packs in Settings > Local AI, automatic foreground queue —
+(model packs in Settings > Local Models, automatic foreground queue —
 ADR-0008/0010). "Pair device" opens the QR pairing screen (show our
 `ESSA2:` code (ESSA1 decode-compatible) / scan theirs via ZXing, fingerprint confirm, peer list
 + unpair — ADR-0007); "Sync now" starts the foreground
@@ -43,7 +43,7 @@ release signing secrets and tag-driven builds, see
 | JDK | Temurin 21.0.13.1+2 | user-local tarball install (`~/opt/jdk-21` here; system JDK 21 on other machines) |
 | Gradle | 8.13 (wrapper) | `gradle-wrapper.properties` |
 | Android Gradle Plugin | 8.13.2 | root `build.gradle.kts` |
-| Kotlin | 2.2.20 (+ Compose compiler plugin) | root `build.gradle.kts` |
+| Kotlin | 2.4.21 (+ Compose compiler plugin) | root `build.gradle.kts` |
 | Compose BOM | 2025.09.00 | `app/build.gradle.kts` |
 | compileSdk / targetSdk / minSdk | 36 / 36 / 31 | `app/build.gradle.kts` |
 | NDK | 28.2.13676358 (r28c) | sdkmanager `ndk;28.2.13676358` |
@@ -133,7 +133,7 @@ Git ignores both output trees, and the build regenerates them — never hand-edi
   `uniffi/**` tree — the bindings probe `java.lang.ref.Cleaner` with
   `Class.forName` and a JNA fallback, so the guards cover the API-33 calls.
   Do not broaden the suppression.
-- **Kotlin 2.2 + UniFFI:** the Rust error field carries the name `text` (not
+- **Kotlin 2.4 + UniFFI:** the Rust error field carries the name `text` (not
   `message`), because generated `val message` collides with
   `Throwable.message` — see `crates/essencia-core/src/ffi/`.
 - **Privacy:** `allowBackup=false`, `fullBackupContent` +

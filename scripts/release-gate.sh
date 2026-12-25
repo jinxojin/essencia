@@ -163,7 +163,7 @@ run_gate_a() {
     else
         # Report-only until the staged rewrite lands (SKILL.md §6).
         python3 scripts/check-ste100-docs.py --report-only || true
-        note_row A "ste100" "unverified" "report-only (not enforced until --ste100-strict)"
+        note_row A "ste100" "unverified" "report-only (strict mode disabled via --ste100-report-only)"
     fi
 }
 

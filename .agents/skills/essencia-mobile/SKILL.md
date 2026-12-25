@@ -15,14 +15,14 @@ Loaded for Rust core, transport, FFI, and Android platform work in
 - Changing `migrations/*.sql`, the sync wire format, HLC, dual-stamp logic, or crypto.
 - Adding UniFFI exports (`src/ffi.rs`) or regenerating Kotlin bindings.
 - Working on Android capture entry points, the Essential Key remapper, or foreground sync plumbing.
-- Reviewing whether a change affects desktop compatibility (`~/Projects/essencia-desktop`).
+- Reviewing whether a change affects desktop compatibility (`../essencia-desktop`).
 
 ## Hard rules
 
-1. **Schema is desktop-owned.** `migrations/0001..0007` are byte copies; re-copy
-   from `~/Projects/essencia-desktop/migrations/` instead of editing. Sync
-   additions live in additive migrations at the next free shared number
-   (`0008_sync_columns.sql`, see ADR-0001 & ADR-0005). `migrate()` respects
+1. **Schema is desktop-owned.** `migrations/0001..0008` are byte copies; re-copy
+   from `../essencia-desktop/migrations/` instead of editing. `0008_sync_columns.sql`
+   holds the shared sync schema (ADR-0001 & ADR-0005); `0009_local_search_index.sql`
+   is the mobile-only additive local search index (ADR-0109, deferred on desktop). `migrate()` respects
    `_sqlx_migrations` max version as a read-only floor. Entity + `sync_events`
    writes always commit in one transaction (`*_logged` store methods).
 2. **Pure-core feature isolation.** `store` (`rusqlite`) and `ffi` (`uniffi`)
@@ -86,12 +86,10 @@ Loaded for Rust core, transport, FFI, and Android platform work in
 - `docs/DESIGN_SYNC.md` — living mobile↔desktop parity register
   (same / different-form / open-gap / divergence / platform-only);
   update its row in the same commit as any feature crossing platforms.
-- `docs/decisions/` — accepted ADRs (`0001`–`0102`, index:
-  `docs/decisions/README.md`; latest: `0102` power-button
-  tap-to-talk, `0101` GPU spike (CPU stays), `0100` MPL-2.0 uniffi
-  review; recent: `0097` widgets, `0099` task reminders, `0095`
-  canonical radius 20, `0092` in-app self-update;
-  `0006` FFI transport surface slices 1–7 done, `0007` QR pairing
-  dependencies).
+- `docs/decisions/` — accepted ADRs (`0001`–`0109`, index:
+  `docs/decisions/README.md`; latest: `0109` local search index, `0108`
+  onboarding, `0105`/`0106` Local API + MCP scopes, `0104` LiteRT-LM,
+  `0103` native overlay composer, `0102` power-button tap-to-talk,
+  `0101` GPU spike, `0100` MPL-2.0 uniffi review).
 - `../essencia-desktop/design/TOKENS.toml` — canonical visual tokens (read-only
   reference; never edit desktop files from this repo).

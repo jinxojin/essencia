@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -364,43 +365,42 @@ def self_test() -> int:
     expect(hatch("No marker here") == (False, False), "absent hatch reads clean")
 
     # --- end-to-end on synthetic text -----------------------------------
-    tmp = Path("/tmp/opencode/ste100-self-test.md")
-    tmp.parent.mkdir(parents=True, exist_ok=True)
-    tmp.write_text(
-        "\n".join(
-            [
-                "# Heading",
-                "",
-                # Line 3: banned term + a 26-word sentence in one line.
-                "This record is stored locally and it keeps growing far beyond "
-                "any sane limit over long runs on a device that has a small "
-                "memory pool",
-                "",
-                "Save ->",
-                "",
-                "Essencia stores captures on-device.",
-                "",
-                'Quoted "Record" is a desktop section name. '
-                "<!-- ste100-ignore: desktop section name -->",
-                "",
-                "Bare hatch hides a banned term. <!-- ste100-ignore -->",
-                "",
-            ]
-        ),
-        encoding="utf-8",
-    )
-    found = scan_markdown(tmp)
-    rules = {f.rule for f in found}
-    expect("banned-synonym" in rules, "e2e reports banned-synonym")
-    expect("long-sentence" in rules, "e2e reports long-sentence")
-    expect("arrow-label" in rules, "e2e reports arrow-label")
-    expect("bare-hatch" in rules, "e2e reports bare-hatch")
-    # Line 9 carries a reasoned hatch: its banned term is suppressed, and the
-    # bare-hatch rule fires once (line 11), never per suppressed violation.
-    expect(not any(f.line == 9 for f in found), "e2e honours the reasoned hatch")
-    expect(sum(1 for f in found if f.rule == "bare-hatch") == 1,
-           "e2e reports bare-hatch exactly once")
-    tmp.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory(prefix="ste100-self-test-") as td:
+        tmp = Path(td) / "ste100-self-test.md"
+        tmp.write_text(
+            "\n".join(
+                [
+                    "# Heading",
+                    "",
+                    # Line 3: banned term + a 26-word sentence in one line.
+                    "This record is stored locally and it keeps growing far beyond "
+                    "any sane limit over long runs on a device that has a small "
+                    "memory pool",
+                    "",
+                    "Save ->",
+                    "",
+                    "Essencia stores captures on-device.",
+                    "",
+                    'Quoted "Record" is a desktop section name. '
+                    "<!-- ste100-ignore: desktop section name -->",
+                    "",
+                    "Bare hatch hides a banned term. <!-- ste100-ignore -->",
+                    "",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        found = scan_markdown(tmp)
+        rules = {f.rule for f in found}
+        expect("banned-synonym" in rules, "e2e reports banned-synonym")
+        expect("long-sentence" in rules, "e2e reports long-sentence")
+        expect("arrow-label" in rules, "e2e reports arrow-label")
+        expect("bare-hatch" in rules, "e2e reports bare-hatch")
+        # Line 9 carries a reasoned hatch: its banned term is suppressed, and the
+        # bare-hatch rule fires once (line 11), never per suppressed violation.
+        expect(not any(f.line == 9 for f in found), "e2e honours the reasoned hatch")
+        expect(sum(1 for f in found if f.rule == "bare-hatch") == 1,
+               "e2e reports bare-hatch exactly once")
 
     if failures:
         for label in failures:

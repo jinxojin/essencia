@@ -2,7 +2,7 @@
 
 Adopted 2026-12-10 (mobile repo lead). This is the normative framework for
 `essencia-mobile` and the shared contract with Essencia Desktop
-(`~/Projects/essencia-desktop`). `AGENTS.md` in each repo carries the
+(`../essencia-desktop`). `AGENTS.md` in each repo carries the
 always-loaded short rules; this file is the reasoning they point at.
 Where this file and a desktop ADR disagree, the desktop ADR wins until a
 new ADR records the divergence (per mobile `AGENTS.md`).
@@ -108,9 +108,11 @@ bundled OFL fonts before using any Unicode symbol.
 ## 9. Quality gates
 
 All must pass with 0 warnings before work is declared done, both repos:
-`cargo fmt --check`, `cargo check`, `cargo clippy --all-targets
---all-features -- -D warnings`, `cargo test`, `cargo build --release`
-(+ `./gradlew lintDebug testDebugUnitTest` on Android). Feature-gated
+`cargo fmt --check`, `cargo check`, `cargo clippy -p essencia-core
+-p essencia-transport -p essencia-inference -p essencia-local-api
+-p essencia-mobile-ffi --all-targets -- -D warnings` (skip `--all-features`
+unless host Vulkan/OpenCL headers are present), `cargo test`, `cargo build
+--release` (+ `./gradlew lintDebug testDebugUnitTest` on Android). Feature-gated
 suites run explicitly (`cargo test -p essencia-transport --features
 iroh`). Required test shapes: layer-boundary tests, two-device
 convergence, migration fresh **and upgrade** paths, old-envelope opens,
@@ -145,8 +147,8 @@ restore; non-Nothing devices lose nothing but that remapper).
 The phone's job is instant capture + enqueue; the desktop is the brain
 (heavy AI: vision/text/ASR). Capture never waits on AI, sync, or network.
 Desktop AI failure falls back to deterministic parsing and says so.
-Phone-side inference (ADR-0008) is manual and user-triggered only —
-seasoning, never a prerequisite; capture never waits on it.
+Phone-side inference (ADR-0008) runs automatically in the foreground queue
+after capture completion (ADR-0010), never blocking capture itself.
 Review-before-commit inbox and recoverable
 30-day trash mirror desktop semantics (mapping to core tombstones is a
 pre-M1 decision).
@@ -170,11 +172,12 @@ from the desktop repo, never restated from memory. The historical
 itemized ask list for the desktop team is `docs/DESKTOP_HANDOFF.md`
 (D1–D12).
 
-## Open decisions before M1 build-out (tracked in TASKS.md)
+## Open decisions (resolved items noted)
 
-Migration allocation vs desktop's pending 0005–0007 landing; core domain
-mapping for desktop-only semantics (capture relations, trash, extracted
-links, MCP-sourced rows in sync scope); AI field-group merge spec;
-vault-key recovery UX; `essencia-node` spec + dependency ADR; node token
+- Resolved: Compose token generation (`scripts/gen_tokens.py`), MPL-2.0
+  `uniffi` review (ADR-0100), desktop migrations `0005`–`0007` landing, and
+  trash mapping to core tombstones.
+- Open / future: vault-key recovery UX; `essencia-node` spec + dependency ADR;
+  node token
 provisioning; Compose token generation from `TOKENS.toml`; MPL-2.0
 `uniffi` review.

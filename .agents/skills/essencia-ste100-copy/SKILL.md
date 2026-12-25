@@ -153,8 +153,8 @@ same commit.
 ## §6 Staged rewrite plan (4 commits)
 
 The rewrite is staged so no commit ships half-rewritten copy and every commit
-stays reviewable. `scripts/release-gate.sh` runs the linter in `--report-only`
-mode until Commit 4 lands, then flips to strict with `--ste100-strict`.
+stays reviewable. `scripts/release-gate.sh` now defaults to strict mode
+(`STE100_STRICT=1`; pass `--ste100-report-only` to opt out).
 
 | Commit | Scope | Gate state |
 | --- | --- | --- |
@@ -172,5 +172,5 @@ wrong reason.
 - ADRs, `docs/decisions/`, and `docs/ARCHITECTURE.md` are engineering prose.
   The linter does not scan them; do not rewrite them under this skill.
 - Code identifiers, type names, and CLI flags never change for copy reasons.
-- Desktop copy lives in `~/Projects/essencia-desktop`. Cross-repo user-facing
+- Desktop copy lives in the sibling checkout `../essencia-desktop`. Cross-repo user-facing
   parity goes through `docs/DESIGN_SYNC.md` and `TASKS.md` in the same commit.

@@ -183,10 +183,12 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
 - **For You (home).** One job: the welcoming summary — hero, then
   pending tasks partitioned by due date and nothing else (ADR-0017,
   ADR-0070): pending-tasks hero (big count + "pending tasks" once —
-  no duplicate label above it; overdue line when any) → OVERDUE
+  no duplicate label above it; overdue line when any) → **6** filter pills
+  (`Overdue`, `Today`, `Tomorrow`, `Future`, `No date`, `Past`) → OVERDUE
   TASKS (due yesterday and earlier; only when any) → TODAY'S TASKS
   (open tasks due today, always rendered with its empty state) →
-  UPCOMING TASKS (due tomorrow and later; only when any). EVENTS is
+  UPCOMING TASKS (due tomorrow and later; only when any) → NO DATE
+  (undated open tasks; only when any). EVENTS is
   discarded — no events surface on this tab. Rows: checkbox toggle +
   title → source-capture inspector + live-derived due label
   (ADR-0069).
@@ -207,9 +209,11 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   meta stamp sits at the right of the title row — capture time
   (`HH:mm`) within 24h, else date (`d MMM`), ADR-0023. Tap a card →
   inspector sheet.
-- **Search.** No in-content field — the dock's search-input mode holds the
-  one shared query field (ADR-0016; scaffold-owned, live filtering over
-  title/body/summary/transcript/tags); recent captures when the query is
+- **Search & Ask Vault.** Floating `Search | Ask Vault` segmented capsule
+  above the dock; no in-content search field — the dock's search-input mode
+  holds the one shared query field (ADR-0016; scaffold-owned, live filtering
+  over title/body/summary/transcript/tags plus semantic/Ask Vault when the
+  embedding model is installed); recent captures when the query is
   empty, result rows when querying; tap → inspector. Rows mirror the
   Library card anatomy (ADR-0030): body SemiBold `textPrimary` title with
   the time-within-24h/date stamp mono at the title's right, no kind
@@ -217,8 +221,8 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   exactly one line (ADR-0034/0036).
 - **Settings (grouped menu → drill-down, desktop settings anatomy,
   visual overhaul ADR-0028).** Root = two grouped panels under mono
-  section labels (`PREFERENCES`: Appearance / Local AI / Capture;
-  `DEVICE & DATA`: Storage / Sync / About); each row is tall (≥64dp)
+  section labels (`PREFERENCES`: Appearance / Local Models / Capture;
+  `DEVICE & DATA`: Storage / Sync / Local API / About); each row is tall (≥64dp)
   with a 48dp `surfaceRaised` icon tile, body semibold title (same tier
   as capture card titles, ADR-0030 — Settings keeps its airy spacing but
   no longer types a tier louder than the app), one-line subtitle, a live
@@ -241,9 +245,9 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   tightening). Live state only (paired devices, bench summary, byte
   sizes in tabular mono). Trash and Pairing stay scaffold-level
   sub-screens opened from the Storage / Sync detail pages; Models is
-  embedded inline in the Local AI detail page (ADR-0029). The Local AI
+  embedded inline in the Local Models detail page (ADR-0029). The Local Models
   root glyph is a brain (`ic_brain`); Appearance theme pills are equal
-  weighted thirds across the card. The Local AI card carries three
+  weighted thirds across the card. The Local Models card carries three
   switches: "Process captures automatically", "Warm engine on
   capture" (gesture-decision pre-warm, default on, ADR-0033), and
   "Keep AI engine always on" (disables the 120 s idle unload while
@@ -358,39 +362,17 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   Destructive/unpair actions isolated at the group's end or in a confirm
   sheet. Theme follows the system by default (persisted
   System/Light/Dark + Extra Dark choice in the Appearance detail).
-- **Models (download manager, embedded in Settings > Local AI,
-  ADR-0029).** `ModelsContent` renders inside the detail scroll (no own
-  back/scroll chrome): engine-check card (title + description + mono
-  bench panel + full-width Run), "Active models" card (stacked rows:
-  mono TEXT/SPEECH/VISION label over the resolved model's human display
-  name, ADR-0031), then ONE combined pack box (ADR-0082): a "Model
-  packs" header with a single 48dp chevron, the two pack actions
-  side by side as weighted halves with the pack name in the label
-  ("Use Lite"/"Use Standard" Primary, or greyed-out disabled
-  "Lite selected"/"Standard selected"; no separate Download-missing
-  button: Use selects the pack and auto-downloads every ingredient
-  model not already detected installed, sequentially, auto-expanding
-  the box to show progress), and expanded both packs' ingredient
-  models in two columns (Lite | Standard) as aligned grid rows per
-  model slot: header row (pack name + total size), then name row,
-  mono meta rows (task · size, license), and ONE shared action row
-  so Download/Delete line up across columns (Download /
-  Downloading… N% with real progress bar + Cancel / red-outline
-  Delete — no "Installed" label, Delete presence is the signal;
-  per-model Download is also the retry path for a deleted/failed
-  model on the selected pack). Installed state is a disk-probe
-  snapshot re-checked at engine-check completion, download/delete,
-  pack selection, and box expansion — a file removed outside the
-  app flips back to Download at the next check), then
-  a Custom models card (full-width Import + New preset, then a
-  "Manage imported files" toggle row with mono count gating the
-  imported-file list: name, kind · size, used-by line, Delete).
-  One primary action per pack; progress is real bytes. The whole
-  Local AI page (switches card + models content) uses the ADR-0083
-  density rhythm: cards pad `md`, inter-card gaps `md`,
-  divider-separated groups `sm`+hairline+`sm`, header→action/
-  meta→control `smd`, no `lg`/`xl` vertical spacing — dense
-  management page, not airy detail cards (global tokens unchanged).
+- **Models (download manager, embedded in Settings > Local Models,
+  ADR-0029; updated post-v0.6.4).** The page renders **five cards** inside the
+  detail scroll (no own back/scroll chrome): **Text/Vision model** (Lite
+  `Qwen3.5-0.8B Q6_K` on `llama.cpp` / Standard `Gemma 4 E2B` `.litertlm` on
+  `LiteRT-LM` / custom file tiers; engine derived from file extension),
+  **Speech recognition** (Whisper), **Semantic search**
+  (`multilingual-e5-small-q8`), **Engine check & diagnostics** (Run check +
+  Details + Engine configuration advanced dropdown, ADR-0084/0085), and
+  **Manage model files** (imported files list, sizes, delete). Real bytes and
+  progress bars only; ADR-0083 density rhythm (`md` pad/gaps, `sm`+hairline+`sm`
+  dividers, `smd` header→control).
 - **Pairing (wizard; full-screen swap from Settings > Sync,
   ADR-0035).** Settings back header (`EssenciaBackHeader`, "SYNC") +
   section cards: SHOW CODE (centered QR + fingerprint badge +
@@ -475,7 +457,7 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   foreground fraction sized from device screenshots — this launcher
   renders foregrounds above their canvas fraction).
 - Launch-task interference: a trampoline activity sharing
-  MainActivity's affinity brings the full app task forward under
+  EssenciaActivity's affinity brings the full app task forward under
   the composer (and reveals it on finish), and a plain `NEW_TASK`
   to a live task is task-to-front with no launch-bounds morph.
   Trampolines get their own `taskAffinity`; morph-from-widget
@@ -522,19 +504,10 @@ proof.
 From the on-device session (`docs/DEVICE_TEST_2026-12-11.md`); re-check
 before citing as current:
 
-- `home/HomeScreen.kt` note-card row crowded Trash off-card once the AI chip
-  appeared — **fixed** (separate meta/actions rows, truncation law §1.6).
-- `home/HomeScreen.kt` Process had no in-flight/busy state — **fixed**:
-  per-note `processingNoteId` labels the running note "Processing…",
-  disables all Process buttons (and that note's Trash) until the outcome
-  notice lands.
-- Scaffold/`HomeScreen.kt` applied no `imePadding`/nav-bar inset handling;
-  on device the keyboard covered the bottom bar — **fixed in code**:
-  `enableEdgeToEdge()` + root `windowInsetsPadding(systemBars)` +
-  `imePadding()`. On-device re-verification pending (phone unplugged).
-- `models/ModelsScreen.kt` download state was already compliant on audit
-  (`Downloading… N%` at :333, buttons disabled while `downloadingId != null`,
-  Cancel present) — no change needed; keep as the pattern other long ops copy.
+- Historical note: the 2026-12-11 `HomeScreen.kt` / `ModelsScreen.kt` files
+  have since been replaced by `home/ForYouScreen.kt`, `library/LibraryScreen.kt`,
+  `setup/SettingsLocalAiPage.kt`, `setup/EngineConfigurationSection.kt`,
+  `ScaffoldBanners.kt`, and `search/CoreAskVaultBackend.kt`.
 - Capture notes list now owns remaining height (`LazyColumn` `weight(1f)`)
   instead of leaving a void below it. `trash/TrashScreen.kt` actions row
   gained button separation. Both build-verified; device re-check pending.
@@ -586,10 +559,11 @@ before citing as current:
   exit via handle/scrim/back, primary CTA proximity (secondary
   actions sit beside the primary). Declined with reasons: top
   app/tab bar (dock is finished/frozen, bottom placement is the
-  product), lateral-swipe tab navigation (dock drag-scrub covers
-  lateral switching), visible zoom hints on images (restraint
+  product), visible zoom hints on images (restraint
   wins; TalkBack describes the viewer), in-app browser (external
-  links are user-intended web opens). Deferred pending device
+  links are user-intended web opens). Lateral-swipe tab navigation was later
+  shipped via `components/TabSwipeContainer.kt` alongside dock drag-scrub.
+  Deferred pending device
   verification: sticky inspector actions footer (sheet sizing
   risk, needs on-device check), recent-searches list (feature,
   not just polish), crash-state restoration to last tab.
@@ -613,6 +587,6 @@ official docs):
   https://m3.material.io/foundations/usability/overview
   https://m3.material.io/foundations/layout/layout-overview
 - Essencia's own coded system (canonical where sources disagree):
-  `~/Projects/essencia-desktop/design/TOKENS.toml`,
+  `../essencia-desktop/design/TOKENS.toml`,
   `docs/DESIGN_SYSTEM.md`, `docs/COMPONENTS.md`,
   `.agents/skills/essencia-compose-design/SKILL.md`

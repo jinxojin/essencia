@@ -116,7 +116,7 @@ dynamically on Android, and Gradle packages `libc++_shared.so`
 | zxing-android-embedded (`com.journeyapps`) | 4.3.0 | Apache-2.0 | QR scanning activity/contract for pairing (ADR-0007) |
 | AndroidX core-ktx / activity-compose | 1.17.0 / 1.11.0 | Apache-2.0 | AndroidX runtime + activity Compose integration |
 | Jetpack Compose BOM (ui, ui-graphics, material3, ui-tooling-preview) | 2025.09.00 | Apache-2.0 | Compose UI libraries |
-| kotlinx-coroutines-android | 1.10.2 | Apache-2.0 | Coroutines (blocking bridges, scopes) |
+| kotlinx-coroutines-android | 1.11.0 | Apache-2.0 | Coroutines (forced by `resolutionStrategy` under Kotlin 2.4.21) |
 | LiteRT-LM (`com.google.ai.edge.litertlm:litertlm-android`) | 0.21.0 | Apache-2.0 | Experimental on-device engine for Gemma 4 E2B `.litertlm` bundles (ADR-0104) |
 
 ## Fonts, assets, references

@@ -25,21 +25,24 @@ pipeline sees presence flags only:
 Mobile `CaptureMode::from_input(has_text, has_audio, has_image)` is
 the same table (`essencia-inference/src/pipeline.rs`).
 
-## Pipeline behavior (desktop `LocalAiProcessor`, ported 1:1)
+## Pipeline behavior (2-stage Vision Gate + Extraction, Prompt v9)
 
-1. **Transcribe first** when audio exists (Whisper server → CLI
-   fallback on desktop). Failure is swallowed to `None` and processing
+1. **Transcribe first** when audio exists (Whisper native engine via
+   `essencia-whisper-ffi`). Failure is swallowed to `None` and processing
    continues — never blocks the capture.
 2. **Utterance** = typed text if non-blank, else trimmed transcript.
-3. **Extract** with a degraded retry ladder, retrying only on
-   HTTP 400/500-class rejections: extended payload (thinking off +
-   strict JSON) → plain → text-only (drops the image). Any other
-   failure, or bad JSON, goes straight to the fallback.
-4. **Apply the `keep_image` gate**: screenshots judged irrelevant
-   (lockscreen, homescreen, the Essencia window, unrelated app) are
-   deleted (`ai_discarded_image = true`); when in doubt models are
-   told to discard. **Image-only captures are exempt** — an empty
-   utterance forces `keep_image = true` even if the model disagrees.
+3. **Stage 1 — Vision Gate** (when an image is attached): thinking off + strict
+   `VISION_GATE_JSON_SCHEMA` grammar classifies the screenshot. A deterministic
+   Rust gate decides `keep_image` / `discard_reason`, with a mobile-only
+   false-discard rescue guard when OCR holds a URL marker / dense prose or the
+   scene names real app/web content. **Image-only captures are exempt** — an
+   empty utterance forces `keep_image = true`.
+4. **Stage 2 — Text Extraction** (strict `EXTRACTION_JSON_SCHEMA` grammar,
+   Prompt v9): extracts `title`, `summary`, `tags`, and `extracted_tasks`.
+   Reasoning is off by default (opt-in in Engine configuration → Advanced).
+   Lite runs `llama.cpp` + `whisper.cpp` on CPU; Standard runs `LiteRT-LM`
+   (Gemma 4 E2B, GPU + MTP) + `whisper.cpp` via the UniFFI `ExternalLlmDriver`
+   bridge.
 5. **Voice-no-speech**: audio present + no transcript + no typed text
    → title/summary are the honest label `Voice memo (no speech
    detected)`, never a screenshot description.
@@ -56,21 +59,20 @@ the same table (`essencia-inference/src/pipeline.rs`).
    verb + due key collapse into one combined task.
 8. **Statuses**: `processing` while running, then `completed`
    (model) or `fallback` (deterministic). Tags are normalized
-   (lowercased in desktop's helper; mobile core's `normalize_tags`
-   caps at 8 and keeps first-seen spelling, so the mobile pipeline
-   lowercases first — same stored result, cap difference noted).
+   (lowercased first, capped at 8 in core's `normalize_tags`).
 
 ## Prompting
 
-One system prompt (desktop `llm.rs`, temperature 0.1): strict
-single-JSON schema (`keep_image`, `discard_reason`, `title`,
-`summary`, `tags`, `extracted_tasks[{title, due_text}]`), the
-relevance gate with "when in doubt discard", image-only description
-rules, typo fixing, exact due-phrase preservation, concrete
-verb+object task titles, and multi-item list grouping. Mobile keeps
-the text verbatim except the model-name clause (Qwen 3.5 packs).
-Model replies are cleaned defensively before parsing: `<think>`
-blocks stripped, markdown fences stripped, first `{`…last `}` span.
+`crates/essencia-inference/src/prompt.rs` defines **Prompt v9** (temperature
+0.1), shared verbatim with desktop `src/integrations/ai/llm.rs`: strict
+single-JSON extraction schema (`title`, `summary`, `tags`,
+`extracted_tasks[{title, due_text}]`), Stage 1 Vision Gate handles image
+relevance separately, rules for typo fixing, exact due-phrase preservation,
+concrete verb+object task titles, multi-item list grouping, and worked
+examples. Mobile *extra instructions* append locally and stay unsynced
+(ADR-0084). Model replies are cleaned defensively before parsing: `<think>`
+blocks stripped, markdown fences stripped, first `{`…last `}` span, and
+narrator prefixes stripped.
 
 ## Deterministic fallback (no model needed)
 
@@ -78,10 +80,8 @@ Title from the first non-blank line with reminder prefixes stripped
 ("Remind me to …", "note: …"), capped at 80 chars; a due phrase of
 ≤4 words anywhere in the utterance becomes one task and is cut from
 the title; summary = title; tags empty; every asset kept;
-`ai_status = "fallback"`. This path runs on mobile **today** through
-`UnavailableBackend` — tapping Process on a note already produces
-real titles and due tasks, honestly labeled `fallback`, until the
-native runtimes land (ADR-0008 slice 1 spike).
+`ai_status = "fallback"`. This runs automatically whenever no model is
+installed or inference fails.
 
 ## Mobile differences (deliberate)
 

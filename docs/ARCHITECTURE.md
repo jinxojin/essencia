@@ -6,8 +6,7 @@
 ┌──────────────────────┐        ┌───────────────────────────┐
 │ Essencia Desktop     │        │ Essencia Mobile           │
 │ Rust + Iced 0.14     │        │ Kotlin + Compose          │
-│ ~/Projects/open-      │        │ android/                  │
-│ essential             │        │                           │
+│ ../essencia-desktop  │        │ android/                  │
 └──────────┬───────────┘        └─────────────┬─────────────┘
            │ path/git dep                     │ UniFFI (cargo-ndk .so)
            └───────────► essencia-core ◄──────┘
@@ -51,12 +50,14 @@ it.
 The desktop owns a SQLx pool; the core owns a `rusqlite` connection. They share
 one schema textually:
 
-* `migrations/0001..0007` — byte-for-byte copies of the desktop files
+* `migrations/0001..0008` — byte-for-byte copies of the desktop files
   (`0001_initial`, `0002_timestamps`, `0003_capture_media_and_ai`,
-  `0004_capture_tags`). Re-copy, never edit.
-* `migrations/0008_sync_columns.sql` — the additive sync migration: `hlc`,
-  `origin_device`, `deleted` on captures/tasks/events/collections, plus
-  `sync_events`, `paired_devices`, `vault_meta`.
+  `0004_capture_tags`, `0005_drop_seeded_demo_events`, `0006_capture_trash`,
+  `0007_drop_seeded_smart_collections`, and the additive sync migration
+  `0008_sync_columns.sql`). Re-copy, never edit.
+* `migrations/0009_local_search_index.sql` — mobile-only additive local search
+  index (expanded `captures_fts` + `capture_embeddings`, ADR-0109; deliberately
+  deferred on desktop until its FTS queries migrate).
 
 `PRAGMA user_version` records the applied migration. WAL and
 `foreign_keys = ON` are set on every open.
@@ -92,7 +93,7 @@ sees only `(event_id, kind, id, op, hlc, device, nonce, ciphertext)`.
 
 ## Android shell (M1/M2 — built)
 
-* Thin host, single activity: `MainActivity` (lifecycle, theme state,
+* Thin host, single activity: `EssenciaActivity` (lifecycle, theme state,
   intent extraction) + `ScaffoldScreen` (workspace open, tabs, dock,
   inspector hosting) + per-feature packages (`home/`, `library/`,
   `search/`, `setup/`, `capture/`, `pairing/`, `models/`, `sync/`, …);

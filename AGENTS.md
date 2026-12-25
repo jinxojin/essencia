@@ -211,10 +211,12 @@ For every change, walk these six and say what happens:
 2. **FFI is a narrow door.** `src/ffi.rs` exports plain data only (strings,
    bytes, records). No rusqlite types, no generics, no `unwrap` on user input;
    every error becomes `CoreError` with a secret-free message.
-3. **SQLite schema is shared, engine is not.** `migrations/0001..0007` are byte
+3. **SQLite schema is shared, engine is not.** `migrations/0001..0008` are byte
    copies of the desktop's files and must be re-copied, never edited, when
-   desktop migrates. Sync additions are additive-only at the next shared
-   migration number (`0008_sync_columns.sql`, see ADR-0001 & ADR-0005).
+   desktop migrates. `0008_sync_columns.sql` holds the shared sync schema
+   (ADR-0001 & ADR-0005); `0009_local_search_index.sql` is the mobile-only
+   additive local search index (expanded FTS5 + `capture_embeddings`, ADR-0109,
+   deferred on desktop until its FTS queries migrate).
 4. **Ordering authority is the HLC.** Never sort synced rows by wall-clock text
    or rowid. Never hard-delete a synced entity — write a tombstone; deletes
    must travel as events. Dual-stamp captures keep USER fields (including
@@ -261,7 +263,7 @@ crates/
   essencia-whisper-ffi/      whisper.cpp facade cdylib, dlopened by the
                              bridge (separate ggml copy — ADR-0008 slice 4)
 android/app/src/main/java/dev/essencia/mobile/
-  MainActivity.kt            thin Compose host (activity, theme, intent
+  EssenciaActivity.kt        thin Compose host (activity, theme, intent
                              extraction); ScaffoldScreen.kt holds the
                              workspace-open + tab shell — keep screen
                              composables in their packages below;
@@ -309,7 +311,7 @@ android/app/src/main/java/dev/essencia/mobile/
   core/ (generated uniffi/)  generated UniFFI bindings (do not hand-edit)
 ```
 
-Soft size guideline: keep `MainActivity.kt` a thin host (aim ≲600 lines);
+Soft size guideline: keep `EssenciaActivity.kt` a thin host (aim ≲600 lines);
 extract new screens into their packages (`home/`, `library/`, …) rather
 than growing the host composable.
 

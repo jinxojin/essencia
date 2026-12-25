@@ -13,12 +13,12 @@
 #   scripts/device-perf.sh scroll    snapshot around a Library fling
 #   scripts/device-perf.sh dump      framestats summary right now
 #
-# Snapshots land in /tmp/opencode/perf-<mode>-<timestamp>.txt
+# Snapshots land in ${TMPDIR:-/tmp}/essencia-perf/perf-<mode>-<timestamp>.txt
 # (override with PERF_DIR). Requires adb on PATH.
 set -euo pipefail
 
 PKG="${ESSENCIA_PKG:-dev.essencia.mobile}"
-PERF_DIR="${PERF_DIR:-/tmp/opencode}"
+PERF_DIR="${PERF_DIR:-${TMPDIR:-/tmp}/essencia-perf}"
 mkdir -p "$PERF_DIR"
 
 die() { echo "device-perf: $*" >&2; exit 1; }
