@@ -8,7 +8,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -1253,35 +1252,13 @@ internal fun EssenciaScaffoldScreen(
         // Floating bottom overlay (2026-12-15): clipboard card +
         // global toast stacked just above the dock — every banner/
         // toast in the app floats here, never inline in content.
-        // Search tab (2026-12-24 handout): extra clearance keeps the
-        // banners above the Search | Ask Vault switcher, and the
-        // Column's imePadding rides them above the keyboard while the
-        // typing dock is open. The clearance tweens with the capsule
-        // entrance (2026-12-24 micro-interactions handout) so the stack
-        // lifts in lockstep instead of jumping.
-        val bannerSearchClearance by animateDpAsState(
-            targetValue = if (destination == EssenciaDestination.Search) {
-                EssenciaSpacing.xxxl + EssenciaSpacing.sm
-            } else {
-                0.dp
-            },
-            // Match the capsule's own timing per direction (2026-12-24
-            // audit): the stack lifts on ENTER_MS and settles back on
-            // EXIT_MS, the same spec the switcher's slide uses, instead
-            // of tweening the shrink at the slower enter speed.
-            animationSpec = tween(
-                if (destination == EssenciaDestination.Search) {
-                    EssenciaMotion.ENTER_MS
-                } else {
-                    EssenciaMotion.EXIT_MS
-                },
-                easing = EssenciaMotion.EaseOut,
-            ),
-            label = "bannerSearchClearance",
-        )
+        // Search tab (2026-12-24 handout): extra clearance inside
+        // ScaffoldFloatingBanners keeps the banners above the
+        // Search | Ask Vault switcher, and the Column's imePadding
+        // rides them above the keyboard while the typing dock is open.
         ScaffoldFloatingBanners(
             processor = processor,
-            extraBottomPadding = bannerSearchClearance,
+            isSearchTab = destination == EssenciaDestination.Search,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .then(

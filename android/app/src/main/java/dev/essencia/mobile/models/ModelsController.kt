@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.IntentSender
 import android.net.Uri
 import android.provider.MediaStore
+import androidx.compose.runtime.Stable
 import dev.essencia.mobile.openableDisplayName
 import dev.essencia.mobile.openableSizeBytes
 import dev.essencia.mobile.setup.formatBytes
@@ -260,6 +261,7 @@ internal fun ModelsUiState.canAutoBench(hasTransport: Boolean): Boolean =
  * deletion, and all disk existence probes. Disk checks always run on
  * [ioDispatcher] and land in the immutable [ModelsUiState] snapshot.
  */
+@Stable
 class ModelsController(
     context: Context,
     private val scope: CoroutineScope,

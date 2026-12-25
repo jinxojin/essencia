@@ -2,6 +2,7 @@ package dev.essencia.mobile
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -60,6 +61,7 @@ private data class OpenWorkspace(
  * + due-task reminders). UI state lives in Compose state so screens
  * observe the same session without re-hoisting it in the scaffold.
  */
+@Stable
 internal class WorkspaceSession(
     private val context: Context,
     private val scope: CoroutineScope,

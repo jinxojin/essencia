@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -17,12 +16,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -276,18 +274,9 @@ internal fun TabSwipeContainer(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .offset {
-                            val x =
-                                if (state.settling) {
-                                    state.settleAnim.value
-                                } else {
-                                    state.dragPx
-                                }
-                            IntOffset(
-                                (x + dir * (state.transitionWidthPx + state.tabGapPx))
-                                    .roundToInt(),
-                                0,
-                            )
+                        .graphicsLayer {
+                            val x = if (state.settling) state.settleAnim.value else state.dragPx
+                            translationX = x + dir * (state.transitionWidthPx + state.tabGapPx)
                         },
                 ) {
                     tabContent(incomingTab)
@@ -296,14 +285,14 @@ internal fun TabSwipeContainer(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .offset {
+                    .graphicsLayer {
                         val x = when {
                             state.settling -> state.settleAnim.value
                             state.dragTarget != null -> state.dragPx
                             state.dockSlideActive -> state.dockSlideAnim.value
                             else -> state.dragPx
                         }
-                        IntOffset(x.roundToInt(), 0)
+                        translationX = x
                     },
             ) {
                 tabContent(destination)

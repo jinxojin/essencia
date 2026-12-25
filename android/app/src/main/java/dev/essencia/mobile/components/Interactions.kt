@@ -3,19 +3,25 @@ package dev.essencia.mobile.components
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.InteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Constraints
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * Tiered tactile feedback mapped to Android's native HapticFeedbackConstants
@@ -112,15 +118,120 @@ fun Modifier.essenciaPressScale(
     interactionSource: InteractionSource,
     enabled: Boolean = true,
     pressedScale: Float = 0.97f,
-): Modifier = composed {
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && enabled) pressedScale else 1f,
-        animationSpec = tween(EssenciaMotion.PRESS_MS, easing = EssenciaMotion.EaseOut),
-        label = "essenciaPressScale",
+): Modifier = this.then(PressScaleElement(interactionSource, enabled, pressedScale))
+
+private data class PressScaleElement(
+    val interactionSource: InteractionSource,
+    val enabled: Boolean,
+    val pressedScale: Float,
+) : ModifierNodeElement<PressScaleNode>() {
+    override fun create(): PressScaleNode = PressScaleNode(
+        interactionSource = interactionSource,
+        enabled = enabled,
+        pressedScale = pressedScale,
     )
-    graphicsLayer {
-        scaleX = scale
-        scaleY = scale
+
+    override fun update(node: PressScaleNode) {
+        node.update(
+            interactionSource = interactionSource,
+            enabled = enabled,
+            pressedScale = pressedScale,
+        )
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "essenciaPressScale"
+        properties["interactionSource"] = interactionSource
+        properties["enabled"] = enabled
+        properties["pressedScale"] = pressedScale
+    }
+}
+
+private class PressScaleNode(
+    private var interactionSource: InteractionSource,
+    private var enabled: Boolean,
+    private var pressedScale: Float,
+) : Modifier.Node(), LayoutModifierNode {
+    private val scale = Animatable(1f)
+    private var collectJob: Job? = null
+    private var animJob: Job? = null
+    private val activePresses = mutableListOf<PressInteraction.Press>()
+
+    override fun onAttach() {
+        activePresses.clear()
+        startCollecting()
+    }
+
+    private fun startCollecting() {
+        collectJob?.cancel()
+        collectJob = coroutineScope.launch {
+            interactionSource.interactions.collect { interaction ->
+                val wasPressed = activePresses.isNotEmpty()
+                when (interaction) {
+                    is PressInteraction.Press -> activePresses.add(interaction)
+                    is PressInteraction.Release -> activePresses.remove(interaction.press)
+                    is PressInteraction.Cancel -> activePresses.remove(interaction.press)
+                    else -> return@collect
+                }
+                if (wasPressed != activePresses.isNotEmpty()) {
+                    animateToCurrentTarget()
+                }
+            }
+        }
+    }
+
+    private fun animateToCurrentTarget() {
+        val target = if (enabled && activePresses.isNotEmpty()) pressedScale else 1f
+        if (scale.value == target && !scale.isRunning) return
+        animJob?.cancel()
+        animJob = coroutineScope.launch {
+            scale.animateTo(
+                targetValue = target,
+                animationSpec = tween(EssenciaMotion.PRESS_MS, easing = EssenciaMotion.EaseOut),
+            )
+        }
+    }
+
+    fun update(
+        interactionSource: InteractionSource,
+        enabled: Boolean,
+        pressedScale: Float,
+    ) {
+        val sourceChanged = this.interactionSource != interactionSource
+        val paramsChanged = this.enabled != enabled || this.pressedScale != pressedScale
+        this.interactionSource = interactionSource
+        this.enabled = enabled
+        this.pressedScale = pressedScale
+        if (sourceChanged) {
+            activePresses.clear()
+            if (isAttached) {
+                startCollecting()
+            }
+        }
+        if (isAttached && (sourceChanged || paramsChanged)) {
+            animateToCurrentTarget()
+        }
+    }
+
+    override fun onDetach() {
+        collectJob?.cancel()
+        collectJob = null
+        animJob?.cancel()
+        animJob = null
+        activePresses.clear()
+    }
+
+    override fun MeasureScope.measure(
+        measurable: Measurable,
+        constraints: Constraints,
+    ): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            placeable.placeWithLayer(0, 0) {
+                val s = scale.value
+                scaleX = s
+                scaleY = s
+            }
+        }
     }
 }

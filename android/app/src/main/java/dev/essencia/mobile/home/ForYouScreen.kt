@@ -14,7 +14,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -48,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -604,11 +604,6 @@ internal fun DueTaskRow(
     // semantics, never red for a past due label.
     val completed = task.status == "completed"
     val overdue = !completed && taskIsOverdue(task, now)
-    // Tiered snap + subtle compression (2026-12-24 interactions
-    // handout): the direction-specific haptic fires before the
-    // toggle; the 24.dp square compresses, the 48.dp hit area holds.
-    val haptics = rememberEssenciaHaptics()
-    val checkboxInteraction = remember { MutableInteractionSource() }
     // Check-off choreography (2026-12-24 micro-interactions handout):
     // completing plays a CHECK_BEAT_MS visual beat (fill, title strike,
     // checkmark pop) before the row leaves its open bucket, so the
@@ -629,74 +624,36 @@ internal fun DueTaskRow(
         }
     }
     val visualCompleted = completed || pendingComplete
-    val boxFill by animateColorAsState(
-        targetValue = if (visualCompleted) colors.highlightFill else colors.surfaceRaised,
-        animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
-        label = "taskCheckFill",
-    )
-    val titleColor by animateColorAsState(
-        targetValue = if (visualCompleted) colors.textMuted else colors.textPrimary,
-        animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
-        label = "taskTitleColor",
-    )
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .clickable(
-                    interactionSource = checkboxInteraction,
-                    onClick = {
-                        if (!pendingComplete) {
-                            haptics.perform(
-                                if (completed) EssenciaHaptic.ToggleOff else EssenciaHaptic.ToggleOn,
-                            )
-                            if (completed) {
-                                onToggle(0L)
-                            } else {
-                                pendingComplete = true
-                                try {
-                                    onToggle(EssenciaMotion.CHECK_BEAT_MS)
-                                } catch (e: Exception) {
-                                    pendingComplete = false
-                                    throw e
-                                }
-                            }
+        DueTaskCheckBox(
+            completed = completed,
+            visualCompleted = visualCompleted,
+            taskTitle = task.title,
+            onClick = {
+                if (!pendingComplete) {
+                    if (completed) {
+                        onToggle(0L)
+                    } else {
+                        pendingComplete = true
+                        try {
+                            onToggle(EssenciaMotion.CHECK_BEAT_MS)
+                        } catch (e: Exception) {
+                            pendingComplete = false
+                            throw e
                         }
-                    },
-                )
-                .semantics {
-                    contentDescription =
-                        if (completed) "Reopen task: ${task.title}"
-                        else "Complete task: ${task.title}"
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .essenciaPressScale(checkboxInteraction, pressedScale = 0.92f)
-                    .clip(RoundedCornerShape(EssenciaRadius.small))
-                    .background(boxFill, RoundedCornerShape(EssenciaRadius.small))
-                    .border(1.dp, colors.dividerStrong, RoundedCornerShape(EssenciaRadius.small)),
-                contentAlignment = Alignment.Center,
-            ) {
-                TaskCheckMark(visible = visualCompleted, tint = colors.highlightInk)
-            }
-        }
+                    }
+                }
+            },
+        )
         Column(
             modifier = Modifier
                 .weight(1f)
                 .clickable { onOpen() }
                 .padding(vertical = EssenciaSpacing.sm),
         ) {
-            Text(
-                text = task.title.ifBlank { "(untitled task)" },
-                color = titleColor,
-                fontSize = EssenciaTypeSizes.body,
-                textDecoration = if (visualCompleted) TextDecoration.LineThrough else TextDecoration.None,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+            DueTaskTitle(
+                title = task.title.ifBlank { "(untitled task)" },
+                visualCompleted = visualCompleted,
             )
         }
         val dueLabel = taskDueLabel(task, now)
@@ -718,6 +675,89 @@ internal fun DueTaskRow(
 }
 
 /**
+ * Isolated 48dp checkbox container + 24dp square so fill tweens draw
+ * without recomposing [DueTaskRow] or its subtree.
+ */
+@Composable
+private fun DueTaskCheckBox(
+    completed: Boolean,
+    visualCompleted: Boolean,
+    taskTitle: String,
+    onClick: () -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    // Tiered snap + subtle compression (2026-12-24 interactions
+    // handout): the direction-specific haptic fires before the
+    // toggle; the 24.dp square compresses, the 48.dp hit area holds.
+    val haptics = rememberEssenciaHaptics()
+    val checkboxInteraction = remember { MutableInteractionSource() }
+    val boxFill = animateColorAsState(
+        targetValue = if (visualCompleted) colors.highlightFill else colors.surfaceRaised,
+        animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+        label = "taskCheckFill",
+    )
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = checkboxInteraction,
+                onClick = {
+                    if (completed || !visualCompleted) {
+                        haptics.perform(
+                            if (completed) EssenciaHaptic.ToggleOff else EssenciaHaptic.ToggleOn,
+                        )
+                    }
+                    onClick()
+                },
+            )
+            .semantics {
+                contentDescription =
+                    if (completed) "Reopen task: $taskTitle"
+                    else "Complete task: $taskTitle"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .essenciaPressScale(checkboxInteraction, pressedScale = 0.92f)
+                .clip(RoundedCornerShape(EssenciaRadius.small))
+                .drawBehind { drawRect(boxFill.value) }
+                .border(1.dp, colors.dividerStrong, RoundedCornerShape(EssenciaRadius.small)),
+            contentAlignment = Alignment.Center,
+        ) {
+            TaskCheckMark(visible = visualCompleted, tint = colors.highlightInk)
+        }
+    }
+}
+
+/**
+ * Isolated animated task title so color tweens never recompose the
+ * due-date label or outer [DueTaskRow].
+ */
+@Composable
+private fun DueTaskTitle(
+    title: String,
+    visualCompleted: Boolean,
+) {
+    val colors = EssenciaTheme.colors
+    val titleColor by animateColorAsState(
+        targetValue = if (visualCompleted) colors.textMuted else colors.textPrimary,
+        animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+        label = "taskTitleColor",
+    )
+    Text(
+        text = title,
+        color = titleColor,
+        fontSize = EssenciaTypeSizes.body,
+        textDecoration = if (visualCompleted) TextDecoration.LineThrough else TextDecoration.None,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/**
  * Checkmark pop + subtle settle rotation inside the 24dp checkbox
  * square (2026-12-24 micro-interactions handout): the glyph scales in
  * from 0.5 while rotating -18 degrees to rest, and fades/scales out on
@@ -729,7 +769,7 @@ private fun TaskCheckMark(
     visible: Boolean,
     tint: androidx.compose.ui.graphics.Color,
 ) {
-    val checkRotation by animateFloatAsState(
+    val checkRotation = animateFloatAsState(
         targetValue = if (visible) 0f else -18f,
         animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
         label = "taskCheckRotation",
@@ -750,7 +790,7 @@ private fun TaskCheckMark(
             tint = tint,
             modifier = Modifier
                 .size(16.dp)
-                .graphicsLayer { rotationZ = checkRotation },
+                .graphicsLayer { rotationZ = checkRotation.value },
         )
     }
 }

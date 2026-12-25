@@ -5,14 +5,17 @@ import android.provider.Settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorPath
@@ -21,6 +24,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.essencia.mobile.R
 import dev.essencia.mobile.theme.EssenciaTheme
 import kotlinx.coroutines.delay
@@ -151,32 +157,83 @@ fun PicaMascot(
     val context = LocalContext.current
     val isLight = EssenciaTheme.colors.background.luminance() > 0.5f
     val lightInk = EssenciaTheme.colors.textPrimary
-    var frameIndex by remember(pose) { mutableIntStateOf(0) }
-    val shouldAnimate =
-        frameOverride == null &&
-            animate &&
-            !LocalInspectionMode.current &&
-            !isReducedMotionEnabled(context)
+    val reducedMotion = remember(context) { isReducedMotionEnabled(context) }
 
-    LaunchedEffect(pose, shouldAnimate) {
-        if (!shouldAnimate) {
-            frameIndex = 0
-            return@LaunchedEffect
+    if (frameOverride != null) {
+        val activeIndex = frameOverride.coerceIn(0, pose.frames.lastIndex)
+        val rawVector = ImageVector.vectorResource(id = pose.frames[activeIndex])
+        val themedVector = remember(rawVector, isLight, lightInk) {
+            if (isLight) rawVector.withLightWFill(SolidColor(lightInk)) else rawVector
         }
-        while (true) {
-            delay(PICA_FRAME_STEP_MS)
-            frameIndex = (frameIndex + 1) % pose.frames.size
-        }
+        Image(
+            painter = rememberVectorPainter(image = themedVector),
+            contentDescription = null,
+            modifier = modifier.size(width = 130.dp, height = 120.dp),
+        )
+        return
     }
 
-    val activeIndex = (frameOverride ?: frameIndex).coerceIn(0, pose.frames.lastIndex)
-    val rawVector = ImageVector.vectorResource(id = pose.frames[activeIndex])
-    val themedVector = remember(rawVector, isLight, lightInk) {
-        if (isLight) rawVector.withLightWFill(SolidColor(lightInk)) else rawVector
+    val shouldAnimate = animate && !LocalInspectionMode.current && !reducedMotion
+    val painters = pose.frames.map { resId ->
+        val raw = ImageVector.vectorResource(id = resId)
+        val themed = remember(raw, isLight, lightInk) {
+            if (isLight) raw.withLightWFill(SolidColor(lightInk)) else raw
+        }
+        rememberVectorPainter(image = themed)
+    }
+
+    PicaAnimatedImage(
+        pose = pose,
+        painters = painters,
+        shouldAnimate = shouldAnimate,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun PicaAnimatedImage(
+    pose: PicaMascotPose,
+    painters: List<Painter>,
+    shouldAnimate: Boolean,
+    modifier: Modifier,
+) {
+    if (!shouldAnimate) {
+        Image(
+            painter = painters[0],
+            contentDescription = null,
+            modifier = modifier.size(width = 130.dp, height = 120.dp),
+        )
+        return
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> isStarted = true
+                Lifecycle.Event.ON_STOP -> isStarted = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        isStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    var frameIndex by remember(pose) { mutableIntStateOf(0) }
+    LaunchedEffect(pose, isStarted) {
+        if (!isStarted) return@LaunchedEffect
+        while (true) {
+            delay(PICA_FRAME_STEP_MS)
+            frameIndex = (frameIndex + 1) % painters.size
+        }
     }
 
     Image(
-        painter = rememberVectorPainter(image = themedVector),
+        painter = painters[frameIndex.coerceIn(0, painters.lastIndex)],
         contentDescription = null,
         modifier = modifier.size(width = 130.dp, height = 120.dp),
     )

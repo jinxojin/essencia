@@ -1,5 +1,6 @@
 package dev.essencia.mobile.search
 
+import androidx.compose.runtime.Stable
 import dev.essencia.mobile.home.taskDueDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -262,6 +263,7 @@ interface AskVaultBackend {
 }
 
 /** Scaffold-owned ephemeral Ask Vault session controller (ADR-0109 §5). */
+@Stable
 class AskVaultController(
     private val scope: CoroutineScope,
     private val backend: AskVaultBackend,

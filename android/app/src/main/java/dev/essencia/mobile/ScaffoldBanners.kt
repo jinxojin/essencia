@@ -1,6 +1,7 @@
 package dev.essencia.mobile
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,9 +30,9 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.AppToastHost
 import dev.essencia.mobile.components.AppToasts
@@ -106,23 +107,33 @@ internal fun ScaffoldRecordChrome(processor: CaptureProcessor) {
 /** Floating bottom overlay (2026-12-15): clipboard card +
  *  global toast stacked just above the dock — every banner/
  *  toast in the app floats here, never inline in content.
- *  [extraBottomPadding] lifts the stack above the Search tab's
- *  floating SearchModeSwitcher (2026-12-24 handout) without
- *  shifting the banners on any other tab. */
+ *  [isSearchTab] lifts the stack above the Search tab's
+ *  floating SearchModeSwitcher (2026-12-24 handout) via a
+ *  graphicsLayer translation so tween frames never recompose
+ *  or relayout the scaffold or banners. */
 @Composable
 internal fun ScaffoldFloatingBanners(
     processor: CaptureProcessor,
-    extraBottomPadding: Dp = 0.dp,
+    isSearchTab: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = EssenciaTheme.colors
+    val searchClearance = animateDpAsState(
+        targetValue = if (isSearchTab) EssenciaSpacing.xxxl + EssenciaSpacing.sm else 0.dp,
+        animationSpec = tween(
+            if (isSearchTab) EssenciaMotion.ENTER_MS else EssenciaMotion.EXIT_MS,
+            easing = EssenciaMotion.EaseOut,
+        ),
+        label = "bannerSearchClearance",
+    )
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer { translationY = -searchClearance.value.toPx() }
             .padding(
                 start = EssenciaSpacing.md,
                 end = EssenciaSpacing.md,
-                bottom = EssenciaSpacing.xxxl + EssenciaSpacing.md + extraBottomPadding,
+                bottom = EssenciaSpacing.xxxl + EssenciaSpacing.md,
             ),
         verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
     ) {
