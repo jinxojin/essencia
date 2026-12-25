@@ -1,0 +1,1 @@
+Local-first capture vault with on-device AI, P2P sync, and Essential Key.

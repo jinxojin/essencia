@@ -1,0 +1,28 @@
+Essencia is a local-first Android capture vault that keeps your screenshots, voice notes, text, and links on your device. No account, no cloud, and no telemetry.
+
+CAPTURES ANYWHERE
+Open a capture overlay over any app using the Essential Key (Nothing phones), volume-down shortcut, Default Assistant, Quick Settings tile, homescreen widgets, or Android Share. Crop screenshots, type notes, or hold to record voice. Organize captures into collections, manage dated tasks with reminders, and export Markdown.
+
+ESSENTIAL KEY REMAPPER
+On Nothing phones, remap single, hold, double, and triple presses directly inside Settings > Capture. Assign each press pattern to a capture action or a system shortcut such as flashlight, sound mode, Do not disturb, camera, or launching any installed app.
+
+ON-DEVICE AI
+Essencia processes captures completely offline to generate titles, summaries, tags, OCR text, and dated tasks. Models download on demand with HTTP Range resume and SHA-256 verification:
+- Lite tier: llama.cpp (Qwen3.5-0.8B) + whisper.cpp
+- Standard tier: LiteRT-LM (Gemma 4 E2B, GPU + MTP) + whisper.cpp
+- Optional semantic search: multilingual-e5-small-q8 embeddings
+You can also import custom .gguf, .litertlm, and Whisper .bin files from device storage.
+
+HYBRID SEARCH AND ASK VAULT
+Search titles, notes, transcripts, tags, captions, and links with SQLite FTS5. Add the optional embedding model to unlock cross-lingual semantic search and 3-turn Ask Vault Q&A with tappable numbered source citations.
+
+ENCRYPTED P2P SYNC
+Pair with Essencia Desktop or another Android device using an ESSA2: QR code. Devices sync directly over encrypted iroh QUIC on your LAN or Tailscale with no central server.
+
+LOCAL API AND MCP
+Connect desktop AI agents over Streamable HTTP MCP or REST /v1/* endpoints via USB (adb forward), LAN, or Tailscale. Access is read-only by default, requires a bearer token, rejects cross-origin browser requests, and offers opt-in write, update, and delete scopes.
+
+PRIVACY AND LICENSE
+All vault data stays local on your phone. Essencia requires Android 12+ (arm64-v8a) and is free, open-source software licensed under GPL-3.0-or-later (third-party notices including MPL-2.0 terms for UniFFI ship with each release).
+
+Independent open-source app inspired by Nothing OS. Not affiliated with or endorsed by Nothing Technology Ltd.

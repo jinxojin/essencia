@@ -110,6 +110,12 @@ android {
             useLegacyPackaging = true
         }
     }
+    // Omit Google Play's encrypted dependency metadata signing block so
+    // IzzyOnDroid, F-Droid, and reproducible-build scanners accept the APK.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
 }
 
 // Keep the Kotlin family + coroutines on the project's pinned

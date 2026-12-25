@@ -51,6 +51,10 @@ Four core screens. Every capture stays on your phone.
 3. Follow the 4-step tour to pick a model pack, capture trigger, sync, and Local API.
 4. Check for future updates inside **Settings > About**. Essencia checks the SHA-256 checksum before installing.
 
+<p>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.essencia.mobile%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fjinxojin%2Fessencia%22%2C%22author%22%3A%22jinxojin%22%2C%22name%22%3A%22Essencia%22%7D"><img alt="Get it on Obtainium" src="https://img.shields.io/badge/Obtainium-1--click%20import-111111?style=flat-square&labelColor=262626"></a>
+</p>
+
 ### If Google Play Services blocks the APK
 
 Some devices restrict direct APK installs downloaded from a browser through Google Play Services or Play Protect.
@@ -58,7 +62,7 @@ Some devices restrict direct APK installs downloaded from a browser through Goog
 **Recommended: Install with Obtainium**
 
 1. Install [Obtainium](https://github.com/ImranR98/Obtainium) on your phone.
-2. Add this GitHub URL: `https://github.com/jinxojin/essencia`.
+2. Tap the [1-click Obtainium import link](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22dev.essencia.mobile%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fjinxojin%2Fessencia%22%2C%22author%22%3A%22jinxojin%22%2C%22name%22%3A%22Essencia%22%7D). If the link does not open Obtainium, add `https://github.com/jinxojin/essencia` manually.
 3. Download and install the signed APK from Obtainium.
 4. Use Obtainium to receive signed APK updates automatically.
 
