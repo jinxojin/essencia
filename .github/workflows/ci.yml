@@ -36,6 +36,8 @@ jobs:
           fi
       - name: STE100 copy check
         run: python3 scripts/check-ste100-docs.py
+      - name: Icon drawable check
+        run: python3 scripts/gen_icons.py --check
 
   rust:
     name: fmt / check / clippy / test (default + iroh)

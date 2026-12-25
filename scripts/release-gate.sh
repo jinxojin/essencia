@@ -142,6 +142,10 @@ run_gate_a() {
     run_check A "cargo-test-workspace" cargo test --workspace
     run_check A "cargo-test-core-nodeps" cargo test -p essencia-core --no-default-features
     run_check A "cargo-test-transport-iroh" cargo test -p essencia-transport --features iroh
+    # Dot Matrix icon drawables regenerate from one script; the check
+    # catches drift between the drawables and their generator (no
+    # sibling-checkout dependency, always runs).
+    run_check A "icons-check" python3 scripts/gen_icons.py --check
     # gen_tokens.py needs the desktop sibling checkout. Skip cleanly when
     # neither ESSENCIA_DESKTOP_REPO nor the default sibling file exists —
     # same pattern as the CI hygiene job. An explicit ESSENCIA_DESKTOP_REPO
