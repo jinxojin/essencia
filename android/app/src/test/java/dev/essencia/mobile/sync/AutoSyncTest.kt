@@ -254,4 +254,110 @@ class AutoSyncTest {
         assertFalse("watch loop must not survive the bounce", watcher.isAlive)
         assertTrue(wokeByInterrupt)
     }
+
+    // -- Multi-peer sync & notification formatting ------------------
+
+    @Test
+    fun syncPairedPeersContinuesPastFailedPeerAndSumsCounts() {
+        val dialed = mutableListOf<String>()
+        val outcome = syncPairedPeers(
+            peerNodeIds = listOf("peer-a", " ", "peer-a", "peer-b"),
+            isCancelled = { false },
+        ) { peerId ->
+            dialed += peerId
+            if (peerId == "peer-a") {
+                PeerSyncAttempt(peerId, errorMessage = "unreachable")
+            } else {
+                PeerSyncAttempt(peerId, applied = 3L, blobsReceived = 2L)
+            }
+        }
+        assertEquals(listOf("peer-a", "peer-b"), dialed)
+        assertEquals(2, outcome.attemptedPeers)
+        assertEquals(1, outcome.succeededPeers)
+        assertEquals(3L, outcome.applied)
+        assertEquals(2L, outcome.blobsReceived)
+        assertFalse(outcome.cancelled)
+        assertEquals("unreachable", outcome.lastError)
+    }
+
+    @Test
+    fun syncPairedPeersReportsAllFailedWithLastError() {
+        val outcome = syncPairedPeers(
+            peerNodeIds = listOf("peer-a", "peer-b"),
+            isCancelled = { false },
+        ) { peerId ->
+            PeerSyncAttempt(peerId, errorMessage = "timeout-$peerId")
+        }
+        assertEquals(2, outcome.attemptedPeers)
+        assertEquals(0, outcome.succeededPeers)
+        assertEquals(0L, outcome.applied)
+        assertEquals(0L, outcome.blobsReceived)
+        assertFalse(outcome.cancelled)
+        assertEquals("timeout-peer-b", outcome.lastError)
+    }
+
+    @Test
+    fun syncPairedPeersStopsEarlyOnCancel() {
+        val dialed = mutableListOf<String>()
+        var cancel = false
+        val outcome = syncPairedPeers(
+            peerNodeIds = listOf("peer-a", "peer-b", "peer-c"),
+            isCancelled = { cancel },
+        ) { peerId ->
+            dialed += peerId
+            cancel = true
+            PeerSyncAttempt(peerId, applied = 1L, cancelled = true)
+        }
+        assertEquals(listOf("peer-a"), dialed)
+        assertEquals(1, outcome.attemptedPeers)
+        assertEquals(0, outcome.succeededPeers)
+        assertEquals(1L, outcome.applied)
+        assertTrue(outcome.cancelled)
+    }
+
+    @Test
+    fun formatMultiPeerSyncNotificationCoversAllStates() {
+        assertEquals(
+            "Sync cancelled",
+            formatMultiPeerSyncNotification(
+                MultiPeerSyncOutcome(1, 0, 0, 0, cancelled = true, lastError = null),
+            ),
+        )
+        assertEquals(
+            "Sync failed: no paired device yet",
+            formatMultiPeerSyncNotification(
+                MultiPeerSyncOutcome(0, 0, 0, 0, cancelled = false, lastError = null),
+            ),
+        )
+        assertEquals(
+            "Sync failed: offline",
+            formatMultiPeerSyncNotification(
+                MultiPeerSyncOutcome(2, 0, 0, 0, cancelled = false, lastError = "offline"),
+            ),
+        )
+        assertEquals(
+            "Synced (1/2 peers): 3 applied, 2 blob(s) received",
+            formatMultiPeerSyncNotification(
+                MultiPeerSyncOutcome(2, 1, 3, 2, cancelled = false, lastError = "offline"),
+            ),
+        )
+        assertEquals(
+            "Up to date (1/2 peers)",
+            formatMultiPeerSyncNotification(
+                MultiPeerSyncOutcome(2, 1, 0, 0, cancelled = false, lastError = "offline"),
+            ),
+        )
+        assertEquals(
+            "Sync finished: 2 applied, 1 blob(s) received",
+            formatMultiPeerSyncNotification(
+                MultiPeerSyncOutcome(2, 2, 2, 1, cancelled = false, lastError = null),
+            ),
+        )
+        assertEquals(
+            "Up to date",
+            formatMultiPeerSyncNotification(
+                MultiPeerSyncOutcome(2, 2, 0, 0, cancelled = false, lastError = null),
+            ),
+        )
+    }
 }

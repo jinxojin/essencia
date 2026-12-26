@@ -232,6 +232,9 @@ fun EssenciaPill(
     // style (official Nothing filter pills, 2026-12-14): smaller
     // and superscript, no parentheses.
     count: Int? = null,
+    // Set true inside modal sheets (surfaceRaised container) so
+    // unselected pills stay distinct with a hairline border.
+    onSheet: Boolean = false,
 ) {
     val colors = EssenciaTheme.colors
     // Press feedback (essencia-design-eng): subtle scale on the
@@ -299,7 +302,18 @@ fun EssenciaPill(
         ) {
             Surface(
                 shape = CircleShape,
-                color = if (selected) colors.highlightFill else colors.surfaceRaised,
+                color = if (selected) {
+                    colors.highlightFill
+                } else if (onSheet) {
+                    colors.surface
+                } else {
+                    colors.surfaceRaised
+                },
+                border = if (!selected && onSheet) {
+                    BorderStroke(1.dp, colors.dividerStrong)
+                } else {
+                    null
+                },
                 modifier = Modifier.heightIn(min = 32.dp),
                 content = content,
             )
@@ -307,7 +321,18 @@ fun EssenciaPill(
     } else {
         Surface(
             shape = CircleShape,
-            color = if (selected) colors.highlightFill else colors.surfaceRaised,
+            color = if (selected) {
+                colors.highlightFill
+            } else if (onSheet) {
+                colors.surface
+            } else {
+                colors.surfaceRaised
+            },
+            border = if (!selected && onSheet) {
+                BorderStroke(1.dp, colors.dividerStrong)
+            } else {
+                null
+            },
             modifier = modifier
                 .clip(CircleShape)
                 .heightIn(min = 48.dp)

@@ -98,7 +98,9 @@ class BackgroundSyncJobService : JobService() {
         val liveCore = SyncStateHolder.core
         val liveTransport = SyncStateHolder.transport
         if (liveCore != null && liveTransport != null) {
-            if (syncWith(liveCore, liveTransport)) {
+            val (applied, blobsReceived) = syncWith(liveCore, liveTransport)
+            if (syncHasInboundChanges(applied, blobsReceived)) {
+                AutoSync.notifyInboundChanges(applied, blobsReceived)
                 refreshAfterInboundSync(applicationContext)
             }
             return
@@ -109,7 +111,7 @@ class BackgroundSyncJobService : JobService() {
         val dbPath = File(filesDir, "essencia.db").absolutePath
         val core = CoreHandle.open(dbPath, identity.deviceId, identity.vaultKeyBase64)
         val transport = newTransportHandle(core, identity.endpointSecretBase64)
-        val inbound = try {
+        val (applied, blobsReceived) = try {
             syncWith(core, transport)
         } finally {
             try {
@@ -127,22 +129,36 @@ class BackgroundSyncJobService : JobService() {
         // refresh the widget + re-arm reminders only after the cold
         // handles are closed, so both refreshers can reopen the
         // vault themselves.
-        if (inbound) refreshAfterInboundSync(applicationContext)
+        if (syncHasInboundChanges(applied, blobsReceived)) {
+            refreshAfterInboundSync(applicationContext)
+        }
     }
 
-    /** True when the session applied inbound changes worth refreshing. */
-    private fun syncWith(core: CoreHandle, transport: TransportHandle): Boolean {
-        val peer = core.pairedDevices().firstOrNull { it.nodeId != null }
-            ?: return false
+    /** Returns summed `(applied, blobsReceived)` across all paired peers. */
+    private fun syncWith(core: CoreHandle, transport: TransportHandle): Pair<Long, Long> {
+        val peerIds = core.pairedDevices()
+            .mapNotNull { it.nodeId?.trim()?.takeIf(String::isNotEmpty) }
+            .distinct()
+        if (peerIds.isEmpty()) return 0L to 0L
         val blobDir = File(filesDir, BLOB_DIR_NAME).apply { mkdirs() }
         val multicastLock = acquireMulticastLock()
         activeTransport = transport
+        var totalApplied = 0L
+        var totalBlobs = 0L
         try {
-            val outcome = transport.syncPeer(
-                checkNotNull(peer.nodeId),
-                blobDir.absolutePath,
-            )
-            return syncHasInboundChanges(outcome.applied, outcome.blobsReceived)
+            for (peerId in peerIds) {
+                try {
+                    val outcome = transport.syncPeer(
+                        peerId,
+                        blobDir.absolutePath,
+                    )
+                    totalApplied += outcome.applied
+                    totalBlobs += outcome.blobsReceived
+                } catch (e: Exception) {
+                    // Continue to the next paired peer when one is unreachable.
+                }
+            }
+            return totalApplied to totalBlobs
         } finally {
             activeTransport = null
             releaseMulticastLock(multicastLock)

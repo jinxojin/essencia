@@ -25,6 +25,99 @@ import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_mobile.TransportHandle
 import uniffi.essencia_mobile.newTransportHandle
 
+/** Result of attempting to sync with one paired peer. */
+internal data class PeerSyncAttempt(
+    val peerNodeId: String,
+    val applied: Long = 0L,
+    val blobsReceived: Long = 0L,
+    val cancelled: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+/** Aggregate outcome across all attempted paired peers in one sync session. */
+internal data class MultiPeerSyncOutcome(
+    val attemptedPeers: Int,
+    val succeededPeers: Int,
+    val applied: Long,
+    val blobsReceived: Long,
+    val cancelled: Boolean,
+    val lastError: String?,
+)
+
+/**
+ * Runs [syncPeer] across distinct non-blank [peerNodeIds], continuing past
+ * unreachable peers and stopping early if cancelled.
+ */
+internal fun syncPairedPeers(
+    peerNodeIds: List<String>,
+    isCancelled: () -> Boolean,
+    syncPeer: (String) -> PeerSyncAttempt,
+): MultiPeerSyncOutcome {
+    val distinctPeers = peerNodeIds
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+    var attempted = 0
+    var succeeded = 0
+    var totalApplied = 0L
+    var totalBlobs = 0L
+    var cancelled = false
+    var lastError: String? = null
+
+    for (peerId in distinctPeers) {
+        if (isCancelled()) {
+            cancelled = true
+            break
+        }
+        attempted += 1
+        val attempt = syncPeer(peerId)
+        totalApplied += attempt.applied
+        totalBlobs += attempt.blobsReceived
+        if (attempt.cancelled) {
+            cancelled = true
+            break
+        }
+        if (attempt.errorMessage == null) {
+            succeeded += 1
+        } else {
+            lastError = attempt.errorMessage
+        }
+    }
+
+    return MultiPeerSyncOutcome(
+        attemptedPeers = attempted,
+        succeededPeers = succeeded,
+        applied = totalApplied,
+        blobsReceived = totalBlobs,
+        cancelled = cancelled,
+        lastError = lastError,
+    )
+}
+
+/** Formats the completion notification text for a [MultiPeerSyncOutcome]. */
+internal fun formatMultiPeerSyncNotification(outcome: MultiPeerSyncOutcome): String {
+    if (outcome.cancelled) return "Sync cancelled"
+    if (outcome.attemptedPeers == 0) return "Sync failed: no paired device yet"
+    if (outcome.succeededPeers == 0) {
+        val reason = outcome.lastError?.takeIf { it.isNotBlank() } ?: "unknown error"
+        return "Sync failed: $reason"
+    }
+    val hasChanges = syncHasInboundChanges(outcome.applied, outcome.blobsReceived)
+    if (outcome.succeededPeers < outcome.attemptedPeers) {
+        val peers = "${outcome.succeededPeers}/${outcome.attemptedPeers} peers"
+        return if (hasChanges) {
+            "Synced ($peers): ${outcome.applied} applied, ${outcome.blobsReceived} blob(s) received"
+        } else {
+            "Up to date ($peers)"
+        }
+    }
+    return if (hasChanges) {
+        "Sync finished: ${outcome.applied} applied, ${outcome.blobsReceived} blob(s) received"
+    } else {
+        "Up to date"
+    }
+}
+
 /**
  * User-visible foreground sync session (ADR-0006 §6, PRINCIPLES §7):
  * owns the notification + Cancel action and the Wi-Fi multicast lock
@@ -57,6 +150,9 @@ class SyncService : Service() {
     @Volatile
     private var ownedTransport: TransportHandle? = null
 
+    @Volatile
+    private var cancelled = false
+
     private var multicastLock: WifiManager.MulticastLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -73,6 +169,7 @@ class SyncService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_CANCEL) {
+            cancelled = true
             try {
                 SyncStateHolder.transport?.cancel()
                 ownedTransport?.cancel()
@@ -94,6 +191,8 @@ class SyncService : Service() {
             return START_NOT_STICKY
         }
 
+        cancelled = false
+
         // Must reach the foreground state promptly after
         // startForegroundService, before any validation below.
         startForeground(
@@ -102,7 +201,7 @@ class SyncService : Service() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
         )
 
-        val requestedPeer = intent?.getStringExtra(EXTRA_PEER_NODE_ID)
+        val requestedPeer = intent?.getStringExtra(EXTRA_PEER_NODE_ID)?.trim()
         // Resolution (holder pair, or cold-open owned pair for the
         // app-shortcut background sync) runs on the worker: opening
         // the vault must not block the main thread past the prompt
@@ -116,13 +215,18 @@ class SyncService : Service() {
                         return@submit
                     }
                     val (core, transport) = resolved
-                    val peerNodeId = requestedPeer?.takeIf { it.isNotBlank() }
-                        ?: try {
-                            core.pairedDevices().firstOrNull { it.nodeId != null }?.nodeId
+                    val targetPeers = if (!requestedPeer.isNullOrEmpty()) {
+                        listOf(requestedPeer)
+                    } else {
+                        try {
+                            core.pairedDevices()
+                                .mapNotNull { it.nodeId?.trim()?.takeIf(String::isNotEmpty) }
+                                .distinct()
                         } catch (e: Exception) {
-                            null
+                            emptyList()
                         }
-                    if (peerNodeId.isNullOrBlank()) {
+                    }
+                    if (targetPeers.isEmpty()) {
                         closeOwnedColdHandles()
                         finishWith("Sync failed: no paired device yet", startId)
                         return@submit
@@ -156,40 +260,54 @@ class SyncService : Service() {
                         }
                     }
 
-                    var inboundChanges = false
-                    val finalText = try {
-                        val blobDir = File(filesDir, BLOB_DIR_NAME).apply { mkdirs() }
-                        // No shell-computed wanted list: the transport runs
-                        // the blob phase AFTER the batches (`BatchesDone`)
-                        // and recomputes wants from the post-batch workspace
-                        // filtered by the synced SyncPrefs, so media and
-                        // prefs synced in this session take effect in the
-                        // same session. Hashes are re-verified on transfer.
-                        val outcome = transport.syncPeer(
-                            peerNodeId,
-                            blobDir.absolutePath,
-                        )
-                        inboundChanges = syncHasInboundChanges(
-                            outcome.applied,
-                            outcome.blobsReceived,
-                        )
-                        if (outcome.cancelled) {
-                            "Sync cancelled"
-                        } else {
-                            "Sync finished: ${outcome.applied} applied, " +
-                                "${outcome.blobsReceived} blob(s) received"
+                    val blobDir = File(filesDir, BLOB_DIR_NAME).apply { mkdirs() }
+                    val multiOutcome = syncPairedPeers(
+                        peerNodeIds = targetPeers,
+                        isCancelled = { cancelled },
+                    ) { peerNodeId ->
+                        try {
+                            // No shell-computed wanted list: the transport runs
+                            // the blob phase AFTER the batches (`BatchesDone`)
+                            // and recomputes wants from the post-batch workspace
+                            // filtered by the synced SyncPrefs, so media and
+                            // prefs synced in this session take effect in the
+                            // same session. Hashes are re-verified on transfer.
+                            val outcome = transport.syncPeer(
+                                peerNodeId,
+                                blobDir.absolutePath,
+                            )
+                            PeerSyncAttempt(
+                                peerNodeId = peerNodeId,
+                                applied = outcome.applied,
+                                blobsReceived = outcome.blobsReceived,
+                                cancelled = outcome.cancelled,
+                            )
+                        } catch (e: Exception) {
+                            PeerSyncAttempt(
+                                peerNodeId = peerNodeId,
+                                errorMessage = e.message ?: "unknown error",
+                            )
                         }
-                    } catch (e: Exception) {
-                        "Sync failed: ${e.message ?: "unknown error"}"
                     }
+                    val inboundChanges = syncHasInboundChanges(
+                        multiOutcome.applied,
+                        multiOutcome.blobsReceived,
+                    )
+                    val finalText = formatMultiPeerSyncNotification(multiOutcome)
                     sessionActive.set(false)
                     closeOwnedColdHandles()
                     // Desktop-side task edits may have landed: refresh
-                    // the next-task widget and re-arm the reminder
-                    // chain after the cold handles are closed so both
-                    // refreshers can reopen the vault themselves
-                    // (ADR-0097/0099). Runs off the main thread here.
-                    if (inboundChanges) refreshAfterInboundSync(applicationContext)
+                    // the live UI (if warm), the next-task widget, and
+                    // re-arm the reminder chain after the cold handles
+                    // are closed so both refreshers can reopen the vault
+                    // themselves (ADR-0097/0099).
+                    if (inboundChanges) {
+                        AutoSync.notifyInboundChanges(
+                            multiOutcome.applied,
+                            multiOutcome.blobsReceived,
+                        )
+                        refreshAfterInboundSync(applicationContext)
+                    }
                     finishWith(finalText, startId)
                 } finally {
                     sessionActive.set(false)

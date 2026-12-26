@@ -44,7 +44,7 @@ IzzyOnDroid mirrors prebuilt signed APKs from GitHub Releases and runs automated
 - [x] **Release APK naming & notices:** Releases publish `essencia-<version>-arm64.apk`, `essencia-<version>-arm64.apk.sha256`, and `THIRD_PARTY_NOTICES.md`.
 - [ ] **Persistent signing key verification:** Confirm that GitHub Actions secrets hold the long-lived release keystore and that consecutive stable tags share the same signing certificate fingerprint.
 - [ ] **Binary scanner check for LiteRT-LM:** Verify `com.google.ai.edge.litertlm:litertlm-android:0.21.0` against IzzyOnDroid's binary/blob scanner before submitting, because it ships prebuilt native libraries and transitive artifacts that scanners inspect closely.
-- [ ] **Graphic assets (optional follow-up):** Add `icon.png` and `phoneScreenshots/` under `fastlane/metadata/android/en-US/images/` if desired for the store listing.
+- [ ] **Graphic assets (partial):** `phoneScreenshots/` (`1.png`–`5.png`) and `changelogs/10700.txt` are populated under `fastlane/metadata/android/en-US/`. Add `icon.png` under `fastlane/metadata/android/en-US/images/` if desired for the store listing.
 - [ ] **On-demand downloads note:** Note in the submission that Essencia downloads optional on-device AI model files from Hugging Face / configured hosts only when triggered by the user in **Settings > Local Models**.
 
 ## F-Droid (Follow-Up)

@@ -196,8 +196,9 @@ internal fun EssenciaScaffoldScreen(
         session.openWorkspace()
     }
 
-    // Sync start (ADR-0006 slice 6): resolves the first paired device
-    // with a node id and starts the foreground SyncService. On
+    // Sync start (ADR-0006 slice 6): verifies at least one paired device
+    // exists and starts the foreground SyncService without pinning a
+    // single peer so every paired device is attempted in turn. On
     // Android 13+ the notification permission is requested at this
     // user-initiated moment, then sync starts either way.
     val startSyncForPeer: (String) -> Unit = { nodeId ->
@@ -205,20 +206,20 @@ internal fun EssenciaScaffoldScreen(
             .putExtra(SyncService.EXTRA_PEER_NODE_ID, nodeId)
         ContextCompat.startForegroundService(context, intent)
     }
-    val startSyncWithFirstPaired: () -> Unit = {
+    val startSyncWithPairedPeers: () -> Unit = {
         val current = handle
         if (current != null) {
             scope.launch {
                 try {
-                    val peer = withContext(Dispatchers.IO) {
-                        current.pairedDevices().firstOrNull { it.nodeId != null }
+                    val hasPairedPeer = withContext(Dispatchers.IO) {
+                        current.pairedDevices().any { !it.nodeId.isNullOrBlank() }
                     }
-                    val nodeId = peer?.nodeId
-                    if (nodeId == null) {
+                    if (!hasPairedPeer) {
                         session.startupError =
                             "No paired device yet. Pair one in Settings → Sync."
                     } else {
-                        startSyncForPeer(nodeId)
+                        val intent = Intent(context, SyncService::class.java)
+                        ContextCompat.startForegroundService(context, intent)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -231,7 +232,7 @@ internal fun EssenciaScaffoldScreen(
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) {
-        startSyncWithFirstPaired()
+        startSyncWithPairedPeers()
     }
     val needsNotifPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         ContextCompat.checkSelfPermission(
@@ -262,7 +263,7 @@ internal fun EssenciaScaffoldScreen(
             if (needsNotifPermission) {
                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             } else {
-                startSyncWithFirstPaired()
+                startSyncWithPairedPeers()
             }
         },
     )
@@ -976,7 +977,7 @@ internal fun EssenciaScaffoldScreen(
                             if (needsNotifPermission) {
                                 notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             } else {
-                                startSyncWithFirstPaired()
+                                startSyncWithPairedPeers()
                             }
                         },
                         onOpenPairing = { showPairing = true },

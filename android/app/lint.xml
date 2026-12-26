@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<issues format="6">
+<lint>
 
     <!-- Generated UniFFI bindings probe java.lang.ref.Cleaner via
          Class.forName at runtime (falling back to the JNA cleaner), so
@@ -18,4 +18,4 @@
         <ignore path="src/main/java/dev/essencia/mobile/capture/EssenciaTileService.kt" />
     </issue>
 
-</issues>
+</lint>

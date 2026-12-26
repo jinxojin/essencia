@@ -1,0 +1,6 @@
+Essencia v0.7.0
+
+- Unified visual design across For You, Library, Search, Ask Vault, Capture Inspector, and Settings.
+- Added on-device AI setup with Gemma 4 E2B, Whisper speech recognition, and Multilingual E5 semantic search.
+- Improved local LAN peer sync, backup export/import, and local MCP server support.
+- Updated Essential Key defaults and refreshed documentation and screenshots.

@@ -186,6 +186,17 @@ object AutoSync {
         inboundNotifier.setListener(listener)
     }
 
+    /**
+     * Posts a main-thread inbound UI refresh when a manual or
+     * periodic sync applied changes outside [runOnce].
+     */
+    internal fun notifyInboundChanges(applied: Long, blobsReceived: Long) {
+        if (!syncHasInboundChanges(applied, blobsReceived)) return
+        handler.post {
+            inboundNotifier.notifyIfInbound(applied, blobsReceived)
+        }
+    }
+
     /** An activity became resumed, with a context for the resume pull. */
     fun markForeground(context: Context) {
         appContext = context.applicationContext
@@ -460,44 +471,60 @@ object AutoSync {
             // core: an uncaught throw here would crash the process
             // from the executor thread, so it is guarded like every
             // other AutoSync failure.
-            val peer = try {
-                core.pairedDevices().firstOrNull { it.nodeId != null }
+            val peerIds = try {
+                core.pairedDevices()
+                    .mapNotNull { it.nodeId?.trim()?.takeIf(String::isNotEmpty) }
+                    .distinct()
             } catch (e: Exception) {
                 return@execute
-            } ?: return@execute
+            }
+            if (peerIds.isEmpty()) return@execute
             val blobDir = File(context.filesDir, BLOB_DIR_NAME).apply { mkdirs() }
             // Same lock SyncService holds: without it the Wi-Fi chip
             // drops mDNS multicast and discovery never resolves.
             val multicastLock = acquireMulticastLock(context)
+            var totalApplied = 0L
+            var totalBlobsReceived = 0L
+            var retryNeeded = false
             try {
-                // Re-check foreground right before dialing out: the
+                // Re-check foreground right before each dial: the
                 // app may have backgrounded between the debounce
                 // firing and this worker reaching the sync (or this
                 // run may be an "already in progress" retry that
                 // raced markBackground). The finally releases the
                 // lock either way.
-                if (!resumedCounter.isForeground) return@execute
-                // Wanted hashes are recomputed post-batch by the
-                // transport from the live workspace + SyncPrefs.
-                val outcome = transport.syncPeer(
-                    checkNotNull(peer.nodeId),
-                    blobDir.absolutePath,
-                )
-                if (syncHasInboundChanges(outcome.applied, outcome.blobsReceived)) {
+                for (peerId in peerIds) {
+                    if (!resumedCounter.isForeground) break
+                    try {
+                        // Wanted hashes are recomputed post-batch by the
+                        // transport from the live workspace + SyncPrefs.
+                        val outcome = transport.syncPeer(
+                            peerId,
+                            blobDir.absolutePath,
+                        )
+                        totalApplied += outcome.applied
+                        totalBlobsReceived += outcome.blobsReceived
+                    } catch (e: Exception) {
+                        // Silent by design — except when a manual session is
+                        // already running: retry once the debounce expires
+                        // instead of dropping the write's sync entirely.
+                        if (e.message?.contains("already in progress") == true) {
+                            retryNeeded = true
+                            break
+                        }
+                    }
+                }
+                if (syncHasInboundChanges(totalApplied, totalBlobsReceived)) {
                     // Refresh UI on the main thread, never on the
                     // sync executor thread.
                     handler.post {
                         inboundNotifier.notifyIfInbound(
-                            outcome.applied,
-                            outcome.blobsReceived,
+                            totalApplied,
+                            totalBlobsReceived,
                         )
                     }
                 }
-            } catch (e: Exception) {
-                // Silent by design — except when a manual session is
-                // already running: retry once the debounce expires
-                // instead of dropping the write's sync entirely.
-                if (e.message?.contains("already in progress") == true) {
+                if (retryNeeded) {
                     schedule(context)
                 }
             } finally {

@@ -245,6 +245,7 @@ fun CaptureInspectorSheet(
                     label = "Screenshot hidden · Restore image",
                     selected = false,
                     compact = true,
+                    onSheet = true,
                     onClick = onRestoreDiscardedImage,
                 )
             }
@@ -602,6 +603,7 @@ fun CaptureInspectorSheet(
                             label = collection.name,
                             selected = member,
                             compact = true,
+                            onSheet = true,
                             onClick = {
                                 onToggleCollection(collection, member)
                             },

@@ -121,18 +121,21 @@ fun TaskDueSheet(
                 selected = date == today,
                 onClick = { date = today },
                 compact = true,
+                onSheet = true,
             )
             EssenciaPill(
                 label = "Tomorrow",
                 selected = date == today.plusDays(1),
                 onClick = { date = today.plusDays(1) },
                 compact = true,
+                onSheet = true,
             )
             EssenciaPill(
                 label = "Next week",
                 selected = date == today.plusWeeks(1),
                 onClick = { date = today.plusWeeks(1) },
                 compact = true,
+                onSheet = true,
             )
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
