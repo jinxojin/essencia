@@ -153,7 +153,7 @@ internal fun OnboardingSyncStep(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                importError = e.message ?: "backup import failed"
+                importError = WorkspaceBackup.formatError(e, "backup import failed")
             } finally {
                 importing = false
             }

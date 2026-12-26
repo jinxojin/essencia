@@ -179,7 +179,7 @@ internal fun SettingsStoragePage(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    backupImportError = e.message ?: "backup import failed"
+                    backupImportError = WorkspaceBackup.formatError(e, "backup import failed")
                 } finally {
                     backupImporting = false
                 }
@@ -233,7 +233,7 @@ internal fun SettingsStoragePage(
                     hasSavedFolder = false
                     backupTreeLauncher.launch(null)
                 } catch (e: Exception) {
-                    backupError = e.message ?: "backup export failed"
+                    backupError = WorkspaceBackup.formatError(e, "backup export failed")
                 } finally {
                     backupExporting = false
                 }

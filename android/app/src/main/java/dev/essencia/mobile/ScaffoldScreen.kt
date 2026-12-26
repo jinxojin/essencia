@@ -37,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -82,7 +81,6 @@ import dev.essencia.mobile.search.CoreAskVaultBackend
 import dev.essencia.mobile.search.CoreEmbeddingBackend
 import dev.essencia.mobile.search.EmbeddingIndexer
 import dev.essencia.mobile.search.SearchScreen
-import dev.essencia.mobile.setup.AppIcon
 import dev.essencia.mobile.setup.AppIconManager
 import dev.essencia.mobile.setup.SettingsScreen
 import dev.essencia.mobile.setup.SetupPage

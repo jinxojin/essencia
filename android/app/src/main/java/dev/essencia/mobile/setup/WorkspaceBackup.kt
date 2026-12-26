@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import uniffi.essencia_core.BackupImportFfi
 import uniffi.essencia_core.BackupMediaSummaryFfi
+import uniffi.essencia_core.CoreException
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.blobHashFile
 import java.io.File
@@ -103,6 +104,13 @@ object WorkspaceBackup {
     }
 
     fun blobDir(context: Context): File = File(context.filesDir, "blobs")
+
+    /** Returns a clean user-facing error string, unwrapping UniFFI's
+     *  `CoreException.Failure` (`message` carries a `text=` prefix). */
+    fun formatError(error: Throwable, fallback: String): String = when (error) {
+        is CoreException.Failure -> error.text.ifBlank { fallback }
+        else -> error.message?.takeIf { it.isNotBlank() } ?: fallback
+    }
 
     /** Size preview for the include-media switch (counts + bytes +
      *  referenced-but-missing blobs under the local blob store). */

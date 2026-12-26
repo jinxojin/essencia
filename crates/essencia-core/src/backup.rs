@@ -25,7 +25,10 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{Capture, CaptureLink, Collection, CollectionKind, SpaceEvent, Task};
+use crate::domain::{
+    AiStamp, Capture, CaptureKind, CaptureLink, Collection, CollectionKind, SpaceEvent, SyncStamp,
+    Task, TaskStatus,
+};
 use crate::ids::EntityId;
 
 /// Snapshot format version written into `backup.json`.
@@ -85,9 +88,266 @@ impl BackupSnapshot {
         }
     }
 
-    /// Parse a snapshot produced by [`Self::to_json`].
+    /// Parse a snapshot produced by [`Self::to_json`] or by Essencia
+    /// Desktop's `WorkspaceSnapshot` exporter (`backup.json` v1).
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(json)
+        match serde_json::from_str::<Self>(json) {
+            Ok(snapshot) => Ok(snapshot),
+            Err(mobile_err) => {
+                let desktop: DesktopBackupSnapshot = match serde_json::from_str(json) {
+                    Ok(snapshot) => snapshot,
+                    Err(_) => return Err(mobile_err),
+                };
+                desktop.try_into().map_err(serde::de::Error::custom)
+            }
+        }
+    }
+}
+
+/// Desktop `WorkspaceSnapshot` serde adapter for cross-platform
+/// `backup.json` import. Keeps Mobile's strict [`BackupSnapshot`]
+/// serialization and synced domain types unchanged.
+#[derive(Deserialize)]
+struct DesktopBackupSnapshot {
+    version: u32,
+    data: DesktopWorkspaceBackup,
+}
+
+#[derive(Deserialize)]
+struct DesktopWorkspaceBackup {
+    captures: Vec<DesktopCapture>,
+    #[serde(default)]
+    events: Vec<DesktopSpaceEvent>,
+    #[serde(default)]
+    tasks: Vec<DesktopTask>,
+    #[serde(default)]
+    collections: Vec<DesktopCollection>,
+    #[serde(default)]
+    trashed_captures: Vec<DesktopCapture>,
+}
+
+#[derive(Deserialize)]
+struct DesktopCapture {
+    id: EntityId,
+    source_id: Option<String>,
+    kind: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    summary: String,
+    #[serde(default)]
+    body: String,
+    created_at: Option<String>,
+    audio_path: Option<String>,
+    audio_duration: Option<String>,
+    transcript: Option<String>,
+    image_caption: Option<String>,
+    image_asset: Option<String>,
+    audio_asset: Option<String>,
+    ai_status: Option<String>,
+    #[serde(default)]
+    ai_discarded_image: bool,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    links: Vec<CaptureLink>,
+    #[serde(default)]
+    collection_ids: Vec<EntityId>,
+    #[serde(default, alias = "deleted_at")]
+    trashed_at: Option<String>,
+    stamp: Option<SyncStamp>,
+    ai_stamp: Option<AiStamp>,
+}
+
+#[derive(Deserialize)]
+struct DesktopTask {
+    id: EntityId,
+    source_id: Option<String>,
+    title: String,
+    due_at: Option<String>,
+    #[serde(default)]
+    due_label: String,
+    status: String,
+    capture_id: Option<EntityId>,
+    stamp: Option<SyncStamp>,
+}
+
+#[derive(Deserialize)]
+struct DesktopCollection {
+    id: EntityId,
+    source_id: Option<String>,
+    name: String,
+    kind: Option<String>,
+    smart: Option<bool>,
+    rule: Option<String>,
+    #[serde(default)]
+    capture_ids: Vec<EntityId>,
+    stamp: Option<SyncStamp>,
+}
+
+#[derive(Deserialize)]
+struct DesktopSpaceEvent {
+    id: EntityId,
+    source_id: Option<String>,
+    title: String,
+    #[serde(default)]
+    time_label: String,
+    #[serde(default)]
+    location: String,
+    stamp: Option<SyncStamp>,
+}
+
+/// Extract a valid BLAKE3 blob hash from either a bare hash or a
+/// host filesystem path (e.g. `/tmp/.../blobs/<hash>`).
+fn normalize_blob_hash(raw: Option<&str>) -> Option<String> {
+    let seg = raw?.rsplit(['/', '\\']).next()?;
+    crate::crypto::is_valid_blob_hash(seg).then(|| seg.to_string())
+}
+
+fn convert_desktop_capture(
+    raw: DesktopCapture,
+    collection_backfill: &HashMap<EntityId, Vec<EntityId>>,
+    is_trashed: bool,
+) -> Result<Capture, String> {
+    let kind = CaptureKind::parse(&raw.kind.to_ascii_lowercase())
+        .ok_or_else(|| format!("unknown capture kind: {}", raw.kind))?;
+    let mut collection_ids = raw.collection_ids;
+    if let Some(extra) = collection_backfill.get(&raw.id) {
+        for cid in extra {
+            if !collection_ids.contains(cid) {
+                collection_ids.push(cid.clone());
+            }
+        }
+    }
+    let image_asset = normalize_blob_hash(raw.image_asset.as_deref()).or(raw.image_asset);
+    let audio_from_asset = normalize_blob_hash(raw.audio_asset.as_deref());
+    let audio_from_path = normalize_blob_hash(raw.audio_path.as_deref());
+    let (audio_asset, audio_path) = if let Some(hash) = audio_from_asset {
+        let kept_path = if audio_from_path.is_some() {
+            None
+        } else {
+            raw.audio_path
+        };
+        (Some(hash), kept_path)
+    } else if let Some(hash) = audio_from_path {
+        (Some(hash), None)
+    } else {
+        (None, raw.audio_path)
+    };
+    let trashed_at = if is_trashed {
+        raw.trashed_at
+            .or_else(|| raw.created_at.clone())
+            .or_else(|| Some("1970-01-01T00:00:00".to_string()))
+    } else {
+        raw.trashed_at
+    };
+    Ok(Capture {
+        id: raw.id,
+        source_id: raw.source_id.unwrap_or_else(|| "local".to_string()),
+        kind,
+        title: raw.title,
+        summary: raw.summary,
+        body: raw.body,
+        created_at: raw.created_at,
+        audio_path,
+        audio_duration: raw.audio_duration,
+        transcript: raw.transcript,
+        image_caption: raw.image_caption,
+        image_asset,
+        ai_status: raw.ai_status.unwrap_or_else(|| "idle".to_string()),
+        ai_discarded_image: raw.ai_discarded_image,
+        tags: raw.tags,
+        ai_stamp: raw.ai_stamp.unwrap_or_else(AiStamp::legacy),
+        links: raw.links,
+        audio_asset,
+        collection_ids,
+        trashed_at,
+        stamp: raw.stamp.unwrap_or_else(SyncStamp::legacy),
+    })
+}
+
+impl TryFrom<DesktopBackupSnapshot> for BackupSnapshot {
+    type Error = String;
+
+    fn try_from(desktop: DesktopBackupSnapshot) -> Result<Self, Self::Error> {
+        let mut collection_backfill: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
+        let mut collections = Vec::with_capacity(desktop.data.collections.len());
+        for col in desktop.data.collections {
+            let kind = match col.kind {
+                Some(raw_kind) => CollectionKind::parse(&raw_kind.to_ascii_lowercase())
+                    .ok_or_else(|| format!("unknown collection kind: {raw_kind}"))?,
+                None if col.smart == Some(true) => CollectionKind::Smart,
+                None => CollectionKind::Manual,
+            };
+            for cap_id in col.capture_ids {
+                collection_backfill
+                    .entry(cap_id)
+                    .or_default()
+                    .push(col.id.clone());
+            }
+            collections.push(Collection {
+                id: col.id,
+                source_id: col.source_id.unwrap_or_else(|| "local".to_string()),
+                name: col.name,
+                kind,
+                rule: col.rule,
+                stamp: col.stamp.unwrap_or_else(SyncStamp::legacy),
+            });
+        }
+
+        let captures = desktop
+            .data
+            .captures
+            .into_iter()
+            .map(|c| convert_desktop_capture(c, &collection_backfill, false))
+            .collect::<Result<Vec<_>, _>>()?;
+        let trashed_captures = desktop
+            .data
+            .trashed_captures
+            .into_iter()
+            .map(|c| convert_desktop_capture(c, &collection_backfill, true))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut tasks = Vec::with_capacity(desktop.data.tasks.len());
+        for task in desktop.data.tasks {
+            let status = TaskStatus::parse(&task.status.to_ascii_lowercase())
+                .ok_or_else(|| format!("unknown task status: {}", task.status))?;
+            tasks.push(Task {
+                id: task.id,
+                source_id: task.source_id.unwrap_or_else(|| "local".to_string()),
+                title: task.title,
+                due_at: task.due_at,
+                due_label: task.due_label,
+                status,
+                capture_id: task.capture_id,
+                stamp: task.stamp.unwrap_or_else(SyncStamp::legacy),
+            });
+        }
+
+        let events = desktop
+            .data
+            .events
+            .into_iter()
+            .map(|event| SpaceEvent {
+                id: event.id,
+                source_id: event.source_id.unwrap_or_else(|| "local".to_string()),
+                title: event.title,
+                time_label: event.time_label,
+                location: event.location,
+                stamp: event.stamp.unwrap_or_else(SyncStamp::legacy),
+            })
+            .collect();
+
+        Ok(Self {
+            version: desktop.version,
+            data: WorkspaceBackup {
+                captures,
+                events,
+                tasks,
+                collections,
+                trashed_captures,
+            },
+        })
     }
 }
 
@@ -808,5 +1068,209 @@ mod tests {
         let restored = BackupSnapshot::from_json(&json).expect("parse backup");
         assert_eq!(restored.version, BACKUP_SNAPSHOT_VERSION);
         assert_eq!(restored.data, backup);
+    }
+
+    #[test]
+    fn desktop_workspace_snapshot_parses_and_normalizes() {
+        let hash = "9fe7d1add97cbf8fddb4c58585678837ec17e45c965e3f2a16d7b9dccc51f097";
+        let desktop_json = format!(
+            r#"{{
+              "version": 1,
+              "data": {{
+                "captures": [
+                  {{
+                    "id": "3fa14600-341d-40c6-8908-a66c0cffcc21",
+                    "kind": "Note",
+                    "title": "Pay electricity bill",
+                    "summary": "Pay bill by tomorrow",
+                    "body": "Pay electricity bill by tomorrow 5pm",
+                    "audio_duration": null,
+                    "image_caption": null,
+                    "image_asset": null,
+                    "audio_path": null,
+                    "transcript": null,
+                    "ai_status": "completed",
+                    "ai_discarded_image": false,
+                    "tags": ["bills"],
+                    "links": [],
+                    "collection_ids": [],
+                    "related_ids": [],
+                    "created_label": "just now",
+                    "created_at": "2026-12-26T13:06:53",
+                    "deleted_at": null
+                  }},
+                  {{
+                    "id": "9cebfe41-1a82-41a1-aa2b-c9a9b358d8ee",
+                    "kind": "Screenshot",
+                    "title": "Coffee receipt",
+                    "summary": "Total $14.25",
+                    "body": "Save receipt",
+                    "image_caption": "Receipt",
+                    "image_asset": "/tmp/essencia-qa/blobs/{hash}",
+                    "audio_path": "/tmp/essencia-qa/blobs/{hash}",
+                    "ai_status": "completed",
+                    "ai_discarded_image": false,
+                    "tags": ["coffee"],
+                    "links": [],
+                    "collection_ids": ["ee96c0b6-a48e-4752-b02d-78125a9c988e"],
+                    "deleted_at": "2026-12-26T13:10:00"
+                  }}
+                ],
+                "events": [],
+                "tasks": [
+                  {{
+                    "id": "13e15239-702d-40a4-bcbc-3eb01b7f6fd8",
+                    "title": "Pay electricity bill",
+                    "due_label": "Tomorrow 17:00",
+                    "status": "Upcoming",
+                    "capture_id": "3fa14600-341d-40c6-8908-a66c0cffcc21",
+                    "priority": null,
+                    "updated_at": null,
+                    "due_at": "2026-12-27T17:00:00"
+                  }}
+                ],
+                "collections": [
+                  {{
+                    "id": "ee96c0b6-a48e-4752-b02d-78125a9c988e",
+                    "name": "December Finance",
+                    "smart": false,
+                    "rule": null,
+                    "capture_ids": [
+                      "3fa14600-341d-40c6-8908-a66c0cffcc21",
+                      "9cebfe41-1a82-41a1-aa2b-c9a9b358d8ee"
+                    ]
+                  }},
+                  {{
+                    "id": "00000000-0000-7000-8000-000000000001",
+                    "name": "Auto",
+                    "smart": true,
+                    "rule": "tag:coffee",
+                    "capture_ids": []
+                  }}
+                ],
+                "clipboard": null,
+                "trashed_captures": [
+                  {{
+                    "id": "00000000-0000-7000-8000-000000000002",
+                    "kind": "Voice",
+                    "title": "Old memo",
+                    "body": "",
+                    "audio_path": "/tmp/essencia-qa/blobs/{hash}",
+                    "created_at": "2026-12-25T10:00:00",
+                    "deleted_at": null
+                  }}
+                ],
+                "preferences": {{ "theme": "light" }}
+              }}
+            }}"#
+        );
+
+        let parsed = BackupSnapshot::from_json(&desktop_json).expect("parse desktop backup");
+        parsed.data.validate_ids().expect("valid ids");
+        assert_eq!(parsed.version, BACKUP_SNAPSHOT_VERSION);
+        assert_eq!(parsed.data.captures.len(), 2);
+        assert_eq!(parsed.data.captures[0].kind, CaptureKind::Note);
+        assert_eq!(parsed.data.captures[0].source_id, "local");
+        assert_eq!(parsed.data.captures[0].stamp, SyncStamp::legacy());
+        assert_eq!(parsed.data.captures[0].ai_stamp, AiStamp::legacy());
+        assert_eq!(
+            parsed.data.captures[0].collection_ids,
+            vec![EntityId::parse("ee96c0b6-a48e-4752-b02d-78125a9c988e").unwrap()]
+        );
+        assert_eq!(parsed.data.captures[1].kind, CaptureKind::Screenshot);
+        assert_eq!(parsed.data.captures[1].image_asset.as_deref(), Some(hash));
+        assert_eq!(parsed.data.captures[1].audio_asset.as_deref(), Some(hash));
+        assert_eq!(
+            parsed.data.captures[1].trashed_at.as_deref(),
+            Some("2026-12-26T13:10:00")
+        );
+        assert_eq!(parsed.data.captures[1].collection_ids.len(), 1);
+        assert_eq!(parsed.data.captures[1].audio_path, None);
+        assert_eq!(parsed.data.trashed_captures.len(), 1);
+        assert_eq!(parsed.data.trashed_captures[0].kind, CaptureKind::Voice);
+        assert_eq!(
+            parsed.data.trashed_captures[0].audio_asset.as_deref(),
+            Some(hash)
+        );
+        assert_eq!(parsed.data.trashed_captures[0].audio_path, None);
+        assert_eq!(
+            parsed.data.trashed_captures[0].trashed_at.as_deref(),
+            Some("2026-12-25T10:00:00")
+        );
+        assert_eq!(parsed.data.tasks[0].status, TaskStatus::Upcoming);
+        assert_eq!(parsed.data.collections[0].kind, CollectionKind::Manual);
+        assert_eq!(parsed.data.collections[1].kind, CollectionKind::Smart);
+        assert_eq!(parsed.data.media_hashes(), vec![hash.to_string()]);
+    }
+
+    #[cfg(feature = "store")]
+    #[test]
+    fn desktop_snapshot_imports_idempotently_through_engine() {
+        let mut db = crate::store::Database::open_in_memory().expect("open memory db");
+        let device = crate::ids::DeviceId::parse("0123456789abcdef").unwrap();
+        let vault = crate::crypto::VaultKey::from_bytes([7u8; 32]);
+        let mut engine =
+            crate::engine::SyncEngine::load(&mut db, device, vault).expect("load engine");
+        let hash = "9fe7d1add97cbf8fddb4c58585678837ec17e45c965e3f2a16d7b9dccc51f097";
+        let json = format!(
+            r#"{{
+              "version": 1,
+              "data": {{
+                "captures": [{{
+                  "id": "9cebfe41-1a82-41a1-aa2b-c9a9b358d8ee",
+                  "kind": "Screenshot",
+                  "title": "Receipt",
+                  "summary": "Total $14.25",
+                  "body": "Coffee",
+                  "image_asset": "/tmp/host/blobs/{hash}",
+                  "ai_status": "completed",
+                  "tags": ["coffee"],
+                  "collection_ids": ["ee96c0b6-a48e-4752-b02d-78125a9c988e"],
+                  "deleted_at": null
+                }}],
+                "events": [],
+                "tasks": [{{
+                  "id": "13e15239-702d-40a4-bcbc-3eb01b7f6fd8",
+                  "title": "Pay bill",
+                  "due_label": "Tomorrow 17:00",
+                  "status": "Upcoming",
+                  "capture_id": "9cebfe41-1a82-41a1-aa2b-c9a9b358d8ee",
+                  "due_at": "2026-12-27T17:00:00"
+                }}],
+                "collections": [{{
+                  "id": "ee96c0b6-a48e-4752-b02d-78125a9c988e",
+                  "name": "December Finance",
+                  "smart": false,
+                  "rule": null,
+                  "capture_ids": ["9cebfe41-1a82-41a1-aa2b-c9a9b358d8ee"]
+                }}],
+                "trashed_captures": []
+              }}
+            }}"#
+        );
+        let snapshot = BackupSnapshot::from_json(&json).expect("parse desktop json");
+        snapshot.data.validate_ids().expect("valid ids");
+        let first = engine
+            .import_backup(&mut db, &snapshot)
+            .expect("first import");
+        assert_eq!(first.captures, 1);
+        assert_eq!(first.tasks, 1);
+        assert_eq!(first.collections, 1);
+        let second = engine
+            .import_backup(&mut db, &snapshot)
+            .expect("second import");
+        assert_eq!(second.captures, 0);
+        assert_eq!(second.tasks, 0);
+        assert_eq!(second.collections, 0);
+    }
+
+    #[test]
+    fn desktop_snapshot_rejects_invalid_json_and_unknown_enum() {
+        assert!(BackupSnapshot::from_json(r#"{"foo":"bar"}"#).is_err());
+        assert!(BackupSnapshot::from_json(r#"{"version":1,"data":{}}"#).is_err());
+        let bad_kind = r#"{"version":1,"data":{"captures":[{"id":"3fa14600-341d-40c6-8908-a66c0cffcc21","kind":"Hologram"}]}}"#;
+        assert!(BackupSnapshot::from_json(bad_kind).is_err());
+        let bad_status = r#"{"version":1,"data":{"captures":[],"tasks":[{"id":"13e15239-702d-40a4-bcbc-3eb01b7f6fd8","title":"X","status":"Someday"}]}}"#;
+        assert!(BackupSnapshot::from_json(bad_status).is_err());
     }
 }

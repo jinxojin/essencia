@@ -4,13 +4,28 @@ All notable changes to Essencia Mobile are documented here. Entries match the an
 
 ## [Unreleased]
 
+## [v0.7.0] — 2026-12-26
+
 ### Features
+- GNOME HIG structural grammar (`ea46d41`): new `AdwPrimitives.kt` components align 35 screens, sheets, and Settings pages with Libadwaita structure. Grouped rounded cards with hairline dividers replace ad-hoc borders, and flat headers standardize navigation.
+- Animated Pica dot-matrix mascots (`aabc862`): `scripts/gen_mascots.py` generates 18 3-frame VectorDrawable XMLs for 6 empty-state poses (`search`, `foryou`, `ask`, `library`, `trash`, `sync`). `PicaMascot` loops at 900 ms, respects Reduce Motion with static Frame 1, and inverts colors for Light theme. Ask Vault hides the mascot while the keyboard opens so prompt chips clear the floating capsule.
+- Essential Key gesture defaults (`d5f6922`): defaults update to Single press = Text, Hold = Voice, Double press = Open Essencia, and Triple press = None. Unit tests in `KeyGestureClassifierTest` cover the defaults.
 - Choreographed micro-interactions (`19a4f16`): checking off a task plays a short check beat before the row leaves, and the pending counter rolls. The Ask Vault Send button morphs into Stop, the Search clear button scales in and out, the Search mode capsule slides in above the dock, and the capture composer glides between text and voice while its send arrow turns into a checkmark. All motion settles cleanly at rest.
 - Tiered haptics and dock icon pairs (`11cb858`): buttons, pills, switches, task checkboxes, and picker tiles give tiered haptic feedback and a subtle press compression. The four bottom dock tabs show a filled glyph when selected and an outlined glyph when not, in both Classic and Dot Matrix packs.
-- UI icon packs (`bf0cf94`): Settings > Appearance adds an Icon style card with Classic and Dot Matrix (11x11) packs. All 29 Classic UI icons share one 24dp geometric weight. `scripts/gen_icons.py` generates the 29 Dot Matrix drawables from 11x11 grids. `EssenciaIcons` switches icons live across Compose screens and capture hosts. `ArchitectureRulesTest` blocks direct UI icon drawable references.
+- UI icon packs (`bf0cf94`, `f16be4a`, `3859b87`, `305082e`, `eef89cb`, `7a1bbd7`): Settings > Appearance adds an Icon style card with Classic and Dot Matrix (11x11) packs. All 29 Classic UI icons share one 24dp geometric weight. `scripts/gen_icons.py` generates the 29 Dot Matrix drawables from 11x11 grids. `EssenciaIcons` switches icons live across Compose screens and capture hosts. Follow-up commits repair geometry, center `ic_appearance_dot`, add single-path half-circles, and add Paparazzi goldens for both packs. `ArchitectureRulesTest` blocks direct UI icon drawable references.
 
-### CI & Docs
-- Desktop companion and README polish (`4cf0b44`, `4ab604b`): scripts, CI, parity tests, and docs now reference `essencia-desktop` instead of `open-essential`. The README drops `screen-appearance.png`, uses an equal-width 4-column screenshot table, links to `jinxojin/essencia-desktop`, and highlights the Bitcoin Support callout.
+### Performance
+- Compose smoothness (`40724cb`): `@Stable` annotations on `CaptureProcessor` and `AskVaultController` plus recomposition fixes across `BottomBar`, `Interactions`, `PicaMascot`, `TabSwipeContainer`, `ScaffoldBanners`, `ScaffoldScreen`, and `WorkspaceSession` eliminate main-thread and frame regressions.
+
+### Bug Fixes
+- Cross-platform Desktop backup import: `BackupSnapshot::from_json` in `essencia-core` now accepts Essencia Desktop `WorkspaceSnapshot` v1 exports alongside Mobile exports (normalizing PascalCase kinds and statuses, host-path BLAKE3 `image_asset` and `audio_path` blobs, `deleted_at` trash stamps, `smart` collections, and `collection.capture_ids` membership). Backup error toasts in Storage Settings and Onboarding now unwrap `CoreException.Failure.text` instead of showing the raw `text=` prefix.
+- Model, search, capture, and Local API regressions (`02b2905`): `ModelRegistry.setActiveSpeechRef` keeps an explicit speech-off choice from falling back to the active pack's Whisper model. Additional fixes and unit tests harden `ModelImport`, `ModelsController`, `EmbeddingIndexer`, `SearchScreen`, `ForYouScreen`, `ComposerContent`, `ComposerDock`, `LocalApiService`, `LocalApiStore`, `LocalApiUiParts`, `OpenableNames`, and `AppIconManager`.
+- Release-gate cleanup: removed 35 verified unused Kotlin imports across 8 files left over from the UI refactor, and updated `SECURITY.md` to track the `0.7.x` release line.
+
+### Build, CI & Docs
+- Distribution metadata (`e0faf7f`): `android/app/build.gradle.kts` sets `dependenciesInfo { includeInApk = false; includeInBundle = false }` for reproducible and store-scanner compatibility. Added Fastlane `en-US` metadata (`fastlane/metadata/android/en-US/`), a 1-click Obtainium import link in `README.md`, and `docs/DISTRIBUTION.md`.
+- Asset parity checks (`49e1645`, `aabc862`): CI and `scripts/release-gate.sh` now run `gen_icons.py --check` and `gen_mascots.py --check`.
+- Desktop companion, docs, and screenshots (`4cf0b44`, `4ab604b`, `5e29254`, `d5f6922`): scripts, CI, parity tests, skills, ADR index, and docs reference `essencia-desktop` instead of `open-essential`. The README refreshes screenshots (`docs/assets/screen-*.png`), updates MCP client snippets, links to `jinxojin/essencia-desktop`, and highlights the Bitcoin Support callout.
 
 ## [v0.6.4] — 2026-12-24
 

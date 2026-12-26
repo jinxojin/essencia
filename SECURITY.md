@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes target the latest `0.6.x` release line on `master`. Older tags do not receive backports.
+Security fixes target the latest `0.7.x` release line on `master`. Older tags do not receive backports.
 
 ## Reporting a Vulnerability
 
