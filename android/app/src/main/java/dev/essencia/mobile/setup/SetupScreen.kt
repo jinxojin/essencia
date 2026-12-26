@@ -45,8 +45,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
 import dev.essencia.mobile.BuildConfig
-import dev.essencia.mobile.components.EssenciaBackHeader
-import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.AdwHeaderBar
+import dev.essencia.mobile.components.AdwNavigationRow
+import dev.essencia.mobile.components.AdwPreferencesGroup
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.CaptureNotification
@@ -273,17 +274,13 @@ fun SettingsScreen(
     // detail = back header + the selected group's card. key(page) resets
     // the scroll position per page.
     key(page) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            if (page == null) {
-                // No Setup/SETTINGS title header (ADR-0018): the dock tab
-                // (now "Settings") names the screen; the grouped menu
-                // panels are the first thing on show (ADR-0028). Each row
-                // trails its live current value so the root scans without
-                // drilling in.
+        if (page == null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 val currentValues = mapOf(
                     SetupPage.Appearance to when (themeMode) {
                         "light" -> "Light"
@@ -304,12 +301,12 @@ fun SettingsScreen(
                     SetupPage.About to BuildConfig.VERSION_NAME,
                 )
                 val groups = listOf(
-                    "PREFERENCES" to listOf(
+                    "Preferences" to listOf(
                         SetupPage.Appearance,
                         SetupPage.LocalAi,
                         SetupPage.Capture,
                     ),
-                    "DEVICE & DATA" to listOf(
+                    "Device & data" to listOf(
                         SetupPage.Storage,
                         SetupPage.Sync,
                         SetupPage.LocalApi,
@@ -318,117 +315,127 @@ fun SettingsScreen(
                 )
                 groups.forEachIndexed { groupIndex, (groupLabel, entries) ->
                     if (groupIndex > 0) {
-                        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
                     }
-                    EssenciaSectionLabel(groupLabel)
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    EssenciaCard {
+                    AdwPreferencesGroup(title = groupLabel) {
                         entries.forEachIndexed { index, entry ->
                             if (index > 0) {
-                                EssenciaDivider(
-                                    modifier = Modifier.padding(
-                                        start = EssenciaSpacing.xxl + EssenciaSpacing.md,
-                                    ),
-                                )
+                                EssenciaDivider()
                             }
-                            SetupMenuRow(
-                                entry = entry,
+                            AdwNavigationRow(
+                                title = entry.label,
+                                subtitle = entry.subtitle,
+                                icon = entry.icon,
                                 value = currentValues.getValue(entry),
-                            ) { onPageChange(entry.name) }
+                                onClick = { onPageChange(entry.name) },
+                            )
                         }
                     }
                 }
-            } else {
-                val current = checkNotNull(page) { "detail page requires a page" }
-                EssenciaBackHeader(
-                    groupLabel = current.label,
+                Spacer(
+                    modifier = Modifier.height(
+                        EssenciaSpacing.xxxl + EssenciaSpacing.xl,
+                    ),
+                )
+            }
+        } else {
+            val current = checkNotNull(page) { "detail page requires a page" }
+            Column(modifier = Modifier.fillMaxSize()) {
+                AdwHeaderBar(
+                    title = current.label,
                     onBack = { onPageChange(null) },
                 )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                when (current) {
-                    SetupPage.Appearance -> SettingsAppearancePage(
-                        themeMode = themeMode,
-                        onThemeModeChange = onThemeModeChange,
-                        extraDark = extraDark,
-                        onExtraDarkChange = onExtraDarkChange,
-                        iconPack = iconPack,
-                        onIconPackChange = onIconPackChange,
-                        appIcon = appIcon,
-                        onAppIconChange = onAppIconChange,
-                    )
-                    SetupPage.LocalAi -> SettingsLocalAiPage(
-                        controller = modelsController,
-                        autoProcess = autoProcess,
-                        onAutoProcessChange = { autoProcess = it },
-                        gesturePrewarm = gesturePrewarm,
-                        onGesturePrewarmChange = { gesturePrewarm = it },
-                        engineAlwaysOn = engineAlwaysOn,
-                        onEngineAlwaysOnChange = { engineAlwaysOn = it },
-                        onWarmEngine = { warmEngineNow() },
-                        transport = transport,
-                        onProbeLiteRtEngine = onProbeLiteRtEngine,
-                        onLiteRtFallbackToStable = onLiteRtFallbackToStable,
-                    )
-                    SetupPage.Capture -> SettingsCapturePage(
-                        accessibilityOn = accessibilityOn,
-                        singlePressFreed = singlePressFreed,
-                        nothingPackages = nothingPackages,
-                        volumeShortcut = volumeShortcut,
-                        onVolumeShortcutChange = { volumeShortcut = it },
-                        holdToTalk = holdToTalk,
-                        onHoldToTalkChange = { holdToTalk = it },
-                        clipboardSuggest = clipboardSuggest,
-                        onClipboardSuggestChange = { enabled ->
-                            clipboardSuggest = enabled
-                            onClipboardSuggestChange(enabled)
-                        },
-                        captureNotif = captureNotif,
-                        notifPermissionNeeded = notifPermissionNeeded,
-                        onCaptureNotifChange = { setCaptureNotif(it) },
-                        onRequestCaptureNotifPermission = {
-                            notifPermissionLauncher.launch(
-                                Manifest.permission.POST_NOTIFICATIONS,
-                            )
-                        },
-                        essentialActions = essentialActions,
-                        onEssentialActionChange = { gesture, action ->
-                            essentialActions = essentialActions + (gesture to action)
-                        },
-                        assistAction = assistAction,
-                        onAssistActionChange = { assistAction = it },
-                    )
-                    SetupPage.Storage -> SettingsStoragePage(
-                        storage = storage,
-                        core = core,
-                        trashCount = trashCount,
-                        onOpenTrash = onOpenTrash,
-                        onDataChanged = {
-                            onDataChanged()
-                            storageRefreshTick++
-                        },
-                    )
-                    SetupPage.Sync -> SettingsSyncPage(
-                        core = core,
-                        deviceId = deviceId,
-                        transport = transport,
-                        peers = peers,
-                        onSyncNow = onSyncNow,
-                        onOpenPairing = onOpenPairing,
-                        onDataChanged = onDataChanged,
-                    )
-                    SetupPage.LocalApi -> SettingsLocalApiPage()
-                    SetupPage.About -> SettingsAboutPage(
-                        onOpenSetupGuide = onOpenSetupGuide,
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    when (current) {
+                        SetupPage.Appearance -> SettingsAppearancePage(
+                            themeMode = themeMode,
+                            onThemeModeChange = onThemeModeChange,
+                            extraDark = extraDark,
+                            onExtraDarkChange = onExtraDarkChange,
+                            iconPack = iconPack,
+                            onIconPackChange = onIconPackChange,
+                            appIcon = appIcon,
+                            onAppIconChange = onAppIconChange,
+                        )
+                        SetupPage.LocalAi -> SettingsLocalAiPage(
+                            controller = modelsController,
+                            autoProcess = autoProcess,
+                            onAutoProcessChange = { autoProcess = it },
+                            gesturePrewarm = gesturePrewarm,
+                            onGesturePrewarmChange = { gesturePrewarm = it },
+                            engineAlwaysOn = engineAlwaysOn,
+                            onEngineAlwaysOnChange = { engineAlwaysOn = it },
+                            onWarmEngine = { warmEngineNow() },
+                            transport = transport,
+                            onProbeLiteRtEngine = onProbeLiteRtEngine,
+                            onLiteRtFallbackToStable = onLiteRtFallbackToStable,
+                        )
+                        SetupPage.Capture -> SettingsCapturePage(
+                            accessibilityOn = accessibilityOn,
+                            singlePressFreed = singlePressFreed,
+                            nothingPackages = nothingPackages,
+                            volumeShortcut = volumeShortcut,
+                            onVolumeShortcutChange = { volumeShortcut = it },
+                            holdToTalk = holdToTalk,
+                            onHoldToTalkChange = { holdToTalk = it },
+                            clipboardSuggest = clipboardSuggest,
+                            onClipboardSuggestChange = { enabled ->
+                                clipboardSuggest = enabled
+                                onClipboardSuggestChange(enabled)
+                            },
+                            captureNotif = captureNotif,
+                            notifPermissionNeeded = notifPermissionNeeded,
+                            onCaptureNotifChange = { setCaptureNotif(it) },
+                            onRequestCaptureNotifPermission = {
+                                notifPermissionLauncher.launch(
+                                    Manifest.permission.POST_NOTIFICATIONS,
+                                )
+                            },
+                            essentialActions = essentialActions,
+                            onEssentialActionChange = { gesture, action ->
+                                essentialActions = essentialActions + (gesture to action)
+                            },
+                            assistAction = assistAction,
+                            onAssistActionChange = { assistAction = it },
+                        )
+                        SetupPage.Storage -> SettingsStoragePage(
+                            storage = storage,
+                            core = core,
+                            trashCount = trashCount,
+                            onOpenTrash = onOpenTrash,
+                            onDataChanged = {
+                                onDataChanged()
+                                storageRefreshTick++
+                            },
+                        )
+                        SetupPage.Sync -> SettingsSyncPage(
+                            core = core,
+                            deviceId = deviceId,
+                            transport = transport,
+                            peers = peers,
+                            onSyncNow = onSyncNow,
+                            onOpenPairing = onOpenPairing,
+                            onDataChanged = onDataChanged,
+                        )
+                        SetupPage.LocalApi -> SettingsLocalApiPage()
+                        SetupPage.About -> SettingsAboutPage(
+                            onOpenSetupGuide = onOpenSetupGuide,
+                        )
+                    }
+                    // Bottom clearance so the last card scrolls clear above the
+                    // floating dock overlay (ADR-0015).
+                    Spacer(
+                        modifier = Modifier.height(
+                            EssenciaSpacing.xxxl + EssenciaSpacing.xl,
+                        ),
                     )
                 }
             }
-            // Bottom clearance so the last card scrolls clear above the
-            // floating dock overlay (ADR-0015).
-            Spacer(
-                modifier = Modifier.height(
-                    EssenciaSpacing.xxxl + EssenciaSpacing.xl,
-                ),
-            )
         }
     }
 }

@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -27,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,17 +46,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.ADW_CONTROL_RADIUS
+import dev.essencia.mobile.components.ADW_INNER_RADIUS
+import dev.essencia.mobile.components.ADW_ROW_PAD_H
+import dev.essencia.mobile.components.ADW_ROW_PAD_V
+import dev.essencia.mobile.components.AdwBoxedList
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwIconButton
+import dev.essencia.mobile.components.AdwPreferencesGroup
 import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
-import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.home.taskDueLabel
 import dev.essencia.mobile.home.taskIsOverdue
 import dev.essencia.mobile.theme.EssenciaIcons
-import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -248,7 +257,7 @@ fun CaptureInspectorSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(200.dp)
-                        .clip(RoundedCornerShape(EssenciaRadius.small))
+                        .clip(RoundedCornerShape(ADW_CONTROL_RADIUS))
                         .clickable { showImageViewer = true },
                 )
             }
@@ -319,7 +328,12 @@ fun CaptureInspectorSheet(
                         fontSize = EssenciaTypeSizes.body,
                     )
                     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                    EssenciaSectionLabel("TRANSCRIPT")
+                    Text(
+                        text = "Transcript",
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.small,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                     Text(
                         text = transcript.orEmpty(),
@@ -338,55 +352,58 @@ fun CaptureInspectorSheet(
             // `domain — title` over the URL; http(s) rows open.
             if (note.links.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                note.links.forEach { link ->
-                    val heading = listOf(link.domain, link.title)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" · ")
-                        .ifBlank { link.url }
-                    val openable = link.url.startsWith("http://") ||
-                        link.url.startsWith("https://")
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (openable) {
-                                    Modifier.clickable {
-                                        try {
-                                            context.startActivity(
-                                                Intent(
-                                                    Intent.ACTION_VIEW,
-                                                    Uri.parse(link.url),
-                                                ),
-                                            )
-                                        } catch (e: ActivityNotFoundException) {
-                                            // No handler — row stays readable text.
+                AdwBoxedList {
+                    note.links.forEachIndexed { index, link ->
+                        if (index > 0) EssenciaDivider()
+                        val heading = listOf(link.domain, link.title)
+                            .filter { it.isNotBlank() }
+                            .joinToString(" · ")
+                            .ifBlank { link.url }
+                        val openable = link.url.startsWith("http://") ||
+                            link.url.startsWith("https://")
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (openable) {
+                                        Modifier.clickable {
+                                            try {
+                                                context.startActivity(
+                                                    Intent(
+                                                        Intent.ACTION_VIEW,
+                                                        Uri.parse(link.url),
+                                                    ),
+                                                )
+                                            } catch (e: ActivityNotFoundException) {
+                                                // No handler — row stays readable text.
+                                            }
                                         }
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .padding(vertical = EssenciaSpacing.xs),
-                    ) {
-                        Text(
-                            text = heading,
-                            color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.small,
-                            fontFamily = FontFamily.Monospace,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (link.url.isNotBlank() && link.url != heading) {
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .padding(horizontal = ADW_ROW_PAD_H, vertical = ADW_ROW_PAD_V),
+                        ) {
                             Text(
-                                text = link.url,
-                                color = colors.textSecondary,
-                                fontSize = EssenciaTypeSizes.caption,
+                                text = heading,
+                                color = colors.textPrimary,
+                                fontSize = EssenciaTypeSizes.small,
                                 fontFamily = FontFamily.Monospace,
                                 style = TextStyle(fontFeatureSettings = "tnum"),
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            if (link.url.isNotBlank() && link.url != heading) {
+                                Text(
+                                    text = link.url,
+                                    color = colors.textSecondary,
+                                    fontSize = EssenciaTypeSizes.caption,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -410,125 +427,147 @@ fun CaptureInspectorSheet(
                     }
                 }
             }
-            // Tasks extracted from this capture: tap toggles
-            // complete/reopen (live-derived due label, ADR-0069),
-            // × tombstones the task (ADR-0086).
+            // Tasks extracted from this capture: tap checkbox to
+            // toggle complete/reopen (live-derived due label, ADR-0069),
+            // tap row to edit due date, delete icon tombstones (ADR-0086).
             if (tasks.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 // One snapshot per block: the due labels and overdue
                 // tint all derive from the same instant.
                 val now = remember(note.id, tasks) { LocalDateTime.now() }
-                tasks.forEach { task ->
-                    val completed = task.status == "completed"
-                    val overdue = !completed && taskIsOverdue(task, now)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .semantics {
-                                    contentDescription =
-                                        (if (completed) "Reopen task: " else "Complete task: ") +
-                                            task.title
-                                }
-                                .clickable { onToggleTask(task) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(RoundedCornerShape(EssenciaRadius.small))
-                                    .background(
-                                        if (completed) colors.highlightFill else colors.surfaceRaised,
-                                    )
-                                    .border(
-                                        1.dp,
-                                        colors.dividerStrong,
-                                        RoundedCornerShape(EssenciaRadius.small),
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (completed) {
-                                    Icon(
-                                        painter = EssenciaIcons.painter(UiIcon.Check),
-                                        contentDescription = null,
-                                        tint = colors.highlightInk,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = task.title,
-                                color = if (completed) colors.textMuted else colors.textPrimary,
-                                fontSize = EssenciaTypeSizes.body,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                textDecoration = if (completed) {
-                                    TextDecoration.LineThrough
-                                } else {
-                                    TextDecoration.None
-                                },
-                            )
+                AdwPreferencesGroup(title = "Tasks") {
+                    tasks.forEachIndexed { index, task ->
+                        if (index > 0) EssenciaDivider()
+                        key(task.id) {
+                            val completed = task.status == "completed"
+                            val overdue = !completed && taskIsOverdue(task, now)
+                            val dueLabel = taskDueLabel(task, now)
+                            val taskTitle = task.title.ifBlank { "(untitled task)" }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .then(
-                                        if (onSetTaskDue != null) {
-                                            Modifier
-                                                .semantics {
-                                                    contentDescription =
-                                                        "Edit due date for ${task.title}"
-                                                }
-                                                .clickable { dueEditTask = task }
+                                    .padding(horizontal = EssenciaSpacing.xs),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .semantics {
+                                            contentDescription =
+                                                (if (completed) "Reopen task: " else "Complete task: ") +
+                                                    taskTitle
+                                        }
+                                        .clickable { onToggleTask(task) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(RoundedCornerShape(ADW_INNER_RADIUS))
+                                            .background(
+                                                if (completed) colors.highlightFill else colors.surfaceRaised,
+                                            )
+                                            .border(
+                                                1.dp,
+                                                colors.dividerStrong,
+                                                RoundedCornerShape(ADW_INNER_RADIUS),
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (completed) {
+                                            Icon(
+                                                painter = EssenciaIcons.painter(UiIcon.Check),
+                                                contentDescription = null,
+                                                tint = colors.highlightInk,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 52.dp)
+                                        .clip(RoundedCornerShape(ADW_CONTROL_RADIUS))
+                                        .then(
+                                            if (onSetTaskDue != null) {
+                                                Modifier
+                                                    .semantics {
+                                                        contentDescription =
+                                                            "Edit due date for $taskTitle"
+                                                    }
+                                                    .clickable { dueEditTask = task }
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .padding(
+                                            horizontal = EssenciaSpacing.xs,
+                                            vertical = ADW_ROW_PAD_V,
+                                        ),
+                                    verticalArrangement = Arrangement.spacedBy(
+                                        EssenciaSpacing.xs,
+                                        Alignment.CenterVertically,
+                                    ),
+                                ) {
+                                    Text(
+                                        text = taskTitle,
+                                        color = if (completed) colors.textMuted else colors.textPrimary,
+                                        fontSize = EssenciaTypeSizes.body,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textDecoration = if (completed) {
+                                            TextDecoration.LineThrough
                                         } else {
-                                            Modifier
+                                            TextDecoration.None
                                         },
                                     )
-                                    .padding(vertical = EssenciaSpacing.xs),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(
-                                    EssenciaSpacing.xs,
-                                ),
-                            ) {
-                                if (onSetTaskDue != null) {
-                                    Icon(
-                                        painter = EssenciaIcons.painter(UiIcon.Calendar),
-                                        contentDescription = null,
-                                        tint = if (overdue) colors.error else colors.textMuted,
-                                        modifier = Modifier.size(14.dp),
-                                    )
+                                    if (dueLabel.isNotBlank() || onSetTaskDue != null) {
+                                        val dueTint = when {
+                                            overdue -> colors.error
+                                            dueLabel.isNotBlank() -> colors.textSecondary
+                                            else -> colors.textMuted
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(
+                                                EssenciaSpacing.xs,
+                                            ),
+                                        ) {
+                                            Icon(
+                                                painter = EssenciaIcons.painter(UiIcon.Calendar),
+                                                contentDescription = null,
+                                                tint = dueTint,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                            Text(
+                                                text = dueLabel.ifBlank { "Set due date" },
+                                                color = dueTint,
+                                                fontSize = EssenciaTypeSizes.caption,
+                                                fontFamily = if (dueLabel.isNotBlank()) {
+                                                    FontFamily.Monospace
+                                                } else {
+                                                    FontFamily.Default
+                                                },
+                                                style = if (dueLabel.isNotBlank()) {
+                                                    TextStyle(fontFeatureSettings = "tnum")
+                                                } else {
+                                                    TextStyle.Default
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
                                 }
-                                Text(
-                                    text = taskDueLabel(task, now),
-                                    color = if (overdue) colors.error else colors.textSecondary,
-                                    fontSize = EssenciaTypeSizes.caption,
-                                    fontFamily = FontFamily.Monospace,
-                                    style = TextStyle(fontFeatureSettings = "tnum"),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
+                                AdwIconButton(
+                                    icon = UiIcon.Delete,
+                                    contentDescription = "Delete task: $taskTitle",
+                                    onClick = { pendingDeleteTask = task },
                                 )
                             }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .semantics {
-                                    contentDescription = "Delete task: ${task.title}"
-                                }
-                                .clickable { pendingDeleteTask = task },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = EssenciaIcons.painter(UiIcon.Close),
-                                contentDescription = null,
-                                tint = colors.textMuted,
-                                modifier = Modifier.size(24.dp),
-                            )
                         }
                     }
                 }
@@ -542,7 +581,13 @@ fun CaptureInspectorSheet(
                 // membership directly, but nothing said so — a small
                 // muted label above them, unlike the removed DETAIL /
                 // BODY meta headers (ADR-0020).
-                EssenciaSectionLabel("ADD TO A COLLECTION")
+                Text(
+                    text = "Add to a collection",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
@@ -571,36 +616,40 @@ fun CaptureInspectorSheet(
             // workspace (inspectorContext), never a loaded page.
             if (smartCollections.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                smartCollections.forEach { collection ->
-                    val member = smartMembershipIds.contains(collection.id)
-                    val count = smartCounts[collection.id] ?: 0
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = collection.name,
-                            color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.body,
-                            fontWeight = if (member) {
-                                FontWeight.SemiBold
-                            } else {
-                                FontWeight.Normal
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = "${collection.rule?.takeIf { it.isNotBlank() } ?: "auto"} · $count live",
-                            color = colors.textSecondary,
-                            fontSize = EssenciaTypeSizes.caption,
-                            fontFamily = FontFamily.Monospace,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                            maxLines = 1,
-                        )
+                AdwBoxedList {
+                    smartCollections.forEachIndexed { index, collection ->
+                        if (index > 0) EssenciaDivider()
+                        val member = smartMembershipIds.contains(collection.id)
+                        val count = smartCounts[collection.id] ?: 0
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .padding(horizontal = ADW_ROW_PAD_H),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = collection.name,
+                                color = colors.textPrimary,
+                                fontSize = EssenciaTypeSizes.body,
+                                fontWeight = if (member) {
+                                    FontWeight.SemiBold
+                                } else {
+                                    FontWeight.Normal
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "${collection.rule?.takeIf { it.isNotBlank() } ?: "auto"} · $count live",
+                                color = colors.textSecondary,
+                                fontSize = EssenciaTypeSizes.caption,
+                                fontFamily = FontFamily.Monospace,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -615,7 +664,7 @@ fun CaptureInspectorSheet(
             if (!editing && !trashed &&
                 inspectorNeedsProcess(note.aiStatus, processing)
             ) {
-                EssenciaButton(
+                AdwButton(
                     label = if (processing) "Processing…" else "Process",
                     modifier = Modifier.fillMaxWidth(),
                     variant = EssenciaButtonVariant.Execute,
@@ -638,7 +687,7 @@ fun CaptureInspectorSheet(
                 ) {
                     // Desktop editor actions: routine saves are
                     // monochrome Primary, never a second Execute.
-                    EssenciaButton(
+                    AdwButton(
                         label = "Cancel",
                         modifier = Modifier.weight(1f),
                         variant = EssenciaButtonVariant.Secondary,
@@ -648,7 +697,7 @@ fun CaptureInspectorSheet(
                             bodyDraft = note.body
                         },
                     )
-                    EssenciaButton(
+                    AdwButton(
                         label = "Save",
                         modifier = Modifier.weight(1f),
                         variant = EssenciaButtonVariant.Primary,
@@ -666,7 +715,7 @@ fun CaptureInspectorSheet(
                     horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
                 ) {
                     if (onRestore != null) {
-                        EssenciaButton(
+                        AdwButton(
                             modifier = Modifier.weight(1f),
                             label = "Restore",
                             variant = EssenciaButtonVariant.Primary,
@@ -675,7 +724,7 @@ fun CaptureInspectorSheet(
                         )
                     }
                     if (onDeleteForever != null) {
-                        EssenciaButton(
+                        AdwButton(
                             modifier = Modifier.weight(1f),
                             label = "Delete permanently",
                             variant = EssenciaButtonVariant.Destructive,
@@ -688,7 +737,7 @@ fun CaptureInspectorSheet(
                 // Share / Edit / Trash side-by-side as regular
                 // buttons (2026-12-14, maintainer request — replaces
                 // the first cut's bespoke segmented component): three
-                // equal-weight Secondary EssenciaButtons (enclosed
+                // equal-weight Secondary AdwButtons (enclosed
                 // raised pills) separated by the root button-pair
                 // gap (md). Edit/Trash appear only when their
                 // callbacks exist; Share is hidden while editing
@@ -699,7 +748,7 @@ fun CaptureInspectorSheet(
                         EssenciaSpacing.md,
                     ),
                 ) {
-                    EssenciaButton(
+                    AdwButton(
                         label = "Share",
                         modifier = Modifier.weight(1f),
                         variant = EssenciaButtonVariant.Secondary,
@@ -707,7 +756,7 @@ fun CaptureInspectorSheet(
                         onClick = { showShare = true },
                     )
                     if (onSaveEdit != null) {
-                        EssenciaButton(
+                        AdwButton(
                             label = "Edit",
                             modifier = Modifier.weight(1f),
                             variant = EssenciaButtonVariant.Secondary,
@@ -716,7 +765,7 @@ fun CaptureInspectorSheet(
                         )
                     }
                     if (onTrash != null) {
-                        EssenciaButton(
+                        AdwButton(
                             label = "Trash",
                             modifier = Modifier.weight(1f),
                             variant = EssenciaButtonVariant.Secondary,
@@ -748,13 +797,13 @@ fun CaptureInspectorSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
                 ) {
-                    EssenciaButton(
+                    AdwButton(
                         modifier = Modifier.weight(1f),
                         label = "Cancel",
                         variant = EssenciaButtonVariant.Ghost,
                         onClick = { showDeleteForeverConfirm = false },
                     )
-                    EssenciaButton(
+                    AdwButton(
                         modifier = Modifier.weight(1f),
                         label = "Delete permanently",
                         variant = EssenciaButtonVariant.Destructive,
@@ -787,13 +836,13 @@ fun CaptureInspectorSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
                 ) {
-                    EssenciaButton(
+                    AdwButton(
                         modifier = Modifier.weight(1f),
                         label = "Cancel",
                         variant = EssenciaButtonVariant.Ghost,
                         onClick = { pendingDeleteTask = null },
                     )
-                    EssenciaButton(
+                    AdwButton(
                         modifier = Modifier.weight(1f),
                         label = "Delete",
                         variant = EssenciaButtonVariant.Destructive,

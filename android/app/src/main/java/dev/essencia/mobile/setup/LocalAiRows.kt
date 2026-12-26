@@ -3,7 +3,6 @@ package dev.essencia.mobile.setup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -30,11 +28,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.ADW_CARD_RADIUS
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwIconButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaProgressBar
 import dev.essencia.mobile.theme.EssenciaIcons
-import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -55,7 +54,7 @@ internal fun ModelSelectorBox(
     subline: String? = null,
 ) {
     val colors = EssenciaTheme.colors
-    val shape = RoundedCornerShape(EssenciaRadius.medium)
+    val shape = RoundedCornerShape(ADW_CARD_RADIUS)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -129,7 +128,7 @@ internal fun ModelOptionRow(
     onClick: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
-    val shape = RoundedCornerShape(EssenciaRadius.medium)
+    val shape = RoundedCornerShape(ADW_CARD_RADIUS)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -194,7 +193,7 @@ internal fun DownloadProgressRow(
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaProgressBar(progress = progress)
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaButton(
+        AdwButton(
             label = "Cancel",
             modifier = Modifier.fillMaxWidth(),
             variant = EssenciaButtonVariant.Ghost,
@@ -240,23 +239,10 @@ internal fun ManagedModelFileRow(
             )
         }
         Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-        Box(
-            modifier = Modifier
-                .size(EssenciaSpacing.xxl)
-                .clip(CircleShape)
-                .clickable(onClick = onRemove)
-                .semantics {
-                    role = Role.Button
-                    contentDescription = deleteDescription
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = EssenciaIcons.painter(UiIcon.Delete),
-                contentDescription = null,
-                tint = colors.textMuted,
-                modifier = Modifier.size(EssenciaSpacing.lg),
-            )
-        }
+        AdwIconButton(
+            icon = UiIcon.Delete,
+            contentDescription = deleteDescription,
+            onClick = onRemove,
+        )
     }
 }

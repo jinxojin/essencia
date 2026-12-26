@@ -5,10 +5,11 @@ import android.net.Uri
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,14 +21,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import dev.essencia.mobile.components.AdwActionRow
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwNavigationRow
+import dev.essencia.mobile.components.AdwPreferencesGroup
+import dev.essencia.mobile.components.AdwRowContainer
+import dev.essencia.mobile.components.AdwSwitchRow
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -260,45 +268,51 @@ internal fun SettingsStoragePage(
         }
     }
 
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("On this device")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+    AdwPreferencesGroup(title = "On this device") {
         val sizes = storage
         if (sizes == null) {
-            Text(
-                "Measuring…",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-            )
+            AdwRowContainer {
+                Text(
+                    "Measuring…",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                )
+            }
         } else {
-            SettingsStorageRow("Models", formatBytes(sizes.modelsBytes))
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaDivider()
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            SettingsStorageRow("Media", formatBytes(sizes.mediaBytes))
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaDivider()
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            SettingsStorageRow("Database", formatBytes(sizes.databaseBytes))
+            val rows = listOf(
+                "Models" to formatBytes(sizes.modelsBytes),
+                "Media" to formatBytes(sizes.mediaBytes),
+                "Database" to formatBytes(sizes.databaseBytes),
+            )
+            rows.forEachIndexed { index, (label, size) ->
+                if (index > 0) EssenciaDivider()
+                AdwActionRow(
+                    title = label,
+                    trailing = {
+                        Text(
+                            text = size,
+                            color = colors.textSecondary,
+                            fontSize = EssenciaTypeSizes.small,
+                            fontFamily = FontFamily.Monospace,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                        )
+                    },
+                )
+            }
         }
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Backup")
-        if (backupExporting || backupImporting) {
-            // Plain busy line only (2026-12-15): no yellow pill —
-            // the disabled controls carry the state.
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Text(
-                if (backupImporting) "Importing…" else "Exporting…",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-            )
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        SettingsSwitchSection(
+    Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
+    LaunchedEffect(backupError) {
+        backupError?.let { AppToasts.show(it) { backupError = null } }
+    }
+    LaunchedEffect(backupImportError) {
+        backupImportError?.let { AppToasts.show(it) { backupImportError = null } }
+    }
+    AdwPreferencesGroup(title = "Backup") {
+        AdwSwitchRow(
             title = "Include images and voice",
-            description = backupMediaSummaryText.orEmpty(),
+            subtitle = backupMediaSummaryText,
             checked = backupIncludeMedia,
             enabled = coreAvailable && !backupExporting && !backupImporting,
             onCheckedChange = { enabled ->
@@ -306,95 +320,85 @@ internal fun SettingsStoragePage(
                 WorkspaceBackup.setIncludeMedia(context, enabled)
             },
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        // Constant label (essencia-design-eng): busy state is the
-        // plain status line above + disabled, never a text swap.
-        EssenciaButton(
-            label = "Export backup",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Primary,
-            enabled = coreAvailable && !backupExporting &&
-                !backupImporting,
-            onClick = {
-                val saved = WorkspaceBackup.savedTreeUri(context)
-                if (saved != null) {
-                    startBackupExport(saved)
-                } else {
-                    backupTreeLauncher.launch(null)
-                }
-            },
-        )
-        if (hasSavedFolder) {
-            // Quiet folder switch (2026-12-23 handout): re-picks the
-            // SAF tree; the new pick replaces the stored one on save.
-            // "location" (not "folder") keeps the strict STE100 gate:
-            // the dictionary maps folder -> Collection, which would be
-            // wrong for an OS directory.
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaButton(
-                label = "Change backup location",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Ghost,
-                enabled = coreAvailable && !backupExporting && !backupImporting,
-                onClick = { backupTreeLauncher.launch(null) },
-            )
-        }
-        backupResult?.let { outcome ->
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            SettingsMonoPanel(
-                "${outcome.folderName}\n" +
-                    "${outcome.captureCount} captures · " +
-                    "${outcome.taskCount} tasks · " +
-                    "${outcome.collectionCount} collections · " +
-                    "${outcome.eventCount} events\n" +
-                    if (outcome.mediaIncluded) {
-                        "Media: ${outcome.mediaCount} files · " +
-                            "${formatBytes(outcome.mediaBytes)}" +
-                            if (outcome.mediaMissing > 0) {
-                                " · ${outcome.mediaMissing} missing"
-                            } else {
-                                ""
-                            }
-                    } else {
-                        "Media: not included"
-                    },
-            )
-        }
-        // Floating global toasts (2026-12-15): pinned until dismissed.
-        // Dismissal clears the owned error so a repeated identical
-        // failure re-triggers the toast.
-        LaunchedEffect(backupError) {
-            backupError?.let { AppToasts.show(it) { backupError = null } }
-        }
-        LaunchedEffect(backupImportError) {
-            backupImportError?.let { AppToasts.show(it) { backupImportError = null } }
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaButton(
-            label = "Import backup",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Secondary,
-            enabled = coreAvailable && !backupImporting &&
-                !backupExporting,
-            onClick = {
-                backupImportLauncher.launch(null)
-            },
-        )
-        backupImportResult?.let { result ->
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            SettingsMonoPanel(result)
+        AdwRowContainer {
+            if (backupExporting || backupImporting) {
+                Text(
+                    if (backupImporting) "Importing…" else "Exporting…",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+            ) {
+                AdwButton(
+                    label = "Export backup",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Primary,
+                    enabled = coreAvailable && !backupExporting && !backupImporting,
+                    onClick = {
+                        val saved = WorkspaceBackup.savedTreeUri(context)
+                        if (saved != null) {
+                            startBackupExport(saved)
+                        } else {
+                            backupTreeLauncher.launch(null)
+                        }
+                    },
+                )
+                AdwButton(
+                    label = "Import backup",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Secondary,
+                    enabled = coreAvailable && !backupImporting && !backupExporting,
+                    onClick = { backupImportLauncher.launch(null) },
+                )
+            }
+            if (hasSavedFolder) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                AdwButton(
+                    label = "Change backup location",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Ghost,
+                    enabled = coreAvailable && !backupExporting && !backupImporting,
+                    onClick = { backupTreeLauncher.launch(null) },
+                )
+            }
+            backupResult?.let { outcome ->
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                SettingsMonoPanel(
+                    "${outcome.folderName}\n" +
+                        "${outcome.captureCount} captures · " +
+                        "${outcome.taskCount} tasks · " +
+                        "${outcome.collectionCount} collections · " +
+                        "${outcome.eventCount} events\n" +
+                        if (outcome.mediaIncluded) {
+                            "Media: ${outcome.mediaCount} files · " +
+                                "${formatBytes(outcome.mediaBytes)}" +
+                                if (outcome.mediaMissing > 0) {
+                                    " · ${outcome.mediaMissing} missing"
+                                } else {
+                                    ""
+                                }
+                        } else {
+                            "Media: not included"
+                        },
+                )
+            }
+            backupImportResult?.let { result ->
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                SettingsMonoPanel(result)
+            }
         }
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Trash")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        EssenciaButton(
-            label = if (trashCount == 1) "Open trash (1 item)" else "Open trash ($trashCount items)",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Secondary,
+    Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
+    AdwPreferencesGroup(title = "Trash") {
+        AdwNavigationRow(
+            title = "Trash",
+            icon = UiIcon.Delete,
+            value = if (trashCount == 1) "1 item" else "$trashCount items",
             onClick = onOpenTrash,
         )
     }

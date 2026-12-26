@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridS
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -47,19 +49,23 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import dev.essencia.mobile.components.EssenciaButton
+import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.components.ADW_CARD_RADIUS
+import dev.essencia.mobile.components.AdwBoxedList
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaCollapsingSection
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.components.rememberScrollCollapseState
 import dev.essencia.mobile.home.CaptureProcessor
-import dev.essencia.mobile.theme.EssenciaRadius
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -415,7 +421,7 @@ fun LibraryScreen(
                                                 .fillMaxSize()
                                                 .clip(
                                                     RoundedCornerShape(
-                                                        EssenciaRadius.medium,
+                                                        ADW_CARD_RADIUS,
                                                     ),
                                                 )
                                                 .background(
@@ -453,11 +459,10 @@ fun LibraryScreen(
                                     }
                                 },
                             ) {
-                                EssenciaCard(padding = EssenciaSpacing.md) {
+                                AdwBoxedList {
                                     @OptIn(ExperimentalFoundationApi::class)
-                                    Row(
+                                    AdwRowContainer(
                                         modifier = Modifier
-                                            .fillMaxWidth()
                                             .semantics {
                                                 contentDescription =
                                                     "Open collection ${collection.name}"
@@ -475,42 +480,52 @@ fun LibraryScreen(
                                                     { menuCollection = collection }
                                                 } else null,
                                             ),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(
-                                            EssenciaSpacing.sm,
-                                        ),
                                     ) {
-                                        Text(
-                                            text = collection.name,
-                                            color = colors.textPrimary,
-                                            fontSize = EssenciaTypeSizes.body,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        // Live member count (desktop row
-                                        // parity): workspace-wide from
-                                        // core, tabular mono; hidden
-                                        // only before the first count
-                                        // load lands.
-                                        collectionCounts[collection.id]?.let { count ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(
+                                                EssenciaSpacing.sm,
+                                            ),
+                                        ) {
                                             Text(
-                                                text = "$count",
-                                                color = colors.textSecondary,
-                                                fontSize = EssenciaTypeSizes.caption,
-                                                fontFamily = FontFamily.Monospace,
-                                                style = TextStyle(
-                                                    fontFeatureSettings = "tnum",
-                                                ),
+                                                text = collection.name,
+                                                color = colors.textPrimary,
+                                                fontSize = EssenciaTypeSizes.body,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
                                             )
-                                        }
-                                        if (collection.kind == "smart") {
-                                            Text(
-                                                text = "auto",
-                                                color = colors.textSecondary,
-                                                fontSize = EssenciaTypeSizes.caption,
-                                                fontFamily = FontFamily.Monospace,
+                                            // Live member count (desktop row
+                                            // parity): workspace-wide from
+                                            // core, tabular mono; hidden
+                                            // only before the first count
+                                            // load lands.
+                                            collectionCounts[collection.id]?.let { count ->
+                                                Text(
+                                                    text = "$count",
+                                                    color = colors.textSecondary,
+                                                    fontSize = EssenciaTypeSizes.caption,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    style = TextStyle(
+                                                        fontFeatureSettings = "tnum",
+                                                    ),
+                                                )
+                                            }
+                                            if (collection.kind == "smart") {
+                                                Text(
+                                                    text = "auto",
+                                                    color = colors.textSecondary,
+                                                    fontSize = EssenciaTypeSizes.caption,
+                                                    fontFamily = FontFamily.Monospace,
+                                                )
+                                            }
+                                            Icon(
+                                                painter = EssenciaIcons.painter(UiIcon.ChevronRight),
+                                                contentDescription = null,
+                                                tint = colors.textMuted,
+                                                modifier = Modifier.size(18.dp),
                                             )
                                         }
                                     }
@@ -566,7 +581,7 @@ fun LibraryScreen(
             if (!showTrash && !membersComplete &&
                 processor.hasMoreNotes && notes.isNotEmpty()
             ) {
-                EssenciaButton(
+                AdwButton(
                     // Constant label (essencia-design-eng): busy = disabled.
                     modifier = Modifier.fillMaxWidth(),
                     label = "Load more",
@@ -628,7 +643,7 @@ fun LibraryScreen(
         // rows replaced it.) Bottom inset clears the 80dp dock
         // (xxxl+md) plus an lg gap.
         if (showCollections && !showTrash && collectionId == null) {
-            EssenciaButton(
+            AdwButton(
                 label = "New",
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -644,7 +659,7 @@ fun LibraryScreen(
         // collection is picked — opens its Markdown share sheet.
         if (showCollections && !showTrash && collectionId != null) {
             collections.firstOrNull { it.id == collectionId }?.let { picked ->
-                EssenciaButton(
+                AdwButton(
                     label = "Share",
                     modifier = Modifier
                         .align(Alignment.BottomCenter)

@@ -24,10 +24,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.capture.ClipboardWriter
-import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwPreferencesGroup
+import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
-import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -121,80 +122,84 @@ internal fun PairingFingerprintRevealSheet(
             // Plain mono text + explicit copy buttons: the badge's
             // tap-to-copy would duplicate the Copy fingerprint
             // button below.
-            EssenciaSectionLabel("FINGERPRINT")
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            val fp = fingerprint
-            if (fp != null) {
-                SelectionContainer {
-                    Text(
-                        text = fp,
-                        color = colors.textPrimary,
-                        fontSize = EssenciaTypeSizes.body,
-                        fontFamily = FontFamily.Monospace,
-                        style = TextStyle(
-                            fontFeatureSettings = "tnum",
-                        ),
-                    )
+            AdwPreferencesGroup(title = "Fingerprint") {
+                AdwRowContainer {
+                    val fp = fingerprint
+                    if (fp != null) {
+                        SelectionContainer {
+                            Text(
+                                text = fp,
+                                color = colors.textPrimary,
+                                fontSize = EssenciaTypeSizes.body,
+                                fontFamily = FontFamily.Monospace,
+                                style = TextStyle(
+                                    fontFeatureSettings = "tnum",
+                                ),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                        Text(
+                            "Compare this fingerprint with the other device before accepting.",
+                            fontSize = EssenciaTypeSizes.small,
+                            color = colors.textSecondary,
+                        )
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        AdwButton(
+                            label = "Copy fingerprint",
+                            modifier = Modifier.fillMaxWidth(),
+                            variant = EssenciaButtonVariant.Secondary,
+                            onClick = {
+                                clipboard.setText(AnnotatedString(fp))
+                                message = "Fingerprint copied."
+                                messageIsError = false
+                            },
+                        )
+                    } else {
+                        Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textSecondary)
+                    }
                 }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                Text(
-                    "Compare this fingerprint with the other device before accepting.",
-                    fontSize = EssenciaTypeSizes.small,
-                    color = colors.textSecondary,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaButton(
-                    label = "Copy fingerprint",
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = {
-                        clipboard.setText(AnnotatedString(fp))
-                        message = "Fingerprint copied."
-                        messageIsError = false
-                    },
-                )
-            } else {
-                Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textSecondary)
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            EssenciaSectionLabel("PAIRING CODE")
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            val code = pairingCode
-            if (code != null) {
-                SelectionContainer {
-                    Text(
-                        text = code,
-                        fontSize = EssenciaTypeSizes.caption,
-                        color = colors.textSecondary,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                Text(
-                    "This code contains your vault key. Only share it with devices you intend to pair.",
-                    fontSize = EssenciaTypeSizes.caption,
-                    color = colors.textSecondary,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaButton(
-                    label = "Copy pairing code",
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = {
-                        // Sensitive clip (2026-12-22 security): the ESSA2
-                        // code carries the vault key, so the copy is
-                        // flagged IS_SENSITIVE and never lands in a preview.
-                        val copied = ClipboardWriter.writeSensitiveText(context, code)
-                        message = if (copied) {
-                            "Pairing code copied. Compare fingerprints on both devices before trusting the pair."
-                        } else {
-                            "Pairing code not copied. Compare fingerprints on both devices before trusting the pair."
+            AdwPreferencesGroup(title = "Pairing code") {
+                AdwRowContainer {
+                    val code = pairingCode
+                    if (code != null) {
+                        SelectionContainer {
+                            Text(
+                                text = code,
+                                fontSize = EssenciaTypeSizes.caption,
+                                color = colors.textSecondary,
+                                fontFamily = FontFamily.Monospace,
+                            )
                         }
-                        messageIsError = !copied
-                    },
-                )
-            } else {
-                Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textSecondary)
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                        Text(
+                            "This code contains your vault key. Only share it with devices you intend to pair.",
+                            fontSize = EssenciaTypeSizes.caption,
+                            color = colors.textSecondary,
+                        )
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        AdwButton(
+                            label = "Copy pairing code",
+                            modifier = Modifier.fillMaxWidth(),
+                            variant = EssenciaButtonVariant.Secondary,
+                            onClick = {
+                                // Sensitive clip (2026-12-22 security): the ESSA2
+                                // code carries the vault key, so the copy is
+                                // flagged IS_SENSITIVE and never lands in a preview.
+                                val copied = ClipboardWriter.writeSensitiveText(context, code)
+                                message = if (copied) {
+                                    "Pairing code copied. Compare fingerprints on both devices before trusting the pair."
+                                } else {
+                                    "Pairing code not copied. Compare fingerprints on both devices before trusting the pair."
+                                }
+                                messageIsError = !copied
+                            },
+                        )
+                    } else {
+                        Text("Building pairing code…", fontSize = EssenciaTypeSizes.small, color = colors.textSecondary)
+                    }
+                }
             }
         }
     }

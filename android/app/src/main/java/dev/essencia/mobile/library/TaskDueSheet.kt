@@ -25,13 +25,17 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.ADW_ROW_PAD_H
+import dev.essencia.mobile.components.ADW_ROW_PAD_V
+import dev.essencia.mobile.components.AdwBoxedList
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwSwitchRow
 import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
-import dev.essencia.mobile.components.EssenciaSectionLabel
-import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.home.taskDueDateTime
 import dev.essencia.mobile.home.taskDueLabel
 import dev.essencia.mobile.theme.EssenciaIcons
@@ -102,8 +106,11 @@ fun TaskDueSheet(
     val today = LocalDate.now()
 
     EssenciaModalSheet(onDismiss = onDismiss) {
-        EssenciaSectionLabel(
-            if (hasAnyDue) "CHANGE DUE DATE" else "SET DUE DATE",
+        Text(
+            text = if (hasAnyDue) "Change due date" else "Set due date",
+            color = colors.textPrimary,
+            fontSize = EssenciaTypeSizes.body,
+            fontWeight = FontWeight.SemiBold,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         // Quick date pills (2026-12-23 Bucket 4): seed the date in one
@@ -129,54 +136,48 @@ fun TaskDueSheet(
             )
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        DuePickerRow(
-            label = "Date",
-            value = date.format(sheetDateFormatter),
-            contentDescription = "Pick due date",
-        ) {
-            DatePickerDialog(
-                context,
-                DatePickerDialog.OnDateSetListener { _, year, month, day ->
-                    date = LocalDate.of(year, month + 1, day)
-                },
-                date.year,
-                date.monthValue - 1,
-                date.dayOfMonth,
-            ).show()
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Add time",
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            EssenciaSwitch(
+        AdwBoxedList {
+            DuePickerRow(
+                label = "Date",
+                value = date.format(sheetDateFormatter),
+                contentDescription = "Pick due date",
+            ) {
+                DatePickerDialog(
+                    context,
+                    DatePickerDialog.OnDateSetListener { _, year, month, day ->
+                        date = LocalDate.of(year, month + 1, day)
+                    },
+                    date.year,
+                    date.monthValue - 1,
+                    date.dayOfMonth,
+                ).show()
+            }
+            EssenciaDivider()
+            AdwSwitchRow(
+                title = "Add time",
                 checked = hasTime,
                 onCheckedChange = { hasTime = it },
-                contentDescription = "Add a specific time to the due date",
+                modifier = Modifier.semantics {
+                    contentDescription = "Add a specific time to the due date"
+                },
             )
-        }
-        if (hasTime) {
-            DuePickerRow(
-                label = "Time",
-                value = time.format(sheetTimeFormatter),
-                contentDescription = "Pick due time",
-            ) {
-                TimePickerDialog(
-                    context,
-                    TimePickerDialog.OnTimeSetListener { _, hour, minute ->
-                        time = LocalTime.of(hour, minute)
-                    },
-                    time.hour,
-                    time.minute,
-                    is24Hour,
-                ).show()
+            if (hasTime) {
+                EssenciaDivider()
+                DuePickerRow(
+                    label = "Time",
+                    value = time.format(sheetTimeFormatter),
+                    contentDescription = "Pick due time",
+                ) {
+                    TimePickerDialog(
+                        context,
+                        TimePickerDialog.OnTimeSetListener { _, hour, minute ->
+                            time = LocalTime.of(hour, minute)
+                        },
+                        time.hour,
+                        time.minute,
+                        is24Hour,
+                    ).show()
+                }
             }
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
@@ -194,20 +195,20 @@ fun TaskDueSheet(
             horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
         ) {
             if (hasAnyDue) {
-                EssenciaButton(
+                AdwButton(
                     label = "Clear",
                     modifier = Modifier.weight(1f),
                     variant = EssenciaButtonVariant.Ghost,
                     onClick = onClear,
                 )
             }
-            EssenciaButton(
+            AdwButton(
                 label = "Cancel",
                 modifier = Modifier.weight(1f),
                 variant = EssenciaButtonVariant.Ghost,
                 onClick = onDismiss,
             )
-            EssenciaButton(
+            AdwButton(
                 label = "Set",
                 modifier = Modifier.weight(1f),
                 variant = EssenciaButtonVariant.Primary,
@@ -230,10 +231,10 @@ private fun DuePickerRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 52.dp)
             .semantics { this.contentDescription = contentDescription }
             .clickable(onClick = onClick)
-            .padding(vertical = EssenciaSpacing.sm),
+            .padding(horizontal = ADW_ROW_PAD_H, vertical = ADW_ROW_PAD_V),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

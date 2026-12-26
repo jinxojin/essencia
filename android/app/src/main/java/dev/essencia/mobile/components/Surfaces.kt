@@ -93,7 +93,7 @@ fun EssenciaSectionLabel(
 
 /**
  * Flat bottom sheet (docs/COMPONENTS.md §2): `surfaceRaised` fill,
- * top 8.dp corners, token drag handle, zero shadow/blur. Content
+ * top 16.dp corners, token drag handle, zero shadow/blur. Content
  * owns its buttons; max one Execute action inside, per design rules.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -115,8 +115,8 @@ fun EssenciaModalSheet(
         containerColor = colors.surfaceRaised,
         contentColor = colors.textPrimary,
         shape = RoundedCornerShape(
-            topStart = EssenciaRadius.medium,
-            topEnd = EssenciaRadius.medium,
+            topStart = 16.dp,
+            topEnd = 16.dp,
         ),
         dragHandle = {
             Box(

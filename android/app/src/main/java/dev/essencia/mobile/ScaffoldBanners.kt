@@ -34,13 +34,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.components.AdwBoxedList
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AppToastHost
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
-import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.capture.ClipboardKind
 import dev.essencia.mobile.capture.clipboardPreviewDisplay
 import dev.essencia.mobile.components.EssenciaMotion
@@ -93,7 +94,7 @@ internal fun ScaffoldRecordChrome(processor: CaptureProcessor) {
                 fontFamily = FontFamily.Monospace,
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
-            EssenciaButton(
+            AdwButton(
                 label = "Stop",
                 modifier = Modifier.padding(start = EssenciaSpacing.sm),
                 variant = EssenciaButtonVariant.Primary,
@@ -166,36 +167,38 @@ internal fun ScaffoldFloatingBanners(
                 // (2026-12-15); Capture & Process is the one
                 // documented unequal-pair exception — Execute
                 // yellow at 1.5 weight, Dismiss ghost smaller.
-                EssenciaCard(padding = EssenciaSpacing.md) {
-                    SelectionContainer {
-                        Text(
-                            text = when (suggestion.kind) {
-                                ClipboardKind.TEXT ->
-                                    clipboardPreviewDisplay(suggestion.text.orEmpty())
-                                ClipboardKind.IMAGE -> "Copied image"
-                            },
-                            color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.small,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
-                    ) {
-                        EssenciaButton(
-                            label = "Capture & Process",
-                            modifier = Modifier.weight(1.5f),
-                            variant = EssenciaButtonVariant.Execute,
-                            onClick = { processor.captureClipboardSuggestion() },
-                        )
-                        EssenciaButton(
-                            label = "Close",
-                            modifier = Modifier.weight(1f),
-                            variant = EssenciaButtonVariant.Ghost,
-                            onClick = { processor.dismissClipboardSuggestion() },
-                        )
+                AdwBoxedList {
+                    AdwRowContainer {
+                        SelectionContainer {
+                            Text(
+                                text = when (suggestion.kind) {
+                                    ClipboardKind.TEXT ->
+                                        clipboardPreviewDisplay(suggestion.text.orEmpty())
+                                    ClipboardKind.IMAGE -> "Copied image"
+                                },
+                                color = colors.textPrimary,
+                                fontSize = EssenciaTypeSizes.small,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                        ) {
+                            AdwButton(
+                                label = "Capture & Process",
+                                modifier = Modifier.weight(1.5f),
+                                variant = EssenciaButtonVariant.Execute,
+                                onClick = { processor.captureClipboardSuggestion() },
+                            )
+                            AdwButton(
+                                label = "Close",
+                                modifier = Modifier.weight(1f),
+                                variant = EssenciaButtonVariant.Ghost,
+                                onClick = { processor.dismissClipboardSuggestion() },
+                            )
+                        }
                     }
                 }
             }
@@ -237,7 +240,7 @@ internal fun ScaffoldFloatingBanners(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
                         ) {
-                            EssenciaButton(
+                            AdwButton(
                                 label = "Use llama.cpp (Stable)",
                                 modifier = Modifier.weight(1.5f),
                                 variant = EssenciaButtonVariant.Primary,
@@ -252,7 +255,7 @@ internal fun ScaffoldFloatingBanners(
                                     }
                                 },
                             )
-                            EssenciaButton(
+                            AdwButton(
                                 label = "Close",
                                 modifier = Modifier.weight(1f),
                                 variant = EssenciaButtonVariant.Ghost,

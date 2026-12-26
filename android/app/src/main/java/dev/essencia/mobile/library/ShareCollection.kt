@@ -27,10 +27,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.ADW_CARD_RADIUS
+import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
-import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -140,12 +140,12 @@ fun CollectionShareSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(220.dp)
-                .clip(RoundedCornerShape(EssenciaRadius.medium))
+                .clip(RoundedCornerShape(ADW_CARD_RADIUS))
                 .background(colors.surfaceRaised)
                 .border(
                     1.dp,
                     colors.dividerSubtle,
-                    RoundedCornerShape(EssenciaRadius.medium),
+                    RoundedCornerShape(ADW_CARD_RADIUS),
                 )
                 .padding(EssenciaSpacing.md)
                 .verticalScroll(rememberScrollState()),
@@ -162,14 +162,14 @@ fun CollectionShareSheet(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
         ) {
-            EssenciaButton(
+            AdwButton(
                 label = "Share",
                 modifier = Modifier.weight(1f),
                 variant = EssenciaButtonVariant.Primary,
                 enabled = text.isNotBlank(),
                 onClick = { shareCurrent() },
             )
-            EssenciaButton(
+            AdwButton(
                 label = "Save",
                 modifier = Modifier.weight(1f),
                 variant = EssenciaButtonVariant.Secondary,

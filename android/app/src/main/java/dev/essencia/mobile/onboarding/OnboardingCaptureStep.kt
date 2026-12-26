@@ -39,11 +39,13 @@ import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.essencia.mobile.components.AdwBoxedList
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaChevronToggle
+import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.setup.SettingsCardDescription
 import dev.essencia.mobile.setup.SettingsCardTitle
 import dev.essencia.mobile.setup.SettingsMonoPanel
@@ -116,40 +118,42 @@ internal fun OnboardingCaptureStep() {
     Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
 
     if (isNothingPhone) {
-        EssenciaCard(padding = EssenciaSpacing.md) {
-            SettingsCardTitle("Essential Key")
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            Text(
-                text = if (accessibilityOn) {
-                    "Enabled. Essential Key presses and the volume-down " +
-                        "shortcut are available."
-                } else {
-                    "Required for Essential Key presses and the volume-" +
-                        "down shortcut. Android will ask you to allow " +
-                        "Essencia."
-                },
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-            )
-            if (!accessibilityOn) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-                EssenciaButton(
-                    label = "Open Android Accessibility settings",
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = {
-                        try {
-                            context.startActivity(
-                                Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS),
-                            )
-                        } catch (_: ActivityNotFoundException) {
-                            // No accessibility surface on this build.
-                        }
+        AdwBoxedList {
+            AdwRowContainer {
+                SettingsCardTitle("Essential Key")
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Text(
+                    text = if (accessibilityOn) {
+                        "Enabled. Essential Key presses and the volume-down " +
+                            "shortcut are available."
+                    } else {
+                        "Required for Essential Key presses and the volume-" +
+                            "down shortcut. Android will ask you to allow " +
+                            "Essencia."
                     },
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
                 )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    RestrictedSettingsSection()
+                if (!accessibilityOn) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+                    AdwButton(
+                        label = "Open Android Accessibility settings",
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = EssenciaButtonVariant.Secondary,
+                        onClick = {
+                            try {
+                                context.startActivity(
+                                    Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS),
+                                )
+                            } catch (_: ActivityNotFoundException) {
+                                // No accessibility surface on this build.
+                            }
+                        },
+                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        RestrictedSettingsSection()
+                    }
                 }
             }
             // Official Nothing Space / Recorder free section
@@ -159,109 +163,115 @@ internal fun OnboardingCaptureStep() {
             // with a copyable command + toast. Shown on every Nothing
             // phone — the disable command is idempotent, so it stays an
             // honest one-tap escape hatch even after a partial free.
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            Text(
-                text = "Free Essential Space & Recorder (optional)",
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            Text(
-                text = "Essencia's Essential Key replaces the official " +
-                    "Nothing Space and Recorder shortcuts. To free the " +
-                    "key from them, disable both apps for this user from " +
-                    "a computer (USB debugging on; nothing is deleted, " +
-                    "and 'pm enable' restores either app):",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            SettingsMonoPanel(
-                NOTHING_ADB_DISABLE_COMMAND + "\nRestore: adb shell pm enable <package>",
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaButton(
-                label = "Copy ADB command",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Secondary,
-                onClick = {
-                    clipboard.setText(AnnotatedString(NOTHING_ADB_DISABLE_COMMAND))
-                    AppToasts.notify(context, "ADB command copied")
-                },
-            )
-        }
-    } else {
-        EssenciaCard(padding = EssenciaSpacing.md) {
-            SettingsCardTitle("Capture shortcuts")
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            SettingsCardDescription(
-                "Essencia captures through your default assistant action " +
-                    "and the share sheet. The Quick Capture widget pins a " +
-                    "one-tap capture to your home screen.",
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            EssenciaButton(
-                label = "Choose default assistant app",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Secondary,
-                onClick = {
-                    try {
-                        context.startActivity(
-                            Intent(AndroidSettings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
-                        )
-                    } catch (_: ActivityNotFoundException) {
-                        try {
-                            context.startActivity(Intent(AndroidSettings.ACTION_SETTINGS))
-                        } catch (_: ActivityNotFoundException) {
-                            // No settings surface on this build.
-                        }
-                    }
-                },
-            )
-            if (AppWidgetManager.getInstance(context).isRequestPinAppWidgetSupported()) {
+            EssenciaDivider()
+            AdwRowContainer {
+                Text(
+                    text = "Free Essential Space & Recorder (optional)",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Text(
+                    text = "Essencia's Essential Key replaces the official " +
+                        "Nothing Space and Recorder shortcuts. To free the " +
+                        "key from them, disable both apps for this user from " +
+                        "a computer (USB debugging on; nothing is deleted, " +
+                        "and 'pm enable' restores either app):",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaButton(
-                    label = "Pin Quick Capture widget",
+                SettingsMonoPanel(
+                    NOTHING_ADB_DISABLE_COMMAND + "\nRestore: adb shell pm enable <package>",
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                AdwButton(
+                    label = "Copy ADB command",
                     modifier = Modifier.fillMaxWidth(),
                     variant = EssenciaButtonVariant.Secondary,
                     onClick = {
-                        AppWidgetManager.getInstance(context).requestPinAppWidget(
-                            ComponentName(
-                                context,
-                                CaptureShortcutsWidgetProvider::class.java,
-                            ),
-                            null,
-                            null,
-                        )
+                        clipboard.setText(AnnotatedString(NOTHING_ADB_DISABLE_COMMAND))
+                        AppToasts.notify(context, "ADB command copied")
                     },
                 )
+            }
+        }
+    } else {
+        AdwBoxedList {
+            AdwRowContainer {
+                SettingsCardTitle("Capture shortcuts")
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                SettingsCardDescription(
+                    "Essencia captures through your default assistant action " +
+                        "and the share sheet. The Quick Capture widget pins a " +
+                        "one-tap capture to your home screen.",
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+                AdwButton(
+                    label = "Choose default assistant app",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = {
+                        try {
+                            context.startActivity(
+                                Intent(AndroidSettings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+                            )
+                        } catch (_: ActivityNotFoundException) {
+                            try {
+                                context.startActivity(Intent(AndroidSettings.ACTION_SETTINGS))
+                            } catch (_: ActivityNotFoundException) {
+                                // No settings surface on this build.
+                            }
+                        }
+                    },
+                )
+                if (AppWidgetManager.getInstance(context).isRequestPinAppWidgetSupported()) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    AdwButton(
+                        label = "Pin Quick Capture widget",
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = EssenciaButtonVariant.Secondary,
+                        onClick = {
+                            AppWidgetManager.getInstance(context).requestPinAppWidget(
+                                ComponentName(
+                                    context,
+                                    CaptureShortcutsWidgetProvider::class.java,
+                                ),
+                                null,
+                                null,
+                            )
+                        },
+                    )
+                }
             }
         }
     }
 
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Microphone")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            if (micGranted) {
-                "Allowed. Voice notes and transcription record audio."
-            } else {
-                "Voice notes and transcription need microphone access. " +
-                    "Everything else captures without it."
-            },
-        )
-        if (!micGranted) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            EssenciaButton(
-                label = "Allow microphone",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Secondary,
-                onClick = {
-                    micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    AdwBoxedList {
+        AdwRowContainer {
+            SettingsCardTitle("Microphone")
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            SettingsCardDescription(
+                if (micGranted) {
+                    "Allowed. Voice notes and transcription record audio."
+                } else {
+                    "Voice notes and transcription need microphone access. " +
+                        "Everything else captures without it."
                 },
             )
+            if (!micGranted) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+                AdwButton(
+                    label = "Allow microphone",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = {
+                        micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    },
+                )
+            }
         }
     }
 }
@@ -315,7 +325,7 @@ private fun RestrictedSettingsSection() {
             fontSize = EssenciaTypeSizes.caption,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaButton(
+        AdwButton(
             label = "Open Essencia App info",
             modifier = Modifier.fillMaxWidth(),
             variant = EssenciaButtonVariant.Ghost,

@@ -19,10 +19,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import dev.essencia.mobile.components.AdwBoxedList
+import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
-import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.localapi.LocalApiBindMode
@@ -194,7 +194,12 @@ internal fun OnboardingMcpStep(
         isLan = isLan,
     )
 
-    EssenciaSectionLabel("OPTIONAL")
+    Text(
+        text = "Optional",
+        color = colors.textMuted,
+        fontSize = EssenciaTypeSizes.caption,
+        fontWeight = FontWeight.SemiBold,
+    )
     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
     SettingsCardTitle("Local API (MCP)")
     Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
@@ -217,120 +222,126 @@ internal fun OnboardingMcpStep(
         // The client chip sits above the toggles (2026-12-23 handout):
         // the connection that unlocked the box stays visible while
         // scopes are picked.
-        EssenciaCard(padding = EssenciaSpacing.md) {
-            val client = status.lastConnectedClient
-            if (client != null) {
-                EssenciaStatusChip(
-                    label = "CLIENT: ${client.clientName} · ${client.surface}",
+        AdwBoxedList {
+            AdwRowContainer {
+                val client = status.lastConnectedClient
+                if (client != null) {
+                    EssenciaStatusChip(
+                        label = "CLIENT: ${client.clientName} · ${client.surface}",
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    EssenciaDivider()
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                }
+                LocalApiPermissionsSection(
+                    writeEnabled = scopeWrite,
+                    updateEnabled = scopeUpdate,
+                    deleteEnabled = scopeDelete,
+                    enabled = !status.starting,
+                    onWriteChange = { checked ->
+                        setScope(write = checked, update = scopeUpdate, delete = scopeDelete)
+                    },
+                    onUpdateChange = { checked ->
+                        setScope(write = scopeWrite, update = checked, delete = scopeDelete)
+                    },
+                    onDeleteChange = { checked ->
+                        setScope(write = scopeWrite, update = scopeUpdate, delete = checked)
+                    },
                 )
+            }
+        }
+    } else {
+        AdwBoxedList {
+            AdwRowContainer {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Run read-only server",
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.body,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Run as a foreground service with a Stop " +
+                                "action. The server never starts automatically.",
+                            color = colors.textSecondary,
+                            fontSize = EssenciaTypeSizes.small,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(EssenciaSpacing.md))
+                    EssenciaSwitch(
+                        checked = status.running || status.starting,
+                        enabled = !status.starting,
+                        contentDescription = "Run read-only server",
+                        onCheckedChange = { enabled ->
+                            if (enabled) startServer() else stopServer()
+                        },
+                    )
+                }
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 EssenciaDivider()
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            }
-            LocalApiPermissionsSection(
-                writeEnabled = scopeWrite,
-                updateEnabled = scopeUpdate,
-                deleteEnabled = scopeDelete,
-                enabled = !status.starting,
-                onWriteChange = { checked ->
-                    setScope(write = checked, update = scopeUpdate, delete = scopeDelete)
-                },
-                onUpdateChange = { checked ->
-                    setScope(write = scopeWrite, update = checked, delete = scopeDelete)
-                },
-                onDeleteChange = { checked ->
-                    setScope(write = scopeWrite, update = scopeUpdate, delete = checked)
-                },
-            )
-        }
-    } else {
-        EssenciaCard(padding = EssenciaSpacing.md) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Run read-only server",
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.body,
-                    fontWeight = FontWeight.SemiBold,
+                LocalApiBindModePicker(
+                    bindMode = bindMode,
+                    port = settings.port,
+                    onSelect = ::setBindMode,
                 )
-                Text(
-                    text = "Run as a foreground service with a Stop " +
-                        "action. The server never starts automatically.",
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
-                )
+                // The Stopped line was removed 2026-12-23 (maintainer
+                // request); errors and Starting… stay, and the divider only
+                // renders when one of them has something to say.
+                if (status.error != null || status.starting) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    EssenciaDivider()
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    LocalApiLiveStatusLine(status)
+                }
+                val client = status.lastConnectedClient
+                if (client != null) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    EssenciaStatusChip(
+                        label = "CLIENT: ${client.clientName} · ${client.surface}",
+                    )
+                }
             }
-            Spacer(modifier = Modifier.width(EssenciaSpacing.md))
-            EssenciaSwitch(
-                checked = status.running || status.starting,
-                enabled = !status.starting,
-                contentDescription = "Run read-only server",
-                onCheckedChange = { enabled ->
-                    if (enabled) startServer() else stopServer()
-                },
-            )
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        LocalApiBindModePicker(
-            bindMode = bindMode,
-            port = settings.port,
-            onSelect = ::setBindMode,
-        )
-        // The Stopped line was removed 2026-12-23 (maintainer
-        // request); errors and Starting… stay, and the divider only
-        // renders when one of them has something to say.
-        if (status.error != null || status.starting) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaDivider()
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            LocalApiLiveStatusLine(status)
-        }
-        val client = status.lastConnectedClient
-        if (client != null) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaStatusChip(
-                label = "CLIENT: ${client.clientName} · ${client.surface}",
-            )
-        }
         }
     }
 
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        // Corner copy glyph (2026-12-22 maintainer request): the
-        // endpoint panel carries its own copy icon — the old
-        // "Copy URL" button is gone.
-        LocalApiEndpointSection(
-            endpointUrl = endpointUrl,
-            alternateHost = alternateHost,
-            isLan = isLan,
-            selectedHost = selectedHost,
-            agentPrompt = agentPrompt,
-            emptyLanHint = "return to this step",
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-        // Masked token panel with its own corner copy glyph (2026-12-22
-        // maintainer request) — the old "Copy token" button is gone.
-        val currentToken = token
-        if (currentToken != null) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            SettingsMonoPanel(
-                LocalApiRules.maskToken(currentToken),
-                // Sensitive clip (2026-12-22 security): the bearer
-                // token grants Local API access, so the copy is
-                // flagged IS_SENSITIVE and never lands in a preview.
-                onCopy = { copyLocalApiTokenSensitive(context, currentToken) },
-                copyDescription = "Copy token",
+    AdwBoxedList {
+        AdwRowContainer {
+            // Corner copy glyph (2026-12-22 maintainer request): the
+            // endpoint panel carries its own copy icon — the old
+            // "Copy URL" button is gone.
+            LocalApiEndpointSection(
+                endpointUrl = endpointUrl,
+                alternateHost = alternateHost,
+                isLan = isLan,
+                selectedHost = selectedHost,
+                agentPrompt = agentPrompt,
+                emptyLanHint = "return to this step",
             )
-        } else {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            Text(
-                text = "Essencia creates the token when the server starts.",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            // Masked token panel with its own corner copy glyph (2026-12-22
+            // maintainer request) — the old "Copy token" button is gone.
+            val currentToken = token
+            if (currentToken != null) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                SettingsMonoPanel(
+                    LocalApiRules.maskToken(currentToken),
+                    // Sensitive clip (2026-12-22 security): the bearer
+                    // token grants Local API access, so the copy is
+                    // flagged IS_SENSITIVE and never lands in a preview.
+                    onCopy = { copyLocalApiTokenSensitive(context, currentToken) },
+                    copyDescription = "Copy token",
+                )
+            } else {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Text(
+                    text = "Essencia creates the token when the server starts.",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                )
+            }
         }
     }
 }

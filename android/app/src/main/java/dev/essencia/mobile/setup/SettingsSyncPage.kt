@@ -1,12 +1,14 @@
 package dev.essencia.mobile.setup
 
-import androidx.compose.foundation.layout.Column
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,23 +16,27 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.components.AdwActionRow
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwIconButton
+import dev.essencia.mobile.components.AdwPreferencesGroup
+import dev.essencia.mobile.components.AdwPropertyRow
+import dev.essencia.mobile.components.AdwRowContainer
+import dev.essencia.mobile.components.AdwStatusChip
+import dev.essencia.mobile.components.AdwStatusRow
+import dev.essencia.mobile.components.AdwSwitchRow
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
-import dev.essencia.mobile.components.PicaMascot
 import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.sync.BackgroundSyncScheduler
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
-import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -172,151 +178,148 @@ internal fun SettingsSyncPage(
         syncPrefsError?.let { AppToasts.show(it) { syncPrefsError = null } }
     }
 
-    if (deviceId != null) {
-        EssenciaCard(padding = EssenciaSpacing.md) {
-            SettingsCardTitle("This device")
-            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            SettingsMonoPanel(deviceId)
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-    }
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Paired devices")
+    AdwPreferencesGroup(
+        title = "Paired devices",
+        headerTrailing = if (peers.isNotEmpty()) {
+            { AdwStatusChip("${peers.size} paired") }
+        } else {
+            null
+        },
+    ) {
         if (peers.isEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = EssenciaSpacing.md),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                PicaMascot(pose = PicaMascotPose.Sync)
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                SettingsCardDescription("No paired devices.")
+            AdwStatusRow(
+                pose = PicaMascotPose.Sync,
+                title = "No paired devices",
+                body = "Pair a device to sync encrypted notes.",
+            )
+            EssenciaDivider()
+            AdwRowContainer {
+                AdwButton(
+                    label = "Pair device",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Primary,
+                    enabled = transportReady,
+                    onClick = onOpenPairing,
+                )
             }
         } else {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             peers.forEachIndexed { index, peer ->
-                if (index > 0) {
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    EssenciaDivider()
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                }
-                Text(
-                    peer.label.ifBlank { "Paired device" },
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.body,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                if (index > 0) EssenciaDivider()
+                AdwActionRow(
+                    title = peer.label.ifBlank { "Paired device" },
+                    subtitle = peer.nodeId ?: peer.deviceId,
+                    leading = {
+                        Icon(
+                            painter = EssenciaIcons.painter(UiIcon.Sync),
+                            contentDescription = null,
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    },
                 )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                SelectionContainer {
-                    Text(
-                        peer.nodeId ?: peer.deviceId,
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.caption,
-                        fontFamily = FontFamily.Monospace,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
+            }
+            EssenciaDivider()
+            AdwRowContainer {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                ) {
+                    AdwButton(
+                        label = "Sync now",
+                        modifier = Modifier.weight(1f),
+                        variant = EssenciaButtonVariant.Primary,
+                        enabled = transportReady && peers.any { it.nodeId != null },
+                        onClick = onSyncNow,
+                    )
+                    AdwButton(
+                        label = "Pair device",
+                        modifier = Modifier.weight(1f),
+                        variant = EssenciaButtonVariant.Secondary,
+                        enabled = transportReady,
+                        onClick = onOpenPairing,
                     )
                 }
             }
         }
-        // Pair/Sync actions live in this card (2026-12-23 handout):
-        // with no peers the Pair button is the card's only action,
-        // shown Primary so it reads as the way in; with peers, Sync
-        // first (enabled only when a peer has a node), Pair below.
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        if (peers.isEmpty()) {
-            EssenciaButton(
-                label = "Pair device",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Primary,
-                enabled = transportReady,
-                onClick = onOpenPairing,
-            )
-        } else {
-            EssenciaButton(
-                label = "Sync now",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Primary,
-                enabled = transportReady && peers.any { it.nodeId != null },
-                onClick = onSyncNow,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            EssenciaButton(
-                label = "Pair device",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Secondary,
-                enabled = transportReady,
-                onClick = onOpenPairing,
-            )
-        }
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Media sync")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        SettingsSwitchSection(
+    Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
+    AdwPreferencesGroup(title = "Sync options") {
+        AdwSwitchRow(
             title = "Sync images",
             checked = syncImagesPref,
             onCheckedChange = { setSyncPrefs(it, syncAudioPref, allowRelayPref) },
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        SettingsSwitchSection(
+        AdwSwitchRow(
             title = "Sync voice",
             checked = syncAudioPref,
             onCheckedChange = { setSyncPrefs(syncImagesPref, it, allowRelayPref) },
         )
-    }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Connection")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        SettingsSwitchSection(
+        EssenciaDivider()
+        AdwSwitchRow(
             title = "Allow relay (VPN & 5G)",
-            description = "Encrypted · paired devices only.",
+            subtitle = "Encrypted · paired devices only.",
             checked = allowRelayPref,
             onCheckedChange = { setSyncPrefs(syncImagesPref, syncAudioPref, it) },
         )
-    }
-    if (syncFailures.isNotEmpty()) {
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        EssenciaCard(padding = EssenciaSpacing.md) {
-            SettingsCardTitle("Sync problems")
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            SettingsCardDescription(
-                "Skipped events are not retried automatically.",
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            SettingsMonoPanel(
-                syncFailures.joinToString("\n") { failure ->
-                    "${failure.eventId.take(8)}… ${failure.reason}"
-                },
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaButton(
-                label = "Clear list",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Secondary,
-                onClick = { clearSyncFailures() },
-            )
-        }
-    }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Background sync")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        SettingsSwitchSection(
+        EssenciaDivider()
+        AdwSwitchRow(
             title = "Background Wi-Fi sync",
-            description = "Every 15 minutes · uses more battery.",
+            subtitle = "Every 15 minutes · uses more battery.",
             checked = backgroundSync,
             onCheckedChange = { enabled ->
                 backgroundSync = enabled
                 BackgroundSyncScheduler.setEnabled(context, enabled)
             },
         )
+    }
+    if (deviceId != null) {
+        Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
+        AdwPreferencesGroup(title = "This device") {
+            AdwPropertyRow(
+                label = "Device ID",
+                value = deviceId,
+                mono = true,
+                trailing = {
+                    AdwIconButton(
+                        icon = UiIcon.Copy,
+                        contentDescription = "Copy device ID",
+                        onClick = {
+                            context.getSystemService(ClipboardManager::class.java)
+                                ?.setPrimaryClip(
+                                    ClipData.newPlainText("Essencia Device ID", deviceId),
+                                )
+                            AppToasts.notify(
+                                context = context,
+                                text = "Device ID copied.",
+                                showCopy = false,
+                            )
+                        },
+                    )
+                },
+            )
+        }
+    }
+    if (syncFailures.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
+        AdwPreferencesGroup(
+            title = "Sync problems",
+            description = "Skipped events are not retried automatically.",
+        ) {
+            AdwRowContainer {
+                SettingsMonoPanel(
+                    syncFailures.joinToString("\n") { failure ->
+                        "${failure.eventId.take(8)}… ${failure.reason}"
+                    },
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                AdwButton(
+                    label = "Clear list",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = { clearSyncFailures() },
+                )
+            }
+        }
     }
 }

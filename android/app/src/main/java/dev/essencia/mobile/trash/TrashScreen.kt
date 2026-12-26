@@ -25,11 +25,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import dev.essencia.mobile.components.EssenciaBackHeader
+import dev.essencia.mobile.components.AdwBoxedList
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwHeaderBar
+import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaModalSheet
@@ -152,98 +154,103 @@ fun TrashScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(
-                start = EssenciaSpacing.md,
-                end = EssenciaSpacing.md,
-                top = EssenciaSpacing.md,
-            ),
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
         if (onBack != null) {
-            EssenciaBackHeader(groupLabel = "Storage", onBack = onBack)
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        }
-        Text(
-            "Trashed notes stay here until you restore them or delete " +
-                "them forever. Essencia deletes them permanently after 30 " +
-                "days. Deleting forever cannot be undone.",
-            fontSize = EssenciaTypeSizes.small,
-            color = colors.textSecondary,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        // Floating global toast (2026-12-15): pinned until dismissed.
-        // Dismissal clears the source error, so an identical failure
-        // happening again re-triggers the toast (same value alone
-        // would not re-run the LaunchedEffect).
-        LaunchedEffect(error) {
-            error?.let { AppToasts.show(it) { error = null } }
-        }
-        if (items.isNotEmpty()) {
-            EssenciaButton(
-                label = "Empty trash",
-                variant = EssenciaButtonVariant.Destructive,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = { pendingEmptyTrash = true },
+            AdwHeaderBar(
+                title = "Trash",
+                onBack = onBack,
+                horizontalPadding = EssenciaSpacing.md,
             )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         }
-        if (items.isEmpty()) {
-            EssenciaEmptyState(
-                title = "Trash is empty",
-                body = "Notes you trash will wait here for a second look.",
-                mascot = PicaMascotPose.Trash,
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(
+                    start = EssenciaSpacing.md,
+                    end = EssenciaSpacing.md,
+                    top = EssenciaSpacing.md,
+                ),
+        ) {
+            Text(
+                "Trashed notes stay here until you restore them or delete " +
+                    "them forever. Essencia deletes them permanently after 30 " +
+                    "days. Deleting forever cannot be undone.",
+                fontSize = EssenciaTypeSizes.small,
+                color = colors.textSecondary,
             )
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = EssenciaSpacing.xl),
-            ) {
-                items(items, key = { it.id }) { note ->
-                    EssenciaCard(modifier = Modifier.clickable { selected = note }) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(
-                                EssenciaSpacing.sm,
-                            ),
-                        ) {
-                            Text(
-                                note.title.ifBlank { "(untitled)" },
-                                color = colors.textPrimary,
-                                fontSize = EssenciaTypeSizes.body,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = captureCardMetaDate(
-                                    note.createdAt, note.hlc, now,
-                                ),
-                                color = colors.textSecondary,
-                                fontSize = EssenciaTypeSizes.caption,
-                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                style = androidx.compose.ui.text.TextStyle(
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                maxLines = 1,
-                                modifier = Modifier.padding(top = EssenciaSpacing.xs),
-                            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+            LaunchedEffect(error) {
+                error?.let { AppToasts.show(it) { error = null } }
+            }
+            if (items.isNotEmpty()) {
+                AdwButton(
+                    label = "Empty trash",
+                    variant = EssenciaButtonVariant.Destructive,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { pendingEmptyTrash = true },
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            }
+            if (items.isEmpty()) {
+                EssenciaEmptyState(
+                    title = "Trash is empty",
+                    body = "Notes you trash will wait here for a second look.",
+                    mascot = PicaMascotPose.Trash,
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(bottom = EssenciaSpacing.xl),
+                ) {
+                    items(items, key = { it.id }) { note ->
+                        AdwBoxedList(modifier = Modifier.clickable { selected = note }) {
+                            AdwRowContainer {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(
+                                        EssenciaSpacing.sm,
+                                    ),
+                                ) {
+                                    Text(
+                                        note.title.ifBlank { "(untitled)" },
+                                        color = colors.textPrimary,
+                                        fontSize = EssenciaTypeSizes.body,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = captureCardMetaDate(
+                                            note.createdAt, note.hlc, now,
+                                        ),
+                                        color = colors.textSecondary,
+                                        fontSize = EssenciaTypeSizes.caption,
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                        style = androidx.compose.ui.text.TextStyle(
+                                            fontFeatureSettings = "tnum",
+                                        ),
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(top = EssenciaSpacing.xs),
+                                    )
+                                }
+                                val preview = note.summary.ifBlank { note.body }
+                                if (preview.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                                    Text(
+                                        preview,
+                                        color = colors.textSecondary,
+                                        fontSize = EssenciaTypeSizes.small,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
                         }
-                        val preview = note.summary.ifBlank { note.body }
-                        if (preview.isNotBlank()) {
-                            Text(
-                                preview,
-                                color = colors.textSecondary,
-                                fontSize = EssenciaTypeSizes.small,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                     }
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 }
             }
         }

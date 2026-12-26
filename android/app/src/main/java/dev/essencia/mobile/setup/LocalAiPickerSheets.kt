@@ -4,17 +4,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaModalSheet
-import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.models.CatalogModel
 import dev.essencia.mobile.models.CustomModelKind
 import dev.essencia.mobile.models.LiteRtPreset
@@ -222,7 +222,7 @@ private fun PickerImportFooter(
     Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
     EssenciaDivider()
     Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-    EssenciaButton(
+    AdwButton(
         label = "Import model file",
         modifier = Modifier.fillMaxWidth(),
         variant = EssenciaButtonVariant.Ghost,
@@ -277,7 +277,13 @@ internal fun TextModelPickerSheet(
         Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
             if (hasInstalled) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-                EssenciaSectionLabel("INSTALLED")
+                Text(
+                    text = "Installed",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = EssenciaSpacing.xs),
+                )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 if (liteInstalled) {
                     ModelOptionRow(
@@ -332,7 +338,13 @@ internal fun TextModelPickerSheet(
                 if (hasInstalled) {
                     Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
                 }
-                EssenciaSectionLabel("AVAILABLE TO DOWNLOAD")
+                Text(
+                    text = "Available to download",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = EssenciaSpacing.xs),
+                )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 if (liteMissing.isNotEmpty()) {
                     ModelOptionRow(
@@ -401,7 +413,13 @@ internal fun SpeechModelPickerSheet(
         Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
             if (installed.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-                EssenciaSectionLabel("INSTALLED")
+                Text(
+                    text = "Installed",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = EssenciaSpacing.xs),
+                )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 installed.forEachIndexed { index, option ->
                     if (index > 0) {
@@ -423,7 +441,13 @@ internal fun SpeechModelPickerSheet(
                 if (installed.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
                 }
-                EssenciaSectionLabel("AVAILABLE TO DOWNLOAD")
+                Text(
+                    text = "Available to download",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = EssenciaSpacing.xs),
+                )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 downloadable.forEachIndexed { index, option ->
                     if (index > 0) {
@@ -481,7 +505,13 @@ internal fun SemanticModelPickerSheet(
         Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
             if (installed.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-                EssenciaSectionLabel("INSTALLED")
+                Text(
+                    text = "Installed",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = EssenciaSpacing.xs),
+                )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 installed.forEachIndexed { index, option ->
                     if (index > 0) {
@@ -503,7 +533,13 @@ internal fun SemanticModelPickerSheet(
                 if (installed.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
                 }
-                EssenciaSectionLabel("AVAILABLE TO DOWNLOAD")
+                Text(
+                    text = "Available to download",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = EssenciaSpacing.xs),
+                )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 downloadable.forEachIndexed { index, option ->
                     if (index > 0) {

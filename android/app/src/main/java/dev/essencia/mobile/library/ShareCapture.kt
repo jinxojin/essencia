@@ -63,7 +63,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.ADW_CARD_RADIUS
+import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.theme.EssenciaIcons
@@ -565,11 +566,11 @@ fun CaptureShareSheet(
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .height(220.dp)
-                                .clip(RoundedCornerShape(EssenciaRadius.medium))
+                                .clip(RoundedCornerShape(ADW_CARD_RADIUS))
                                 .border(
                                     1.dp,
                                     colors.dividerStrong,
-                                    RoundedCornerShape(EssenciaRadius.medium),
+                                    RoundedCornerShape(ADW_CARD_RADIUS),
                                 ),
                         )
                     } else {
@@ -609,12 +610,12 @@ fun CaptureShareSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(EssenciaRadius.medium))
+                            .clip(RoundedCornerShape(ADW_CARD_RADIUS))
                             .background(colors.surfaceRaised)
                             .border(
                                 1.dp,
                                 colors.dividerSubtle,
-                                RoundedCornerShape(EssenciaRadius.medium),
+                                RoundedCornerShape(ADW_CARD_RADIUS),
                             )
                             .padding(EssenciaSpacing.md)
                             .verticalScroll(rememberScrollState()),
@@ -671,7 +672,7 @@ fun CaptureShareSheet(
                 val selected = candidate == format
                 Surface(
                     onClick = { format = candidate },
-                    shape = RoundedCornerShape(EssenciaRadius.medium),
+                    shape = RoundedCornerShape(ADW_CARD_RADIUS),
                     color = colors.surfaceRaised,
                     border = if (selected) {
                         BorderStroke(1.5.dp, colors.textPrimary)
@@ -731,7 +732,7 @@ fun CaptureShareSheet(
             }
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaButton(
+        AdwButton(
             label = "Save",
             variant = EssenciaButtonVariant.Ghost,
             modifier = Modifier.fillMaxWidth(),
@@ -761,9 +762,9 @@ private fun PreviewPlaceholder(label: String) {
     Box(
         modifier = Modifier
             .size(width = 160.dp, height = 210.dp)
-            .clip(RoundedCornerShape(EssenciaRadius.medium))
+            .clip(RoundedCornerShape(ADW_CARD_RADIUS))
             .background(colors.surfaceRaised)
-            .border(1.dp, colors.dividerSubtle, RoundedCornerShape(EssenciaRadius.medium)),
+            .border(1.dp, colors.dividerSubtle, RoundedCornerShape(ADW_CARD_RADIUS)),
         contentAlignment = Alignment.Center,
     ) {
         Text(

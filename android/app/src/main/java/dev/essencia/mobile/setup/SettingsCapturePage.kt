@@ -41,13 +41,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.AdwActionRow
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwNavigationRow
+import dev.essencia.mobile.components.AdwPreferencesGroup
+import dev.essencia.mobile.components.AdwRowContainer
+import dev.essencia.mobile.components.AdwSegmentedRow
+import dev.essencia.mobile.components.AdwSwitchRow
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaModalSheet
-import dev.essencia.mobile.components.EssenciaPill
-import dev.essencia.mobile.components.EssenciaPillRow
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.home.TaskReminderScheduler
@@ -137,11 +140,10 @@ internal fun SettingsCapturePage(
     val singleFreed = nothingPackages.isEmpty() || singlePressFreed
 
     // 1. Prerequisite status.
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Accessibility service")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        Text(
-            when {
+    AdwPreferencesGroup(title = "Accessibility service") {
+        AdwActionRow(
+            title = "Service status",
+            subtitle = when {
                 !accessibilityOn ->
                     "Off. Needed for Essential Key and volume shortcut."
                 nothingPackages.isNotEmpty() && !singlePressFreed ->
@@ -149,165 +151,126 @@ internal fun SettingsCapturePage(
                 else ->
                     "Active."
             },
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
         )
         if (!accessibilityOn) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            EssenciaButton(
-                label = "Open Android Accessibility settings",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Secondary,
-                onClick = {
-                    context.startActivity(
-                        Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS),
-                    )
-                },
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                Text(
-                    "If disabled, allow restricted settings in App info.",
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.caption,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                EssenciaButton(
-                    label = "Open Essencia App info",
+            EssenciaDivider()
+            AdwRowContainer {
+                AdwButton(
+                    label = "Open Android Accessibility settings",
                     modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Ghost,
+                    variant = EssenciaButtonVariant.Secondary,
                     onClick = {
-                        try {
-                            context.startActivity(
-                                Intent(
-                                    AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    "package:${context.packageName}".toUri(),
-                                ),
-                            )
-                        } catch (_: ActivityNotFoundException) {
-                            // No app-details surface on this build.
-                        }
+                        context.startActivity(
+                            Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS),
+                        )
                     },
                 )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    Text(
+                        "If disabled, allow restricted settings in App info.",
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.caption,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    AdwButton(
+                        label = "Open Essencia App info",
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = EssenciaButtonVariant.Ghost,
+                        onClick = {
+                            try {
+                                context.startActivity(
+                                    Intent(
+                                        AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        "package:${context.packageName}".toUri(),
+                                    ),
+                                )
+                            } catch (_: ActivityNotFoundException) {
+                                // No app-details surface on this build.
+                            }
+                        },
+                    )
+                }
             }
         }
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
 
     // 2. Main configuration: what each Essential Key press does.
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Essential Key presses")
-        // Card description removed 2026-12-22 (maintainer request):
-        // the gesture rows carry their own value labels.
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        EssentialGestureRow(
-            label = "Single press",
-            valueLabel = essentialGestureValueLabel(context, essentialActions, CaptureAccessibles.GESTURE_SINGLE),
+    AdwPreferencesGroup(title = "Essential Key presses") {
+        AdwNavigationRow(
+            title = "Single press",
+            subtitle = if (!singleFreed) "Free single press below to assign." else null,
+            value = essentialGestureValueLabel(context, essentialActions, CaptureAccessibles.GESTURE_SINGLE),
             enabled = singleFreed,
-            onClick = {
-                essentialPickerGesture = CaptureAccessibles.GESTURE_SINGLE
-            },
-        )
-        if (!singleFreed) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            Text(
-                "Free single press below to assign.",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.caption,
-            )
-        }
-        EssenciaDivider()
-        EssentialGestureRow(
-            label = "Press and hold",
-            valueLabel = essentialGestureValueLabel(context, essentialActions, CaptureAccessibles.GESTURE_HOLD),
-            enabled = true,
-            onClick = {
-                essentialPickerGesture = CaptureAccessibles.GESTURE_HOLD
-            },
+            onClick = { essentialPickerGesture = CaptureAccessibles.GESTURE_SINGLE },
         )
         EssenciaDivider()
-        EssentialGestureRow(
-            label = "Double press",
-            valueLabel = essentialGestureValueLabel(context, essentialActions, CaptureAccessibles.GESTURE_DOUBLE),
-            enabled = true,
-            onClick = {
-                essentialPickerGesture = CaptureAccessibles.GESTURE_DOUBLE
-            },
+        AdwNavigationRow(
+            title = "Press and hold",
+            value = essentialGestureValueLabel(context, essentialActions, CaptureAccessibles.GESTURE_HOLD),
+            onClick = { essentialPickerGesture = CaptureAccessibles.GESTURE_HOLD },
         )
         EssenciaDivider()
-        EssentialGestureRow(
-            label = "Triple press",
-            valueLabel = essentialGestureValueLabel(context, essentialActions, CaptureAccessibles.GESTURE_TRIPLE),
-            enabled = true,
-            onClick = {
-                essentialPickerGesture = CaptureAccessibles.GESTURE_TRIPLE
-            },
+        AdwNavigationRow(
+            title = "Double press",
+            value = essentialGestureValueLabel(context, essentialActions, CaptureAccessibles.GESTURE_DOUBLE),
+            onClick = { essentialPickerGesture = CaptureAccessibles.GESTURE_DOUBLE },
+        )
+        EssenciaDivider()
+        AdwNavigationRow(
+            title = "Triple press",
+            value = essentialGestureValueLabel(context, essentialActions, CaptureAccessibles.GESTURE_TRIPLE),
+            onClick = { essentialPickerGesture = CaptureAccessibles.GESTURE_TRIPLE },
         )
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
 
-    // 3. Every other way to start a capture, in one card.
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Other capture methods")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        SettingsCardTitle("Assistant action")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        Text(
-            "Power button hold action.",
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
+    // 3. Every other way to start a capture, in one boxed list.
+    val assistKeys = listOf(
+        CaptureAccessibles.ASSIST_SCREENSHOT_TEXT,
+        CaptureAccessibles.ASSIST_SCREENSHOT_VOICE,
+        CaptureAccessibles.ASSIST_OPEN_APP,
+    )
+    val assistLabels = listOf("Text", "Voice", "Open")
+    val selectedAssistIndex = assistKeys.indexOf(assistAction).coerceAtLeast(0)
+    AdwPreferencesGroup(title = "Other capture methods") {
+        AdwSegmentedRow(
+            title = "Assistant action",
+            subtitle = "Power button hold action.",
+            options = assistLabels,
+            selectedIndex = selectedAssistIndex,
+            onSelect = { idx ->
+                val key = assistKeys[idx]
+                onAssistActionChange(key)
+                CaptureAccessibles.setAssistAction(context, key)
+            },
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        EssenciaPillRow {
-            listOf(
-                CaptureAccessibles.ASSIST_SCREENSHOT_TEXT to "Text",
-                CaptureAccessibles.ASSIST_SCREENSHOT_VOICE to "Voice",
-                CaptureAccessibles.ASSIST_OPEN_APP to "Open",
-            ).forEach { (key, label) ->
-                EssenciaPill(
-                    label = label,
-                    selected = assistAction == key,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        onAssistActionChange(key)
-                        CaptureAccessibles.setAssistAction(context, key)
-                    },
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        EssenciaButton(
-            label = "Choose default assistant app",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Secondary,
+        EssenciaDivider()
+        AdwNavigationRow(
+            title = "Default assistant app",
             onClick = {
                 try {
                     context.startActivity(
-                        Intent(
-                            AndroidSettings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS,
-                        ),
+                        Intent(AndroidSettings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
                     )
                 } catch (e: ActivityNotFoundException) {
                     context.startActivity(Intent(AndroidSettings.ACTION_SETTINGS))
                 }
             },
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        SettingsSwitchSection(
+        AdwSwitchRow(
             title = "Volume-down shortcut",
-            description = "Double-press: text · Hold: voice",
+            subtitle = "Double-press: text · Hold: voice",
             checked = volumeShortcut,
             onCheckedChange = { enabled ->
                 onVolumeShortcutChange(enabled)
                 CaptureAccessibles.setVolumeShortcut(context, enabled)
             },
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        SettingsSwitchSection(
+        AdwSwitchRow(
             title = "Hold to talk",
             checked = holdToTalk,
             onCheckedChange = { enabled ->
@@ -315,10 +278,8 @@ internal fun SettingsCapturePage(
                 CaptureAccessibles.setHoldToTalk(context, enabled)
             },
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        SettingsSwitchSection(
+        AdwSwitchRow(
             title = "Clipboard suggestions",
             checked = clipboardSuggest,
             onCheckedChange = { enabled ->
@@ -326,10 +287,8 @@ internal fun SettingsCapturePage(
                 CaptureAccessibles.setClipboardSuggestEnabled(context, enabled)
             },
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        SettingsSwitchSection(
+        AdwSwitchRow(
             title = "Capture notification",
             checked = captureNotif,
             onCheckedChange = { enabled ->
@@ -340,12 +299,10 @@ internal fun SettingsCapturePage(
                 }
             },
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        SettingsSwitchSection(
+        AdwSwitchRow(
             title = "Task reminders",
-            description = "Alert 30 minutes before due.",
+            subtitle = "Alert 30 minutes before due.",
             checked = taskReminders,
             onCheckedChange = { enabled ->
                 taskReminders = enabled
@@ -361,98 +318,84 @@ internal fun SettingsCapturePage(
             },
         )
         if (taskReminders && !exactAlarmsAllowed) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaButton(
-                label = "Allow exact alarms",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Secondary,
-                onClick = openExactAlarmSettings,
-            )
+            EssenciaDivider()
+            AdwRowContainer {
+                AdwButton(
+                    label = "Allow exact alarms",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = openExactAlarmSettings,
+                )
+            }
         }
     }
 
     // 4. Optional Nothing-only step, kept last and clearly optional.
-    // Nothing to show on devices without Nothing's handlers.
     if (nothingPackages.isNotEmpty()) {
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        EssenciaCard(padding = EssenciaSpacing.md) {
-            SettingsCardTitle("Single press (Nothing phones)")
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            Text(
-                if (singlePressFreed) {
-                    "Ready."
-                } else {
-                    "Optional. Other presses work without this."
-                },
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            nothingPackages.forEach { state ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            state.label,
-                            color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.body,
-                        )
-                        Text(
-                            if (state.enabled) {
-                                "Enabled. Handles single press"
-                            } else {
-                                "Disabled. Freed"
+        Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
+        AdwPreferencesGroup(
+            title = "Single press (Nothing phones)",
+            description = if (singlePressFreed) {
+                "Ready."
+            } else {
+                "Optional. Other presses work without this."
+            },
+        ) {
+            nothingPackages.forEachIndexed { index, state ->
+                if (index > 0) EssenciaDivider()
+                AdwActionRow(
+                    title = state.label,
+                    subtitle = if (state.enabled) {
+                        "Enabled. Handles single press"
+                    } else {
+                        "Disabled. Freed"
+                    },
+                    trailing = {
+                        AdwButton(
+                            label = "App info",
+                            variant = EssenciaButtonVariant.Ghost,
+                            onClick = {
+                                context.startActivity(
+                                    Intent(
+                                        AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:${state.pkg}"),
+                                    ),
+                                )
                             },
-                            color = colors.textSecondary,
-                            fontSize = EssenciaTypeSizes.caption,
-                            fontFamily = FontFamily.Monospace,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
                         )
-                    }
-                    EssenciaButton(
-                        label = "App info",
-                        variant = EssenciaButtonVariant.Ghost,
-                        onClick = {
-                            context.startActivity(
-                                Intent(
-                                    AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    Uri.parse("package:${state.pkg}"),
-                                ),
-                            )
-                        },
-                    )
-                }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    },
+                )
             }
             if (!singlePressFreed) {
-                Text(
-                    "Disable Essential Space in App info.",
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                Text(
-                    "ADB (one-time)",
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.body,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                SettingsMonoPanel(
-                    "adb shell pm disable-user --user 0 " +
-                        "com.nothing.ntessentialspace\n" +
+                EssenciaDivider()
+                AdwRowContainer {
+                    Text(
+                        "Disable Essential Space in App info.",
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    Text(
+                        "ADB (one-time)",
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.small,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    SettingsMonoPanel(
                         "adb shell pm disable-user --user 0 " +
-                        "com.nothing.ntessentialrecorder\n" +
-                        "Restore: adb shell pm enable <package>",
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                Text(
-                    "Also works with Wireless debugging. Keeps app data.",
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.caption,
-                )
+                            "com.nothing.ntessentialspace\n" +
+                            "adb shell pm disable-user --user 0 " +
+                            "com.nothing.ntessentialrecorder\n" +
+                            "Restore: adb shell pm enable <package>",
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    Text(
+                        "Also works with Wireless debugging. Keeps app data.",
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.caption,
+                    )
+                }
             }
         }
     }

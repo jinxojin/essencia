@@ -34,10 +34,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import dev.essencia.mobile.capture.ClipboardWriter
+import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
-import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaPill
@@ -279,7 +279,7 @@ internal fun LocalApiEndpointSection(
         )
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EssenciaButton(
+    AdwButton(
         label = "Copy prompt for agent",
         modifier = Modifier.fillMaxWidth(),
         variant = EssenciaButtonVariant.Secondary,

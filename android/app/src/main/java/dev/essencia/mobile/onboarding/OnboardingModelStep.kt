@@ -1,5 +1,6 @@
 package dev.essencia.mobile.onboarding
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -20,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -31,10 +34,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.components.ADW_CARD_RADIUS
+import dev.essencia.mobile.components.AdwBoxedList
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaChevronToggle
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.models.CustomModel
@@ -421,80 +426,90 @@ private fun TierCard(
 ) {
     val colors = EssenciaTheme.colors
     var expanded by remember { mutableStateOf(false) }
-    EssenciaCard(
+    val cardShape = RoundedCornerShape(ADW_CARD_RADIUS)
+    AdwBoxedList(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(cardShape)
             .clickable(onClick = onClick)
             .semantics {
                 role = Role.Button
                 this.selected = selected
                 contentDescription = "$name tier"
-            },
-        borderColor = if (selected) colors.highlightFill else null,
+            }
+            .then(
+                if (selected) {
+                    Modifier.border(1.5.dp, colors.highlightFill, cardShape)
+                } else {
+                    Modifier
+                },
+            ),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = EssenciaSpacing.xxl),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = name,
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (meta.isNotEmpty()) {
-                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+        AdwRowContainer {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = EssenciaSpacing.xxl),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = meta,
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
-                    fontFamily = FontFamily.Monospace,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    text = name,
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (meta.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                    Text(
+                        text = meta,
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                    )
+                }
+                if (recommended) {
+                    Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                    EssenciaStatusChip(label = "RECOMMENDED")
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                EssenciaChevronToggle(
+                    expanded = expanded,
+                    contentDescription = if (expanded) {
+                        "Hide $name models"
+                    } else {
+                        "Show $name models"
+                    },
+                    onToggle = { expanded = !expanded },
+                    raised = true,
                 )
             }
-            if (recommended) {
-                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                EssenciaStatusChip(label = "RECOMMENDED")
-            }
-            Spacer(modifier = Modifier.weight(1f))
-            EssenciaChevronToggle(
-                expanded = expanded,
-                contentDescription = if (expanded) {
-                    "Hide $name models"
-                } else {
-                    "Show $name models"
-                },
-                onToggle = { expanded = !expanded },
-                raised = true,
-            )
-        }
-        if (expanded && modelRows.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Column(verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs)) {
-                modelRows.forEach { row ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = row.name,
-                            color = colors.textSecondary,
-                            fontSize = EssenciaTypeSizes.small,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                        Text(
-                            text = "${row.task} · ${row.size}",
-                            color = colors.textMuted,
-                            fontSize = EssenciaTypeSizes.small,
-                            fontFamily = FontFamily.Monospace,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                            maxLines = 1,
-                        )
+            if (expanded && modelRows.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Column(verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs)) {
+                    modelRows.forEach { row ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = row.name,
+                                color = colors.textSecondary,
+                                fontSize = EssenciaTypeSizes.small,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                            Text(
+                                text = "${row.task} · ${row.size}",
+                                color = colors.textMuted,
+                                fontSize = EssenciaTypeSizes.small,
+                                fontFamily = FontFamily.Monospace,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -517,9 +532,11 @@ private fun ImportCard(
     onClick: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
-    EssenciaCard(
+    val cardShape = RoundedCornerShape(ADW_CARD_RADIUS)
+    AdwBoxedList(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(cardShape)
             .semantics {
                 role = Role.Button
                 this.selected = selected
@@ -529,68 +546,76 @@ private fun ImportCard(
                     "Import your own model file"
                 }
             }
-            .clickable(enabled = enabled, onClick = onClick),
-        borderColor = if (selected) colors.highlightFill else null,
+            .clickable(enabled = enabled, onClick = onClick)
+            .then(
+                if (selected) {
+                    Modifier.border(1.5.dp, colors.highlightFill, cardShape)
+                } else {
+                    Modifier
+                },
+            ),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = EssenciaSpacing.xxl),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Import your own model",
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-            Text(
-                text = "GGUF / LiteRT",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-            )
-        }
-        if (status != null) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Column(verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs)) {
-                listOf(status.text, status.vision, status.speech).forEach { role ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = role.label,
-                            color = colors.textSecondary,
-                            fontSize = EssenciaTypeSizes.small,
-                            modifier = Modifier.width(56.dp),
-                        )
-                        Text(
-                            text = role.detectedName ?: "Missing",
-                            color = if (role.detectedName != null) {
-                                colors.textPrimary
-                            } else {
-                                colors.textMuted
-                            },
-                            fontSize = EssenciaTypeSizes.small,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+        AdwRowContainer {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = EssenciaSpacing.xxl),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Import your own model",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                Text(
+                    text = "GGUF / LiteRT",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                )
+            }
+            if (status != null) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Column(verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs)) {
+                    listOf(status.text, status.vision, status.speech).forEach { role ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = role.label,
+                                color = colors.textSecondary,
+                                fontSize = EssenciaTypeSizes.small,
+                                modifier = Modifier.width(56.dp),
+                            )
+                            Text(
+                                text = role.detectedName ?: "Missing",
+                                color = if (role.detectedName != null) {
+                                    colors.textPrimary
+                                } else {
+                                    colors.textMuted
+                                },
+                                fontSize = EssenciaTypeSizes.small,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                AdwButton(
+                    label = "Import another file",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Secondary,
+                    enabled = enabled,
+                    onClick = onImportAnother,
+                )
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaButton(
-                label = "Import another file",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Secondary,
-                enabled = enabled,
-                onClick = onImportAnother,
-            )
         }
     }
 }

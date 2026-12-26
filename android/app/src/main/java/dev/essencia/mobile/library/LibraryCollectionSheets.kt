@@ -12,7 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaTextField
@@ -73,7 +73,7 @@ internal fun LibraryCollectionSheets(
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            EssenciaButton(
+            AdwButton(
                 label = "Create collection",
                 variant = EssenciaButtonVariant.Primary,
                 enabled = collectionName.isNotBlank(),
@@ -108,13 +108,13 @@ internal fun LibraryCollectionSheets(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Secondary,
                     onClick = { pendingDeleteCollection = null },
                 )
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Delete collection",
                     variant = EssenciaButtonVariant.Destructive,
@@ -154,13 +154,13 @@ internal fun LibraryCollectionSheets(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Secondary,
                     onClick = { pendingRenameCollection = null },
                 )
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Save name",
                     variant = EssenciaButtonVariant.Primary,
@@ -192,7 +192,7 @@ internal fun LibraryCollectionSheets(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Rename",
                     variant = EssenciaButtonVariant.Secondary,
@@ -202,7 +202,7 @@ internal fun LibraryCollectionSheets(
                         pendingRenameCollection = collection
                     },
                 )
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Delete",
                     variant = EssenciaButtonVariant.Destructive,

@@ -13,16 +13,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,25 +30,27 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.essencia.mobile.BuildConfig
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwIconButton
+import dev.essencia.mobile.components.AdwNavigationRow
+import dev.essencia.mobile.components.AdwPreferencesGroup
+import dev.essencia.mobile.components.AdwPropertyRow
+import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
-import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
 import dev.essencia.mobile.update.AppUpdater
 import dev.essencia.mobile.update.InstallConfirmationStore
 import dev.essencia.mobile.update.ReleaseInfo
@@ -82,43 +80,6 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        Text(
-            "Essencia",
-            color = colors.textPrimary,
-            fontSize = EssenciaTypeSizes.md,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        Text(
-            "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-            fontFamily = FontFamily.Monospace,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-        )
-        // Menu-style placeholder description removed 2026-12-22
-        // (post-sync polish): the version sits directly above and the
-        // license lives in its own card below.
-    }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-
-    // Setup guide (ADR-0108 phase 4): the first-install tour stays
-    // reachable here in revisit mode — every step skippable, nothing is
-    // re-marked completed, and the persisted Local API scopes are never
-    // touched by the guide.
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Setup guide")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        EssenciaButton(
-            label = "Open setup guide",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Secondary,
-            onClick = onOpenSetupGuide,
-        )
-    }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
 
     var busy by remember { mutableStateOf(false) }
     // Download-phase flag (2026-12-23 maintainer request): the button
@@ -294,163 +255,147 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
         }
     }
 
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("App update")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "Manual GitHub check · checksum verified.",
+    AdwPreferencesGroup(title = "Essencia") {
+        AdwPropertyRow(
+            label = "Version",
+            value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            mono = true,
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        // Status text lives BELOW the button stack (moved
-        // 2026-12-14): above the buttons, every status change
-        // (1 line -> 4 lines -> 1 line) resized its slot and pushed
-        // both buttons up/down together. Below them, text growth
-        // only extends the card downward — buttons never move.
-        // Busy label swap (2026-12-23 maintainer request, amends the
-        // constant-label rule for this button): the download phase
-        // swaps the label to "Downloading" and fills the button
-        // yellow — the one Execute on this screen; the status line
-        // below carries post-download and error text only.
-        EssenciaButton(
-            label = "Check for updates",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Secondary,
-            enabled = !busy,
-            onClick = { checkForUpdate() },
+        AdwNavigationRow(
+            title = "Setup guide",
+            onClick = onOpenSetupGuide,
         )
-        val release = available
-        AnimatedVisibility(
-            visible = release != null,
-            enter = fadeIn(tween(200, easing = UpdateEaseOut)) +
-                expandVertically(tween(200, easing = UpdateEaseOut)),
-            exit = fadeOut(tween(150)) + shrinkVertically(tween(150)),
-        ) {
-            if (release != null) {
-              Column {
-                // Stacked full-width button pairs are separated by
-                // lg (2026-12-14): md read as glued. The Column is
-                // load-bearing — bare children of AnimatedVisibility
-                // overlap instead of stacking, which silently ate
-                // every Spacer here (zero gap on device, 2026-12-14).
-                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-                if (!canInstall) {
-                    EssenciaButton(
-                        label = "Allow app installs",
-                        modifier = Modifier.fillMaxWidth(),
-                        variant = EssenciaButtonVariant.Secondary,
-                        onClick = {
-                            val intent = Intent(
-                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                Uri.parse("package:${context.packageName}"),
+        EssenciaDivider()
+        AdwRowContainer {
+            SettingsCardTitle("App update")
+            Spacer(modifier = Modifier.height(2.dp))
+            SettingsCardDescription("Manual GitHub check · checksum verified.")
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            AdwButton(
+                label = "Check for updates",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Secondary,
+                enabled = !busy,
+                onClick = { checkForUpdate() },
+            )
+            val release = available
+            AnimatedVisibility(
+                visible = release != null,
+                enter = fadeIn(tween(200, easing = UpdateEaseOut)) +
+                    expandVertically(tween(200, easing = UpdateEaseOut)),
+                exit = fadeOut(tween(150)) + shrinkVertically(tween(150)),
+            ) {
+                if (release != null) {
+                    Column {
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        if (!canInstall) {
+                            AdwButton(
+                                label = "Allow app installs",
+                                modifier = Modifier.fillMaxWidth(),
+                                variant = EssenciaButtonVariant.Secondary,
+                                onClick = {
+                                    val intent = Intent(
+                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:${context.packageName}"),
+                                    )
+                                    val opened = runCatching {
+                                        context.startActivity(intent)
+                                    }.isSuccess
+                                    if (!opened) status = "Settings did not open."
+                                },
                             )
-                            // External activities can be absent
-                            // (2026-12-23 Bucket 4): report honestly,
-                            // never crash the page.
-                            val opened = runCatching {
-                                context.startActivity(intent)
-                            }.isSuccess
-                            if (!opened) status = "Settings did not open."
-                        },
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        }
+                        if (installing) {
+                            AdwButton(
+                                label = "Installing…",
+                                modifier = Modifier.fillMaxWidth(),
+                                variant = EssenciaButtonVariant.Execute,
+                                enabled = false,
+                                onClick = {},
+                            )
+                        } else if (confirmReady) {
+                            AdwButton(
+                                label = "Install",
+                                modifier = Modifier.fillMaxWidth(),
+                                variant = EssenciaButtonVariant.Execute,
+                                onClick = {
+                                    val confirmation = InstallConfirmationStore.take()
+                                    confirmReady = false
+                                    if (confirmation != null) {
+                                        confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        val opened = runCatching {
+                                            context.startActivity(confirmation)
+                                        }.isSuccess
+                                        if (opened) {
+                                            installing = true
+                                            status = "Installing… confirm in the system dialog."
+                                        } else {
+                                            status = "The installer did not open."
+                                        }
+                                    }
+                                },
+                            )
+                        } else if (downloading) {
+                            AdwButton(
+                                label = "Downloading",
+                                modifier = Modifier.fillMaxWidth(),
+                                variant = EssenciaButtonVariant.Execute,
+                                enabled = false,
+                                onClick = {},
+                            )
+                        } else {
+                            AdwButton(
+                                label = "Download and install",
+                                modifier = Modifier.fillMaxWidth(),
+                                variant = EssenciaButtonVariant.Primary,
+                                enabled = !busy,
+                                onClick = { downloadAndInstall(release) },
+                            )
+                        }
+                    }
                 }
-                // ONE button for the whole step (2026-12-14): it
-                // starts as Primary "Download and install", turns
-                // yellow "Downloading" while the download runs, and
-                // once the installer session is ready to confirm,
-                // becomes the yellow Execute "Install" in place — no
-                // separate Confirm button below it. BAL rules still
-                // require the tap (never auto-launch the intent).
-                if (installing) {
-                    EssenciaButton(
-                        label = "Installing…",
-                        modifier = Modifier.fillMaxWidth(),
-                        variant = EssenciaButtonVariant.Execute,
-                        enabled = false,
-                        onClick = {},
-                    )
-                } else if (confirmReady) {
-                    EssenciaButton(
-                        label = "Install",
-                        modifier = Modifier.fillMaxWidth(),
-                        variant = EssenciaButtonVariant.Execute,
-                        onClick = {
-                            val confirmation = InstallConfirmationStore.take()
-                            confirmReady = false
-                            if (confirmation != null) {
-                                confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                val opened = runCatching {
-                                    context.startActivity(confirmation)
-                                }.isSuccess
-                                if (opened) {
-                                    installing = true
-                                    status = "Installing… confirm in the system dialog."
-                                } else {
-                                    status = "The installer did not open."
-                                }
-                            }
-                        },
-                    )
-                } else if (downloading) {
-                    EssenciaButton(
-                        label = "Downloading",
-                        modifier = Modifier.fillMaxWidth(),
-                        variant = EssenciaButtonVariant.Execute,
-                        enabled = false,
-                        onClick = {},
-                    )
-                } else {
-                    EssenciaButton(
-                        label = "Download and install",
-                        modifier = Modifier.fillMaxWidth(),
-                        variant = EssenciaButtonVariant.Primary,
-                        enabled = !busy,
-                        onClick = { downloadAndInstall(release) },
-                    )
-                }
-              }
             }
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        Box(
-            modifier = Modifier.heightIn(min = 36.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            SelectionContainer {
-                Text(
-                    text = status,
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
-                    fontFamily = FontFamily.Monospace,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Box(
+                modifier = Modifier.heightIn(min = 28.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = status,
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
             }
         }
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
 
-    // Open-source disclosure (ADR-0100, MPL §3.2(a)): recipients of
-    // the APK are told here — not only on the release page — that
-    // Essencia is GPL-3.0-or-later, that the UniFFI portions are
-    // MPL-2.0 (further distributable under MPL-2.0 or GPL-3.0),
-    // and where the source form of everything is obtained. The
-    // full notices text ships as a release asset; these buttons
-    // open the same file and the repository in the browser.
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Open-source licenses")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "GPL-3.0-or-later · UniFFI portions MPL-2.0.",
+    AdwPreferencesGroup(title = "Open-source licenses") {
+        AdwNavigationRow(
+            title = "Source code",
+            subtitle = "github.com/jinxojin/essencia",
+            onClick = {
+                val opened = runCatching {
+                    context.startActivity(
+                        Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://github.com/jinxojin/essencia"),
+                        ),
+                    )
+                }.isSuccess
+                if (!opened) status = "The link did not open."
+            },
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        EssenciaButton(
-            label = "Third-party notices",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Secondary,
+        AdwNavigationRow(
+            title = "Third-party notices",
+            subtitle = "GPL-3.0-or-later · UniFFI portions MPL-2.0",
             onClick = {
                 val opened = runCatching {
                     context.startActivity(
@@ -465,82 +410,39 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
                 if (!opened) status = "The link did not open."
             },
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-        EssenciaButton(
-            label = "Source code",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Secondary,
-            onClick = {
-                val opened = runCatching {
-                    context.startActivity(
-                        Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse("https://github.com/jinxojin/essencia"),
-                        ),
-                    )
-                }.isSuccess
-                if (!opened) status = "The link did not open."
-            },
-        )
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
 
-    // Quiet voluntary support (2026-12-24 handout): the one Bitcoin
-    // address with tap-to-copy, Secondary chrome only. The copy toast
-    // is independent of the App update card's status state.
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Support Essencia")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "Essencia is free and open source with no ads or paid " +
-                "features. If you want to support development, you " +
-                "can send a voluntary Bitcoin tip.",
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        Text(
-            "BITCOIN (ON-CHAIN)",
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.caption,
-            fontFamily = FontFamily.Monospace,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        val addressShape = RoundedCornerShape(EssenciaRadius.small)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(addressShape)
-                .background(colors.surfaceRaised, addressShape)
-                .border(1.dp, colors.dividerSubtle, addressShape)
-                .padding(EssenciaSpacing.md),
-        ) {
-            SelectionContainer {
-                Text(
-                    text = ESSENCIA_BITCOIN_ADDRESS,
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.small,
-                    fontFamily = FontFamily.Monospace,
-                )
-            }
+    AdwPreferencesGroup(title = "Support Essencia") {
+        AdwRowContainer {
+            SettingsCardDescription(
+                "Essencia is free and open source with no ads or paid " +
+                    "features. Voluntary Bitcoin tips help fund development.",
+            )
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        EssenciaButton(
-            label = "Copy Bitcoin address",
-            variant = EssenciaButtonVariant.Secondary,
-            modifier = Modifier.fillMaxWidth(),
-            onClick = {
-                context.getSystemService(ClipboardManager::class.java)
-                    ?.setPrimaryClip(
-                        ClipData.newPlainText(
-                            "Essencia Bitcoin address",
-                            ESSENCIA_BITCOIN_ADDRESS,
-                        ),
-                    )
-                AppToasts.notify(
-                    context = context,
-                    text = "Bitcoin address copied.",
-                    showCopy = false,
+        EssenciaDivider()
+        AdwPropertyRow(
+            label = "Bitcoin (on-chain)",
+            value = ESSENCIA_BITCOIN_ADDRESS,
+            mono = true,
+            trailing = {
+                AdwIconButton(
+                    icon = UiIcon.Copy,
+                    contentDescription = "Copy Bitcoin address",
+                    onClick = {
+                        context.getSystemService(ClipboardManager::class.java)
+                            ?.setPrimaryClip(
+                                ClipData.newPlainText(
+                                    "Essencia Bitcoin address",
+                                    ESSENCIA_BITCOIN_ADDRESS,
+                                ),
+                            )
+                        AppToasts.notify(
+                            context = context,
+                            text = "Bitcoin address copied.",
+                            showCopy = false,
+                        )
+                    },
                 )
             },
         )

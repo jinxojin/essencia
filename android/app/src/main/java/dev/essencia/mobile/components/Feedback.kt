@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -47,8 +46,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.sync.AutoSync
-import dev.essencia.mobile.theme.EssenciaIcons
-import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -94,7 +91,7 @@ fun EssenciaBanner(
         EssenciaBannerTone.Warning -> colors.warning
         EssenciaBannerTone.Neutral -> colors.textMuted
     }
-    val shape = RoundedCornerShape(EssenciaRadius.medium)
+    val shape = RoundedCornerShape(ADW_CARD_RADIUS)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -124,28 +121,18 @@ fun EssenciaBanner(
                 )
             }
             if (onDismiss != null) {
-                Box(
-                    modifier = Modifier
-                        .size(EssenciaSpacing.xxl)
-                        .clip(CircleShape)
-                        .clickable { onDismiss() }
-                        .semantics { contentDescription = "Close" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = EssenciaIcons.painter(UiIcon.Close),
-                        contentDescription = null,
-                        tint = colors.textMuted,
-                        modifier = Modifier.size(EssenciaSpacing.lg),
-                    )
-                }
+                AdwIconButton(
+                    icon = UiIcon.Close,
+                    contentDescription = "Close",
+                    onClick = onDismiss,
+                )
             }
         }
         if (action != null) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             action()
         }
-        EssenciaButton(
+        AdwButton(
             label = "Copy",
             modifier = Modifier.fillMaxWidth(),
             onClick = {
@@ -426,7 +413,7 @@ fun AppToastHost(modifier: Modifier = Modifier) {
         AppToasts.registerUi()
         onDispose { AppToasts.unregisterUi() }
     }
-    val shape = RoundedCornerShape(EssenciaRadius.medium)
+    val shape = RoundedCornerShape(ADW_CARD_RADIUS)
     val shown = text
     // No outer Box: the scaffold places this in its bottom overlay
     // column (above the dock, stacked with the clipboard card).
@@ -462,13 +449,13 @@ fun AppToastHost(modifier: Modifier = Modifier) {
                     if (hasAction) {
                         // One-tap action (2026-12-23 Bucket 2): Undo
                         // beside Close, equal weights, no Copy.
-                        EssenciaButton(
+                        AdwButton(
                             label = actionLabel,
                             modifier = Modifier.weight(1f),
                             variant = EssenciaButtonVariant.Primary,
                             onClick = { AppToasts.invokeAction() },
                         )
-                        EssenciaButton(
+                        AdwButton(
                             label = "Close",
                             modifier = Modifier.weight(1f),
                             variant = EssenciaButtonVariant.Secondary,
@@ -476,7 +463,7 @@ fun AppToastHost(modifier: Modifier = Modifier) {
                         )
                     } else {
                         if (request?.showCopy != false) {
-                            EssenciaButton(
+                            AdwButton(
                                 label = "Copy",
                                 modifier = Modifier.weight(1f),
                                 variant = EssenciaButtonVariant.Secondary,
@@ -485,7 +472,7 @@ fun AppToastHost(modifier: Modifier = Modifier) {
                                 },
                             )
                         }
-                        EssenciaButton(
+                        AdwButton(
                             label = "Close",
                             modifier = Modifier.weight(1f),
                             variant = EssenciaButtonVariant.Secondary,

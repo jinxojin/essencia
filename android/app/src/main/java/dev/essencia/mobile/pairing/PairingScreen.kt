@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -36,17 +37,17 @@ import androidx.compose.ui.text.font.FontWeight
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import androidx.compose.ui.text.style.TextOverflow
-import dev.essencia.mobile.components.EssenciaBackHeader
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwHeaderBar
+import dev.essencia.mobile.components.AdwPreferencesGroup
+import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaFingerprintBadge
 import dev.essencia.mobile.components.EssenciaModalSheet
-import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.components.SecureScreenEffect
-import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -403,164 +404,173 @@ fun PairingScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.background)
-            .verticalScroll(rememberScrollState())
-            .padding(
-                start = EssenciaSpacing.md,
-                end = EssenciaSpacing.md,
-                top = EssenciaSpacing.md,
-                bottom = EssenciaSpacing.xl,
-            ),
+            .background(colors.background),
     ) {
-        // Settings drill-down back header (ADR-0035); system Back is
-        // handled by the scaffold swap in EssenciaActivity.
-        EssenciaBackHeader(groupLabel = "Sync", onBack = onBack)
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        // Pinned header bar; system Back is handled by the scaffold
+        // swap in EssenciaActivity.
+        AdwHeaderBar(
+            title = "Pair a device",
+            onBack = onBack,
+            horizontalPadding = EssenciaSpacing.md,
+        )
 
-        // The Wi-Fi/relay warning lives in the floating AppToasts pill
-        // now (2026-12-22 polish) — see the LaunchedEffect above; no
-        // inline banner here.
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = EssenciaSpacing.md, vertical = EssenciaSpacing.md),
+        ) {
+            // The Wi-Fi/relay warning lives in the floating AppToasts pill
+            // now (2026-12-22 polish) — see the LaunchedEffect above; no
+            // inline banner here.
 
-        EssenciaSectionLabel("QR")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaCard(padding = EssenciaSpacing.md) {
-            Text(
-                "Show your code for the other device to scan, or scan theirs.",
-                fontSize = EssenciaTypeSizes.small,
-                color = colors.textSecondary,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            // Everything sensitive stays hidden until the user asks
-            // to see it (2026-12-14 rework): the QR lives in a reveal
-            // modal, never inline. Short labels so the pair fits
-            // side-by-side without wrapping.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-            ) {
-                EssenciaButton(
-                    label = "Show QR",
-                    modifier = Modifier.weight(1f),
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = { showQrModal = true },
-                )
-                EssenciaButton(
-                    label = "Scan QR",
-                    modifier = Modifier.weight(1f),
-                    variant = EssenciaButtonVariant.Primary,
-                    onClick = {
-                        val options = ScanOptions()
-                            .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                            .setPrompt("Scan the other device's Essencia pairing QR")
-                            // Custom activity: portrait (library default
-                            // is sensorLandscape) + negative exposure
-                            // compensation for bright-screen QRs, with
-                            // live -/+ adjustment (PairingCaptureActivity).
-                            .setCaptureActivity(PairingCaptureActivity::class.java)
-                            .setOrientationLocked(true)
-                        scanLauncher.launch(options)
-                    },
-                )
-            }
-        }
-
-        // The pairing-code box (renamed from PASTE CODE,
-        // 2026-12-14): both directions of text code transfer —
-        // paste a peer's code in below, or reveal/copy this
-        // phone's own fingerprint + code via the modal. Paste
-        // uses the same decode/confirm flow as a scan (ADR-0088);
-        // desktop shows its code as copyable text, so this is
-        // also the desktop→phone path.
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-        EssenciaSectionLabel("PAIRING CODE")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaCard(padding = EssenciaSpacing.md) {
-            EssenciaTextField(
-                value = pasteDraft,
-                onValueChange = { pasteDraft = it },
-                placeholder = "ESSA2:…",
-                label = "Paste pairing code",
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            Text(
-                "Codes contain a vault key. Paste codes only from devices you trust.",
-                fontSize = EssenciaTypeSizes.caption,
-                color = colors.textSecondary,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaButton(
-                label = "Pair from code",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Secondary,
-                enabled = pasteDraft.isNotBlank(),
-                onClick = { onCodeText(pasteDraft.trim()) },
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            EssenciaButton(
-                label = "Show fingerprint and pairing code",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Secondary,
-                onClick = { showFingerprintModal = true },
-            )
-        }
-
-        // Floating global toast (2026-12-15): pinned until dismissed;
-        // dismissing clears the pairing message state.
-        LaunchedEffect(message) {
-            message?.let { msg ->
-                AppToasts.show(msg) { message = null }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-        EssenciaSectionLabel("PAIRED DEVICES")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        if (peers.isEmpty()) {
-            EssenciaCard {
-                Text(
-                    "No paired devices yet.",
-                    fontSize = EssenciaTypeSizes.small,
-                    color = colors.textSecondary,
-                )
-            }
-        }
-        peers.forEach { peer ->
-            EssenciaCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            peer.label,
-                            fontSize = EssenciaTypeSizes.body,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+            AdwPreferencesGroup(title = "QR code") {
+                AdwRowContainer {
+                    Text(
+                        "Show your code for the other device to scan, or scan theirs.",
+                        fontSize = EssenciaTypeSizes.small,
+                        color = colors.textSecondary,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+                    // Everything sensitive stays hidden until the user asks
+                    // to see it (2026-12-14 rework): the QR lives in a reveal
+                    // modal, never inline. Short labels so the pair fits
+                    // side-by-side without wrapping.
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                    ) {
+                        AdwButton(
+                            label = "Show QR",
+                            modifier = Modifier.weight(1f),
+                            variant = EssenciaButtonVariant.Secondary,
+                            onClick = { showQrModal = true },
                         )
-                        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                        Text(
-                            "DEVICE ${peer.deviceId}",
-                            fontSize = EssenciaTypeSizes.caption,
-                            color = colors.textSecondary,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                        Text(
-                            peer.nodeId?.let { "NODE ${it.take(12)}…" } ?: "MAILBOX ONLY",
-                            fontSize = EssenciaTypeSizes.caption,
-                            color = colors.textSecondary,
-                            fontFamily = FontFamily.Monospace,
+                        AdwButton(
+                            label = "Scan QR",
+                            modifier = Modifier.weight(1f),
+                            variant = EssenciaButtonVariant.Primary,
+                            onClick = {
+                                val options = ScanOptions()
+                                    .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                                    .setPrompt("Scan the other device's Essencia pairing QR")
+                                    // Custom activity: portrait (library default
+                                    // is sensorLandscape) + negative exposure
+                                    // compensation for bright-screen QRs, with
+                                    // live -/+ adjustment (PairingCaptureActivity).
+                                    .setCaptureActivity(PairingCaptureActivity::class.java)
+                                    .setOrientationLocked(true)
+                                scanLauncher.launch(options)
+                            },
                         )
                     }
-                    EssenciaButton(
-                        label = "Unpair",
-                        variant = EssenciaButtonVariant.Destructive,
-                        onClick = { pendingUnpair = peer },
+                }
+            }
+
+            // The pairing-code box (renamed from PASTE CODE,
+            // 2026-12-14): both directions of text code transfer —
+            // paste a peer's code in below, or reveal/copy this
+            // phone's own fingerprint + code via the modal. Paste
+            // uses the same decode/confirm flow as a scan (ADR-0088);
+            // desktop shows its code as copyable text, so this is
+            // also the desktop→phone path.
+            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            AdwPreferencesGroup(title = "Pairing code") {
+                AdwRowContainer {
+                    EssenciaTextField(
+                        value = pasteDraft,
+                        onValueChange = { pasteDraft = it },
+                        placeholder = "ESSA2:…",
+                        label = "Paste pairing code",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    Text(
+                        "Codes contain a vault key. Paste codes only from devices you trust.",
+                        fontSize = EssenciaTypeSizes.caption,
+                        color = colors.textSecondary,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    AdwButton(
+                        label = "Pair from code",
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = EssenciaButtonVariant.Secondary,
+                        enabled = pasteDraft.isNotBlank(),
+                        onClick = { onCodeText(pasteDraft.trim()) },
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    AdwButton(
+                        label = "Show fingerprint and pairing code",
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = EssenciaButtonVariant.Secondary,
+                        onClick = { showFingerprintModal = true },
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+
+            // Floating global toast (2026-12-15): pinned until dismissed;
+            // dismissing clears the pairing message state.
+            LaunchedEffect(message) {
+                message?.let { msg ->
+                    AppToasts.show(msg) { message = null }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            AdwPreferencesGroup(title = "Paired devices") {
+                if (peers.isEmpty()) {
+                    AdwRowContainer {
+                        Text(
+                            "No paired devices yet.",
+                            fontSize = EssenciaTypeSizes.small,
+                            color = colors.textSecondary,
+                        )
+                    }
+                } else {
+                    peers.forEachIndexed { index, peer ->
+                        if (index > 0) {
+                            EssenciaDivider()
+                        }
+                        AdwRowContainer {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        peer.label,
+                                        fontSize = EssenciaTypeSizes.body,
+                                        color = colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                                    Text(
+                                        "DEVICE ${peer.deviceId}",
+                                        fontSize = EssenciaTypeSizes.caption,
+                                        color = colors.textSecondary,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                    Text(
+                                        peer.nodeId?.let { "NODE ${it.take(12)}…" } ?: "MAILBOX ONLY",
+                                        fontSize = EssenciaTypeSizes.caption,
+                                        color = colors.textSecondary,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                                AdwButton(
+                                    label = "Unpair",
+                                    variant = EssenciaButtonVariant.Destructive,
+                                    onClick = { pendingUnpair = peer },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
         }
     }
 
@@ -649,7 +659,7 @@ fun PairingScreen(
                 )
                 if (blocked && !pendingEraseArmed) {
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    EssenciaButton(
+                    AdwButton(
                         modifier = Modifier.fillMaxWidth(),
                         label = "Erase this phone instead",
                         variant = EssenciaButtonVariant.Secondary,
@@ -671,7 +681,7 @@ fun PairingScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
-                EssenciaButton(
+                AdwButton(
                     label = "Cancel",
                     modifier = Modifier.weight(1f),
                     variant = EssenciaButtonVariant.Ghost,
@@ -681,7 +691,7 @@ fun PairingScreen(
                     },
                 )
                 when {
-                    blocked && pendingEraseArmed -> EssenciaButton(
+                    blocked && pendingEraseArmed -> AdwButton(
                         label = "Erase & pair",
                         modifier = Modifier.weight(1f),
                         variant = EssenciaButtonVariant.Destructive,
@@ -696,7 +706,7 @@ fun PairingScreen(
                             onVaultEraseAdopted(toPair.vaultKeyBase64)
                         },
                     )
-                    blocked -> EssenciaButton(
+                    blocked -> AdwButton(
                         label = "Merge & pair",
                         modifier = Modifier.weight(1f),
                         variant = EssenciaButtonVariant.Execute,
@@ -732,7 +742,7 @@ fun PairingScreen(
                             }
                         },
                     )
-                    else -> EssenciaButton(
+                    else -> AdwButton(
                         label = "Pair",
                         modifier = Modifier.weight(1f),
                         variant = EssenciaButtonVariant.Execute,
@@ -796,13 +806,13 @@ fun PairingScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Ghost,
                     onClick = { pendingUnpair = null },
                 )
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Unpair",
                     variant = EssenciaButtonVariant.Destructive,

@@ -7,8 +7,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -77,7 +76,7 @@ internal fun ModelSheets(
                 fontSize = EssenciaTypeSizes.small,
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            EssenciaButton(
+            AdwButton(
                 label = "Remove from app",
                 modifier = Modifier.fillMaxWidth(),
                 variant = EssenciaButtonVariant.Secondary,
@@ -89,14 +88,14 @@ internal fun ModelSheets(
                 },
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-            EssenciaButton(
+            AdwButton(
                 label = "Delete from phone",
                 modifier = Modifier.fillMaxWidth(),
                 variant = EssenciaButtonVariant.Destructive,
                 onClick = { onRequestDeleteFromPhone(custom) },
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-            EssenciaButton(
+            AdwButton(
                 label = "Cancel",
                 modifier = Modifier.fillMaxWidth(),
                 variant = EssenciaButtonVariant.Ghost,

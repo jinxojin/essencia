@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.getValue
@@ -42,8 +43,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwHeaderBar
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaBackHeader
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.TabSwipeContainer
 import dev.essencia.mobile.components.rememberTabSwipeState
@@ -51,7 +53,6 @@ import dev.essencia.mobile.components.EssenciaBottomBar
 import dev.essencia.mobile.components.EssenciaDestination
 import dev.essencia.mobile.components.SearchModeSwitcher
 import dev.essencia.mobile.components.EssenciaBannerTone
-import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaMotion
 import dev.essencia.mobile.home.DiscardedImageStore
@@ -741,28 +742,31 @@ internal fun EssenciaScaffoldScreen(
                 },
             )
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(
-                        start = EssenciaSpacing.md,
-                        end = EssenciaSpacing.md,
-                        top = EssenciaSpacing.md,
-                    ),
-            ) {
-                EssenciaBackHeader(
-                    groupLabel = "Storage",
+            Column(modifier = Modifier.fillMaxSize()) {
+                AdwHeaderBar(
+                    title = "Trash",
                     onBack = { showTrash = false },
+                    horizontalPadding = EssenciaSpacing.md,
                 )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                EssenciaBanner(
-                    message = startupError ?: "Opening workspace…",
-                    tone = if (startupError != null) {
-                        EssenciaBannerTone.Error
-                    } else {
-                        EssenciaBannerTone.Neutral
-                    },
-                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(
+                            start = EssenciaSpacing.md,
+                            end = EssenciaSpacing.md,
+                            top = EssenciaSpacing.md,
+                        ),
+                ) {
+                    EssenciaBanner(
+                        message = startupError ?: "Opening workspace…",
+                        tone = if (startupError != null) {
+                            EssenciaBannerTone.Error
+                        } else {
+                            EssenciaBannerTone.Neutral
+                        },
+                    )
+                }
             }
         }
         return
@@ -787,7 +791,7 @@ internal fun EssenciaScaffoldScreen(
                 tone = EssenciaBannerTone.Error,
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-            EssenciaButton(
+            AdwButton(
                 label = "Try again",
                 variant = EssenciaButtonVariant.Secondary,
                 onClick = {

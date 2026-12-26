@@ -29,13 +29,17 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.components.AdwActionRow
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwExpanderRow
+import dev.essencia.mobile.components.AdwNavigationRow
+import dev.essencia.mobile.components.AdwPreferencesGroup
+import dev.essencia.mobile.components.AdwRowContainer
+import dev.essencia.mobile.components.AdwSwitchRow
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
-import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
-import dev.essencia.mobile.components.EssenciaChevronToggle
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.home.LiteRtProbeResult
@@ -126,19 +130,24 @@ internal fun SettingsLocalAiPage(
     }
 
     Column {
-        TextVisionModelCard(
-            controller = controller,
-            state = state,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        SpeechRecognitionCard(controller = controller, state = state)
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        SemanticSearchCard(
-            controller = controller,
-            state = state,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        EngineCheckCard(
+        AdwPreferencesGroup(title = "Models") {
+            TextVisionModelRow(
+                controller = controller,
+                state = state,
+            )
+            EssenciaDivider()
+            SpeechRecognitionRow(
+                controller = controller,
+                state = state,
+            )
+            EssenciaDivider()
+            SemanticSearchRow(
+                controller = controller,
+                state = state,
+            )
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
+        EngineCheckGroup(
             controller = controller,
             state = state,
             transport = transport,
@@ -152,8 +161,8 @@ internal fun SettingsLocalAiPage(
             onProbeLiteRtEngine = onProbeLiteRtEngine,
             onLiteRtFallbackToStable = onLiteRtFallbackToStable,
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        ManageModelFilesCard(
+        Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
+        ManageModelFilesGroup(
             controller = controller,
             state = state,
             onRequestDelete = { pendingModelDelete = it },
@@ -223,13 +232,13 @@ internal fun SettingsLocalAiPage(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = primaryLabel,
                     variant = EssenciaButtonVariant.Primary,
                     onClick = launchCompanionImport,
                 )
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = secondaryLabel,
                     variant = EssenciaButtonVariant.Ghost,
@@ -261,13 +270,13 @@ internal fun SettingsLocalAiPage(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Ghost,
                     onClick = { pendingModelDelete = null },
                 )
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = target.confirmLabel,
                     variant = EssenciaButtonVariant.Destructive,
@@ -289,7 +298,7 @@ private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 // ---------------------------------------------------------------------
 
 @Composable
-private fun TextVisionModelCard(
+private fun TextVisionModelRow(
     controller: ModelsController,
     state: ModelsUiState,
 ) {
@@ -325,53 +334,40 @@ private fun TextVisionModelCard(
     var showModelPicker by remember { mutableStateOf(false) }
     val entries = customTextEntries(state)
 
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Text/Vision model")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-
-        if (textPackDownloading || state.litertDownloading) {
-            // Honest in-flight chrome replaces the selector while a
-            // text download runs (real progress + Cancel).
+    if (textPackDownloading || state.litertDownloading) {
+        AdwRowContainer {
             DownloadProgressRow(
                 label = state.activeDownloadLabel.orEmpty(),
                 progress = if (state.litertDownloading) state.litertProgress
                 else state.downloadProgress,
                 onCancel = controller::cancelDownloads,
             )
-        } else {
-            val (activeName, activeMeta) = activeTextSummary(
-                state,
-                liteName,
-                liteMeta,
-                standardName,
-                standardMeta,
-            )
-            // Selected built-in tier whose files are not on disk yet:
-            // the collapsed box carries the honest "not installed"
-            // hint (the picker sheet shows it under Download).
-            val needsDownload = (liteActive && liteNotInstalled) ||
-                (standardActive && !state.litertBuiltinInstalled)
-            ModelSelectorBox(
-                name = activeName,
-                meta = if (needsDownload) "$activeMeta · not installed" else activeMeta,
-                contentDescription = "Select text/vision model",
-                onClick = { showModelPicker = true },
-            )
         }
-        if (showModelPicker) {
-            TextModelPickerSheet(
-                controller = controller,
-                state = state,
-                entries = entries,
-                onImportModel = importModel,
-                onDismiss = { showModelPicker = false },
-            )
-        }
-
-        // Live experimental-engine fallback (scaffold state) renders
-        // scaffold-wide where the failure surfaced — single source,
-        // never duplicated in the model cards. The auto-routing note
-        // was removed 2026-12-22 (maintainer request).
+    } else {
+        val (activeName, activeMeta) = activeTextSummary(
+            state,
+            liteName,
+            liteMeta,
+            standardName,
+            standardMeta,
+        )
+        val needsDownload = (liteActive && liteNotInstalled) ||
+            (standardActive && !state.litertBuiltinInstalled)
+        val metaLine = if (needsDownload) "$activeMeta · not installed" else activeMeta
+        AdwNavigationRow(
+            title = "Text / Vision",
+            subtitle = "$activeName\n$metaLine",
+            onClick = { showModelPicker = true },
+        )
+    }
+    if (showModelPicker) {
+        TextModelPickerSheet(
+            controller = controller,
+            state = state,
+            entries = entries,
+            onImportModel = importModel,
+            onDismiss = { showModelPicker = false },
+        )
     }
 }
 
@@ -445,7 +441,7 @@ private fun activeTextSummary(
 // ---------------------------------------------------------------------
 
 @Composable
-private fun SpeechRecognitionCard(
+private fun SpeechRecognitionRow(
     controller: ModelsController,
     state: ModelsUiState,
 ) {
@@ -463,38 +459,34 @@ private fun SpeechRecognitionCard(
     var showSpeechPicker by remember { mutableStateOf(false) }
     val active = options.firstOrNull { it.ref == state.activeSpeechRef }
 
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Speech recognition")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-
-        if (speechDownloading) {
+    if (speechDownloading) {
+        AdwRowContainer {
             DownloadProgressRow(
                 label = state.activeDownloadLabel.orEmpty(),
                 progress = state.downloadProgress,
                 onCancel = controller::cancelDownloads,
             )
-        } else {
-            // Selected file missing on disk: honest hint (2026-12-23).
-            val activeMeta = active?.let { option ->
-                if (option.installed) option.meta else "${option.meta} · not installed"
-            }
-            ModelSelectorBox(
-                name = active?.name ?: "No speech model selected",
-                meta = activeMeta ?: "Tap to select or download",
-                contentDescription = "Select speech model",
-                onClick = { showSpeechPicker = true },
-            )
         }
-        if (showSpeechPicker) {
-            SpeechModelPickerSheet(
-                controller = controller,
-                state = state,
-                options = options,
-                onImportModel = importModel,
-                onDismiss = { showSpeechPicker = false },
-            )
+    } else {
+        val activeMeta = active?.let { option ->
+            if (option.installed) option.meta else "${option.meta} · not installed"
         }
-        // OCR-seeding note removed 2026-12-22 (maintainer request).
+        val name = active?.name ?: "No speech model selected"
+        val meta = activeMeta ?: "Tap to select or download"
+        AdwNavigationRow(
+            title = "Speech recognition",
+            subtitle = "$name\n$meta",
+            onClick = { showSpeechPicker = true },
+        )
+    }
+    if (showSpeechPicker) {
+        SpeechModelPickerSheet(
+            controller = controller,
+            state = state,
+            options = options,
+            onImportModel = importModel,
+            onDismiss = { showSpeechPicker = false },
+        )
     }
 }
 
@@ -508,7 +500,7 @@ private fun SpeechRecognitionCard(
  *  X / Y captures" counts from the core. Never a pack ingredient —
  *  the user opts in from here. */
 @Composable
-private fun SemanticSearchCard(
+private fun SemanticSearchRow(
     controller: ModelsController,
     state: ModelsUiState,
 ) {
@@ -525,43 +517,38 @@ private fun SemanticSearchCard(
         ?.takeIf { it.installed }
     var showSemanticPicker by remember { mutableStateOf(false) }
 
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Semantic search")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        if (state.embeddingDownloading) {
+    if (state.embeddingDownloading) {
+        AdwRowContainer {
             DownloadProgressRow(
                 label = "Multilingual E5 Small",
                 progress = state.embeddingProgress,
                 onCancel = controller::cancelDownloads,
             )
+        }
+    } else {
+        val name = installedActive?.name ?: "No semantic model selected"
+        val meta = installedActive?.meta ?: "Tap to select or download"
+        val indexedLine = if (installedActive != null &&
+            indexed != null && total != null
+        ) {
+            "\nIndexed $indexed / $total captures"
         } else {
-            // Live index freshness (ADR-0109 phase 3): honest core
-            // counts in the subline, mono/tnum; hidden until stats
-            // resolve or no model is selected.
-            val subline = if (installedActive != null &&
-                indexed != null && total != null
-            ) {
-                "Indexed $indexed / $total captures"
-            } else {
-                null
-            }
-            ModelSelectorBox(
-                name = installedActive?.name ?: "No semantic model selected",
-                meta = installedActive?.meta ?: "Tap to select or download",
-                contentDescription = "Select semantic model",
-                onClick = { showSemanticPicker = true },
-                subline = subline,
-            )
+            ""
         }
-        if (showSemanticPicker) {
-            SemanticModelPickerSheet(
-                controller = controller,
-                state = state,
-                options = options,
-                onImportModel = importModel,
-                onDismiss = { showSemanticPicker = false },
-            )
-        }
+        AdwNavigationRow(
+            title = "Semantic search",
+            subtitle = "$name\n$meta$indexedLine",
+            onClick = { showSemanticPicker = true },
+        )
+    }
+    if (showSemanticPicker) {
+        SemanticModelPickerSheet(
+            controller = controller,
+            state = state,
+            options = options,
+            onImportModel = importModel,
+            onDismiss = { showSemanticPicker = false },
+        )
     }
 }
 
@@ -570,7 +557,7 @@ private fun SemanticSearchCard(
 // ---------------------------------------------------------------------
 
 @Composable
-private fun EngineCheckCard(
+private fun EngineCheckGroup(
     controller: ModelsController,
     state: ModelsUiState,
     transport: uniffi.essencia_mobile.TransportHandle?,
@@ -603,155 +590,128 @@ private fun EngineCheckCard(
         mutableStateOf(EngineConfigStore.load(context).autoDiscardScreenshots)
     }
 
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        SettingsCardTitle("Engine check & diagnostics")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-
+    AdwPreferencesGroup(title = "Engine & diagnostics") {
         val benchSummary = state.benchSummary
-        if (benchSummary != null) {
-            SettingsMonoPanel(benchSummary)
-        } else {
-            Text(
-                // Second sentence (auto-run note) removed
-                // 2026-12-22 (maintainer request).
-                "Not run yet.",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-            )
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        EssenciaButton(
-            // Constant label (essencia-design-eng): busy = disabled +
-            // the status line below, never a text swap.
-            label = "Run check",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Secondary,
-            enabled = canRunCheck && !probeRunning,
-            onClick = {
-                if (probeRunning) return@EssenciaButton
-                if (liteRtActive) {
-                    probeRunning = true
-                    probeResult = null
-                    AppToasts.show("Running engine check…")
-                    onProbeLiteRtEngine { result ->
-                        probeRunning = false
-                        probeResult = result
-                        AppToasts.notify(
-                            context,
-                            when (result) {
-                                is LiteRtProbeResult.Success ->
-                                    formatLiteRtEngineCheck(result)
-                                is LiteRtProbeResult.Failure ->
-                                    "Engine check failed: ${result.message}"
-                            },
-                        )
-                    }
-                } else {
-                    controller.runEngineCheck()
-                }
+        AdwActionRow(
+            title = "Engine check",
+            subtitle = if (benchSummary == null) "Not run yet." else null,
+            trailing = {
+                AdwButton(
+                    label = "Run check",
+                    variant = EssenciaButtonVariant.Secondary,
+                    enabled = canRunCheck && !probeRunning,
+                    onClick = {
+                        if (probeRunning) return@AdwButton
+                        if (liteRtActive) {
+                            probeRunning = true
+                            probeResult = null
+                            AppToasts.show("Running engine check…")
+                            onProbeLiteRtEngine { result ->
+                                probeRunning = false
+                                probeResult = result
+                                AppToasts.notify(
+                                    context,
+                                    when (result) {
+                                        is LiteRtProbeResult.Success ->
+                                            formatLiteRtEngineCheck(result)
+                                        is LiteRtProbeResult.Failure ->
+                                            "Engine check failed: ${result.message}"
+                                    },
+                                )
+                            }
+                        } else {
+                            controller.runEngineCheck()
+                        }
+                    },
+                )
             },
         )
-
-        // Inline probe result (experimental engine): success summary in
-        // bench shape, or the failure banner + one-tap Stable switch.
+        if (benchSummary != null) {
+            AdwRowContainer {
+                SettingsMonoPanel(benchSummary)
+            }
+        }
         when (val result = probeResult) {
             is LiteRtProbeResult.Success -> {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                SettingsMonoPanel(formatLiteRtEngineCheck(result))
+                AdwRowContainer {
+                    SettingsMonoPanel(formatLiteRtEngineCheck(result))
+                }
             }
             is LiteRtProbeResult.Failure -> {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaBanner(
-                    message = result.message,
-                    tone = EssenciaBannerTone.Error,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaButton(
-                    label = "Use llama.cpp (Stable)",
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = onLiteRtFallbackToStable,
-                )
+                AdwRowContainer {
+                    EssenciaBanner(
+                        message = result.message,
+                        tone = EssenciaBannerTone.Error,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    AdwButton(
+                        label = "Use llama.cpp (Stable)",
+                        modifier = Modifier.fillMaxWidth(),
+                        variant = EssenciaButtonVariant.Secondary,
+                        onClick = onLiteRtFallbackToStable,
+                    )
+                }
             }
             null -> Unit
         }
-
-        // Expandable Details (collapsed by default): raw probe details +
-        // the processing switches + the advanced engine configuration —
-        // no existing control is lost, the page stays five cards.
-        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-        DetailsToggleRow(
+        EssenciaDivider()
+        AdwExpanderRow(
+            title = "Details",
+            trailingValue = state.detailsStatusLabel,
             expanded = detailsExpanded,
-            status = state.detailsStatusLabel,
             onToggle = { detailsExpanded = !detailsExpanded },
-        )
-        if (detailsExpanded) {
-            Column {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-
-                SettingsSwitchSection(
-                    title = "Process captures automatically",
-                    checked = autoProcess,
-                    onCheckedChange = { enabled ->
-                        onAutoProcessChange(enabled)
-                        dev.essencia.mobile.capture.AutoProcessQueue
-                            .setEnabled(context, enabled)
-                    },
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                SettingsSwitchSection(
-                    title = "Warm engine on capture",
-                    description = "Load models when capture starts.",
-                    checked = gesturePrewarm,
-                    onCheckedChange = { enabled ->
-                        onGesturePrewarmChange(enabled)
-                        dev.essencia.mobile.capture.GesturePrewarm
-                            .setEnabled(context, enabled)
-                    },
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                SettingsSwitchSection(
-                    title = "Keep engine always on",
-                    description = "Off unloads after 120s idle.",
-                    checked = engineAlwaysOn,
-                    onCheckedChange = { enabled ->
-                        onEngineAlwaysOnChange(enabled)
-                        dev.essencia.mobile.capture.EngineAlwaysOn
-                            .setEnabled(context, enabled)
-                        if (enabled) onWarmEngine()
-                    },
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                SettingsSwitchSection(
-                    title = "Auto-discard irrelevant screenshots",
-                    description = "Hide only. Restore in the inspector.",
-                    checked = autoDiscardScreenshots,
-                    onCheckedChange = { enabled ->
-                        autoDiscardScreenshots = enabled
-                        EngineConfigStore.save(
-                            context,
-                            EngineConfigStore.load(context)
-                                .copy(autoDiscardScreenshots = enabled),
-                        )
-                    },
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-
-                EngineConfigurationSection(
-                    activeConfigKey = state.activeConfigKey,
-                    update = { next -> EngineConfigStore.save(context, next) },
-                )
-            }
+        ) {
+            AdwSwitchRow(
+                title = "Process captures automatically",
+                checked = autoProcess,
+                onCheckedChange = { enabled ->
+                    onAutoProcessChange(enabled)
+                    dev.essencia.mobile.capture.AutoProcessQueue
+                        .setEnabled(context, enabled)
+                },
+            )
+            EssenciaDivider()
+            AdwSwitchRow(
+                title = "Warm engine on capture",
+                subtitle = "Load models when capture starts.",
+                checked = gesturePrewarm,
+                onCheckedChange = { enabled ->
+                    onGesturePrewarmChange(enabled)
+                    dev.essencia.mobile.capture.GesturePrewarm
+                        .setEnabled(context, enabled)
+                },
+            )
+            EssenciaDivider()
+            AdwSwitchRow(
+                title = "Keep engine always on",
+                subtitle = "Off unloads after 120s idle.",
+                checked = engineAlwaysOn,
+                onCheckedChange = { enabled ->
+                    onEngineAlwaysOnChange(enabled)
+                    dev.essencia.mobile.capture.EngineAlwaysOn
+                        .setEnabled(context, enabled)
+                    if (enabled) onWarmEngine()
+                },
+            )
+            EssenciaDivider()
+            AdwSwitchRow(
+                title = "Auto-discard irrelevant screenshots",
+                subtitle = "Hide only. Restore in the inspector.",
+                checked = autoDiscardScreenshots,
+                onCheckedChange = { enabled ->
+                    autoDiscardScreenshots = enabled
+                    EngineConfigStore.save(
+                        context,
+                        EngineConfigStore.load(context)
+                            .copy(autoDiscardScreenshots = enabled),
+                    )
+                },
+            )
+            EssenciaDivider()
+            EngineConfigurationSection(
+                activeConfigKey = state.activeConfigKey,
+                update = { next -> EngineConfigStore.save(context, next) },
+            )
         }
     }
 }
@@ -766,7 +726,7 @@ private fun EngineCheckCard(
  *  Whisper, semantic E5, customs, LiteRT imports) with
  *  confirmation-gated deletion. */
 @Composable
-private fun ManageModelFilesCard(
+private fun ManageModelFilesGroup(
     controller: ModelsController,
     state: ModelsUiState,
     onRequestDelete: (PendingModelDelete) -> Unit,
@@ -794,221 +754,187 @@ private fun ManageModelFilesCard(
         state.customs.size +
         state.litertImports.size
 
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        // Header row (2026-12-24 handout): the title carries the
-        // total disk usage (tabular mono) and the expand toggle;
-        // the whole row toggles, same gesture as the old
-        // Installed-files row.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clickable { controller.toggleShowImportedFiles() },
-            verticalAlignment = Alignment.CenterVertically,
+    AdwPreferencesGroup(title = "Model files") {
+        AdwExpanderRow(
+            title = "Manage model files",
+            trailingValue = state.modelDirUsageLabel,
+            expanded = state.showImportedFiles,
+            onToggle = controller::toggleShowImportedFiles,
         ) {
-            Text(
-                "Manage model files",
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                state.modelDirUsageLabel,
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-                fontFamily = FontFamily.Monospace,
-                style = TextStyle(fontFeatureSettings = "tnum"),
-                maxLines = 1,
-            )
-            Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
-            EssenciaChevronToggle(
-                expanded = state.showImportedFiles,
-                contentDescription = if (state.showImportedFiles) {
-                    "Hide installed files"
-                } else {
-                    "Show installed files"
-                },
-                onToggle = controller::toggleShowImportedFiles,
-            )
-        }
-        if (state.showImportedFiles) {
-            if (installedCount == 0) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-                Text(
-                    "No model files installed yet.",
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
-                )
+            var anyRendered = false
+            @Composable
+            fun fileDivider() {
+                if (anyRendered) EssenciaDivider()
+                anyRendered = true
             }
-            // 1. Lite tier (text + projector files; Whisper stays).
-            // Partial installs stay visible here so orphan files can
-            // be deleted cleanly instead of being trapped on disk.
+            if (installedCount == 0) {
+                AdwRowContainer {
+                    Text(
+                        "No model files installed yet.",
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                    )
+                }
+            }
             if (liteInstalled || litePartial) {
                 val displayedSize = if (liteInstalled) liteSize else liteInstalledSize
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                ManagedModelFileRow(
-                    name = if (liteInstalled) {
-                        "Qwen3.5 0.8B Q6_K"
-                    } else {
-                        "Lite (incomplete)"
-                    },
-                    meta = "LITE · ${formatModelSize(displayedSize)} · llama.cpp",
-                    deleteDescription = if (liteInstalled) {
-                        "Delete Lite"
-                    } else {
-                        "Delete partial Lite files"
-                    },
-                    onRemove = {
-                        onRequestDelete(
-                            PendingModelDelete(
-                                title = if (liteInstalled) {
-                                    "Delete Lite?"
-                                } else {
-                                    "Delete partial Lite files?"
-                                },
-                                detail = if (liteInstalled) {
-                                    "Delete Lite " +
-                                        "(${formatModelSize(displayedSize)}) " +
-                                        "from this device? You can download " +
-                                        "it again later."
-                                } else {
-                                    "Delete the incomplete Lite files " +
-                                        "(${formatModelSize(displayedSize)}) " +
-                                        "from this device? You can download " +
-                                        "Lite again later."
-                                },
-                                confirmLabel = "Delete",
-                                onConfirm = {
-                                    controller.deletePackTierFiles("lite")
-                                },
-                            ),
-                        )
-                    },
-                )
+                fileDivider()
+                AdwRowContainer {
+                    ManagedModelFileRow(
+                        name = if (liteInstalled) {
+                            "Qwen3.5 0.8B Q6_K"
+                        } else {
+                            "Lite (incomplete)"
+                        },
+                        meta = "LITE · ${formatModelSize(displayedSize)} · llama.cpp",
+                        deleteDescription = if (liteInstalled) {
+                            "Delete Lite"
+                        } else {
+                            "Delete partial Lite files"
+                        },
+                        onRemove = {
+                            onRequestDelete(
+                                PendingModelDelete(
+                                    title = if (liteInstalled) {
+                                        "Delete Lite?"
+                                    } else {
+                                        "Delete partial Lite files?"
+                                    },
+                                    detail = if (liteInstalled) {
+                                        "Delete Lite " +
+                                            "(${formatModelSize(displayedSize)}) " +
+                                            "from this device? You can download " +
+                                            "it again later."
+                                    } else {
+                                        "Delete the incomplete Lite files " +
+                                            "(${formatModelSize(displayedSize)}) " +
+                                            "from this device? You can download " +
+                                            "Lite again later."
+                                    },
+                                    confirmLabel = "Delete",
+                                    onConfirm = {
+                                        controller.deletePackTierFiles("lite")
+                                    },
+                                ),
+                            )
+                        },
+                    )
+                }
             }
-            // 2. Standard tier (built-in Gemma 4 E2B bundle).
             if (state.litertBuiltinInstalled) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                ManagedModelFileRow(
-                    name = "Gemma 4 E2B",
-                    meta = "STANDARD · " +
-                        "${formatModelSize(LiteRtPreset.SIZE_BYTES)} · LiteRT-LM",
-                    deleteDescription = "Delete Gemma 4 E2B",
-                    onRemove = {
-                        onRequestDelete(
-                            PendingModelDelete(
-                                title = "Delete Gemma 4 E2B?",
-                                detail = "Delete Gemma 4 E2B " +
-                                    "(${formatModelSize(LiteRtPreset.SIZE_BYTES)}) " +
-                                    "from this device? You can download " +
-                                    "it again later.",
-                                confirmLabel = "Delete",
-                                onConfirm = {
-                                    controller.deleteLitertBuiltin()
-                                },
-                            ),
-                        )
-                    },
-                )
+                fileDivider()
+                AdwRowContainer {
+                    ManagedModelFileRow(
+                        name = "Gemma 4 E2B",
+                        meta = "STANDARD · " +
+                            "${formatModelSize(LiteRtPreset.SIZE_BYTES)} · LiteRT-LM",
+                        deleteDescription = "Delete Gemma 4 E2B",
+                        onRemove = {
+                            onRequestDelete(
+                                PendingModelDelete(
+                                    title = "Delete Gemma 4 E2B?",
+                                    detail = "Delete Gemma 4 E2B " +
+                                        "(${formatModelSize(LiteRtPreset.SIZE_BYTES)}) " +
+                                        "from this device? You can download " +
+                                        "it again later.",
+                                    confirmLabel = "Delete",
+                                    onConfirm = {
+                                        controller.deleteLitertBuiltin()
+                                    },
+                                ),
+                            )
+                        },
+                    )
+                }
             }
-            // 3. Built-in Whisper models.
             installedSpeech.forEach { option ->
                 val model = option.catalogModel ?: return@forEach
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                ManagedModelFileRow(
-                    name = option.name,
-                    meta = option.meta,
-                    deleteDescription = "Delete ${option.name}",
-                    onRemove = {
-                        onRequestDelete(
-                            PendingModelDelete(
-                                title = "Delete ${option.name}?",
-                                detail = "Delete ${option.name} " +
-                                    "(${formatModelSize(model.sizeBytes)}) " +
-                                    "from this device? You can download " +
-                                    "it again later.",
-                                confirmLabel = "Delete",
-                                onConfirm = {
-                                    controller.deleteCatalogSpeechModel(model)
-                                },
-                            ),
-                        )
-                    },
-                )
+                fileDivider()
+                AdwRowContainer {
+                    ManagedModelFileRow(
+                        name = option.name,
+                        meta = option.meta,
+                        deleteDescription = "Delete ${option.name}",
+                        onRemove = {
+                            onRequestDelete(
+                                PendingModelDelete(
+                                    title = "Delete ${option.name}?",
+                                    detail = "Delete ${option.name} " +
+                                        "(${formatModelSize(model.sizeBytes)}) " +
+                                        "from this device? You can download " +
+                                        "it again later.",
+                                    confirmLabel = "Delete",
+                                    onConfirm = {
+                                        controller.deleteCatalogSpeechModel(model)
+                                    },
+                                ),
+                            )
+                        },
+                    )
+                }
             }
-            // 4. Semantic built-in (Multilingual E5 Small).
             if (state.embeddingBuiltinInstalled) {
                 val embedding = ModelCatalog.EMBEDDING_MODEL
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                ManagedModelFileRow(
-                    name = "Multilingual E5 Small",
-                    meta = "Q8_0 · ${formatModelSize(embedding.sizeBytes)} · " +
-                        embedding.licenseLabel,
-                    deleteDescription = "Delete Multilingual E5 Small",
-                    onRemove = {
-                        onRequestDelete(
-                            PendingModelDelete(
-                                title = "Delete Multilingual E5 Small?",
-                                detail = "Delete Multilingual E5 Small " +
-                                    "(${formatModelSize(embedding.sizeBytes)}) " +
-                                    "from this device? Semantic search stops " +
-                                    "until you download it again.",
-                                confirmLabel = "Delete",
-                                onConfirm = { controller.deleteEmbedding() },
-                            ),
-                        )
-                    },
-                )
+                fileDivider()
+                AdwRowContainer {
+                    ManagedModelFileRow(
+                        name = "Multilingual E5 Small",
+                        meta = "Q8_0 · ${formatModelSize(embedding.sizeBytes)} · " +
+                            embedding.licenseLabel,
+                        deleteDescription = "Delete Multilingual E5 Small",
+                        onRemove = {
+                            onRequestDelete(
+                                PendingModelDelete(
+                                    title = "Delete Multilingual E5 Small?",
+                                    detail = "Delete Multilingual E5 Small " +
+                                        "(${formatModelSize(embedding.sizeBytes)}) " +
+                                        "from this device? Semantic search stops " +
+                                        "until you download it again.",
+                                    confirmLabel = "Delete",
+                                    onConfirm = { controller.deleteEmbedding() },
+                                ),
+                            )
+                        },
+                    )
+                }
             }
-            // 5. Custom GGUF / whisper .bin files (two-tier sheet).
             state.customs.forEach { custom ->
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                ManagedModelFileRow(
-                    name = custom.displayName,
-                    meta = "${ModelImport.kindLabel(custom.kind)} · " +
-                        formatModelSize(custom.sizeBytes) + " · " +
-                        controller.usedByLine(custom),
-                    deleteDescription = "Delete ${custom.displayName}",
-                    onRemove = { controller.requestDeleteCustom(custom) },
-                )
+                fileDivider()
+                AdwRowContainer {
+                    ManagedModelFileRow(
+                        name = custom.displayName,
+                        meta = "${ModelImport.kindLabel(custom.kind)} · " +
+                            formatModelSize(custom.sizeBytes) + " · " +
+                            controller.usedByLine(custom),
+                        deleteDescription = "Delete ${custom.displayName}",
+                        onRemove = { controller.requestDeleteCustom(custom) },
+                    )
+                }
             }
-            // 6. Custom .litertlm imports.
             state.litertImports.forEach { entry ->
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                ManagedModelFileRow(
-                    name = entry.displayName,
-                    meta = formatModelSize(entry.sizeBytes) + " · LiteRT-LM",
-                    deleteDescription = "Remove ${entry.displayName}",
-                    onRemove = {
-                        onRequestDelete(
-                            PendingModelDelete(
-                                title = "Remove ${entry.displayName}?",
-                                detail = "Remove ${entry.displayName} " +
-                                    "(${formatModelSize(entry.sizeBytes)}) " +
-                                    "from Essencia? Your original file stays " +
-                                    "on this device.",
-                                confirmLabel = "Remove",
-                                onConfirm = {
-                                    controller.removeLitertImport(entry.fileName)
-                                },
-                            ),
-                        )
-                    },
-                )
+                fileDivider()
+                AdwRowContainer {
+                    ManagedModelFileRow(
+                        name = entry.displayName,
+                        meta = formatModelSize(entry.sizeBytes) + " · LiteRT-LM",
+                        deleteDescription = "Remove ${entry.displayName}",
+                        onRemove = {
+                            onRequestDelete(
+                                PendingModelDelete(
+                                    title = "Remove ${entry.displayName}?",
+                                    detail = "Remove ${entry.displayName} " +
+                                        "(${formatModelSize(entry.sizeBytes)}) " +
+                                        "from Essencia? Your original file stays " +
+                                        "on this device.",
+                                    confirmLabel = "Remove",
+                                    onConfirm = {
+                                        controller.removeLitertImport(entry.fileName)
+                                    },
+                                ),
+                            )
+                        },
+                    )
+                }
             }
         }
     }

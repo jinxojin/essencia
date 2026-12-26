@@ -25,10 +25,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.essencia.mobile.components.AdwBoxedList
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.setup.SettingsCardDescription
 import dev.essencia.mobile.setup.SettingsCardTitle
 import dev.essencia.mobile.setup.SettingsMonoPanel
@@ -171,26 +172,28 @@ internal fun OnboardingSyncStep(
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
 
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        Text(
-            text = "${if (peersLoaded) peers.size else "?"} paired · $notesCount captures",
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-            fontFamily = FontFamily.Monospace,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        Text(
-            text = when {
-                peersLoadFailed -> "Could not check paired devices."
-                !peersLoaded -> "Checking paired devices…"
-                paired -> "Connected. $notesCount captures live in this vault."
-                else -> "Waiting. Pair a device to start syncing."
-            },
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-        )
+    AdwBoxedList {
+        AdwRowContainer {
+            Text(
+                text = "${if (peersLoaded) peers.size else "?"} paired · $notesCount captures",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            Text(
+                text = when {
+                    peersLoadFailed -> "Could not check paired devices."
+                    !peersLoaded -> "Checking paired devices…"
+                    paired -> "Connected. $notesCount captures live in this vault."
+                    else -> "Waiting. Pair a device to start syncing."
+                },
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+        }
     }
 
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -206,14 +209,14 @@ internal fun OnboardingSyncStep(
         horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
     ) {
         if (!paired) {
-            EssenciaButton(
+            AdwButton(
                 label = "Pair",
                 modifier = Modifier.weight(1f),
                 variant = EssenciaButtonVariant.Primary,
                 onClick = onOpenPairing,
             )
         }
-        EssenciaButton(
+        AdwButton(
             label = if (importing) "Importing…" else "Import Backup",
             modifier = Modifier.weight(1f),
             // Secondary beside the Primary Pair (2026-12-23 polish

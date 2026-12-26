@@ -33,10 +33,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.AdwBoxedList
+import dev.essencia.mobile.components.AdwPreferencesGroup
+import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
-import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.home.DueTaskRow
 import dev.essencia.mobile.library.captureCardMetaDate
@@ -286,12 +287,8 @@ private fun SearchResultList(
         ),
     ) {
         if (visibleTasks.isNotEmpty()) {
-            item(key = "tasks_header") {
-                EssenciaSectionLabel("TASKS")
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            }
             item(key = "tasks_card") {
-                EssenciaCard {
+                AdwPreferencesGroup(title = "Tasks") {
                     visibleTasks.forEachIndexed { index, task ->
                         if (index > 0) {
                             EssenciaDivider()
@@ -318,51 +315,59 @@ private fun SearchResultList(
         }
         if (results.isNotEmpty()) {
             item(key = "captures_header") {
-                EssenciaSectionLabel("CAPTURES")
+                Text(
+                    text = "Captures",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = EssenciaSpacing.xs),
+                )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             }
             items(results, key = { it.id }) { note ->
-                EssenciaCard(modifier = Modifier.clickable { onOpenNote(note) }) {
-                    // Same title+stamp anatomy as the Library card (ADR-0030):
-                    // body SemiBold title in textPrimary, timestamp mono at
-                    // the title's right — one capture-title treatment per app.
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                    ) {
-                        Text(
-                            text = note.title.ifBlank { "(untitled)" },
-                            color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.body,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = captureCardMetaDate(note.createdAt, note.hlc, now),
-                            color = colors.textSecondary,
-                            fontSize = EssenciaTypeSizes.caption,
-                            fontFamily = FontFamily.Monospace,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                            maxLines = 1,
-                            modifier = Modifier.padding(top = EssenciaSpacing.xs),
-                        )
-                    }
-                    val preview = capturePreview(note)
-                    // One-line hug-content preview (ADR-0034/0036): the
-                    // Library card's shared capturePreview (suppressed
-                    // when it merely repeats the title), truncated to a
-                    // single line so every row is title + one preview.
-                    if (preview.isNotBlank()) {
-                        Text(
-                            text = preview,
-                            color = colors.textSecondary,
-                            fontSize = EssenciaTypeSizes.small,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                AdwBoxedList(modifier = Modifier.clickable { onOpenNote(note) }) {
+                    AdwRowContainer {
+                        // Same title+stamp anatomy as the Library card (ADR-0030):
+                        // body SemiBold title in textPrimary, timestamp mono at
+                        // the title's right — one capture-title treatment per app.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                        ) {
+                            Text(
+                                text = note.title.ifBlank { "(untitled)" },
+                                color = colors.textPrimary,
+                                fontSize = EssenciaTypeSizes.body,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = captureCardMetaDate(note.createdAt, note.hlc, now),
+                                color = colors.textSecondary,
+                                fontSize = EssenciaTypeSizes.caption,
+                                fontFamily = FontFamily.Monospace,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                                modifier = Modifier.padding(top = EssenciaSpacing.xs),
+                            )
+                        }
+                        val preview = capturePreview(note)
+                        // One-line hug-content preview (ADR-0034/0036): the
+                        // Library card's shared capturePreview (suppressed
+                        // when it merely repeats the title), truncated to a
+                        // single line so every row is title + one preview.
+                        if (preview.isNotBlank()) {
+                            Text(
+                                text = preview,
+                                color = colors.textSecondary,
+                                fontSize = EssenciaTypeSizes.small,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))

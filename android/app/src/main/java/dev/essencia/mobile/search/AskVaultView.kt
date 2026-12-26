@@ -29,15 +29,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import dev.essencia.mobile.components.AdwBoxedList
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwRowContainer
+import dev.essencia.mobile.components.AdwStatusChip
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
-import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaPill
-import dev.essencia.mobile.components.EssenciaSectionLabel
-import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -90,7 +90,13 @@ fun AskVaultView(
         // the New/Find ghost buttons are gone). The floating switcher
         // above the dock switches modes (2026-12-24 handout); the dock's
         // back arrow closes search.
-        EssenciaSectionLabel("ASK VAULT")
+        Text(
+            text = "Ask Vault",
+            color = EssenciaTheme.colors.textPrimary,
+            fontSize = EssenciaTypeSizes.small,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = EssenciaSpacing.xs),
+        )
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         when (state.phase) {
             // Honest no-model state: nothing retrieved, nothing
@@ -113,7 +119,7 @@ fun AskVaultView(
                         "on-device. Install a text model to start asking.",
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                EssenciaButton(
+                AdwButton(
                     label = "Open Local Models",
                     onClick = onOpenLocalModels,
                     variant = EssenciaButtonVariant.Primary,
@@ -294,36 +300,38 @@ private fun AskTurnCard(
     waitingForProcessing: Boolean = false,
 ) {
     val colors = EssenciaTheme.colors
-    EssenciaCard {
-        Text(
-            text = question,
-            color = colors.textPrimary,
-            fontSize = EssenciaTypeSizes.body,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (answer.isNotBlank()) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            SelectionContainer {
+    AdwBoxedList {
+        AdwRowContainer {
+            Text(
+                text = question,
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (answer.isNotBlank()) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                SelectionContainer {
+                    Text(
+                        text = answer,
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                    )
+                }
+            } else if (thinking) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
                 Text(
-                    text = answer,
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.body,
+                    text = if (waitingForProcessing) {
+                        "Waiting for capture processing…"
+                    } else {
+                        "Thinking…"
+                    },
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontFamily = FontFamily.Monospace,
                 )
             }
-        } else if (thinking) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            Text(
-                text = if (waitingForProcessing) {
-                    "Waiting for capture processing…"
-                } else {
-                    "Thinking…"
-                },
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-                fontFamily = FontFamily.Monospace,
-            )
         }
     }
 }
@@ -337,7 +345,13 @@ private fun AskSources(
     onOpenSourceCapture: (CaptureFfi) -> Unit,
     onOpenSourceTask: (TaskFfi) -> Unit,
 ) {
-    EssenciaSectionLabel("SOURCES")
+    Text(
+        text = "Sources",
+        color = EssenciaTheme.colors.textPrimary,
+        fontSize = EssenciaTypeSizes.small,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(horizontal = EssenciaSpacing.xs),
+    )
     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
@@ -370,7 +384,7 @@ private fun AskSources(
                 // handout). Session lifecycle unchanged: the ASK VAULT
                 // header stays button-free and concludeSearch keeps the
                 // conversation alive across tab switches.
-                EssenciaStatusChip(label = label)
+                AdwStatusChip(label = label)
             }
         }
     }

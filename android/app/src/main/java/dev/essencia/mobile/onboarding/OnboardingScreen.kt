@@ -40,9 +40,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import dev.essencia.mobile.R
+import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AppToastHost
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -198,13 +198,13 @@ internal fun OnboardingScreen(
             StepSegmentIndicator(stepIndex = stepIndex, modifier = Modifier.weight(1f))
             Spacer(modifier = Modifier.width(EssenciaSpacing.md))
             if (revisit) {
-                EssenciaButton(
+                AdwButton(
                     label = "Close",
                     variant = EssenciaButtonVariant.Ghost,
                     onClick = { onExit(false, false) },
                 )
             } else {
-                EssenciaButton(
+                AdwButton(
                     label = "Skip",
                     variant = EssenciaButtonVariant.Ghost,
                     onClick = {
@@ -287,7 +287,7 @@ internal fun OnboardingScreen(
                     ),
             )
             activeCta?.let { cta ->
-                EssenciaButton(
+                AdwButton(
                     label = cta.label,
                     modifier = Modifier
                         .fillMaxWidth()

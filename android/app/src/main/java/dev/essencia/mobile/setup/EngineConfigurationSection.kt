@@ -1,5 +1,6 @@
 package dev.essencia.mobile.setup
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,12 +18,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwRowContainer
+import dev.essencia.mobile.components.AdwSegmentedRow
+import dev.essencia.mobile.components.AdwSwitchRow
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaChevronToggle
 import dev.essencia.mobile.components.EssenciaDivider
-import dev.essencia.mobile.components.EssenciaPill
-import dev.essencia.mobile.components.EssenciaPillRow
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.models.EngineConfig
 import dev.essencia.mobile.models.EngineConfigStore
@@ -94,95 +96,88 @@ internal fun EngineConfigurationSection(
         update(next)
     }
 
-    SettingsCardTitle("Extra instructions")
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EssenciaTextField(
-        value = config.extraInstructions,
-        onValueChange = { raw ->
-            // Draft sanitizing while typing (no trim): trimming the
-            // keystroke ate trailing spaces/newlines (field-reported
-            // 2026-12-15); the persisted save still trims.
-            apply(
-                config.copy(
-                    extraInstructions = EngineConfig
-                        .sanitizeExtraInstructionsDraft(raw),
-                ),
+    Column {
+        AdwRowContainer {
+            SettingsCardTitle("Extra instructions")
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            EssenciaTextField(
+                value = config.extraInstructions,
+                onValueChange = { raw ->
+                    apply(
+                        config.copy(
+                            extraInstructions = EngineConfig
+                                .sanitizeExtraInstructionsDraft(raw),
+                        ),
+                    )
+                },
+                placeholder = "Optional. Example: Prefer short titles",
+                modifier = Modifier.fillMaxWidth(),
             )
-        },
-        placeholder = "Optional. Example: Prefer short titles",
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EssenciaDivider()
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EngineChoiceRow(
-        title = "Context size",
-        description = "Auto = 4,096 tokens",
-        options = EngineConfig.CONTEXT_OPTIONS,
-        labels = listOf("Auto", "8,192", "16,384"),
-        selected = config.contextTokens,
-        onSelect = { apply(config.copy(contextTokens = it)) },
-    )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EssenciaDivider()
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EngineChoiceRow(
-        title = "Reply length",
-        description = "Auto = 1,024 tokens",
-        options = EngineConfig.MAX_TOKEN_OPTIONS,
-        labels = listOf("512", "Auto", "2,048"),
-        selected = config.maxTokens,
-        onSelect = { apply(config.copy(maxTokens = it)) },
-    )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EssenciaDivider()
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    // Re-read whenever the active model config changed: switching
-    // tiers must flip this row in the same frame (the scaffold-hoisted
-    // controller moves this key on every config switch).
-    val reasoningAllowed = remember(activeConfigKey) {
-        ModelRegistry(context).isReasoningAllowed()
-    }
-    if (!reasoningAllowed) {
-        SettingsCardTitle("Reasoning")
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        Text(
-            "Disabled for Lite (0.8B).",
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
+        }
+        EssenciaDivider()
+        EngineChoiceRow(
+            title = "Context size",
+            description = "Auto = 4,096 tokens",
+            options = EngineConfig.CONTEXT_OPTIONS,
+            labels = listOf("Auto", "8,192", "16,384"),
+            selected = config.contextTokens,
+            onSelect = { apply(config.copy(contextTokens = it)) },
         )
-    } else {
-        SettingsSwitchSection(
-            title = "Reasoning",
-            description = "Uses more battery and latency.",
-            checked = config.enableReasoning,
-            onCheckedChange = { enabled ->
-                apply(config.copy(enableReasoning = enabled))
-            },
+        EssenciaDivider()
+        EngineChoiceRow(
+            title = "Reply length",
+            description = "Auto = 1,024 tokens",
+            options = EngineConfig.MAX_TOKEN_OPTIONS,
+            labels = listOf("512", "Auto", "2,048"),
+            selected = config.maxTokens,
+            onSelect = { apply(config.copy(maxTokens = it)) },
         )
-    }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EssenciaDivider()
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EngineChoiceRow(
-        title = "Temperature",
-        options = EngineConfig.TEMPERATURE_OPTIONS,
-        labels = listOf("0.1", "0.3", "0.6"),
-        selected = config.temperature,
-        onSelect = { apply(config.copy(temperature = it)) },
-    )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    if (config != EngineConfig()) {
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaButton(
-            modifier = Modifier.fillMaxWidth(),
-            label = "Reset to defaults",
-            variant = EssenciaButtonVariant.Ghost,
-            onClick = {
-                EngineConfigStore.reset(context)
-                config = EngineConfig()
-            },
+        EssenciaDivider()
+        val reasoningAllowed = remember(activeConfigKey) {
+            ModelRegistry(context).isReasoningAllowed()
+        }
+        if (!reasoningAllowed) {
+            AdwRowContainer {
+                SettingsCardTitle("Reasoning")
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Text(
+                    "Disabled for Lite (0.8B).",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                )
+            }
+        } else {
+            AdwSwitchRow(
+                title = "Reasoning",
+                subtitle = "Uses more battery and latency.",
+                checked = config.enableReasoning,
+                onCheckedChange = { enabled ->
+                    apply(config.copy(enableReasoning = enabled))
+                },
+            )
+        }
+        EssenciaDivider()
+        EngineChoiceRow(
+            title = "Temperature",
+            options = EngineConfig.TEMPERATURE_OPTIONS,
+            labels = listOf("0.1", "0.3", "0.6"),
+            selected = config.temperature,
+            onSelect = { apply(config.copy(temperature = it)) },
         )
+        if (config != EngineConfig()) {
+            EssenciaDivider()
+            AdwRowContainer {
+                AdwButton(
+                    modifier = Modifier.fillMaxWidth(),
+                    label = "Reset to defaults",
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = {
+                        EngineConfigStore.reset(context)
+                        config = EngineConfig()
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -195,25 +190,15 @@ private fun <T> EngineChoiceRow(
     selected: T,
     onSelect: (T) -> Unit,
 ) {
-    val colors = EssenciaTheme.colors
-    SettingsCardTitle(title)
-    if (description.isNotBlank()) {
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        Text(
-            description,
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-        )
+    val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
+    val resolvedLabels = options.mapIndexed { index, option ->
+        labels.getOrElse(index) { option.toString() }
     }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EssenciaPillRow(modifier = Modifier.fillMaxWidth()) {
-        options.forEachIndexed { index, option ->
-            EssenciaPill(
-                label = labels.getOrElse(index) { option.toString() },
-                selected = selected == option,
-                modifier = Modifier.weight(1f),
-                onClick = { onSelect(option) },
-            )
-        }
-    }
+    AdwSegmentedRow(
+        title = title,
+        subtitle = description.takeIf { it.isNotBlank() },
+        options = resolvedLabels,
+        selectedIndex = selectedIndex,
+        onSelect = { index -> onSelect(options[index]) },
+    )
 }

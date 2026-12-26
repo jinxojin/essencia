@@ -57,7 +57,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.AdwBoxedList
+import dev.essencia.mobile.components.AdwPreferencesGroup
+import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCollapsingSection
@@ -70,7 +72,6 @@ import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
-import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.library.TaskDueSheet
 import dev.essencia.mobile.library.taskHasAnyDue
@@ -241,7 +242,7 @@ fun ForYouScreen(
                 if (overdue.isNotEmpty()) {
                     item {
                         DueTasksSection(
-                            title = "OVERDUE TASKS",
+                            title = "Overdue",
                             tasks = overdue,
                             now = now,
                             onToggleTask = onToggleTask,
@@ -251,7 +252,7 @@ fun ForYouScreen(
                 }
                 item {
                     DueTasksSection(
-                        title = "TODAY'S TASKS",
+                        title = "Today",
                         tasks = todays,
                         now = now,
                         emptyTitle = "Nothing due today",
@@ -263,7 +264,7 @@ fun ForYouScreen(
                 if (upcoming.isNotEmpty()) {
                     item {
                         DueTasksSection(
-                            title = "UPCOMING TASKS",
+                            title = "Upcoming",
                             tasks = upcoming,
                             now = now,
                             onToggleTask = onToggleTask,
@@ -277,7 +278,7 @@ fun ForYouScreen(
                 item {
                     when (bucket) {
                         "overdue" -> DueTasksSection(
-                            title = "OVERDUE TASKS",
+                            title = "Overdue",
                             tasks = overdue,
                             now = now,
                             emptyTitle = "Nothing overdue",
@@ -286,7 +287,7 @@ fun ForYouScreen(
                             onOpenTask = { task -> handleOpenTask(task) },
                         )
                         "tomorrow" -> DueTasksSection(
-                            title = "TOMORROW'S TASKS",
+                            title = "Tomorrow",
                             tasks = tomorrows,
                             now = now,
                             emptyTitle = "Nothing due tomorrow",
@@ -295,7 +296,7 @@ fun ForYouScreen(
                             onOpenTask = { task -> handleOpenTask(task) },
                         )
                         "future" -> DueTasksSection(
-                            title = "FUTURE TASKS",
+                            title = "Upcoming",
                             tasks = future,
                             now = now,
                             emptyTitle = "Nothing coming up",
@@ -304,7 +305,7 @@ fun ForYouScreen(
                             onOpenTask = { task -> handleOpenTask(task) },
                         )
                         "nodate" -> DueTasksSection(
-                            title = "NO DATE",
+                            title = "No date",
                             tasks = undated,
                             now = now,
                             emptyTitle = "No undated tasks",
@@ -313,7 +314,7 @@ fun ForYouScreen(
                             onOpenTask = { task -> handleOpenTask(task) },
                         )
                         "past" -> DueTasksSection(
-                            title = "PAST TASKS",
+                            title = "Completed",
                             tasks = completed,
                             now = now,
                             emptyTitle = "Nothing completed yet",
@@ -322,7 +323,7 @@ fun ForYouScreen(
                             onOpenTask = { task -> handleOpenTask(task) },
                         )
                         else -> DueTasksSection(
-                            title = "TODAY'S TASKS",
+                            title = "Today",
                             tasks = todays,
                             now = now,
                             emptyTitle = "Nothing due today",
@@ -457,22 +458,20 @@ private fun DueTasksSection(
     onToggleTask: (TaskFfi, Long) -> Unit,
     onOpenTask: (TaskFfi) -> Unit,
 ) {
-    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-    EssenciaSectionLabel(title)
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+    Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
     if (tasks.isEmpty()) {
         if (emptyTitle != null) {
-            EssenciaEmptyState(
-                title = emptyTitle,
-                body = emptyBody,
-                mascot = PicaMascotPose.ForYou,
-            )
+            AdwPreferencesGroup(title = title) {
+                EssenciaEmptyState(
+                    title = emptyTitle,
+                    body = emptyBody,
+                    mascot = PicaMascotPose.ForYou,
+                )
+            }
         }
     } else {
-        EssenciaCard(
-            // Smooth height collapse (2026-12-24 micro-interactions
-            // handout): the card shrinks as completed rows leave after
-            // their check-off beat, instead of snapping.
+        AdwPreferencesGroup(
+            title = title,
             modifier = Modifier.animateContentSize(
                 animationSpec = tween(EssenciaMotion.ENTER_MS, easing = EssenciaMotion.EaseOut),
             ),
@@ -481,16 +480,15 @@ private fun DueTasksSection(
                 if (index > 0) {
                     EssenciaDivider()
                 }
-                // Keyed by task.id (2026-12-24 audit): a reorder or a
-                // bucket refill never rebinds this row's identity to a
-                // different task mid check-off beat.
                 key(task.id) {
-                    DueTaskRow(
-                        task = task,
-                        now = now,
-                        onToggle = { beatMs -> onToggleTask(task, beatMs) },
-                        onOpen = { onOpenTask(task) },
-                    )
+                    Box(modifier = Modifier.padding(horizontal = EssenciaSpacing.md)) {
+                        DueTaskRow(
+                            task = task,
+                            now = now,
+                            onToggle = { beatMs -> onToggleTask(task, beatMs) },
+                            onOpen = { onOpenTask(task) },
+                        )
+                    }
                 }
             }
         }
@@ -506,8 +504,9 @@ private fun DueTasksSection(
 private fun PendingTasksHero(pending: List<TaskFfi>, overdue: Int) {
     val colors = EssenciaTheme.colors
     val count = pending.size
-    EssenciaCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    AdwBoxedList {
+        AdwRowContainer {
+            Row(verticalAlignment = Alignment.CenterVertically) {
             // Odometer roll (2026-12-24 micro-interactions handout): the
             // count rolls vertically in the direction of the change,
             // clipped inside its tnum box so the label never shifts.
@@ -579,6 +578,7 @@ private fun PendingTasksHero(pending: List<TaskFfi>, overdue: Int) {
                     )
                 }
             }
+        }
         }
     }
 }

@@ -30,20 +30,21 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import dev.essencia.mobile.components.EssenciaButton
+import dev.essencia.mobile.components.AdwActionRow
+import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwPreferencesGroup
+import dev.essencia.mobile.components.AdwRowContainer
+import dev.essencia.mobile.components.AdwSegmentedRow
+import dev.essencia.mobile.components.AdwSwitchRow
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaModalSheet
-import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.components.SecureScreenEffect
 import dev.essencia.mobile.localapi.LocalApiBindMode
-import dev.essencia.mobile.localapi.LocalApiBindModePicker
 import dev.essencia.mobile.localapi.LocalApiEndpointSection
 import dev.essencia.mobile.localapi.LocalApiLanMutableWarningEffect
 import dev.essencia.mobile.localapi.LocalApiLiveStatusLine
-import dev.essencia.mobile.localapi.LocalApiPermissionsSection
 import dev.essencia.mobile.localapi.LocalApiRules
 import dev.essencia.mobile.localapi.LocalApiSettings
 import dev.essencia.mobile.localapi.LocalApiStateHolder
@@ -174,240 +175,205 @@ internal fun SettingsLocalApiPage() {
         isLan = isLan,
     )
 
-    // ── Card 1: Server ─────────────────────────────────────────────
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        // Title row with the run toggle on the right (2026-12-23
-        // maintainer request): the two titles combine into "Local MCP
-        // server", the run-server switch section and its
-        // foreground-service description are gone, and the card
-        // description stays under the combined title.
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "Local MCP server",
-                color = EssenciaTheme.colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(modifier = Modifier.width(EssenciaSpacing.md))
-            EssenciaSwitch(
-                checked = status.running || status.starting,
-                enabled = !busy,
-                contentDescription = "Run server",
-                onCheckedChange = ::setEnabled,
-            )
-        }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        Text(
-            text = "Reach",
-            color = EssenciaTheme.colors.textPrimary,
-            fontSize = EssenciaTypeSizes.body,
-            fontWeight = FontWeight.SemiBold,
+    // ── Group 1: Server ────────────────────────────────────────────
+    AdwPreferencesGroup(title = "Server") {
+        AdwSwitchRow(
+            title = "Local MCP server",
+            checked = status.running || status.starting,
+            enabled = !busy,
+            onCheckedChange = ::setEnabled,
         )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        LocalApiBindModePicker(
-            bindMode = settings.bindMode,
-            port = settings.port,
-            onSelect = { mode ->
+        EssenciaDivider()
+        AdwSegmentedRow(
+            title = "Reach",
+            subtitle = if (isLan) {
+                "Trusted Wi-Fi or Tailscale only."
+            } else {
+                "This phone only. PC: adb forward tcp:${settings.port} tcp:${settings.port}"
+            },
+            options = listOf("Loopback", "LAN / Tailscale"),
+            selectedIndex = if (isLan) 1 else 0,
+            onSelect = { idx ->
+                val mode = if (idx == 1) LocalApiBindMode.LAN else LocalApiBindMode.LOOPBACK
                 updateSettings { it.copy(bindMode = mode) }
             },
         )
-        // The Stopped line under the old port stepper was removed
-        // 2026-12-23 (maintainer request); errors and Starting…
-        // stay, and the port stepper moved below the Overview.
         if (status.error != null || status.starting) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             EssenciaDivider()
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            LocalApiLiveStatusLine(status)
+            AdwRowContainer {
+                LocalApiLiveStatusLine(status)
+            }
         }
     }
 
-    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
 
-    // ── Card 2: Access ─────────────────────────────────────────────
-    EssenciaCard(padding = EssenciaSpacing.md) {
-        // The scope chip beside the title was removed 2026-12-23
-        // (maintainer request): the Overview readout below is the
-        // one permission summary on this page.
-        Text(
-            text = "Access",
-            color = EssenciaTheme.colors.textPrimary,
-            fontSize = EssenciaTypeSizes.body,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsCardDescription(
-            "Bearer token · Android Keystore.",
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+    // ── Group 2: Access ────────────────────────────────────────────
+    AdwPreferencesGroup(
+        title = "Access",
+        description = "Bearer token · Android Keystore.",
+    ) {
         val currentToken = token
-        if (currentToken == null) {
-            EssenciaButton(
-                label = "Generate token",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Primary,
-                onClick = ::regenerateToken,
-            )
-        } else {
-            // Corner copy icon (2026-12-22 maintainer request): the
-            // token panel carries its own copy glyph — the separate
-            // "Copy token" button row is gone. Sensitive clip: the
-            // bearer token grants Local API access, so the copy is
-            // flagged IS_SENSITIVE and never lands in a preview.
-            SettingsMonoPanel(
-                if (revealed) currentToken else LocalApiRules.maskToken(currentToken),
-                onCopy = { copyLocalApiTokenSensitive(context, currentToken) },
-                copyDescription = "Copy token",
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            // Reveal + Regenerate side by side (2026-12-22 field
-            // feedback): equal-weight row, both the visible Secondary
-            // pill like the other text buttons (Regenerate was Ghost —
-            // reads as plain text, not a button).
-            Row(horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md)) {
-                EssenciaButton(
-                    label = if (revealed) "Hide" else "Reveal",
-                    modifier = Modifier.weight(1f),
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = { revealed = !revealed },
+        AdwRowContainer {
+            if (currentToken == null) {
+                AdwButton(
+                    label = "Generate token",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Primary,
+                    onClick = ::regenerateToken,
                 )
-                EssenciaButton(
-                    label = "Regenerate",
-                    modifier = Modifier.weight(1f),
-                    variant = EssenciaButtonVariant.Secondary,
-                    onClick = { pendingRegenerate = true },
+            } else {
+                SettingsMonoPanel(
+                    if (revealed) currentToken else LocalApiRules.maskToken(currentToken),
+                    onCopy = { copyLocalApiTokenSensitive(context, currentToken) },
+                    copyDescription = "Copy token",
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                ) {
+                    AdwButton(
+                        label = if (revealed) "Hide" else "Reveal",
+                        modifier = Modifier.weight(1f),
+                        variant = EssenciaButtonVariant.Secondary,
+                        onClick = { revealed = !revealed },
+                    )
+                    AdwButton(
+                        label = "Regenerate",
+                        modifier = Modifier.weight(1f),
+                        variant = EssenciaButtonVariant.Secondary,
+                        onClick = { pendingRegenerate = true },
+                    )
+                }
+            }
+        }
+        if (currentToken != null) {
+            EssenciaDivider()
+            AdwRowContainer {
+                LocalApiEndpointSection(
+                    endpointUrl = endpointUrl,
+                    alternateHost = alternateHost,
+                    isLan = isLan,
+                    selectedHost = selectedHost,
+                    agentPrompt = agentPrompt,
+                    emptyLanHint = "reopen this page",
                 )
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaDivider()
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            // Corner copy glyph replaces the separate "Copy URL"
-            // button (2026-12-22 maintainer request).
-            LocalApiEndpointSection(
-                endpointUrl = endpointUrl,
-                alternateHost = alternateHost,
-                isLan = isLan,
-                selectedHost = selectedHost,
-                agentPrompt = agentPrompt,
-                emptyLanHint = "reopen this page",
-            )
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
         EssenciaDivider()
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        // Overview above the scopes (2026-12-22 maintainer request,
-        // amended 2026-12-23): one live at-a-glance readout — server
-        // state, reach, the client address (host:port), and the
-        // committed scope set — so the picture is verifiable
-        // before/after toggling scopes. Honest values only: the
-        // running server's committed scopes ride status.scopes, and
-        // the address is the same client host the endpoint URL uses.
-        Text(
-            text = "Overview",
-            color = EssenciaTheme.colors.textPrimary,
-            fontSize = EssenciaTypeSizes.body,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-        SettingsMonoPanel(
-            buildString {
-                appendLine(
-                    "Server   " + when {
-                        status.running -> "listening"
-                        status.starting -> "starting"
-                        else -> "stopped"
-                    },
-                )
-                appendLine(
-                    "Reach    " + if (isLan) "LAN / Tailscale" else "Loopback",
-                )
-                appendLine("Address  ${selectedHost}:${settings.port}")
-                append(
-                    "Scopes   " + if (status.running) {
-                        status.scopes.joinToString(" · ") { it.uppercase() }
-                            .ifBlank { "READ" }
-                    } else {
-                        LocalApiRules.scopeChipLabel(
-                            settings.writeEnabled,
-                            settings.updateEnabled,
-                            settings.deleteEnabled,
-                        )
-                    },
-                )
-            },
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        // Port stepper moved here 2026-12-23 (maintainer request):
-        // below the Overview readout, above the Permissions toggles.
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        AdwRowContainer {
             Text(
-                text = "Port",
+                text = "Overview",
                 color = EssenciaTheme.colors.textPrimary,
                 fontSize = EssenciaTypeSizes.body,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
+                fontWeight = FontWeight.Medium,
             )
-            EssenciaButton(
-                label = "−",
-                variant = EssenciaButtonVariant.Ghost,
-                enabled = !busy && settings.port > LocalApiRules.MIN_PORT,
-                onClick = { setPort(settings.port - 1) },
-            )
-            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-            // Raised bordered box around the readout (2026-12-23
-            // handout): a 48.dp-min tappable chip so the number
-            // clearly reads as an entry point, not static text.
-            Box(
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .border(
-                        width = 1.dp,
-                        color = EssenciaTheme.colors.dividerSubtle,
-                        shape = RoundedCornerShape(EssenciaRadius.small),
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            SettingsMonoPanel(
+                buildString {
+                    appendLine(
+                        "Server   " + when {
+                            status.running -> "listening"
+                            status.starting -> "starting"
+                            else -> "stopped"
+                        },
                     )
-                    .background(
-                        color = EssenciaTheme.colors.surfaceRaised,
-                        shape = RoundedCornerShape(EssenciaRadius.small),
+                    appendLine(
+                        "Reach    " + if (isLan) "LAN / Tailscale" else "Loopback",
                     )
-                    .clickable(enabled = !busy) {
-                        portDraft = settings.port.toString()
-                        editingPort = true
-                    }
-                    .padding(horizontal = EssenciaSpacing.md),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = settings.port.toString(),
-                    color = EssenciaTheme.colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.body,
-                    fontFamily = FontFamily.Monospace,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
-            }
-            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-            EssenciaButton(
-                label = "+",
-                variant = EssenciaButtonVariant.Ghost,
-                enabled = !busy && settings.port < LocalApiRules.MAX_PORT,
-                onClick = { setPort(settings.port + 1) },
+                    appendLine("Address  ${selectedHost}:${settings.port}")
+                    append(
+                        "Scopes   " + if (status.running) {
+                            status.scopes.joinToString(" · ") { it.uppercase() }
+                                .ifBlank { "READ" }
+                        } else {
+                            LocalApiRules.scopeChipLabel(
+                                settings.writeEnabled,
+                                settings.updateEnabled,
+                                settings.deleteEnabled,
+                            )
+                        },
+                    )
+                },
             )
         }
-        Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-        LocalApiPermissionsSection(
-            writeEnabled = settings.writeEnabled,
-            updateEnabled = settings.updateEnabled,
-            deleteEnabled = settings.deleteEnabled,
+        EssenciaDivider()
+        AdwActionRow(
+            title = "Port",
+            trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AdwButton(
+                        label = "−",
+                        variant = EssenciaButtonVariant.Ghost,
+                        enabled = !busy && settings.port > LocalApiRules.MIN_PORT,
+                        onClick = { setPort(settings.port - 1) },
+                    )
+                    Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .border(
+                                width = 1.dp,
+                                color = EssenciaTheme.colors.dividerSubtle,
+                                shape = RoundedCornerShape(EssenciaRadius.small),
+                            )
+                            .background(
+                                color = EssenciaTheme.colors.surfaceRaised,
+                                shape = RoundedCornerShape(EssenciaRadius.small),
+                            )
+                            .clickable(enabled = !busy) {
+                                portDraft = settings.port.toString()
+                                editingPort = true
+                            }
+                            .padding(horizontal = EssenciaSpacing.md),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = settings.port.toString(),
+                            color = EssenciaTheme.colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.small,
+                            fontFamily = FontFamily.Monospace,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
+                    AdwButton(
+                        label = "+",
+                        variant = EssenciaButtonVariant.Ghost,
+                        enabled = !busy && settings.port < LocalApiRules.MAX_PORT,
+                        onClick = { setPort(settings.port + 1) },
+                    )
+                }
+            },
+        )
+        EssenciaDivider()
+        AdwSwitchRow(
+            title = "Write",
+            subtitle = "Create captures, tasks, and collections.",
+            checked = settings.writeEnabled,
             enabled = !busy,
-            onWriteChange = { checked ->
+            onCheckedChange = { checked ->
                 updateSettings { it.copy(writeEnabled = checked) }
             },
-            onUpdateChange = { checked ->
+        )
+        EssenciaDivider()
+        AdwSwitchRow(
+            title = "Update",
+            subtitle = "Edit items, rename collections, restore from Trash.",
+            checked = settings.updateEnabled,
+            enabled = !busy,
+            onCheckedChange = { checked ->
                 updateSettings { it.copy(updateEnabled = checked) }
             },
-            onDeleteChange = { checked ->
+        )
+        EssenciaDivider()
+        AdwSwitchRow(
+            title = "Delete",
+            subtitle = "Trash captures; delete tasks and collections.",
+            checked = settings.deleteEnabled,
+            enabled = !busy,
+            onCheckedChange = { checked ->
                 updateSettings { it.copy(deleteEnabled = checked) }
             },
         )
@@ -445,13 +411,13 @@ internal fun SettingsLocalApiPage() {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Ghost,
                     onClick = { editingPort = false },
                 )
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Save",
                     variant = EssenciaButtonVariant.Primary,
@@ -488,13 +454,13 @@ internal fun SettingsLocalApiPage() {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Ghost,
                     onClick = { pendingRegenerate = false },
                 )
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Regenerate",
                     variant = EssenciaButtonVariant.Destructive,
