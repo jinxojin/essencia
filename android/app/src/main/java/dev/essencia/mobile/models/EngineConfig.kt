@@ -243,6 +243,9 @@ data class EngineConfig(
     val temperature: Float = DEFAULT_TEMPERATURE,
     val enableReasoning: Boolean = DEFAULT_ENABLE_REASONING,
     val autoDiscardScreenshots: Boolean = DEFAULT_AUTO_DISCARD_SCREENSHOTS,
+    /** LiteRT-LM background captures: false (default) = CPU only at
+     *  background priority; true = GPU ladder. Ask Vault always uses GPU. */
+    val liteRtCaptureUseGpu: Boolean = DEFAULT_LITERT_CAPTURE_USE_GPU,
     val engine: InferenceEngine = DEFAULT_ENGINE,
     /** Active LiteRT-LM bundle (experimental engine only, custom
      *  import 2026-12-20): [LiteRtPreset.ID] for the built-in Gemma 4
@@ -261,6 +264,7 @@ data class EngineConfig(
          *  the blob stays on disk and the inspector offers a
          *  one-tap restore. Off = the image stays attached. */
         const val DEFAULT_AUTO_DISCARD_SCREENSHOTS = true
+        const val DEFAULT_LITERT_CAPTURE_USE_GPU = false
         /** The linked llama.cpp engine is always the default. */
         val DEFAULT_ENGINE = InferenceEngine.LLAMA_STABLE
 
@@ -324,6 +328,7 @@ object EngineConfigStore {
     private const val KEY_TEMPERATURE = "temperature"
     private const val KEY_ENABLE_REASONING = "enable_reasoning"
     private const val KEY_AUTO_DISCARD = "auto_discard_screenshots"
+    private const val KEY_LITERT_CAPTURE_USE_GPU = "litert_capture_use_gpu"
     private const val KEY_INFERENCE_ENGINE = "inference_engine"
     private const val KEY_ACTIVE_LITERT = "active_litert_preset"
 
@@ -350,6 +355,12 @@ object EngineConfigStore {
                 KEY_AUTO_DISCARD,
                 EngineConfig.DEFAULT_AUTO_DISCARD_SCREENSHOTS,
             ),
+            liteRtCaptureUseGpu = runCatching {
+                prefs.getBoolean(
+                    KEY_LITERT_CAPTURE_USE_GPU,
+                    EngineConfig.DEFAULT_LITERT_CAPTURE_USE_GPU,
+                )
+            }.getOrDefault(EngineConfig.DEFAULT_LITERT_CAPTURE_USE_GPU),
             engine = InferenceEngine.fromStorageKey(
                 prefs.getString(KEY_INFERENCE_ENGINE, null),
             ),
@@ -370,6 +381,7 @@ object EngineConfigStore {
             .putFloat(KEY_TEMPERATURE, EngineConfig.clampTemperature(config.temperature))
             .putBoolean(KEY_ENABLE_REASONING, config.enableReasoning)
             .putBoolean(KEY_AUTO_DISCARD, config.autoDiscardScreenshots)
+            .putBoolean(KEY_LITERT_CAPTURE_USE_GPU, config.liteRtCaptureUseGpu)
             .putString(KEY_INFERENCE_ENGINE, config.engine.storageKey)
             .putString(
                 KEY_ACTIVE_LITERT,

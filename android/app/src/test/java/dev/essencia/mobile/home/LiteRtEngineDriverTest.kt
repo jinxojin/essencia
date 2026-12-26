@@ -1,6 +1,10 @@
 package dev.essencia.mobile.home
 
+import android.content.Context
+import android.content.ContextWrapper
 import java.io.File
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -125,6 +129,7 @@ class LiteRtEngineDriverTest {
         supportsVision: Boolean = true,
         speculativeActive: Boolean = true,
         streamChunks: List<String> = listOf("Hello", " vault"),
+        preferGpu: Boolean = true,
     ): Pair<LiteRtEngineDriver, MutableList<String>> {
         val events = mutableListOf<String>()
         val driver = LiteRtEngineDriver(
@@ -138,6 +143,7 @@ class LiteRtEngineDriverTest {
                 speculativeActive,
                 streamChunks,
             ),
+            preferGpu = preferGpu,
         )
         return driver to events
     }
@@ -165,6 +171,81 @@ class LiteRtEngineDriverTest {
             LiteRtBackend.CPU to LiteRtBackend.CPU,
             attempts[2].text to attempts[2].vision,
         )
+    }
+
+    @Test
+    fun cpuOnlyLadderSkipsGpuWhenPreferGpuIsFalse() {
+        val attempts = LiteRtFallbackPlanner.attempts(preferGpu = false)
+        assertEquals(1, attempts.size)
+        assertEquals("CPU", attempts[0].label)
+        assertEquals(LiteRtBackend.CPU, attempts[0].text)
+        assertEquals(LiteRtBackend.CPU, attempts[0].vision)
+
+        val (drv, events) = driver(preferGpu = false)
+        drv.generate("SYS", "USER", null, 512u, 0.1f, false)
+        assertEquals(listOf("init:CPU", "generate:CPU:512"), events)
+        assertTrue(events.none { it.contains("GPU") })
+        drv.close()
+    }
+
+    @Test
+    fun cpuBackendIsCappedAtFourThreads() {
+        // The SDK's Backend.* classes are Java 25 bytecode and cannot
+        // load on the JDK 21 unit-test JVM, so assert the constant that
+        // backendOf() passes as Backend.CPU(threadCount = ...).
+        assertEquals(4, LITERT_CPU_THREAD_COUNT)
+    }
+
+    private class FakeHolderContext(private val cache: File) : ContextWrapper(null) {
+        override fun getApplicationContext(): Context = this
+        override fun getCacheDir(): File = cache
+    }
+
+    @Test
+    fun driverHolderReusesPerBackendPreferenceAndRecreatesOnSwitch() {
+        val cache = java.nio.file.Files.createTempDirectory("litert-holder-test").toFile()
+        val model = File(cache, "model.litertlm")
+        val context = FakeHolderContext(cache)
+        val events = mutableListOf<String>()
+        val factory = FakeFactory(emptySet(), events)
+        LiteRtDriverHolder.releaseNow()
+        try {
+            val cpu = LiteRtDriverHolder.acquire(context, model, preferGpu = false, sessionFactory = factory)
+            assertSame(
+                cpu,
+                LiteRtDriverHolder.acquire(context, model, preferGpu = false, sessionFactory = factory),
+            )
+            assertFalse(cpu.isClosed)
+            cpu.generate("SYS", "USER", null, 8u, 0.1f, false)
+            assertEquals(listOf("init:CPU", "generate:CPU:8"), events)
+
+            // false -> true closes the CPU driver and builds a GPU-first one.
+            events.clear()
+            val gpu = LiteRtDriverHolder.acquire(context, model, preferGpu = true, sessionFactory = factory)
+            assertNotSame(cpu, gpu)
+            assertTrue(cpu.isClosed)
+            assertFalse(gpu.isClosed)
+            gpu.generate("SYS", "USER", null, 8u, 0.1f, false)
+            assertEquals("init:GPU", events.first { it.startsWith("init:") })
+
+            // true -> false closes the GPU driver and builds a CPU-only one.
+            events.clear()
+            val cpu2 = LiteRtDriverHolder.acquire(context, model, preferGpu = false, sessionFactory = factory)
+            assertNotSame(gpu, cpu2)
+            assertTrue(gpu.isClosed)
+            cpu2.generate("SYS", "USER", null, 8u, 0.1f, false)
+            assertEquals(listOf("init:CPU", "generate:CPU:8"), events.filter { !it.startsWith("close:") })
+
+            // releaseNow clears state: the next acquire is a fresh driver.
+            LiteRtDriverHolder.releaseNow()
+            assertTrue(cpu2.isClosed)
+            val fresh = LiteRtDriverHolder.acquire(context, model, preferGpu = false, sessionFactory = factory)
+            assertNotSame(cpu2, fresh)
+            assertFalse(fresh.isClosed)
+        } finally {
+            LiteRtDriverHolder.releaseNow()
+            cache.deleteRecursively()
+        }
     }
 
     @Test

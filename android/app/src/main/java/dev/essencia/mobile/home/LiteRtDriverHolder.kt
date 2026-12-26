@@ -26,6 +26,7 @@ internal object LiteRtDriverHolder {
     private val lock = Any()
     private var driver: LiteRtEngineDriver? = null
     private var modelPath: String? = null
+    private var preferGpu: Boolean? = null
 
     /** Lazy driver for [modelFile] — the ACTIVE bundle (built-in Gemma
       * 4 E2B or the selected imported `.litertlm`), resolved by the
@@ -34,12 +35,19 @@ internal object LiteRtDriverHolder {
       *  eagerly under the application's cacheDir (Engine.initialize()
       *  writes cache files into it) — app context only, so no caller
       *  context is ever retained. Call off the main thread. */
-    fun acquire(context: Context, modelFile: File): LiteRtEngineDriver {
+    fun acquire(
+        context: Context,
+        modelFile: File,
+        preferGpu: Boolean = true,
+        sessionFactory: LiteRtSessionFactory = AndroidLiteRtSessionFactory(),
+    ): LiteRtEngineDriver {
         val activePath = modelFile.absolutePath
         return synchronized(lock) {
             driver?.let { existing ->
                 if (!existing.isClosed) {
-                    if (modelPath == activePath) return@synchronized existing
+                    if (modelPath == activePath && this.preferGpu == preferGpu) {
+                        return@synchronized existing
+                    }
                     existing.close()
                 }
             }
@@ -47,9 +55,12 @@ internal object LiteRtDriverHolder {
                 modelFile = modelFile,
                 cacheDir = File(context.applicationContext.cacheDir, "litert_cache")
                     .apply { mkdirs() },
+                sessionFactory = sessionFactory,
+                preferGpu = preferGpu,
             ).also {
                 driver = it
                 modelPath = activePath
+                this.preferGpu = preferGpu
             }
         }
     }
@@ -78,6 +89,7 @@ internal object LiteRtDriverHolder {
         val pending = driver
         driver = null
         modelPath = null
+        preferGpu = null
         pending
     }
 }

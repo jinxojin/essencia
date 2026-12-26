@@ -398,7 +398,11 @@ class DebugCaptureService : Service() {
                 runCatching { transport.unloadProcessingEngine() }
                 transport.processAndApplyCaptureWithDriver(
                     request,
-                    LiteRtDriverHolder.acquire(context, liteRtActiveFile!!),
+                    LiteRtDriverHolder.acquire(
+                        context,
+                        liteRtActiveFile!!,
+                        preferGpu = selection.engineConfig.liteRtCaptureUseGpu,
+                    ),
                 )
             } else {
                 // Stable path unchanged — but free the experimental

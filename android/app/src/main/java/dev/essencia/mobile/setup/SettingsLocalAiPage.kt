@@ -86,6 +86,7 @@ internal fun SettingsLocalAiPage(
     // fallback notice renders scaffold-wide, never duplicated here).
     onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit = {},
     onLiteRtFallbackToStable: () -> Unit = {},
+    onReleaseLiteRtDriver: () -> Unit = {},
 ) {
     val state by controller.state.collectAsState()
 
@@ -152,6 +153,7 @@ internal fun SettingsLocalAiPage(
             onWarmEngine = onWarmEngine,
             onProbeLiteRtEngine = onProbeLiteRtEngine,
             onLiteRtFallbackToStable = onLiteRtFallbackToStable,
+            onReleaseLiteRtDriver = onReleaseLiteRtDriver,
         )
         Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
         ManageModelFilesGroup(
@@ -562,6 +564,7 @@ private fun EngineCheckGroup(
     onWarmEngine: () -> Unit,
     onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit,
     onLiteRtFallbackToStable: () -> Unit,
+    onReleaseLiteRtDriver: () -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current.applicationContext
@@ -580,6 +583,9 @@ private fun EngineCheckGroup(
     var detailsExpanded by remember { mutableStateOf(false) }
     var autoDiscardScreenshots by remember {
         mutableStateOf(EngineConfigStore.load(context).autoDiscardScreenshots)
+    }
+    var liteRtCaptureUseGpu by remember {
+        mutableStateOf(EngineConfigStore.load(context).liteRtCaptureUseGpu)
     }
 
     AdwPreferencesGroup(title = "Engine & diagnostics") {
@@ -699,10 +705,39 @@ private fun EngineCheckGroup(
                     )
                 },
             )
+            if (liteRtActive) {
+                EssenciaDivider()
+                AdwSwitchRow(
+                    title = "Use GPU for captures",
+                    subtitle = "Faster background processing, but may briefly freeze the screen.",
+                    checked = liteRtCaptureUseGpu,
+                    onCheckedChange = { enabled ->
+                        liteRtCaptureUseGpu = enabled
+                        EngineConfigStore.save(
+                            context,
+                            EngineConfigStore.load(context)
+                                .copy(liteRtCaptureUseGpu = enabled),
+                        )
+                        onReleaseLiteRtDriver()
+                    },
+                )
+            }
             EssenciaDivider()
             EngineConfigurationSection(
                 activeConfigKey = state.activeConfigKey,
-                update = { next -> EngineConfigStore.save(context, next) },
+                update = { next ->
+                    val live = EngineConfigStore.load(context)
+                    EngineConfigStore.save(
+                        context,
+                        live.copy(
+                            extraInstructions = next.extraInstructions,
+                            contextTokens = next.contextTokens,
+                            maxTokens = next.maxTokens,
+                            enableReasoning = next.enableReasoning,
+                            temperature = next.temperature,
+                        ),
+                    )
+                },
             )
         }
     }

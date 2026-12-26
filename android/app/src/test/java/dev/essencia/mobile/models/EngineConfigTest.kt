@@ -387,6 +387,38 @@ class EngineConfigTest {
     }
 
     @Test
+    fun liteRtCaptureUseGpuDefaultsOffPersistsResetsAndSurvivesCorruption() {
+        val context = FakeEngineConfigContext()
+        assertFalse(EngineConfigStore.load(context).liteRtCaptureUseGpu)
+        EngineConfigStore.save(
+            context,
+            EngineConfigStore.load(context).copy(liteRtCaptureUseGpu = true),
+        )
+        assertTrue(EngineConfigStore.load(context).liteRtCaptureUseGpu)
+        EngineConfigStore.save(
+            context,
+            EngineConfigStore.load(context).copy(liteRtCaptureUseGpu = false),
+        )
+        assertFalse(EngineConfigStore.load(context).liteRtCaptureUseGpu)
+        EngineConfigStore.save(
+            context,
+            EngineConfigStore.load(context).copy(liteRtCaptureUseGpu = true),
+        )
+        EngineConfigStore.reset(context)
+        assertFalse(EngineConfigStore.load(context).liteRtCaptureUseGpu)
+
+        // Wrong-typed stored value: a strict (real-Android-like)
+        // SharedPreferences throws ClassCastException from getBoolean;
+        // load() must fall back to false instead of crashing.
+        val corrupt = FakeEngineConfigContext()
+        corrupt.prefsForTest.edit().putString("litert_capture_use_gpu", "yes").commit()
+        assertFalse(EngineConfigStore.load(corrupt).liteRtCaptureUseGpu)
+        val strict = FakeEngineConfigContext(strictBooleans = true)
+        strict.prefsForTest.edit().putString("litert_capture_use_gpu", "yes").commit()
+        assertFalse(EngineConfigStore.load(strict).liteRtCaptureUseGpu)
+    }
+
+    @Test
     fun clampsAcceptOnlyOfferedOptions() {
         assertEquals(4096, EngineConfig.clampContextTokens(4096))
         assertEquals(8192, EngineConfig.clampContextTokens(8192))
@@ -466,8 +498,9 @@ private fun withTempModelsDir(block: (java.io.File) -> Unit) {
 }
 
 /** JVM-safe Context: in-memory SharedPreferences only. */
-private class FakeEngineConfigContext : ContextWrapper(null) {
-    private val prefs = EngineConfigTestPrefs()
+private class FakeEngineConfigContext(strictBooleans: Boolean = false) : ContextWrapper(null) {
+    private val prefs = EngineConfigTestPrefs(strictBooleans)
+    val prefsForTest: SharedPreferences get() = prefs
 
     override fun getApplicationContext(): Context = this
     override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = prefs
@@ -476,7 +509,9 @@ private class FakeEngineConfigContext : ContextWrapper(null) {
 /** Minimal in-memory [SharedPreferences] — same strict-fake pattern
  *  as ModelsControllerTest (no Robolectric in this suite); uniquely
  *  named so it never collides with that file's private fake. */
-private class EngineConfigTestPrefs : SharedPreferences {
+private class EngineConfigTestPrefs(
+    private val strictBooleans: Boolean = false,
+) : SharedPreferences {
     private val values = mutableMapOf<String, Any?>()
 
     override fun getAll(): MutableMap<String, *> = values
@@ -499,8 +534,13 @@ private class EngineConfigTestPrefs : SharedPreferences {
 
     override fun getFloat(key: String, defValue: Float): Float = values[key] as? Float ?: defValue
 
-    override fun getBoolean(key: String, defValue: Boolean): Boolean =
-        values[key] as? Boolean ?: defValue
+    override fun getBoolean(key: String, defValue: Boolean): Boolean {
+        val stored = values[key]
+        if (strictBooleans && stored != null && stored !is Boolean) {
+            throw ClassCastException("${stored.javaClass.name} cannot be cast to Boolean")
+        }
+        return stored as? Boolean ?: defValue
+    }
 
     override fun contains(key: String): Boolean = key in values
 

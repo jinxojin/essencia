@@ -597,7 +597,10 @@ class CaptureProcessor(
                         // RAM honesty: drop the resident llama.cpp
                         // engines before LiteRT-LM loads its bundle.
                         runCatching { currentTransport.unloadProcessingEngine() }
-                        val driver = liteRtDriverOrCreate(liteRtActiveFile)
+                        val driver = liteRtDriverOrCreate(
+                            liteRtActiveFile,
+                            preferGpu = selection.engineConfig.liteRtCaptureUseGpu,
+                        )
                             ?: throw IllegalStateException(
                                 "selected LiteRT-LM model is not available",
                             )
@@ -843,9 +846,12 @@ class CaptureProcessor(
       *  path is unchanged; a switched bundle closes the old engine first.
       *  Null input (nothing installed) returns null — an honest
       *  missing-model state. */
-    private fun liteRtDriverOrCreate(activeFile: File?): LiteRtEngineDriver? {
+    private fun liteRtDriverOrCreate(
+        activeFile: File?,
+        preferGpu: Boolean = true,
+    ): LiteRtEngineDriver? {
         val file = activeFile ?: return null
-        return LiteRtDriverHolder.acquire(context, file)
+        return LiteRtDriverHolder.acquire(context, file, preferGpu = preferGpu)
     }
 
     /** Terminal release of the experimental engine (engine switch,
@@ -889,7 +895,7 @@ class CaptureProcessor(
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     unloadEmbeddingEngine()
-                    liteRtDriverOrCreate(activeFile)?.probe()
+                    liteRtDriverOrCreate(activeFile, preferGpu = true)?.probe()
                         ?: LiteRtProbeResult.Failure("probe failed")
                 }.getOrElse {
                     LiteRtProbeResult.Failure(it.message ?: "probe failed")
@@ -928,7 +934,7 @@ class CaptureProcessor(
         // unloads are idempotent no-ops when nothing is resident).
         unloadEmbeddingEngine()
         getTransport()?.let { runCatching { it.unloadProcessingEngine() } }
-        val driver = LiteRtDriverHolder.acquire(context, activeFile)
+        val driver = LiteRtDriverHolder.acquire(context, activeFile, preferGpu = true)
         return driver.generateStream(
             systemPrompt = systemPrompt,
             userText = userText,

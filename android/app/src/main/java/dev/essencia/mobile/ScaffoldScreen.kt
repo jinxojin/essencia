@@ -1027,6 +1027,7 @@ internal fun EssenciaScaffoldScreen(
                         onLiteRtFallbackToStable = {
                             processor.fallbackToStableEngine()
                         },
+                        onReleaseLiteRtDriver = { processor.releaseLiteRtDriver() },
                     )
                 }
             }

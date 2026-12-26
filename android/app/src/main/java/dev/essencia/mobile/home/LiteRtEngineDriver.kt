@@ -2,6 +2,7 @@ package dev.essencia.mobile.home
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Process
 import android.util.Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.BenchmarkInfo
@@ -56,11 +57,18 @@ data class LiteRtBackendAttempt(
 /** Pure fallback planning: the three-step ladder the driver walks on
  *  init. Unit-tested without any native library. */
 object LiteRtFallbackPlanner {
-    fun attempts(): List<LiteRtBackendAttempt> = listOf(
-        LiteRtBackendAttempt("GPU", LiteRtBackend.GPU, LiteRtBackend.GPU),
-        LiteRtBackendAttempt("GPU+CPU", LiteRtBackend.GPU, LiteRtBackend.CPU),
-        LiteRtBackendAttempt("CPU", LiteRtBackend.CPU, LiteRtBackend.CPU),
-    )
+    fun attempts(preferGpu: Boolean = true): List<LiteRtBackendAttempt> =
+        if (preferGpu) {
+            listOf(
+                LiteRtBackendAttempt("GPU", LiteRtBackend.GPU, LiteRtBackend.GPU),
+                LiteRtBackendAttempt("GPU+CPU", LiteRtBackend.GPU, LiteRtBackend.CPU),
+                LiteRtBackendAttempt("CPU", LiteRtBackend.CPU, LiteRtBackend.CPU),
+            )
+        } else {
+            listOf(
+                LiteRtBackendAttempt("CPU", LiteRtBackend.CPU, LiteRtBackend.CPU),
+            )
+        }
 }
 
 /** One engine init inside a rung: the MTP speculative-decoding mode
@@ -256,10 +264,21 @@ internal class LiteRtEngineDriver(
     private val modelFile: File,
     private val cacheDir: File,
     private val sessionFactory: LiteRtSessionFactory = AndroidLiteRtSessionFactory(),
+    private val preferGpu: Boolean = true,
 ) : ExternalLlmDriver {
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "essencia-litert-engine").apply { isDaemon = true }
+        Thread(
+            {
+                if (!preferGpu) {
+                    runCatching {
+                        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                    }
+                }
+                runnable.run()
+            },
+            "essencia-litert-engine",
+        ).apply { isDaemon = true }
     }
 
     // All mutation happens inside executor tasks (single thread) or
@@ -294,6 +313,11 @@ internal class LiteRtEngineDriver(
         if (closed) throw InferenceFfiException.Failure("LiteRT-LM engine is closed")
         return try {
             executor.submit<String> {
+                if (!preferGpu) {
+                    runCatching {
+                        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                    }
+                }
                 val active = ensureReady()
                 active.generate(
                     systemPrompt = systemPrompt,
@@ -480,7 +504,7 @@ internal class LiteRtEngineDriver(
         // in an already-created dir under context.cacheDir).
         cacheDir.mkdirs()
         val errors = mutableListOf<String>()
-        for (attempt in LiteRtFallbackPlanner.attempts()) {
+        for (attempt in LiteRtFallbackPlanner.attempts(preferGpu)) {
             try {
                 val created = sessionFactory.create(
                     modelPath = modelFile.absolutePath,
@@ -489,6 +513,12 @@ internal class LiteRtEngineDriver(
                 )
                 session = created
                 initialized = true
+                runCatching {
+                    Log.i(
+                        LITERT_LOG_TAG,
+                        "initialized backend=${created.backendLabel} preferGpu=$preferGpu",
+                    )
+                }
                 activeBackend = created.backendLabel
                 lastError = null
                 return created
@@ -632,10 +662,13 @@ internal fun speculativeConfigOf(mtp: Boolean): SpeculativeDecodingConfig =
         mode = if (mtp) SpeculativeDecodingMode.ON else SpeculativeDecodingMode.OFF,
     )
 
+/** CPU thread cap so background captures leave cores for the UI. */
+internal const val LITERT_CPU_THREAD_COUNT = 4
+
 /** Pure mapping: ladder backend -> SDK backend instance. */
 internal fun backendOf(backend: LiteRtBackend): Backend = when (backend) {
     LiteRtBackend.GPU -> Backend.GPU()
-    LiteRtBackend.CPU -> Backend.CPU()
+    LiteRtBackend.CPU -> Backend.CPU(threadCount = LITERT_CPU_THREAD_COUNT)
 }
 
 /** Session over a fully-initialized [Engine]: one conversation per

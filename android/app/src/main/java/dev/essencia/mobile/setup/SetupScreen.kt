@@ -104,6 +104,7 @@ fun SettingsScreen(
     // probe). The fallback notice renders scaffold-wide.
     onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit = {},
     onLiteRtFallbackToStable: () -> Unit = {},
+    onReleaseLiteRtDriver: () -> Unit = {},
     // Setup guide (ADR-0108 phase 4): Settings > About reopens the
     // first-install tour in revisit mode (scaffold-owned).
     onOpenSetupGuide: () -> Unit,
@@ -354,6 +355,7 @@ fun SettingsScreen(
                             transport = transport,
                             onProbeLiteRtEngine = onProbeLiteRtEngine,
                             onLiteRtFallbackToStable = onLiteRtFallbackToStable,
+                            onReleaseLiteRtDriver = onReleaseLiteRtDriver,
                         )
                         SetupPage.Capture -> SettingsCapturePage(
                             accessibilityOn = accessibilityOn,
