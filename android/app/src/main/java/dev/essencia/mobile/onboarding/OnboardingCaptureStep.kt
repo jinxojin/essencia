@@ -10,13 +10,9 @@ import android.os.Build
 import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -25,14 +21,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -40,10 +33,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.essencia.mobile.components.AdwBoxedList
 import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwExpanderRow
 import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaChevronToggle
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.setup.SettingsCardDescription
 import dev.essencia.mobile.setup.SettingsCardTitle
@@ -149,11 +142,11 @@ internal fun OnboardingCaptureStep() {
                             }
                         },
                     )
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                        RestrictedSettingsSection()
-                    }
                 }
+            }
+            if (!accessibilityOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                EssenciaDivider()
+                RestrictedSettingsSection()
             }
             // Official Nothing Space / Recorder free section
             // (2026-12-22 polish): Essential Key presses collide with
@@ -276,70 +269,46 @@ internal fun OnboardingCaptureStep() {
 }
 
 /** Android 13+ restricted-settings explainer: collapsed by default
- *  behind the 48dp chevron toggle (SettingsLocalAiPage DetailsToggleRow
- *  pattern); expanding reveals the note + the App info shortcut. */
+ *  inside an [AdwExpanderRow]; expanding reveals the note and the App
+ *  info shortcut. */
 @Composable
 private fun RestrictedSettingsSection() {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
-    // Whole row toggles with a 48.dp-min target (2026-12-23 polish
-    // handout); the chevron keeps its own toggle for the icon tap.
-    Row(
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .clickable { expanded = !expanded },
-        verticalAlignment = Alignment.CenterVertically,
+    AdwExpanderRow(
+        title = "Restricted settings",
+        expanded = expanded,
+        onToggle = { expanded = !expanded },
     ) {
-        Text(
-            text = "Restricted settings",
-            color = colors.textPrimary,
-            fontSize = EssenciaTypeSizes.body,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(modifier = Modifier.size(EssenciaSpacing.md))
-        EssenciaChevronToggle(
-            expanded = expanded,
-            contentDescription = if (expanded) {
-                "Hide restricted settings help"
-            } else {
-                "Show restricted settings help"
-            },
-            onToggle = { expanded = !expanded },
-            raised = true,
-        )
-    }
-    if (expanded) {
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        Text(
-            text = "Sideloaded this APK? Android shows Essencia as a " +
-                "restricted setting and greys it out. Open App info, " +
-                "enable Allow restricted settings (in the ⋮ menu or at " +
-                "the bottom of App info), then return to Accessibility " +
-                "settings.",
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.caption,
-        )
-        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-        AdwButton(
-            label = "Open Essencia App info",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Ghost,
-            onClick = {
-                try {
-                    context.startActivity(
-                        Intent(
-                            AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            "package:${context.packageName}".toUri(),
-                        ),
-                    )
-                } catch (_: ActivityNotFoundException) {
-                    // No app-details surface on this build.
-                }
-            },
-        )
+        AdwRowContainer {
+            Text(
+                text = "Sideloaded this APK? Android shows Essencia as a " +
+                    "restricted setting and greys it out. Open App info, " +
+                    "enable Allow restricted settings (in the ⋮ menu or at " +
+                    "the bottom of App info), then return to Accessibility " +
+                    "settings.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.caption,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            AdwButton(
+                label = "Open Essencia App info",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = {
+                    try {
+                        context.startActivity(
+                            Intent(
+                                AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                "package:${context.packageName}".toUri(),
+                            ),
+                        )
+                    } catch (_: ActivityNotFoundException) {
+                        // No app-details surface on this build.
+                    }
+                },
+            )
+        }
     }
 }

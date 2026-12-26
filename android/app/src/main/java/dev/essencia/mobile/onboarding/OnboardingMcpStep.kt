@@ -1,10 +1,7 @@
 package dev.essencia.mobile.onboarding
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -14,22 +11,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import dev.essencia.mobile.components.AdwBoxedList
 import dev.essencia.mobile.components.AdwRowContainer
+import dev.essencia.mobile.components.AdwSegmentedRow
+import dev.essencia.mobile.components.AdwStatusChip
+import dev.essencia.mobile.components.AdwSwitchRow
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaDivider
-import dev.essencia.mobile.components.EssenciaStatusChip
-import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.localapi.LocalApiBindMode
-import dev.essencia.mobile.localapi.LocalApiBindModePicker
 import dev.essencia.mobile.localapi.LocalApiEndpointSection
 import dev.essencia.mobile.localapi.LocalApiLanMutableWarningEffect
 import dev.essencia.mobile.localapi.LocalApiLiveStatusLine
-import dev.essencia.mobile.localapi.LocalApiPermissionsSection
 import dev.essencia.mobile.localapi.LocalApiRules
 import dev.essencia.mobile.localapi.LocalApiStateHolder
 import dev.essencia.mobile.localapi.LocalApiStore
@@ -222,83 +217,88 @@ internal fun OnboardingMcpStep(
         // the connection that unlocked the box stays visible while
         // scopes are picked.
         AdwBoxedList {
-            AdwRowContainer {
-                val client = status.lastConnectedClient
-                if (client != null) {
-                    EssenciaStatusChip(
+            val client = status.lastConnectedClient
+            if (client != null) {
+                AdwRowContainer {
+                    AdwStatusChip(
                         label = "CLIENT: ${client.clientName} · ${client.surface}",
+                        active = true,
                     )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    EssenciaDivider()
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 }
-                LocalApiPermissionsSection(
-                    writeEnabled = scopeWrite,
-                    updateEnabled = scopeUpdate,
-                    deleteEnabled = scopeDelete,
-                    enabled = !status.starting,
-                    onWriteChange = { checked ->
-                        setScope(write = checked, update = scopeUpdate, delete = scopeDelete)
-                    },
-                    onUpdateChange = { checked ->
-                        setScope(write = scopeWrite, update = checked, delete = scopeDelete)
-                    },
-                    onDeleteChange = { checked ->
-                        setScope(write = scopeWrite, update = scopeUpdate, delete = checked)
-                    },
-                )
+                EssenciaDivider()
             }
+            AdwSwitchRow(
+                title = "Write",
+                subtitle = "Create captures, tasks, and collections.",
+                checked = scopeWrite,
+                enabled = !status.starting,
+                onCheckedChange = { checked ->
+                    setScope(write = checked, update = scopeUpdate, delete = scopeDelete)
+                },
+            )
+            EssenciaDivider()
+            AdwSwitchRow(
+                title = "Update",
+                subtitle = "Edit items, rename collections, restore from Trash.",
+                checked = scopeUpdate,
+                enabled = !status.starting,
+                onCheckedChange = { checked ->
+                    setScope(write = scopeWrite, update = checked, delete = scopeDelete)
+                },
+            )
+            EssenciaDivider()
+            AdwSwitchRow(
+                title = "Delete",
+                subtitle = "Trash captures; delete tasks and collections.",
+                checked = scopeDelete,
+                enabled = !status.starting,
+                onCheckedChange = { checked ->
+                    setScope(write = scopeWrite, update = scopeUpdate, delete = checked)
+                },
+            )
         }
     } else {
         AdwBoxedList {
-            AdwRowContainer {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Run read-only server",
-                            color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.body,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "Run as a foreground service with a Stop " +
-                                "action. The server never starts automatically.",
-                            color = colors.textSecondary,
-                            fontSize = EssenciaTypeSizes.small,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(EssenciaSpacing.md))
-                    EssenciaSwitch(
-                        checked = status.running || status.starting,
-                        enabled = !status.starting,
-                        contentDescription = "Run read-only server",
-                        onCheckedChange = { enabled ->
-                            if (enabled) startServer() else stopServer()
-                        },
-                    )
-                }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            AdwSwitchRow(
+                title = "Run read-only server",
+                subtitle = "Run as a foreground service with a Stop " +
+                    "action. The server never starts automatically.",
+                checked = status.running || status.starting,
+                enabled = !status.starting,
+                onCheckedChange = { enabled ->
+                    if (enabled) startServer() else stopServer()
+                },
+            )
+            EssenciaDivider()
+            AdwSegmentedRow(
+                title = "Reach",
+                subtitle = if (isLan) {
+                    "Trusted Wi-Fi or Tailscale only."
+                } else {
+                    "This phone only. PC: adb forward tcp:${settings.port} tcp:${settings.port}"
+                },
+                options = listOf("Loopback", "LAN / Tailscale"),
+                selectedIndex = if (isLan) 1 else 0,
+                onSelect = { idx ->
+                    setBindMode(if (idx == 1) LocalApiBindMode.LAN else LocalApiBindMode.LOOPBACK)
+                },
+            )
+            // The Stopped line was removed 2026-12-23 (maintainer
+            // request); errors and Starting… stay, and the divider only
+            // renders when one of them has something to say.
+            if (status.error != null || status.starting) {
                 EssenciaDivider()
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                LocalApiBindModePicker(
-                    bindMode = bindMode,
-                    port = settings.port,
-                    onSelect = ::setBindMode,
-                )
-                // The Stopped line was removed 2026-12-23 (maintainer
-                // request); errors and Starting… stay, and the divider only
-                // renders when one of them has something to say.
-                if (status.error != null || status.starting) {
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    EssenciaDivider()
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                AdwRowContainer {
                     LocalApiLiveStatusLine(status)
                 }
-                val client = status.lastConnectedClient
-                if (client != null) {
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    EssenciaStatusChip(
+            }
+            val client = status.lastConnectedClient
+            if (client != null) {
+                EssenciaDivider()
+                AdwRowContainer {
+                    AdwStatusChip(
                         label = "CLIENT: ${client.clientName} · ${client.surface}",
+                        active = true,
                     )
                 }
             }

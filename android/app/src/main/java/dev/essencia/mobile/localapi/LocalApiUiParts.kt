@@ -39,11 +39,7 @@ import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaDivider
-import dev.essencia.mobile.components.EssenciaPill
-import dev.essencia.mobile.components.EssenciaPillRow
 import dev.essencia.mobile.setup.SettingsMonoPanel
-import dev.essencia.mobile.setup.SettingsSwitchSection
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -164,40 +160,6 @@ internal fun stopLocalApiService(context: Context, status: LocalApiUiStatus) {
     }
 }
 
-/** Loopback/LAN bind pills plus the STE100 reach helper text. */
-@Composable
-internal fun LocalApiBindModePicker(
-    bindMode: LocalApiBindMode,
-    port: Int,
-    onSelect: (LocalApiBindMode) -> Unit,
-) {
-    val colors = EssenciaTheme.colors
-    EssenciaPillRow {
-        EssenciaPill(
-            label = "Loopback",
-            selected = bindMode == LocalApiBindMode.LOOPBACK,
-            modifier = Modifier.weight(1f),
-            onClick = { onSelect(LocalApiBindMode.LOOPBACK) },
-        )
-        EssenciaPill(
-            label = "LAN / Tailscale",
-            selected = bindMode == LocalApiBindMode.LAN,
-            modifier = Modifier.weight(1f),
-            onClick = { onSelect(LocalApiBindMode.LAN) },
-        )
-    }
-    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-    Text(
-        text = if (bindMode == LocalApiBindMode.LOOPBACK) {
-            "This phone only. PC: adb forward tcp:$port tcp:$port"
-        } else {
-            "Trusted Wi-Fi or Tailscale only."
-        },
-        color = colors.textSecondary,
-        fontSize = EssenciaTypeSizes.small,
-    )
-}
-
 /** Live service readout: error banner (dismiss clears the error) or
  *  Starting…. The Stopped line was removed 2026-12-23 (maintainer
  *  request) — the Settings Overview readout carries the stopped
@@ -300,57 +262,5 @@ internal fun copyLocalApiTokenSensitive(context: Context, token: String) {
         context,
         if (copied) "Token copied" else "Token not copied",
         showCopy = false,
-    )
-}
-
-/** ADR-0106 Write/Update/Delete scope toggles with the STE100
- *  descriptions shared by Settings and Onboarding. */
-@Composable
-internal fun LocalApiPermissionsSection(
-    writeEnabled: Boolean,
-    updateEnabled: Boolean,
-    deleteEnabled: Boolean,
-    enabled: Boolean,
-    onWriteChange: (Boolean) -> Unit,
-    onUpdateChange: (Boolean) -> Unit,
-    onDeleteChange: (Boolean) -> Unit,
-) {
-    val colors = EssenciaTheme.colors
-    Text(
-        text = "Permissions",
-        color = colors.textPrimary,
-        fontSize = EssenciaTypeSizes.body,
-        fontWeight = FontWeight.SemiBold,
-    )
-    // The enabled-scope summary line was removed 2026-12-23
-    // (maintainer request): the Settings Overview readout already
-    // carries the committed scope set.
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    SettingsSwitchSection(
-        title = "Write",
-        description = "Create captures, tasks, and collections.",
-        checked = writeEnabled,
-        enabled = enabled,
-        onCheckedChange = onWriteChange,
-    )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EssenciaDivider()
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    SettingsSwitchSection(
-        title = "Update",
-        description = "Edit items, rename collections, restore from Trash.",
-        checked = updateEnabled,
-        enabled = enabled,
-        onCheckedChange = onUpdateChange,
-    )
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    EssenciaDivider()
-    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-    SettingsSwitchSection(
-        title = "Delete",
-        description = "Trash captures; delete tasks and collections.",
-        checked = deleteEnabled,
-        enabled = enabled,
-        onCheckedChange = onDeleteChange,
     )
 }
