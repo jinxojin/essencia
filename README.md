@@ -34,13 +34,23 @@
 
 > Independent open-source app inspired by Nothing OS. Nothing Technology Ltd does not endorse, sponsor, or build Essencia.
 
+## Demo
+
+<p align="center">
+  <a href="https://github.com/jinxojin/essencia/releases/download/v0.7.0/essencia-demo-16x9.mp4">
+    <img src="docs/assets/demo-poster.png" width="100%" alt="Essencia 32-second demo video (1080p 60fps MP4)">
+  </a>
+  <br>
+  <sub><a href="https://github.com/jinxojin/essencia/releases/download/v0.7.0/essencia-demo-16x9.mp4">Open or download the 32-second 1080p 60fps demo video (MP4, 3.7 MB)</a></sub>
+</p>
+
 ## Screenshots
 
 Four core screens. Every capture stays on your phone.
 
 | Composer | For You | Ask Vault | Local Models |
 | :---: | :---: | :---: | :---: |
-| <img src="docs/assets/screen-composer.png" width="25%" alt="Capture composer with screenshot and text"> | <img src="docs/assets/screen-foryou.png" width="25%" alt="For You task list with Today and Upcoming tasks"> | <img src="docs/assets/screen-ask.png" width="25%" alt="Ask Vault answer with numbered source citations"> | <img src="docs/assets/screen-models.png" width="25%" alt="Local Models settings with semantic search status"> |
+| <img src="docs/assets/screen-composer.png" width="100%" alt="Capture composer with screenshot and text"> | <img src="docs/assets/screen-foryou.png" width="100%" alt="For You task list with Today and Upcoming tasks"> | <img src="docs/assets/screen-ask.png" width="100%" alt="Ask Vault answer with numbered source citations"> | <img src="docs/assets/screen-models.png" width="100%" alt="Local Models settings with semantic search status"> |
 
 ---
 
