@@ -1,0 +1,7 @@
+Essencia v0.7.1
+
+- LiteRT-LM defaults captures to 4-thread CPU while keeping GPU for Ask Vault, with an opt-in toggle in Local AI settings.
+- Manual sync now refreshes the UI and dials all paired peers.
+- Fixed sheet pill contrast and the Engine Configuration Reset button.
+- Migrated Onboarding MCP and restricted-settings steps to Adw primitives.
+- Completed codebase cleanup, module splits, and refreshed docs and Dark mode screenshots.

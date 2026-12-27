@@ -4,6 +4,24 @@ All notable changes to Essencia Mobile are documented here. Entries match the an
 
 ## [Unreleased]
 
+## [v0.7.1] — 2026-12-27
+
+### Features
+- LiteRT-LM CPU/GPU backend routing (`a468f71`): captures default to 4-thread CPU while Ask Vault keeps GPU acceleration, with an opt-in toggle in Local AI settings (`EngineConfig`, `LiteRtEngineDriver`, `LiteRtDriverHolder`, `CaptureProcessor`, `SettingsLocalAiPage`). Covered by `LiteRtEngineDriverTest` and `EngineConfigTest`.
+- Onboarding Adw migration (`c0764ed`): migrated the MCP step (`OnboardingMcpStep`) and restricted-settings expander (`OnboardingCaptureStep`) to Adw primitives, removing superseded helpers from `LocalApiUiParts`.
+
+### Bug Fixes
+- Manual sync and peer dialing (`ebd190f`): manual sync now refreshes the UI immediately and dials all paired peers (`SyncService`, `AutoSync`, `BackgroundSyncJobService`, `ScaffoldScreen`, `AutoSyncTest`).
+- Sheet pill contrast (`ebd190f`): improved contrast for pill controls in sheets (`Controls`, `CaptureInspector`, `TaskDueSheet`).
+- `EngineConfigurationSection` Reset fix (`d676e13`): Reset now evaluates `hasCustomTuning` and applies `resetTuningFields` so it only resets tuning parameters instead of overwriting unrelated `EngineConfig` fields (`EngineConfigurationResetTest`).
+
+### Refactors
+- Tier 1–3 cleanup and module splits (`d676e13`): removed unused code and split oversized modules across Kotlin (`ScaffoldAskVaultTab`, `ComposerCropGeometry`, `AndroidLiteRtSession`, `LiteRtContracts`, `ShareCardRenderer`, `ShareExportModel`, `SharePdfRenderer`, `SettingsLocalAiEngineCheck`, `SettingsLocalAiFilesGroup`) and Rust (`store_tests.rs`, `engine_tests.rs`, `backup_tests.rs`, `pipeline_tests.rs`, `transport_tests.rs`, `mcp_schema.rs`), and bumped `kotlinx-coroutines-android` to `1.11.0`.
+
+### Build, CI & Docs
+- IzzyOnDroid and Fastlane prep (`a468f71`, `ebd190f`): added Fastlane app icon, `10700.txt` changelog, and phone screenshots (`1.png`–`5.png`), updated `docs/DISTRIBUTION.md` and `android/app/lint.xml`, and added `scripts/device-e2e.py`.
+- README demo and Dark mode screenshots (`81fdef7`, `2c44f0c`, `82b471f`): fixed screenshot table sizing, embedded the demo poster and inline playable demo video, and switched Ask Vault, Local Models, and Essential Key screenshots to Dark mode.
+
 ## [v0.7.0] — 2026-12-26
 
 ### Features
