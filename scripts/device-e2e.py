@@ -43,8 +43,8 @@ from typing import Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PKG = "dev.essencia.mobile.debug"
-DEFAULT_SUITES = "smoke,ui,mcp,backup"
-ALL_SUITES = ("smoke", "ui", "mcp", "backup", "sync")
+DEFAULT_SUITES = "smoke,ui,capture,ask-vault,mcp,backup"
+ALL_SUITES = ("smoke", "ui", "capture", "ask-vault", "mcp", "backup", "sync")
 ACCESSIBILITY_COMPONENT = "{pkg}/dev.essencia.mobile.essentialkey.EssentialKeyService"
 BACKUP_DIR_NAME = "_e2e_backup"
 SECRET_PATTERNS = (
@@ -318,11 +318,69 @@ class UiDriver:
         )
 
     def go_back_to_settings_root(self, max_backs: int = 3) -> bool:
+        if self._on_settings_root():
+            return True
         for _ in range(max_backs):
             self.back(wait_s=0.6)
             if self._on_settings_root():
                 return True
         return False
+
+    def input_text(self, text: str, wait_s: float = 0.4) -> None:
+        """Type text safely via adb shell input text (escapes spaces and shell chars)."""
+        escaped = (
+            text.replace("%", "\\%")
+            .replace(" ", "%s")
+            .replace("&", "\\&")
+            .replace("?", "\\?")
+            .replace("'", "\\'")
+            .replace('"', '\\"')
+            .replace("(", "\\(")
+            .replace(")", "\\)")
+            .replace(";", "\\;")
+            .replace("<", "\\<")
+            .replace(">", "\\>")
+            .replace("|", "\\|")
+        )
+        self.adb.shell(f"input text {escaped}")
+        if wait_s > 0:
+            time.sleep(wait_s)
+
+    def tap_send_button(self, wait_s: float = 0.8) -> bool:
+        """Tap the Send button in the Search/Ask Vault dock."""
+        _, screen_h = self.screen_size
+        dock_y = int(screen_h * 0.72)
+        nodes = self.dump_nodes()
+        btn = self.find(desc="Send", contains=True, nodes=nodes, min_y=dock_y) or self.find(
+            text="Send", contains=False, nodes=nodes, min_y=dock_y
+        )
+        if btn is not None:
+            self.tap_node(btn, wait_s=wait_s)
+            return True
+        # Fallback: rightmost narrow control in the bottom dock row.
+        screen_w, _ = self.screen_size
+        candidates = [
+            n
+            for n in nodes
+            if n.bounds[1] >= dock_y
+            and n.bounds[2] >= int(screen_w * 0.82)
+            and (n.bounds[2] - n.bounds[0]) <= int(screen_w * 0.22)
+        ]
+        if candidates:
+            target = max(candidates, key=lambda n: n.bounds[2])
+            self.tap_node(target, wait_s=wait_s)
+            return True
+        return False
+
+    def ensure_on_home(self, activity: str) -> bool:
+        """Bring the app to foreground and ensure the bottom navigation bar is visible."""
+        self.adb.shell(f"am start -n {activity}", check=False)
+        self.wait_for(text="For You", desc="For You", contains=True, timeout_s=4.0)
+        if self.exit_search_to_bottom_bar(max_attempts=3):
+            return True
+        self.adb.shell(f"am start -S -n {activity}", check=False)
+        self.wait_for(text="For You", desc="For You", contains=True, timeout_s=5.0)
+        return self.exit_search_to_bottom_bar(max_attempts=2)
 
     def exit_search_to_bottom_bar(self, max_attempts: int = 3) -> bool:
         """Dismiss IME / exit Search dock until the main bottom navigation bar returns."""
@@ -542,12 +600,9 @@ def _check_settings_page(
 
 def run_ui_suite(adb: Adb, ui: UiDriver, pkg: str, recorder: Recorder) -> None:
     activity = resolve_activity(adb, pkg)
-    adb.shell(f"am start -n {activity}", check=False)
-    ui.wait_for(text="For You", desc="For You", contains=True, timeout_s=5.0)
-    # Wait briefly if the app was resuming from a previous test/smoke run.
-    if not ui.exit_search_to_bottom_bar(max_attempts=2):
-        adb.shell(f"am start -S -n {activity}", check=False)
-        ui.wait_for(text="For You", desc="For You", contains=True, timeout_s=5.0)
+    if not ui.ensure_on_home(activity):
+        recorder.add("ui", "home-entry", "fail", "bottom navigation bar not visible after launch")
+        return
 
     for tab in ("For You", "Library", "Search"):
         tapped = ui.tap_nav_tab(tab, wait_s=0.7)
@@ -599,12 +654,46 @@ def run_ui_suite(adb: Adb, ui: UiDriver, pkg: str, recorder: Recorder) -> None:
         row_label="Capture",
         expected_markers=("Single press", "Press and hold", "Double press", "Triple press"),
     )
+    if ui.scroll_and_tap("Local Models", max_swipes=3, wait_s=0.7):
+        lm_found = ui.has_any(("Text / Vision", "Engine check", "Details"))
+        recorder.add(
+            "ui",
+            "settings-local-models",
+            "pass" if lm_found else "fail",
+            f"found: {', '.join(lm_found) or 'none'}",
+        )
+        if ui.scroll_and_tap("Details", max_swipes=2, wait_s=0.6):
+            det_found = ui.has_any(("Use GPU for captures", "Reset to defaults", "Backend", "Threads", "Context"))
+            recorder.add(
+                "ui",
+                "settings-local-models-details",
+                "pass" if det_found else "skip",
+                f"details: {', '.join(det_found) or 'none visible'}",
+            )
+        ui.go_back_to_settings_root(max_backs=3)
+    else:
+        recorder.add("ui", "settings-local-models", "fail", "Local Models row not found in Settings")
+
     _check_settings_page(
         ui,
         recorder,
-        check_name="settings-local-models",
-        row_label="Local Models",
-        expected_markers=("Text / Vision", "Engine check", "Details"),
+        check_name="settings-local-api",
+        row_label="Local API",
+        expected_markers=("Local MCP server", "Reach", "Overview"),
+    )
+    _check_settings_page(
+        ui,
+        recorder,
+        check_name="settings-sync",
+        row_label="Sync",
+        expected_markers=("This device", "Paired", "Pair", "No paired devices"),
+    )
+    _check_settings_page(
+        ui,
+        recorder,
+        check_name="settings-storage",
+        row_label="Storage",
+        expected_markers=("Export backup", "Import backup", "Trash"),
     )
     _check_settings_page(
         ui,
@@ -615,6 +704,156 @@ def run_ui_suite(adb: Adb, ui: UiDriver, pkg: str, recorder: Recorder) -> None:
     )
 
     ui.tap_nav_tab("For You", wait_s=0.5)
+
+
+def run_capture_suite(adb: Adb, ui: UiDriver, pkg: str, recorder: Recorder) -> None:
+    """Inject a text capture via ACTION_SEND, verify it persists in Library, inspect, and trash."""
+    probe_text = "E2E Probe: Buy train tickets before Friday 5pm"
+    activity = resolve_activity(adb, pkg)
+    adb.run("logcat", "-c", check=False)
+
+    send_res = adb.run(
+        "shell",
+        f"am start -a android.intent.action.SEND -t text/plain "
+        f"--es android.intent.extra.TEXT '{probe_text}' "
+        f"-n {pkg}/dev.essencia.mobile.EssenciaActivity",
+        check=False,
+    )
+    if send_res.returncode != 0:
+        recorder.add("capture", "action-send", "fail", f"am start SEND failed: {send_res.stderr.strip()}")
+        return
+    recorder.add("capture", "action-send", "pass", "dispatched ACTION_SEND text/plain probe")
+
+    time.sleep(2.5)
+    ui.ensure_on_home(activity)
+    if not ui.tap_nav_tab("Library", wait_s=0.8):
+        recorder.add("capture", "library-visible", "fail", "Library tab not found")
+        return
+
+    found_node = ui.wait_for(text="E2E Probe", contains=True, timeout_s=15.0, poll_s=0.8) or ui.wait_for(
+        text="train tickets", contains=True, timeout_s=5.0, poll_s=0.8
+    )
+    if found_node is None:
+        recorder.add("capture", "library-visible", "fail", "injected capture did not appear in Library within 20s")
+        return
+    recorder.add("capture", "library-visible", "pass", f"found capture node '{found_node.text[:48]}'")
+
+    # Wait briefly for background processing (CPU-default for LiteRT-LM) and check logcat.
+    time.sleep(4.0)
+    logcat = adb.run("logcat", "-d", "-v", "brief", check=False).stdout
+    fatals = sum(
+        1
+        for line in logcat.splitlines()
+        if re.search(rf"FATAL EXCEPTION|AndroidRuntime: |ANR in {re.escape(pkg)}", line)
+    )
+    backend_note = "no LiteRT log"
+    if "EssenciaLiteRt" in logcat:
+        if re.search(r"EssenciaLiteRt.*CPU", logcat):
+            backend_note = "LiteRT CPU backend logged"
+        elif re.search(r"EssenciaLiteRt.*GPU", logcat):
+            backend_note = "LiteRT GPU backend logged"
+        else:
+            backend_note = "EssenciaLiteRt activity logged"
+    recorder.add(
+        "capture",
+        "processing-health",
+        "pass" if fatals == 0 else "fail",
+        f"fatals={fatals}, {backend_note}",
+    )
+
+    ui.tap_node(found_node, wait_s=0.8)
+    inspector_markers = ui.has_any(("Trash", "Move to Trash", "Delete", "Share", "Tags", "Edit", "Tasks"))
+    recorder.add(
+        "capture",
+        "inspector-open",
+        "pass" if inspector_markers else "fail",
+        f"inspector markers: {', '.join(inspector_markers) or 'none'}",
+    )
+
+    trashed = ui.tap(desc="Trash", contains=True, wait_s=0.7) or ui.tap(
+        text="Move to Trash", contains=True, wait_s=0.7
+    ) or ui.tap(text="Trash", contains=False, wait_s=0.7)
+    if trashed:
+        # Handle optional confirmation dialog.
+        ui.tap(text="Move to Trash", contains=True, wait_s=0.6) or ui.tap(text="Confirm", contains=True, wait_s=0.6)
+        recorder.add("capture", "trash-probe", "pass", "moved E2E probe capture to Trash")
+    else:
+        recorder.add("capture", "trash-probe", "skip", "Trash action not matched in inspector (vault restore cleans up)")
+
+    ui.ensure_on_home(activity)
+
+
+def run_ask_vault_suite(adb: Adb, ui: UiDriver, pkg: str, recorder: Recorder) -> None:
+    """Open Search -> Ask Vault, send a query, wait for a grounded answer, and check logcat."""
+    activity = resolve_activity(adb, pkg)
+    adb.run("logcat", "-c", check=False)
+    if not ui.ensure_on_home(activity):
+        recorder.add("ask-vault", "home-entry", "fail", "bottom navigation bar not visible")
+        return
+
+    if not ui.tap_nav_tab("Search", wait_s=0.8):
+        recorder.add("ask-vault", "search-tab", "fail", "Search tab not found")
+        return
+
+    if not (
+        ui.tap(text="Ask Vault", desc="Ask Vault", contains=False, wait_s=0.7)
+        or ui.tap(text="Ask Vault", desc="Ask Vault", contains=True, wait_s=0.7)
+    ):
+        recorder.add("ask-vault", "capsule-toggle", "fail", "Ask Vault capsule button not found")
+        ui.exit_search_to_bottom_bar(max_attempts=3)
+        return
+
+    field = ui.wait_for(text="Ask your vault", contains=True, timeout_s=3.0)
+    if field is None:
+        recorder.add("ask-vault", "input-field", "fail", "Ask your vault input field not found")
+        ui.exit_search_to_bottom_bar(max_attempts=3)
+        return
+
+    ui.tap_node(field, wait_s=0.5)
+    ui.input_text("What do I have to do?", wait_s=0.5)
+    sent = ui.tap_send_button(wait_s=1.0)
+    if not sent:
+        adb.shell("input keyevent KEYCODE_ENTER", check=False)
+        time.sleep(1.0)
+    recorder.add("ask-vault", "query-sent", "pass" if sent else "skip", "tapped Send" if sent else "fallback KEYCODE_ENTER")
+
+    # Wait up to 45s for answer or "no model" prompt.
+    deadline = time.monotonic() + 45.0
+    outcome = "timeout"
+    detail = "no answer markers within 45s"
+    while time.monotonic() < deadline:
+        nodes = ui.dump_nodes()
+        if ui.has_any(("No model", "Download a model", "Model required"), nodes=nodes):
+            outcome = "skip"
+            detail = "no on-device model active for Ask Vault"
+            break
+        hits = ui.has_any(("Sources", "[1]", "[T1]"), nodes=nodes)
+        if hits:
+            outcome = "pass"
+            detail = f"grounded answer markers: {', '.join(hits)}"
+            break
+        time.sleep(1.5)
+
+    recorder.add("ask-vault", "answer", outcome, detail)
+
+    logcat = adb.run("logcat", "-d", "-v", "brief", check=False).stdout
+    fatals = sum(
+        1
+        for line in logcat.splitlines()
+        if re.search(rf"FATAL EXCEPTION|AndroidRuntime: |ANR in {re.escape(pkg)}", line)
+    )
+    accel_note = ""
+    if "libLiteRtClGlAccelerator" in logcat or re.search(r"EssenciaLiteRt.*GPU", logcat):
+        accel_note = ", GPU backend active"
+    elif "EssenciaLiteRt" in logcat:
+        accel_note = ", LiteRT logged"
+    recorder.add(
+        "ask-vault",
+        "health",
+        "pass" if fatals == 0 else "fail",
+        f"fatals={fatals}{accel_note}",
+    )
+    ui.exit_search_to_bottom_bar(max_attempts=3)
 
 
 def _read_local_api_config(adb: Adb, pkg: str) -> tuple[Optional[int], Optional[str]]:
@@ -660,14 +899,65 @@ def _http_json(
         return err.code, parsed
 
 
-def run_mcp_suite(adb: Adb, pkg: str, recorder: Recorder) -> None:
+def _ensure_local_api_via_ui(
+    adb: Adb, ui: UiDriver, pkg: str
+) -> tuple[Optional[int], Optional[str], bool]:
+    """Open Settings > Local API, ensure server & token exist, return (port, token, started_by_us).
+
+    Bearer token is kept strictly in memory and never logged or printed.
+    """
+    activity = resolve_activity(adb, pkg)
+    if not ui.ensure_on_home(activity):
+        return None, None, False
+    if not ui.tap_nav_tab("Settings", wait_s=0.7):
+        return None, None, False
+    if not ui.scroll_and_tap("Local API", max_swipes=3, wait_s=0.8):
+        return None, None, False
+
+    started_by_us = False
+    nodes = ui.dump_nodes()
+    overview_text = "\n".join(n.text for n in nodes if "Server" in n.text or "Address" in n.text)
+    if "listening" not in overview_text.lower():
+        if ui.tap(text="Local MCP server", contains=True, wait_s=1.0):
+            started_by_us = True
+            for _ in range(8):
+                nodes = ui.dump_nodes()
+                overview_text = "\n".join(n.text for n in nodes if "Server" in n.text or "Address" in n.text)
+                if "listening" in overview_text.lower():
+                    break
+                time.sleep(0.7)
+
+    port_match = re.search(r"Address\s+[^:\s]+:(\d+)", overview_text)
+    port = int(port_match.group(1)) if port_match else 8787
+
+    if ui.find(text="Generate token", contains=False, nodes=nodes) is not None:
+        ui.tap(text="Generate token", contains=False, wait_s=0.8)
+        nodes = ui.dump_nodes()
+    if ui.find(text="Reveal", contains=False, nodes=nodes) is not None:
+        ui.tap(text="Reveal", contains=False, wait_s=0.6)
+        nodes = ui.dump_nodes()
+
+    token: Optional[str] = None
+    token_re = re.compile(r"^[A-Za-z0-9._\-]{24,}$")
+    for n in nodes:
+        candidate = n.text.strip()
+        if token_re.match(candidate) and not candidate.startswith("http") and "••••" not in candidate:
+            token = candidate
+            break
+    return port, token, started_by_us
+
+
+def run_mcp_suite(adb: Adb, ui: UiDriver, pkg: str, recorder: Recorder) -> None:
     port, token = _read_local_api_config(adb, pkg)
+    started_by_us = False
+    if not port or not token:
+        port, token, started_by_us = _ensure_local_api_via_ui(adb, ui, pkg)
     if not port or not token:
         recorder.add(
             "mcp",
             "local-api-config",
             "skip",
-            "Local API config/token absent in shared_prefs; enable Settings > Local API to run live MCP checks",
+            "could not read Local API port/token from shared_prefs or UI",
         )
         return
 
@@ -678,8 +968,19 @@ def run_mcp_suite(adb: Adb, pkg: str, recorder: Recorder) -> None:
         try:
             status, _ = _http_json(f"{base}/v1/health", timeout=5)
         except OSError:
-            recorder.add("mcp", "health", "skip", "Local API server is stopped (start it in Settings > Local API)")
-            return
+            if not started_by_us:
+                ui_port, ui_token, started_by_us = _ensure_local_api_via_ui(adb, ui, pkg)
+                if ui_port and ui_port != port:
+                    adb.run("forward", "--remove", f"tcp:{local_port}", check=False)
+                    port = ui_port
+                    adb.run("forward", f"tcp:{local_port}", f"tcp:{port}", check=True)
+                if ui_token:
+                    token = ui_token
+            try:
+                status, _ = _http_json(f"{base}/v1/health", timeout=5)
+            except OSError:
+                recorder.add("mcp", "health", "skip", "Local API server is stopped (could not start via UI)")
+                return
         recorder.add("mcp", "health", "pass" if status == 200 else "fail", f"GET /v1/health -> HTTP {status}")
 
         unauth_status, _ = _http_json(f"{base}/v1/stats")
@@ -730,18 +1031,26 @@ def run_mcp_suite(adb: Adb, pkg: str, recorder: Recorder) -> None:
             f"HTTP {list_status}, {len(tool_names)} tool(s)",
         )
 
-        read_status, _ = _http_json(
-            f"{base}/mcp",
-            method="POST",
-            token=token,
-            payload={
-                "jsonrpc": "2.0",
-                "id": 3,
-                "method": "tools/call",
-                "params": {"name": "list_captures", "arguments": {}},
-            },
-        )
-        recorder.add("mcp", "read-tool", "pass" if read_status == 200 else "fail", f"list_captures -> HTTP {read_status}")
+        for idx, (tool_name, tool_args) in enumerate(
+            (
+                ("list_captures", {}),
+                ("search_captures", {"query": "test"}),
+                ("list_tasks", {}),
+            ),
+            start=3,
+        ):
+            r_status, _ = _http_json(
+                f"{base}/mcp",
+                method="POST",
+                token=token,
+                payload={
+                    "jsonrpc": "2.0",
+                    "id": idx,
+                    "method": "tools/call",
+                    "params": {"name": tool_name, "arguments": tool_args},
+                },
+            )
+            recorder.add("mcp", f"tool-{tool_name}", "pass" if r_status == 200 else "fail", f"{tool_name} -> HTTP {r_status}")
 
         if "create_capture" not in tool_names:
             write_status, write_body = _http_json(
@@ -750,7 +1059,7 @@ def run_mcp_suite(adb: Adb, pkg: str, recorder: Recorder) -> None:
                 token=token,
                 payload={
                     "jsonrpc": "2.0",
-                    "id": 4,
+                    "id": 10,
                     "method": "tools/call",
                     "params": {"name": "create_capture", "arguments": {"body": "e2e denial probe"}},
                 },
@@ -758,9 +1067,24 @@ def run_mcp_suite(adb: Adb, pkg: str, recorder: Recorder) -> None:
             denied = write_status in (403, 404) or bool(write_body.get("result", {}).get("isError")) or "error" in write_body
             recorder.add("mcp", "write-scope-denied", "pass" if denied else "fail", f"create_capture -> HTTP {write_status}")
         else:
-            recorder.add("mcp", "write-scope-denied", "skip", "write scope currently enabled on device")
+            c_status, c_body = _http_json(
+                f"{base}/mcp",
+                method="POST",
+                token=token,
+                payload={
+                    "jsonrpc": "2.0",
+                    "id": 10,
+                    "method": "tools/call",
+                    "params": {"name": "create_capture", "arguments": {"body": "e2e mcp roundtrip"}},
+                },
+            )
+            created_ok = c_status == 200 and not bool(c_body.get("result", {}).get("isError"))
+            recorder.add("mcp", "write-roundtrip-create", "pass" if created_ok else "fail", f"create_capture -> HTTP {c_status}")
     finally:
-        adb.run("forward", f"--remove", f"tcp:{local_port}", check=False)
+        adb.run("forward", "--remove", f"tcp:{local_port}", check=False)
+        if started_by_us:
+            ui.tap(text="Local MCP server", contains=True, wait_s=0.5)
+            ui.go_back_to_settings_root(max_backs=2)
 
 
 def verify_backup_dir(backup_dir: Path) -> tuple[bool, str]:
@@ -933,8 +1257,12 @@ def main(argv: Optional[list[str]] = None) -> int:
             run_smoke_suite(adb, ui, args.pkg, recorder)
         if "ui" in suites:
             run_ui_suite(adb, ui, args.pkg, recorder)
+        if "capture" in suites:
+            run_capture_suite(adb, ui, args.pkg, recorder)
+        if "ask-vault" in suites:
+            run_ask_vault_suite(adb, ui, args.pkg, recorder)
         if "mcp" in suites:
-            run_mcp_suite(adb, args.pkg, recorder)
+            run_mcp_suite(adb, ui, args.pkg, recorder)
         if "backup" in suites:
             run_backup_suite(args.desktop_backup_dir, recorder)
         if "sync" in suites:
