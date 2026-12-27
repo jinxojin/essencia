@@ -106,6 +106,8 @@ def run_cmd(
         args,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
         check=check,
         env=env,
@@ -150,6 +152,19 @@ class UiDriver:
 
     def __init__(self, adb: Adb) -> None:
         self.adb = adb
+        self._screen_size: Optional[tuple[int, int]] = None
+
+    @property
+    def screen_size(self) -> tuple[int, int]:
+        if self._screen_size is None:
+            raw = self.adb.shell("wm size", check=False)
+            matches = re.findall(r"(\d+)x(\d+)", raw)
+            if matches:
+                w, h = matches[-1]
+                self._screen_size = (int(w), int(h))
+            else:
+                self._screen_size = (1080, 2400)
+        return self._screen_size
 
     def dump_nodes(self) -> list[UiNode]:
         raw = self.adb.exec_out("uiautomator dump /dev/tty", timeout=30)
@@ -179,22 +194,66 @@ class UiDriver:
             )
         return nodes
 
+    @staticmethod
+    def _matches(
+        node: UiNode,
+        *,
+        text: Optional[str] = None,
+        desc: Optional[str] = None,
+        contains: bool = False,
+    ) -> bool:
+        if text is not None:
+            needle = text.lower()
+            hay = node.text.lower()
+            if (needle in hay) if contains else (hay == needle):
+                return True
+        if desc is not None:
+            needle = desc.lower()
+            hay = node.desc.lower()
+            if (needle in hay) if contains else (hay == needle):
+                return True
+        return False
+
     def find(
         self,
         *,
         text: Optional[str] = None,
         desc: Optional[str] = None,
         contains: bool = False,
+        nodes: Optional[list[UiNode]] = None,
+        min_y: int = 0,
     ) -> Optional[UiNode]:
-        nodes = self.dump_nodes()
-        for node in nodes:
-            if text is not None:
-                if (text.lower() in node.text.lower()) if contains else (node.text == text):
-                    return node
-            if desc is not None:
-                if (desc.lower() in node.desc.lower()) if contains else (node.desc == desc):
-                    return node
+        pool = nodes if nodes is not None else self.dump_nodes()
+        for node in pool:
+            if node.bounds[1] < min_y:
+                continue
+            if self._matches(node, text=text, desc=desc, contains=contains):
+                return node
         return None
+
+    def wait_for(
+        self,
+        *,
+        text: Optional[str] = None,
+        desc: Optional[str] = None,
+        contains: bool = False,
+        timeout_s: float = 3.0,
+        poll_s: float = 0.35,
+    ) -> Optional[UiNode]:
+        deadline = time.monotonic() + timeout_s
+        while True:
+            node = self.find(text=text, desc=desc, contains=contains)
+            if node is not None:
+                return node
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(poll_s)
+
+    def tap_node(self, node: UiNode, wait_s: float = 0.8) -> None:
+        cx, cy = node.center
+        self.adb.shell(f"input tap {cx} {cy}")
+        if wait_s > 0:
+            time.sleep(wait_s)
 
     def tap(
         self,
@@ -203,19 +262,29 @@ class UiDriver:
         desc: Optional[str] = None,
         contains: bool = False,
         wait_s: float = 0.8,
+        min_y: int = 0,
     ) -> bool:
-        node = self.find(text=text, desc=desc, contains=contains)
+        node = self.find(text=text, desc=desc, contains=contains, min_y=min_y)
         if node is None:
             return False
-        cx, cy = node.center
-        self.adb.shell(f"input tap {cx} {cy}")
-        if wait_s > 0:
-            time.sleep(wait_s)
+        self.tap_node(node, wait_s=wait_s)
         return True
 
-    def has_any(self, needles: tuple[str, ...]) -> list[str]:
+    def tap_nav_tab(self, label: str, wait_s: float = 0.7) -> bool:
+        """Tap a bottom-navigation tab, preferring nodes in the bottom bar region."""
+        _, screen_h = self.screen_size
+        bar_y = int(screen_h * 0.78)
         nodes = self.dump_nodes()
-        haystack = "\n".join(f"{n.text}\n{n.desc}" for n in nodes).lower()
+        for min_y, contains in ((bar_y, False), (bar_y, True), (0, False), (0, True)):
+            node = self.find(text=label, desc=label, contains=contains, nodes=nodes, min_y=min_y)
+            if node is not None:
+                self.tap_node(node, wait_s=wait_s)
+                return True
+        return False
+
+    def has_any(self, needles: tuple[str, ...], nodes: Optional[list[UiNode]] = None) -> list[str]:
+        pool = nodes if nodes is not None else self.dump_nodes()
+        haystack = "\n".join(f"{n.text}\n{n.desc}" for n in pool).lower()
         return [needle for needle in needles if needle.lower() in haystack]
 
     def back(self, wait_s: float = 0.6) -> None:
@@ -224,9 +293,75 @@ class UiDriver:
             time.sleep(wait_s)
 
     def swipe_up(self, wait_s: float = 0.7) -> None:
-        self.adb.shell("input swipe 540 1700 540 700 280")
+        w, h = self.screen_size
+        x = w // 2
+        y_start = int(h * 0.72)
+        y_end = int(h * 0.28)
+        self.adb.shell(f"input swipe {x} {y_start} {x} {y_end} 280")
         if wait_s > 0:
             time.sleep(wait_s)
+
+    def _on_settings_root(self) -> bool:
+        nodes = self.dump_nodes()
+        return (
+            self._bottom_bar_visible(nodes)
+            and len(self.has_any(("Appearance", "Local Models", "Storage", "Sync", "About"), nodes=nodes)) >= 2
+        )
+
+    def _bottom_bar_visible(self, nodes: Optional[list[UiNode]] = None) -> bool:
+        _, screen_h = self.screen_size
+        bar_y = int(screen_h * 0.78)
+        pool = nodes if nodes is not None else self.dump_nodes()
+        return (
+            self.find(text="Settings", desc="Settings", contains=False, nodes=pool, min_y=bar_y) is not None
+            and self.find(text="For You", desc="For You", contains=False, nodes=pool, min_y=bar_y) is not None
+        )
+
+    def go_back_to_settings_root(self, max_backs: int = 3) -> bool:
+        for _ in range(max_backs):
+            self.back(wait_s=0.6)
+            if self._on_settings_root():
+                return True
+        return False
+
+    def exit_search_to_bottom_bar(self, max_attempts: int = 3) -> bool:
+        """Dismiss IME / exit Search dock until the main bottom navigation bar returns."""
+        if self._bottom_bar_visible():
+            return True
+        for _ in range(max_attempts):
+            # Try tapping an explicit back/close button inside the Search dock first.
+            _, screen_h = self.screen_size
+            dock_y = int(screen_h * 0.78)
+            nodes = self.dump_nodes()
+            back_btn = self.find(desc="Back", contains=True, nodes=nodes, min_y=dock_y) or self.find(
+                desc="Close", contains=True, nodes=nodes, min_y=dock_y
+            )
+            if back_btn is not None:
+                self.tap_node(back_btn, wait_s=0.6)
+            else:
+                self.back(wait_s=0.6)
+            if self._bottom_bar_visible():
+                return True
+        return False
+
+    def scroll_and_tap(self, label: str, max_swipes: int = 3, wait_s: float = 0.7) -> bool:
+        for attempt in range(max_swipes + 1):
+            if self.tap(text=label, desc=label, contains=False, wait_s=wait_s) or self.tap(
+                text=label, desc=label, contains=True, wait_s=wait_s
+            ):
+                return True
+            if attempt < max_swipes:
+                self.swipe_up(wait_s=0.6)
+        return False
+
+    def go_back_until(self, needles: tuple[str, ...], max_backs: int = 3) -> bool:
+        if self.has_any(needles):
+            return True
+        for _ in range(max_backs):
+            self.back(wait_s=0.6)
+            if self.has_any(needles):
+                return True
+        return False
 
 
 def validate_debug_package(pkg: str) -> None:
@@ -371,10 +506,7 @@ def run_smoke_suite(adb: Adb, ui: UiDriver, pkg: str, recorder: Recorder) -> Non
     activity = resolve_activity(adb, pkg)
     adb.run("logcat", "-c", check=False)
     adb.shell(f"am start -n {activity}", check=False)
-    time.sleep(3)
-    for label in ("Library", "Search", "For you"):
-        ui.tap(desc=label, contains=True, wait_s=0.6) or ui.tap(text=label, contains=True, wait_s=0.6)
-    ui.swipe_up(wait_s=0.5)
+    ui.wait_for(text="For You", desc="For You", contains=True, timeout_s=4.0)
 
     cmd = ["bash", str(REPO_ROOT / "scripts" / "adb-smoke.sh"), "--pkg", pkg]
     if adb.serial:
@@ -387,40 +519,102 @@ def run_smoke_suite(adb: Adb, ui: UiDriver, pkg: str, recorder: Recorder) -> Non
         recorder.add("smoke", "adb-smoke", "fail", f"exit {proc.returncode}: {' | '.join(tail)}")
 
 
+def _check_settings_page(
+    ui: UiDriver,
+    recorder: Recorder,
+    *,
+    check_name: str,
+    row_label: str,
+    expected_markers: tuple[str, ...],
+) -> None:
+    if not ui.scroll_and_tap(row_label, max_swipes=3, wait_s=0.7):
+        recorder.add("ui", check_name, "fail", f"{row_label} row not found in Settings")
+        return
+    found = ui.has_any(expected_markers)
+    recorder.add(
+        "ui",
+        check_name,
+        "pass" if found else "fail",
+        f"found: {', '.join(found) or 'none'}",
+    )
+    ui.go_back_to_settings_root(max_backs=3)
+
+
 def run_ui_suite(adb: Adb, ui: UiDriver, pkg: str, recorder: Recorder) -> None:
     activity = resolve_activity(adb, pkg)
     adb.shell(f"am start -n {activity}", check=False)
-    time.sleep(2)
+    ui.wait_for(text="For You", desc="For You", contains=True, timeout_s=5.0)
+    # Wait briefly if the app was resuming from a previous test/smoke run.
+    if not ui.exit_search_to_bottom_bar(max_attempts=2):
+        adb.shell(f"am start -S -n {activity}", check=False)
+        ui.wait_for(text="For You", desc="For You", contains=True, timeout_s=5.0)
 
-    for tab in ("For you", "Library", "Search"):
-        tapped = ui.tap(text=tab, contains=True, wait_s=0.7) or ui.tap(desc=tab, contains=True, wait_s=0.7)
-        recorder.add("ui", f"tab-{tab.lower().replace(' ', '-')}", "pass" if tapped else "skip", "navigated" if tapped else "tab node not found")
+    for tab in ("For You", "Library", "Search"):
+        tapped = ui.tap_nav_tab(tab, wait_s=0.7)
+        recorder.add(
+            "ui",
+            f"tab-{tab.lower().replace(' ', '-')}",
+            "pass" if tapped else "fail",
+            "navigated" if tapped else "bottom-bar tab node not found",
+        )
 
     capsule = ui.has_any(("Ask Vault", "Search"))
+    ask_tapped = ui.tap(text="Ask Vault", desc="Ask Vault", contains=False, wait_s=0.7) or ui.tap(
+        text="Ask Vault", desc="Ask Vault", contains=True, wait_s=0.7
+    )
+    ask_markers = ui.has_any(("Ask your vault", "Ask Vault"))
     recorder.add(
         "ui",
-        "search-ask-capsule",
-        "pass" if len(capsule) >= 1 else "skip",
-        f"found nodes: {', '.join(capsule) or 'none'}",
+        "search-ask-vault",
+        "pass" if (capsule and ask_tapped and ask_markers) else "fail",
+        f"capsule={','.join(capsule) or 'none'} tapped={ask_tapped} markers={','.join(ask_markers) or 'none'}",
     )
 
-    if ui.tap(desc="Settings", contains=True, wait_s=0.8) or ui.tap(text="Settings", contains=True, wait_s=0.8):
-        if ui.tap(text="Appearance", contains=True, wait_s=0.7):
-            found = ui.has_any(("Classic", "Dot Matrix", "Light", "Dark"))
-            recorder.add("ui", "settings-appearance", "pass" if found else "fail", f"controls: {', '.join(found) or 'none'}")
-            ui.back()
-        else:
-            recorder.add("ui", "settings-appearance", "skip", "Appearance row not visible")
+    exited = ui.exit_search_to_bottom_bar(max_attempts=3)
+    recorder.add(
+        "ui",
+        "search-exit-to-bar",
+        "pass" if exited else "fail",
+        "returned to bottom navigation bar" if exited else "bottom bar not visible after exiting Search",
+    )
+    if not exited:
+        return
 
-        if ui.tap(text="Capture", contains=True, wait_s=0.7):
-            found = ui.has_any(("Single press", "Hold", "Double press", "Triple press"))
-            recorder.add("ui", "settings-capture-gestures", "pass" if found else "fail", f"rows: {', '.join(found) or 'none'}")
-            ui.back()
-        else:
-            recorder.add("ui", "settings-capture-gestures", "skip", "Capture row not visible")
-        ui.back()
-    else:
-        recorder.add("ui", "settings-entry", "skip", "Settings button not found")
+    if not ui.tap_nav_tab("Settings", wait_s=0.8):
+        recorder.add("ui", "settings-entry", "fail", "Settings bottom-bar tab not found")
+        return
+    recorder.add("ui", "settings-entry", "pass", "opened Settings")
+
+    _check_settings_page(
+        ui,
+        recorder,
+        check_name="settings-appearance",
+        row_label="Appearance",
+        expected_markers=("Classic", "Dot Matrix", "Light", "Dark"),
+    )
+    _check_settings_page(
+        ui,
+        recorder,
+        check_name="settings-capture",
+        row_label="Capture",
+        expected_markers=("Single press", "Press and hold", "Double press", "Triple press"),
+    )
+    _check_settings_page(
+        ui,
+        recorder,
+        check_name="settings-local-models",
+        row_label="Local Models",
+        expected_markers=("Text / Vision", "Engine check", "Details"),
+    )
+    _check_settings_page(
+        ui,
+        recorder,
+        check_name="settings-about",
+        row_label="About",
+        expected_markers=("Ko-fi", "Bitcoin", "GitHub"),
+    )
+
+    ui.tap_nav_tab("For You", wait_s=0.5)
 
 
 def _read_local_api_config(adb: Adb, pkg: str) -> tuple[Optional[int], Optional[str]]:
