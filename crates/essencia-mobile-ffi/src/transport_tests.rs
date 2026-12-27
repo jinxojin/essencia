@@ -536,6 +536,7 @@ fn auto_discard_off_keeps_screenshot_image_attached() {
                 false,
             ),
             Box::new(LockscreenBackend),
+            &|| false,
         )
         .unwrap();
     // The setting suppresses the pipeline's discard decision.
@@ -557,6 +558,7 @@ fn auto_discard_hides_image_without_deleting_blob_and_returns_hash() {
         .process_and_apply_inner(
             screenshot_request(capture_id.clone(), dir.to_string_lossy().into_owned(), true),
             Box::new(LockscreenBackend),
+            &|| false,
         )
         .unwrap();
     assert!(outcome.ai_discarded_image);
@@ -567,6 +569,46 @@ fn auto_discard_hides_image_without_deleting_blob_and_returns_hash() {
     let stored = core_a.get_capture(capture_id).unwrap().unwrap();
     assert_eq!(stored.image_asset, None);
     assert!(stored.ai_discarded_image);
+}
+
+/// Inspector Stop: a run whose cancel landed mid-flight commits nothing —
+/// no user-field save, no AI enrichment, no extracted tasks — and the
+/// capture keeps exactly the row it had when processing started.
+#[test]
+fn cancelled_run_commits_nothing() {
+    let (core_a, _core_b, secret_a, _secret_b, _device_b) = pair_handles();
+    let saved = core_a
+        .save_note(
+            "Remind me to buy coffee tomorrow 14:00".into(),
+            "Remind me to buy coffee tomorrow 14:00".into(),
+            None,
+        )
+        .unwrap();
+    let handle = new_transport_handle(core_a.clone(), secret_a).unwrap();
+    let dir = unique_dir("process-cancelled");
+    let request = ProcessCaptureRequestFfi {
+        capture_id: saved.id.clone(),
+        blob_dir: dir.to_string_lossy().into_owned(),
+        text_model_path: String::new(),
+        text_threads: 0,
+        text_threads_batch: 0,
+        speech_model_path: String::new(),
+        vision_projector_path: String::new(),
+        engine_config: EngineConfigFfi::default(),
+    };
+
+    let err = handle
+        .process_and_apply_inner(request, Box::new(LockscreenBackend), &|| true)
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("cancelled"),
+        "honest cancel error, got: {err}"
+    );
+
+    let stored = core_a.get_capture(saved.id.clone()).unwrap().unwrap();
+    assert_eq!(stored.ai_status, "idle");
+    assert_eq!(stored.title, "Remind me to buy coffee tomorrow 14:00");
+    assert!(core_a.list_tasks(10).unwrap().is_empty());
 }
 
 #[test]

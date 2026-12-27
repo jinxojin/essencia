@@ -733,6 +733,13 @@ pub(crate) fn generate_measured_with_options(
     let mut json_tracker = options.stop_on_json_close.then(JsonObjectTracker::new);
     let mut piece_buf = Vec::with_capacity(16);
 
+    // Cooperative cancel (Stop in the inspector): sampled once when this
+    // run's decode starts and checked per step, so a Stop aimed at an
+    // earlier run never cancels this one (see `crate::cancel`). Halting
+    // here returns the partial text as `Ok` — cancellation is never an
+    // error — and the caller's write guard drops the discarded result.
+    let cancel = crate::CancelToken::snapshot();
+
     let decode_started = Instant::now();
     let mut output: Vec<llama_cpp_2::token::LlamaToken> = Vec::new();
     let mut first_token_ms = prefill_ms;
@@ -743,6 +750,9 @@ pub(crate) fn generate_measured_with_options(
     let mut next = LlamaBatch::new(1, 1);
     for step in 0..max_new {
         check_decode_deadline(options.deadline)?;
+        if cancel.cancelled() {
+            break;
+        }
         // `LlamaSampler::sample` calls `llama_sampler_accept` internally; calling
         // `sampler.accept(token)` again double-feeds grammar samplers and aborts
         // with `GGML_ASSERT(!stacks.empty())`.

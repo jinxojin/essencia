@@ -396,14 +396,15 @@ class DebugCaptureService : Service() {
                 // bundle, then run the shared pipeline through the
                 // process-scoped driver bridge.
                 runCatching { transport.unloadProcessingEngine() }
-                transport.processAndApplyCaptureWithDriver(
-                    request,
-                    LiteRtDriverHolder.acquire(
-                        context,
-                        liteRtActiveFile!!,
-                        preferGpu = selection.engineConfig.liteRtCaptureUseGpu,
-                    ),
+                val driver = LiteRtDriverHolder.acquire(
+                    context,
+                    liteRtActiveFile!!,
+                    preferGpu = selection.engineConfig.liteRtCaptureUseGpu,
                 )
+                // A Stop tapped in the app shell must never abort this
+                // harness run: the driver's cancel flag is per run.
+                driver.clearCaptureCancel()
+                transport.processAndApplyCaptureWithDriver(request, driver)
             } else {
                 // Stable path unchanged — but free the experimental
                 // engine's memory first if it was previously active.

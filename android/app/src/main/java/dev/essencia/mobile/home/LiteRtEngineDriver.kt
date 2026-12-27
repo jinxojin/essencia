@@ -7,6 +7,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import uniffi.essencia_mobile.ExternalLlmDriver
 import uniffi.essencia_mobile.InferenceFfiException
 
@@ -59,6 +60,24 @@ internal class LiteRtEngineDriver(
     private var session: LiteRtEngineSession? = null
     private var closed = false
 
+    /** Cooperative Stop for capture processing (inspector): checked on the
+      *  executor thread before the engine call AND again on the late
+      *  result, so a cancelled run never feeds stale text into the
+      *  pipeline. The driver itself is never torn down — [LiteRtDriverHolder]
+      *  keeps its resident engine and compiled cache healthy. */
+    private val captureCancelled = AtomicBoolean(false)
+
+    /** Flags the in-flight (or next) capture generation as cancelled. */
+    fun requestCaptureCancel() {
+        captureCancelled.set(true)
+    }
+
+    /** Clears the flag for the next capture run (called before a new
+      *  process starts, so a stale Stop never aborts a fresh run). */
+    fun clearCaptureCancel() {
+        captureCancelled.set(false)
+    }
+
     @Volatile
     var initialized: Boolean = false
         private set
@@ -90,14 +109,27 @@ internal class LiteRtEngineDriver(
                         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
                     }
                 }
+                // Stop before any session work: a cancelled run never
+                // initializes or generates, and the honest Failure unwinds
+                // the pipeline's retry ladder without engine time.
+                if (captureCancelled.get()) {
+                    throw InferenceFfiException.Failure("capture processing cancelled")
+                }
                 val active = ensureReady()
-                active.generate(
+                val reply = active.generate(
                     systemPrompt = systemPrompt,
                     userText = userText,
                     imagePath = imagePath,
                     maxTokens = maxTokens.toInt().coerceAtLeast(1),
                     temperature = temperature,
                 )
+                // Late-output guard: a Stop that landed mid-generation
+                // discards the reply instead of returning it to the
+                // pipeline (the resident engine stays healthy either way).
+                if (captureCancelled.get()) {
+                    throw InferenceFfiException.Failure("capture processing cancelled")
+                }
+                reply
             }.get()
         } catch (e: ExecutionException) {
             throw InferenceFfiException.Failure(

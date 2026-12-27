@@ -146,6 +146,8 @@ Essencia downloads models on demand inside **Settings > Local Models** with HTTP
 
 You can also import custom `.gguf`, `.litertlm`, and Whisper `.bin` files from device storage. Essencia selects the engine by file extension.
 
+Open a capture and tap **Stop processing** to cancel a capture in the queue or still in process. Essencia removes the capture from the queue, stops the engine, and leaves the capture unprocessed. Essencia writes nothing for a cancelled run.
+
 ---
 
 ## Connect AI Agents (MCP)

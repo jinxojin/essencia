@@ -41,6 +41,7 @@ import dev.essencia.mobile.models.NativeCpuGate
 import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -48,6 +49,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,6 +61,7 @@ import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_mobile.EngineConfigFfi
 import uniffi.essencia_mobile.ProcessCaptureRequestFfi
 import uniffi.essencia_mobile.TransportHandle
+import uniffi.essencia_mobile.cancelProcessingEngine
 import uniffi.essencia_mobile.setPrefixCacheDir
 import uniffi.essencia_mobile.unloadEmbeddingEngine
 
@@ -487,13 +493,70 @@ class CaptureProcessor(
                         )
         }
 
-    private var activeJob: Job? = null
-    private val cancelRequested = AtomicBoolean(false)
+    // -- Per-capture Stop (2026-12-27) ----------------------------------
+    // One entry per running capture job: the coroutine plus its OWN cancel
+    // flag, so cancelling capture A can never touch a later run of the same
+    // capture. [processingIds]/[queuedIds] are the observable Stop targets
+    // (main-thread writes only — every mutation happens in a scaffold-scope
+    // or UI callback).
+    private val jobRegistry = CaptureJobRegistry()
+    private val activeIdsState = MutableStateFlow<Set<String>>(emptySet())
+    private val queuedIdsState = MutableStateFlow<Set<String>>(emptySet())
 
-    /** Requests cancellation of the currently running capture processing job. */
+    /** Ids with a running processing job (Stop targets). */
+    val processingIds: StateFlow<Set<String>> = activeIdsState.asStateFlow()
+
+    /** Ids waiting in the auto-process queue (Stop targets before any
+      *  engine run starts). */
+    val queuedIds: StateFlow<Set<String>> = queuedIdsState.asStateFlow()
+
+    /** Republishes the persistent queue membership on [queuedIds] from the
+      *  authoritative store (blocking read hops to IO). Enqueues that
+      *  bypass the processor (composer save, Essential Key service) bump
+      *  [AutoProcessQueue.version], and the scaffold's queue effect calls
+      *  this so those captures are Stop targets too. A capture whose run
+      *  started is already dequeued, so it never reappears here. */
+    fun refreshQueuedIds() {
+        scope.launch {
+            val pending = withContext(Dispatchers.IO) {
+                runCatching { AutoProcessQueue.pendingVia(AutoProcessQueue.storageFor(context)) }
+                    .getOrDefault(emptyList())
+            }
+            queuedIdsState.update { pending.toSet() }
+        }
+    }
+
+    /** Requests cancellation of the currently running capture (kept for
+      *  callers without an id); a no-op while nothing is processing. */
     fun cancelProcessing() {
-        cancelRequested.set(true)
-        activeJob?.cancel()
+        processingNoteId?.let(::cancelProcessing)
+    }
+
+    /** Stops processing for ONE capture (Capture Inspector Stop): dequeues
+      *  it, flips its per-capture cancel flag, cancels its job, asks both
+      *  engines to stop cooperatively, and clears the active UI state
+      *  immediately — the sheet flips to Process/Share/Edit/Trash without
+      *  waiting for native teardown. A queued capture never runs; an
+      *  in-flight one has its late output discarded (the Rust write guard
+      *  skips the commit). */
+    fun cancelProcessing(captureId: String) {
+        cancelCaptureProcessing(
+            captureId = captureId,
+            registry = jobRegistry,
+            dequeue = { AutoProcessQueue.remove(context, captureId) },
+            requestEngineCancel = {
+                // llama.cpp decode loop halts at its next step and the
+                // transport write guard skips the commit (both engines);
+                // the experimental driver checks its own shell-side flag.
+                LiteRtDriverHolder.requestCaptureCancel()
+                runCatching { cancelProcessingEngine() }
+            },
+            clearActiveState = {
+                if (processingNoteId == captureId) processingNoteId = null
+                activeIdsState.update { it - captureId }
+                queuedIdsState.update { it - captureId }
+            },
+        )
     }
 
     // Shared manual/automatic processing (ADR-0010): loads the
@@ -502,11 +565,15 @@ class CaptureProcessor(
         val currentTransport = getTransport() ?: return
         val currentHandle = getHandle() ?: return
         processingNoteId = note.id
-        cancelRequested.set(false)
+        queuedIdsState.update { it - note.id }
         // Dequeue before entering native inference so a native abort/OOM
         // never leaves the offending capture stuck at the queue head.
         AutoProcessQueue.remove(context, note.id)
-        activeJob = scope.launch {
+        // Register BEFORE launching: the entry (and its fresh cancel flag)
+        // is what the job's `finally` and any Stop resolve against.
+        val entry = jobRegistry.register(note.id)
+        activeIdsState.update { it + note.id }
+        entry.job = scope.launch {
             var liteRtAttempted = false
             try {
                 val blobDir = File(
@@ -555,7 +622,7 @@ class CaptureProcessor(
                     return@launch
                 }
                 val outcome = withContext(Dispatchers.IO) {
-                    if (cancelRequested.get()) {
+                    if (entry.cancelled.get()) {
                         throw CancellationException("capture processing cancelled")
                     }
                     // Invisible disk tier for the SYSTEM_PROMPT prefix
@@ -604,6 +671,9 @@ class CaptureProcessor(
                             ?: throw IllegalStateException(
                                 "selected LiteRT-LM model is not available",
                             )
+                        // A Stop aimed at an earlier run must never abort
+                        // this one: the flag is per capture run.
+                        driver.clearCaptureCancel()
                         currentTransport.processAndApplyCaptureWithDriver(request, driver)
                     } else {
                         // Stable path unchanged — but free the
@@ -613,14 +683,22 @@ class CaptureProcessor(
                         currentTransport.processAndApplyCapture(request)
                     }
                 }
+                // Late-output guard (inspector Stop): a cancel that landed
+                // while the blocking native call was in flight discards
+                // everything this run produced — the Rust write guard has
+                // already skipped the commit, so nothing may be applied
+                // here either (no discard bookkeeping, no notice).
+                val cancelledLate = entry.cancelled.get()
                 // Non-destructive auto-discard (2026-12-18): remember
                 // the preserved blob hash while the image is hidden;
                 // a run that hides nothing forgets any stale entry.
-                val discardedHash = outcome.discardedImageHash
-                if (discardedHash != null) {
-                    DiscardedImageStore.save(context, note.id, discardedHash)
-                } else {
-                    DiscardedImageStore.clear(context, note.id)
+                if (!cancelledLate) {
+                    val discardedHash = outcome.discardedImageHash
+                    if (discardedHash != null) {
+                        DiscardedImageStore.save(context, note.id, discardedHash)
+                    } else {
+                        DiscardedImageStore.clear(context, note.id)
+                    }
                 }
                 // Rust has already committed to SQLite by the time the
                 // synchronous JNI call above returns, so refresh even when
@@ -646,8 +724,9 @@ class CaptureProcessor(
                 // (mode, status, n task(s) created)." banner only
                 // restated those, permanently. Only the degraded
                 // path still speaks: a CPU-gate fallback the user
-                // would otherwise never be told about.
-                if (selection.gateBlocked) {
+                // would otherwise never be told about. A cancelled run
+                // speaks for nothing (Stop is the user's own choice).
+                if (selection.gateBlocked && !cancelledLate) {
                     notice = "Fallback used: this device lacks the " +
                         "ARM features the engine needs."
                 }
@@ -658,18 +737,25 @@ class CaptureProcessor(
                 // the one-tap fallback instead; only a genuinely clean
                 // run retires the notice.
                 val liteRtError = if (useLiteRt) LiteRtDriverHolder.lastError() else null
-                if (useLiteRt && (outcome.aiStatus == "fallback" || liteRtError != null)) {
-                    engineFallbackNotice =
-                        "LiteRT-LM fell back: " +
-                            (liteRtError ?: "pipeline reported \"${outcome.aiStatus}\"") +
-                            ". Switch back to llama.cpp (Stable), or " +
-                            "re-download the experimental model."
-                } else {
-                    engineFallbackNotice = null
+                if (!cancelledLate) {
+                    if (useLiteRt && (outcome.aiStatus == "fallback" || liteRtError != null)) {
+                        engineFallbackNotice =
+                            "LiteRT-LM fell back: " +
+                                (liteRtError ?: "pipeline reported \"${outcome.aiStatus}\"") +
+                                ". Switch back to llama.cpp (Stable), or " +
+                                "re-download the experimental model."
+                    } else {
+                        engineFallbackNotice = null
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // A cooperative Stop surfaces here as the engine's abort
+                // ("capture processing cancelled"): the sheet already
+                // flipped, so never turn the user's own Stop into an
+                // error or a fallback notice.
+                if (entry.cancelled.get()) return@launch
                 if (liteRtAttempted) {
                     // Experimental engine failure (init/JNI/generation):
                     // clear user-facing notice + one-tap fallback back
@@ -683,15 +769,20 @@ class CaptureProcessor(
                     error = e.message ?: "processing failed"
                 }
             } finally {
+                // Identity-checked clear: a Stop followed by an immediate
+                // re-process installs a NEW job for the same capture, and
+                // this late `finally` must not wipe its processing state.
+                val ownsProcessingState = jobRegistry.entry(note.id) === entry
                 val cleared = finishActiveProcessing(
-                    currentProcessingId = processingNoteId,
+                    currentProcessingId = if (ownsProcessingState) processingNoteId else null,
                     finishedId = note.id,
-                    cancelFlag = cancelRequested,
+                    cancelFlag = entry.cancelled,
                 )
                 if (cleared) {
                     processingNoteId = null
-                    activeJob = null
+                    activeIdsState.update { it - note.id }
                 }
+                jobRegistry.remove(note.id, entry)
                 onDone()
             }
         }
@@ -712,6 +803,10 @@ class CaptureProcessor(
     fun drainQueue() {
         scope.launch {
             runExclusive(drainGuard) { drainQueueIterationOnMain() }
+            // Republish the observable queue membership after the claim
+            // pass: an id the drain skipped (genuinely missing capture)
+            // must not stay a Stop target forever.
+            refreshQueuedIds()
         }
     }
 
@@ -754,6 +849,9 @@ class CaptureProcessor(
     fun maybeAutoProcess(captureId: String) {
         if (!AutoProcessQueue.isEnabled(context)) return
         AutoProcessQueue.enqueue(context, captureId)
+        // Observable queue membership (Stop target before any run starts);
+        // the drain removes it again when the capture is claimed.
+        queuedIdsState.update { it + captureId }
         drainQueue()
     }
 
@@ -1147,6 +1245,10 @@ fun rememberCaptureProcessor(
         if (current != null) {
             processor.refreshNotes()
         }
+        // Sync the observable queue membership (inspector Stop targets)
+        // from the authoritative queue: captures enqueued outside the
+        // processor (composer save, Essential Key) bump this version too.
+        processor.refreshQueuedIds()
         processor.drainQueue()
     }
 
@@ -1238,6 +1340,71 @@ internal suspend fun runExclusive(guard: AtomicBoolean, block: suspend () -> Uni
     } finally {
         guard.set(false)
     }
+}
+
+/**
+ * One running capture job: its coroutine plus its OWN cancel flag, so a
+ * Stop for capture A can never flip the flag of a later run of A. [job]
+ * is assigned right after [CaptureJobRegistry.register] returns (both on
+ * the main thread, no suspension between them), so a Stop always sees a
+ * job or an already-finished run.
+ */
+internal class ActiveCaptureJob(val cancelled: AtomicBoolean) {
+    @Volatile
+    var job: Job? = null
+}
+
+/**
+ * Per-capture cancellation registry (inspector Stop): capture id -> running
+ * job. Thread-safe because the processor's job can finish on any dispatcher
+ * while the UI thread cancels; [remove] is identity-checked so a late
+ * `finally` from a cancelled run never evicts the replacement job a
+ * re-process installed for the same capture.
+ */
+internal class CaptureJobRegistry {
+    private val jobs = ConcurrentHashMap<String, ActiveCaptureJob>()
+
+    /** Registers a fresh (uncancelled, job-less) entry for [captureId]. */
+    fun register(captureId: String): ActiveCaptureJob =
+        ActiveCaptureJob(AtomicBoolean(false)).also { jobs[captureId] = it }
+
+    /** The current entry, or null when nothing is registered. */
+    fun entry(captureId: String): ActiveCaptureJob? = jobs[captureId]
+
+    /** Removes the entry only when it is still this exact instance. */
+    fun remove(captureId: String, entry: ActiveCaptureJob): Boolean =
+        jobs.remove(captureId, entry)
+
+    /** Ids with a registered job. */
+    fun activeIds(): Set<String> = jobs.keys.toSet()
+}
+
+/**
+ * Inspector Stop for one capture (2026-12-27): dequeue it from the
+ * auto-process queue, flip its per-capture cancel flag, cancel its job, ask
+ * the resident engines to stop cooperatively, and clear the active UI state
+ * immediately — the sheet never waits for native teardown.
+ *
+ * Ordering matters: the job is cancelled BEFORE the engine cancel so a run
+ * that has not entered its IO block yet never starts (the suspending call
+ * throws first), which keeps "cancel landed between the run's snapshot and
+ * its first decode step" impossible. Returns true when a running job was
+ * found; a queued-only capture is still dequeued and cleared.
+ */
+internal fun cancelCaptureProcessing(
+    captureId: String,
+    registry: CaptureJobRegistry,
+    dequeue: () -> Unit,
+    requestEngineCancel: () -> Unit,
+    clearActiveState: () -> Unit,
+): Boolean {
+    val entry = registry.entry(captureId)
+    entry?.cancelled?.set(true)
+    entry?.job?.cancel()
+    dequeue()
+    requestEngineCancel()
+    clearActiveState()
+    return entry != null
 }
 
 /**

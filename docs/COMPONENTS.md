@@ -131,6 +131,10 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 - **`EssenciaButton(label, variant, onClick, enabled, icon?)`** — `CircleShape`,
   minimum `48.dp` touch target, `EssenciaSpacing.lg` horizontal padding:
   - `Execute` — Essential Yellow fill + `#111111` ink (**max 1 per screen/sheet**).
+    One slot may change job, never double up: the Capture Inspector's single
+    Execute is `Process` at rest, `Processing…` while busy, and
+    `Stop processing` while that capture is queued or processing
+    (2026-12-27) — same footprint, so the swap never shifts the sheet.
   - `Primary` — Highlight fill (`highlightFill` / `highlightInk`, ADR-0071):
     Essential Yellow in Light, light fill in Dark/ExtraDark (ADR-0074).
   - `Secondary` — `surfaceRaised` fill + `1.dp` `dividerStrong` hairline.

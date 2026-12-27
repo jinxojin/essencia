@@ -4,8 +4,10 @@ import dev.essencia.mobile.capture.AutoProcessQueue
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -372,6 +374,152 @@ class CaptureProcessorTest {
             listOf("trash", "notes", "trashed", "written", "onTrashed"),
             calls,
         )
+    }
+
+    // -- Inspector Stop (2026-12-27): per-capture cancellation ----------
+
+    /** Queued-only capture: Stop dequeues it and clears the active state
+      *  without any engine run ever starting. */
+    @Test
+    fun cancelQueuedCaptureResetsToUnprocessedWithoutRunningEngine() {
+        val storage = MemoryStorage()
+        AutoProcessQueue.enqueueVia(storage, "queued-cap")
+        AutoProcessQueue.enqueueVia(storage, "next-cap")
+        val registry = CaptureJobRegistry()
+        val cleared = mutableListOf<String>()
+        var engineCancelCalls = 0
+
+        val found = cancelCaptureProcessing(
+            captureId = "queued-cap",
+            registry = registry,
+            dequeue = { AutoProcessQueue.removeVia(storage, "queued-cap") },
+            requestEngineCancel = { engineCancelCalls += 1 },
+            clearActiveState = { cleared += "queued-cap" },
+        )
+
+        // Nothing was running: no job to cancel, no engine work, and the
+        // capture is simply out of the queue (unprocessed again).
+        assertFalse(found)
+        assertEquals(listOf("next-cap"), AutoProcessQueue.pendingVia(storage))
+        assertEquals(1, engineCancelCalls)
+        assertEquals(listOf("queued-cap"), cleared)
+        assertEquals(null, registry.entry("queued-cap"))
+    }
+
+    /** In-flight capture: Stop flips the per-capture flag, cancels the
+      *  job, and the late native result is discarded (never applied). */
+    @Test
+    fun cancelInFlightCaptureDiscardsLateOutput() = runBlocking {
+        val registry = CaptureJobRegistry()
+        val entry = registry.register("running-cap")
+        val applied = mutableListOf<String>()
+        val gate = CompletableDeferred<Unit>()
+        var engineCancelCalls = 0
+
+        // Models the blocking native call: it keeps running past the
+        // coroutine cancel (JNI ignores it) and returns late.
+        val job = launch {
+            withContext(NonCancellable) {
+                gate.await()
+                if (!entry.cancelled.get()) applied += "running-cap"
+            }
+        }
+        entry.job = job
+
+        val found = cancelCaptureProcessing(
+            captureId = "running-cap",
+            registry = registry,
+            dequeue = {},
+            requestEngineCancel = { engineCancelCalls += 1 },
+            clearActiveState = {},
+        )
+
+        assertTrue(found)
+        assertTrue(entry.cancelled.get())
+        assertTrue(job.isCancelled)
+        gate.complete(Unit)
+        job.join()
+        assertEquals(1, engineCancelCalls)
+        // The late output is dropped, not written anywhere.
+        assertTrue(applied.isEmpty())
+    }
+
+    /** Stop then delete: the capture stays deleted — a late result never
+      *  resurrects it, and the registry entry is gone for good. */
+    @Test
+    fun cancelThenDeleteDoesNotResurrectCapture() = runBlocking {
+        val registry = CaptureJobRegistry()
+        val entry = registry.register("doomed-cap")
+        var trashed = false
+        val committed = mutableListOf<String>()
+        val gate = CompletableDeferred<Unit>()
+        val job = launch {
+            withContext(NonCancellable) {
+                gate.await()
+                // Late commit guard, same shape as the Rust write guard:
+                // cancelled OR missing/trashed commits nothing.
+                if (!entry.cancelled.get() && !trashed) committed += "doomed-cap"
+            }
+        }
+        entry.job = job
+
+        cancelCaptureProcessing(
+            captureId = "doomed-cap",
+            registry = registry,
+            dequeue = {},
+            requestEngineCancel = {},
+            clearActiveState = {},
+        )
+        trashed = true
+        gate.complete(Unit)
+        job.join()
+        // The cancelled run's `finally` cleanup removes its own entry.
+        assertTrue(registry.remove("doomed-cap", entry))
+        assertEquals(null, registry.entry("doomed-cap"))
+        assertTrue(committed.isEmpty())
+        assertTrue(trashed)
+    }
+
+    /** Stop then re-process: the cancelled run's late `finally` removes
+      *  its OWN entry by identity and never evicts the replacement job,
+      *  nor clears the new run's processing state. */
+    @Test
+    fun cancelThenReprocessDoesNotClobberNewJob() = runBlocking {
+        val registry = CaptureJobRegistry()
+        val oldEntry = registry.register("rerun-cap")
+        val oldJob = launch { withContext(NonCancellable) { CompletableDeferred<Unit>().await() } }
+        oldEntry.job = oldJob
+
+        cancelCaptureProcessing(
+            captureId = "rerun-cap",
+            registry = registry,
+            dequeue = {},
+            requestEngineCancel = {},
+            clearActiveState = {},
+        )
+        assertTrue(oldEntry.cancelled.get())
+
+        // Re-process installs a NEW job for the same capture.
+        val newEntry = registry.register("rerun-cap")
+        val newJob = launch { }
+        newEntry.job = newJob
+        var processingNoteId: String? = "rerun-cap"
+
+        // The old run's finally: it must not clear the new run's state.
+        val ownsProcessingState = registry.entry("rerun-cap") === oldEntry
+        val cleared = finishActiveProcessing(
+            currentProcessingId = if (ownsProcessingState) processingNoteId else null,
+            finishedId = "rerun-cap",
+            cancelFlag = oldEntry.cancelled,
+        )
+        assertFalse(cleared)
+        assertFalse(registry.remove("rerun-cap", oldEntry))
+        // The replacement survives, uncalled and uncancelled.
+        assertEquals(newEntry, registry.entry("rerun-cap"))
+        assertEquals("rerun-cap", processingNoteId)
+        assertFalse(newEntry.cancelled.get())
+        newJob.cancel()
+        oldJob.cancel()
     }
 
     @Test

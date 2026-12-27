@@ -379,6 +379,12 @@ internal fun EssenciaScaffoldScreen(
             .distinctUntilChanged()
     }.collectAsState(initial = false)
 
+    // Inspector Stop targets (2026-12-27): queue membership only — the
+    // active-run flag is `processor.processingNoteId` (Compose state read
+    // at the inspector). Collected here so the sheet's Stop button and
+    // the revealed actions flip the moment Stop is tapped.
+    val inspectorQueuedIds by processor.queuedIds.collectAsState()
+
     // Ask-mode submit (ADR-0109 §5): carries the dock field into the
     // session and clears it for the follow-up question. Never clears
     // (the controller ignores a second ask while generating, so the
@@ -1054,6 +1060,11 @@ internal fun EssenciaScaffoldScreen(
             CaptureInspectorSheet(
                 note = inspectorNote,
                 processing = processor.processingNoteId == inspectorNote.id,
+                // Queue membership (2026-12-27): a capture waiting in the
+                // auto-process queue is a Stop target too, before any
+                // engine run starts.
+                queued = inspectorQueuedIds.contains(inspectorNote.id),
+                stopProcessing = { processor.cancelProcessing(inspectorNote.id) },
                 processEnabled = transport != null &&
                     processor.processingNoteId == null &&
                     // A generating Ask turn holds the engine

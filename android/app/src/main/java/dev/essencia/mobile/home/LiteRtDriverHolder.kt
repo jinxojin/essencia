@@ -69,6 +69,13 @@ internal object LiteRtDriverHolder {
       *  driver's last engine error, null when none is held. */
     fun lastError(): String? = synchronized(lock) { driver?.lastError }
 
+    /** Cooperative Stop for the resident driver's capture generation
+      *  (inspector Stop): flips the driver's cancel flag without detaching
+      *  or closing the engine, and is a no-op when nothing is held. */
+    fun requestCaptureCancel() {
+        synchronized(lock) { driver?.requestCaptureCancel() }
+    }
+
     /** Terminal release (engine switch, idle unload, dispose): detach
       *  under the lock, then close the native engine on [closeExecutor]
       *  — never on the caller's (main) thread. Idempotent. */

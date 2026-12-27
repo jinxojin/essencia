@@ -419,7 +419,12 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   all counts/memberships from core `inspector_context`, never a
   loaded page — ADR-0086), then a right-aligned actions row
   (Edit, Trash, plus Process — the sheet's one Execute — only
-  when needed: not yet completed or actively processing).
+  when needed: not yet completed or actively processing). That one
+  Execute changes job, never doubles up: `Process` at rest,
+  `Processing…` while busy, `Stop processing` while the capture is
+  queued or processing (2026-12-27 — same slot and footprint, so Stop
+  dequeues the capture, cancels the run cooperatively, and reveals
+  Process + Share/Edit/Trash with no layout shift).
   No section header over the meta/body blocks, no HLC id line,
   and no standing AI-status chip (ADR-0020) — processing state shows
   as the card's orbiting yellow border (ADR-0066; the "AI PROCESSING"

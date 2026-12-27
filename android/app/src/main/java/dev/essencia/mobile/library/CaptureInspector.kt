@@ -130,6 +130,12 @@ fun CaptureInspectorSheet(
     discardedImageFile: File? = null,
     onRestoreDiscardedImage: (() -> Unit)? = null,
     onProcess: () -> Unit,
+    // Inspector Stop (2026-12-27): while this capture is queued or
+    // actively processing, the sheet's one Execute turns into
+    // "Stop processing" (same slot, same footprint — no layout jump);
+    // null hides the Stop affordance entirely (trash-mode inspector).
+    queued: Boolean = false,
+    stopProcessing: (() -> Unit)? = null,
     onTrash: (() -> Unit)?,
     // Trash-mode actions (2026-12-14): when the capture is
     // trashed these replace Trash/Process/Edit — Restore, or
@@ -662,16 +668,30 @@ fun CaptureInspectorSheet(
             // folding the Execute into that row would overflow it
             // at phone widths. Shown only while processing is
             // needed — hidden while editing, for trashed captures,
-            // and once processing has completed.
+            // and once processing has completed. While this capture
+            // is queued or processing the same Execute slot becomes
+            // "Stop processing" (2026-12-27): identical footprint, so
+            // Stop and the revealed Process/actions never shift the
+            // sheet layout.
             if (!editing && !trashed &&
-                inspectorNeedsProcess(note.aiStatus, processing)
+                inspectorNeedsProcess(note.aiStatus, processing || queued)
             ) {
+                val stop = stopProcessing
                 AdwButton(
-                    label = if (processing) "Processing…" else "Process",
+                    label = when {
+                        stop != null && (processing || queued) -> "Stop processing"
+                        processing -> "Processing…"
+                        else -> "Process"
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     variant = EssenciaButtonVariant.Execute,
-                    enabled = processEnabled && !processing,
-                    onClick = onProcess,
+                    enabled = (stop != null && (processing || queued)) ||
+                        (processEnabled && !processing),
+                    onClick = if (stop != null && (processing || queued)) {
+                        { stop() }
+                    } else {
+                        onProcess
+                    },
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             }

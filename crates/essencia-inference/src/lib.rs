@@ -13,6 +13,7 @@
 
 pub mod ask;
 pub mod bench;
+pub mod cancel;
 pub mod datetime;
 pub mod embed;
 pub mod extraction;
@@ -34,6 +35,7 @@ pub use ask::{
     AskPrompt, AskTaskContext, AskTurn, build_ask_prompt, extract_cited_indices, has_temporal_hint,
 };
 pub use bench::{BackendBench, BackendKind, BenchConfig, choose_config};
+pub use cancel::CancelToken;
 
 pub use embed::{EmbeddingProfile, finalize_embedding, format_embedding_input};
 

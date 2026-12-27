@@ -22,11 +22,14 @@ use tokio::runtime::Runtime;
 
 use crate::failure;
 use crate::inference::{make_backend, warm_engine_paths};
+// Aliased: the iroh session `CancelToken` above is a different concept
+// (network session stop) from this engine-work cancel viewpoint.
 use crate::records::{
     BenchOutcomeFfi, PairRequestOutcomeFfi, ProcessCaptureRequestFfi, ProcessOutcomeFfi,
     SyncOutcomeFfi, SyncStatusFfi,
 };
 use crate::whisper_dlopen::whisper_facade_unload;
+use essencia_inference::cancel::CancelToken as EngineCancel;
 
 /// Generates a new endpoint secret (32 random bytes, URL-safe base64).
 ///
@@ -554,7 +557,10 @@ impl TransportHandle {
             request.engine_config.n_ctx,
             request.engine_config.max_tokens,
         );
-        self.process_and_apply_inner(request, backend)
+        // The shell flips this while the blocking call runs (inspector
+        // Stop); every write guard in `process_and_apply_inner` reads it.
+        let cancel = EngineCancel::snapshot();
+        self.process_and_apply_inner(request, backend, &|| cancel.cancelled())
     }
 
     /// Same pipeline run as `process_and_apply_capture`, with the text
@@ -578,7 +584,8 @@ impl TransportHandle {
             request.speech_model_path.clone(),
             driver_stt_threads(&request),
         );
-        self.process_and_apply_inner(request, Box::new(backend))
+        let cancel = EngineCancel::snapshot();
+        self.process_and_apply_inner(request, Box::new(backend), &|| cancel.cancelled())
     }
 }
 
@@ -609,6 +616,7 @@ impl TransportHandle {
         &self,
         request: ProcessCaptureRequestFfi,
         mut backend: Box<dyn essencia_inference::InferenceBackend>,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<ProcessOutcomeFfi, CoreError> {
         let ProcessCaptureRequestFfi {
             capture_id,
@@ -675,6 +683,13 @@ impl TransportHandle {
 
         // User-group fields through the normal stamped save (the
         // engine preserves any newer AI fields, ADR-0005).
+        // Stop guard: a cancelled run commits nothing at all, and the
+        // user-field save below re-reads through `db.capture` (which
+        // filters tombstones), so a capture trashed mid-run is never
+        // written back by a late AI result.
+        if cancelled() {
+            return Err(failure("capture processing cancelled"));
+        }
         self.workspace
             .with(|db, engine| -> Result<(), CoreError> {
                 let mut updated = db
@@ -694,11 +709,21 @@ impl TransportHandle {
             .map_err(|e| failure(&e.to_string()))??;
 
         // AI-group fields through enrich_capture (fresh ai_stamp).
+        // Same Stop guard, plus an explicit tombstone check: this block
+        // reads through `capture_raw` on purpose (the merge needs the
+        // stored row), so a capture trashed mid-run would otherwise be
+        // enriched and resurrect its AI fields.
+        if cancelled() {
+            return Err(failure("capture processing cancelled"));
+        }
         self.workspace
             .with(|db, engine| -> Result<(), CoreError> {
                 let mut enrichment = db
                     .capture_raw(&entity)?
                     .ok_or_else(|| failure("capture not found"))?;
+                if enrichment.stamp.deleted {
+                    return Err(failure("capture not found"));
+                }
                 enrichment.summary = out.summary.clone();
                 enrichment.transcript = out.transcript.clone();
                 if capture.kind == CaptureKind::Screenshot {
@@ -710,6 +735,12 @@ impl TransportHandle {
                 Ok(())
             })
             .map_err(|e| failure(&e.to_string()))??;
+
+        // Extracted tasks: same Stop guard (a cancelled run must not
+        // leave orphan task rows behind either).
+        if cancelled() {
+            return Err(failure("capture processing cancelled"));
+        }
 
         let mut seen_titles: std::collections::HashSet<String> = self
             .workspace

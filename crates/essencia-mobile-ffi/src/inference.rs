@@ -159,6 +159,18 @@ pub fn clear_prefix_cache() {
     essencia_inference::native_llama::clear_prefix_cache();
 }
 
+/// Cooperative cancel of the running capture-processing engine (the
+/// Capture Inspector's Stop): bumps the process-wide cancel generation
+/// so the resident llama.cpp decode loop halts at its next step and the
+/// transport's DB writes are skipped for the run in flight. Additive and
+/// argument-free — the existing ABI is untouched. Never an error, safe
+/// with nothing running, and it keeps the resident engine + KV cache
+/// healthy (no unload, no context teardown).
+#[uniffi::export]
+pub fn cancel_processing_engine() {
+    essencia_inference::cancel::request_cancel();
+}
+
 /// Combined on-device backend (ADR-0008 slices 3–4): text extraction
 /// runs the linked llama.cpp engine; speech transcription goes to
 /// the separate whisper facade library (dlopened below — two ggml
