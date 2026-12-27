@@ -859,9 +859,7 @@ impl Database {
         event: &SyncEvent,
         meta: Option<(&str, &str)>,
     ) -> Result<i64, StoreError> {
-        self.upsert_logged(event, meta, |tx| {
-            Self::upsert_collection_on(tx, collection)
-        })
+        self.upsert_logged(event, meta, |tx| Self::upsert_collection_on(tx, collection))
     }
 
     fn upsert_sync_prefs_on(conn: &Connection, prefs: &SyncPrefs) -> Result<(), StoreError> {

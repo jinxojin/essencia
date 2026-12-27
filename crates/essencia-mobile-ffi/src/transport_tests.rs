@@ -193,11 +193,10 @@ async fn two_handles_converge_and_exchange_blob() {
         .await
         .unwrap()
         .unwrap();
-    let (serve_stats, received) =
-        tokio::time::timeout(std::time::Duration::from_secs(30), serve)
-            .await
-            .unwrap()
-            .unwrap();
+    let (serve_stats, received) = tokio::time::timeout(std::time::Duration::from_secs(30), serve)
+        .await
+        .unwrap()
+        .unwrap();
 
     assert!(!outcome.cancelled);
     assert_eq!(outcome.blobs_sent, 1);

@@ -394,8 +394,7 @@ fn desktop_snapshot_imports_idempotently_through_engine() {
     let mut db = crate::store::Database::open_in_memory().expect("open memory db");
     let device = crate::ids::DeviceId::parse("0123456789abcdef").unwrap();
     let vault = crate::crypto::VaultKey::from_bytes([7u8; 32]);
-    let mut engine =
-        crate::engine::SyncEngine::load(&mut db, device, vault).expect("load engine");
+    let mut engine = crate::engine::SyncEngine::load(&mut db, device, vault).expect("load engine");
     let hash = "9fe7d1add97cbf8fddb4c58585678837ec17e45c965e3f2a16d7b9dccc51f097";
     let json = format!(
         r#"{{

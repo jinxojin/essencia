@@ -400,8 +400,7 @@ fn sync_prefs_default_on_and_converge_by_hlc_lww() {
 fn backfill_audio_blobs_hashes_existing_recordings_once() {
     let mut db = Database::open_in_memory().unwrap();
     let (mut engine, _) = node(&mut db);
-    let base =
-        std::env::temp_dir().join(format!("essencia-backfill-test-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("essencia-backfill-test-{}", std::process::id()));
     let audio_dir = base.join("audio");
     let blob_dir = base.join("blobs");
     std::fs::create_dir_all(&audio_dir).unwrap();

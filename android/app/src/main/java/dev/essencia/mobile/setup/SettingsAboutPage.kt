@@ -63,6 +63,7 @@ private val UpdateEaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
 /** Public on-chain support address (2026-12-24 handout): voluntary
  *  Bitcoin tips only, quiet Secondary chrome — never an accent CTA,
  *  and never a FUNDING.yml entry (GitHub rejects raw addresses). */
+private const val ESSENCIA_KOFI_URL = "https://ko-fi.com/essencia"
 private const val ESSENCIA_BITCOIN_ADDRESS =
     "bc1qzl5k6fcvt8ddu87gcuz34vhrfs0yzym0mnxhqf"
 
@@ -414,9 +415,25 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
         AdwRowContainer {
             SettingsCardDescription(
                 "Essencia is free and open source with no ads or paid " +
-                    "features. Voluntary Bitcoin tips help fund development.",
+                    "features. Voluntary tips help fund development.",
             )
         }
+        EssenciaDivider()
+        AdwNavigationRow(
+            title = "Ko-fi",
+            subtitle = "ko-fi.com/essencia",
+            onClick = {
+                val opened = runCatching {
+                    context.startActivity(
+                        Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse(ESSENCIA_KOFI_URL),
+                        ),
+                    )
+                }.isSuccess
+                if (!opened) status = "The link did not open."
+            },
+        )
         EssenciaDivider()
         AdwPropertyRow(
             label = "Bitcoin (on-chain)",

@@ -300,9 +300,7 @@ async fn dispatch_tool(
         "list_captures" => Ok(list_captures(service, id, &args).await),
         "get_capture" => Ok(finish_tool(
             id.clone(),
-            service
-                .get_capture(required_str(&id, &args, "id")?)
-                .await,
+            service.get_capture(required_str(&id, &args, "id")?).await,
         )),
         "list_tasks" => Ok(list_tasks(service, id, &args).await),
         "search" => Ok(search(service, id, &args).await),
@@ -327,9 +325,7 @@ async fn dispatch_tool(
         // here (never -32601 — the tool is known and callable).
         "create_capture" => Ok(finish_tool(
             id.clone(),
-            service
-                .create_capture(deserialize_args(&id, &args)?)
-                .await,
+            service.create_capture(deserialize_args(&id, &args)?).await,
         )),
         "create_task" => Ok(finish_tool(
             id.clone(),
@@ -370,15 +366,11 @@ async fn dispatch_tool(
         )),
         "trash_capture" => Ok(finish_tool(
             id.clone(),
-            service
-                .trash_capture(required_str(&id, &args, "id")?)
-                .await,
+            service.trash_capture(required_str(&id, &args, "id")?).await,
         )),
         "delete_task" => Ok(finish_tool(
             id.clone(),
-            service
-                .delete_task(required_str(&id, &args, "id")?)
-                .await,
+            service.delete_task(required_str(&id, &args, "id")?).await,
         )),
         "delete_collection" => Ok(finish_tool(
             id.clone(),

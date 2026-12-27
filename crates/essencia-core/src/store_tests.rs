@@ -436,10 +436,8 @@ fn has_active_asset_gates_on_trash_and_tombstones() {
 
     // Unreferenced hash.
     assert!(
-        !db.has_active_asset(
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-        )
-        .unwrap()
+        !db.has_active_asset("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
+            .unwrap()
     );
 }
 

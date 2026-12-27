@@ -318,8 +318,7 @@ fn unparseable_reply_gets_one_clean_grammar_retry() {
 
 #[test]
 fn twice_unparseable_falls_back() {
-    let mut backend =
-        FakeBackend::new(vec![Ok("nope".to_owned()), Ok("still nope".to_owned())]);
+    let mut backend = FakeBackend::new(vec![Ok("nope".to_owned()), Ok("still nope".to_owned())]);
     let out = process_capture(&input("email the studio"), &mut backend, fixed_now());
     assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
     assert_eq!(backend.attempts.len(), 2);
@@ -491,9 +490,9 @@ fn image_only_gate_failure_with_empty_stage2_skips_stage_two() {
 
 #[test]
 fn irrelevant_screen_discards_when_note_present() {
-    let coffee = r#"{"title":"Coffee run","summary":"Buy coffee beans.","tags":[],"extracted_tasks":[]}"#;
-    let mut backend =
-        FakeBackend::new(vec![Ok(LOCKSCREEN_GATE.to_owned()), Ok(coffee.to_owned())]);
+    let coffee =
+        r#"{"title":"Coffee run","summary":"Buy coffee beans.","tags":[],"extracted_tasks":[]}"#;
+    let mut backend = FakeBackend::new(vec![Ok(LOCKSCREEN_GATE.to_owned()), Ok(coffee.to_owned())]);
     let mut inp = input("buy coffee beans");
     inp.image_path = Some("/tmp/shot.png".into());
     let out = process_capture(&inp, &mut backend, fixed_now());
@@ -604,9 +603,9 @@ fn visual_reference_override_keeps_discarded_image() {
 
 #[test]
 fn unrelated_note_does_not_override_discard() {
-    let coffee = r#"{"title":"Coffee run","summary":"Buy coffee beans.","tags":[],"extracted_tasks":[]}"#;
-    let mut backend =
-        FakeBackend::new(vec![Ok(LOCKSCREEN_GATE.to_owned()), Ok(coffee.to_owned())]);
+    let coffee =
+        r#"{"title":"Coffee run","summary":"Buy coffee beans.","tags":[],"extracted_tasks":[]}"#;
+    let mut backend = FakeBackend::new(vec![Ok(LOCKSCREEN_GATE.to_owned()), Ok(coffee.to_owned())]);
     let mut inp = input("call the dentist tomorrow about moving my appointment");
     inp.image_path = Some("/tmp/shot.png".into());
     let out = process_capture(&inp, &mut backend, fixed_now());
@@ -903,8 +902,7 @@ fn multimodal_useful_content_seeds_whisper_after_vision_gate() {
     // Vision-first ordering: Stage 1 runs BEFORE transcription and its
     // useful-content OCR is handed to whisper as the initial prompt.
     let packing = r#"{"title":"Packing list","summary":"Pack the tent and sunscreen.","tags":[],"extracted_tasks":[]}"#;
-    let mut backend =
-        FakeBackend::new(vec![Ok(USEFUL_GATE.to_owned()), Ok(packing.to_owned())]);
+    let mut backend = FakeBackend::new(vec![Ok(USEFUL_GATE.to_owned()), Ok(packing.to_owned())]);
     backend.transcript = Some("pack the tent and sunscreen".into());
     let mut inp = input("");
     inp.audio_path = Some("/tmp/voice.wav".into());
@@ -922,10 +920,8 @@ fn multimodal_useful_content_seeds_whisper_after_vision_gate() {
 #[test]
 fn multimodal_lockscreen_seeds_no_whisper_hint() {
     // Lockscreen OCR must not seed whisper: the hint stays None.
-    let coffee =
-        r#"{"title":"Coffee run","summary":"Buy coffee.","tags":[],"extracted_tasks":[]}"#;
-    let mut backend =
-        FakeBackend::new(vec![Ok(LOCKSCREEN_GATE.to_owned()), Ok(coffee.to_owned())]);
+    let coffee = r#"{"title":"Coffee run","summary":"Buy coffee.","tags":[],"extracted_tasks":[]}"#;
+    let mut backend = FakeBackend::new(vec![Ok(LOCKSCREEN_GATE.to_owned()), Ok(coffee.to_owned())]);
     backend.transcript = Some("buy coffee".into());
     let mut inp = input("");
     inp.audio_path = Some("/tmp/voice.wav".into());
@@ -943,8 +939,7 @@ fn multimodal_user_intent_override_still_applies_after_transcribe() {
     // content, so the lockscreen discard flips to keep and Stage 2
     // still receives scene/OCR.
     let widget = r#"{"title":"Widget layout","summary":"Save the widget layout.","tags":[],"extracted_tasks":[]}"#;
-    let mut backend =
-        FakeBackend::new(vec![Ok(LOCKSCREEN_GATE.to_owned()), Ok(widget.to_owned())]);
+    let mut backend = FakeBackend::new(vec![Ok(LOCKSCREEN_GATE.to_owned()), Ok(widget.to_owned())]);
     backend.transcript = Some("save this widget layout".into());
     let mut inp = input("");
     inp.audio_path = Some("/tmp/voice.wav".into());
@@ -1047,8 +1042,7 @@ fn blank_audio_voice_image_kept_passes_clean_context_to_stage_two() {
     // VoiceImage with a bracket-only transcript and a kept UsefulContent
     // gate: Stage 2 receives the clean image-only context, never the
     // "[BLANK_AUDIO]" marker; the raw transcript stays for the player.
-    let mut backend =
-        FakeBackend::new(vec![Ok(USEFUL_GATE.to_owned()), Ok(GOOD_JSON.to_owned())]);
+    let mut backend = FakeBackend::new(vec![Ok(USEFUL_GATE.to_owned()), Ok(GOOD_JSON.to_owned())]);
     backend.transcript = Some("[BLANK_AUDIO]".to_owned());
     let mut inp = input("");
     inp.audio_path = Some("/tmp/voice.wav".into());

@@ -1114,11 +1114,7 @@ fn is_due_trailing_word(word: &str) -> bool {
 
 /// Enrich a bare verb-only task title from capture context
 /// (`"attend"` + `"Annual meeting today"` → `"Attend annual meeting"`).
-fn enrich_verb_only_task_title(
-    task_title: &str,
-    capture_title: &str,
-    utterance: &str,
-) -> String {
+fn enrich_verb_only_task_title(task_title: &str, capture_title: &str, utterance: &str) -> String {
     let title = task_title.trim();
     if title.split_whitespace().count() != 1 {
         return task_title.to_owned();

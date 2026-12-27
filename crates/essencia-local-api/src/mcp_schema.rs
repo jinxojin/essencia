@@ -285,4 +285,3 @@ pub(crate) fn tool_definitions(service: &LocalApiService) -> Value {
     }
     tools
 }
-
