@@ -2,7 +2,9 @@ package dev.essencia.mobile.search
 
 import android.content.Context
 import dev.essencia.mobile.home.CaptureProcessor
+import dev.essencia.mobile.home.CustomEndpointDriver
 import dev.essencia.mobile.home.LiteRtDriverHolder
+import dev.essencia.mobile.models.CustomEndpointStore
 import dev.essencia.mobile.models.EngineConfig
 import dev.essencia.mobile.models.EngineConfigStore
 import dev.essencia.mobile.models.InferenceEngine
@@ -76,14 +78,17 @@ class CoreAskVaultBackend(
     override val hasModel: Boolean
         get() {
             val engineConfig = EngineConfigStore.load(context)
-            return if (engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL) {
-                LiteRtImport.activeModelFile(
-                    modelsDir,
-                    engineConfig.activeLiteRtPresetId,
-                ) != null
-            } else {
-                ModelRegistry(context).resolvedModelPath(ModelTask.TEXT) != null &&
-                    NativeCpuGate.deviceSupported()
+            return when (engineConfig.engine) {
+                InferenceEngine.LITERT_EXPERIMENTAL ->
+                    LiteRtImport.activeModelFile(
+                        modelsDir,
+                        engineConfig.activeLiteRtPresetId,
+                    ) != null
+                InferenceEngine.CUSTOM_ENDPOINT ->
+                    CustomEndpointStore.load(context).isConfigured
+                InferenceEngine.LLAMA_STABLE ->
+                    ModelRegistry(context).resolvedModelPath(ModelTask.TEXT) != null &&
+                        NativeCpuGate.deviceSupported()
             }
         }
 
@@ -185,55 +190,74 @@ class CoreAskVaultBackend(
         // never drops a streaming engine.
         processor.beginAskTurn()
         try {
-            return if (engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL) {
-                // Experimental engine: the process-scoped LiteRT-LM driver
-                // (self-contained RAM handoff inside the processor).
-                processor.streamAskTurn(
-                    systemPrompt = prompt.systemPrompt,
-                    userText = prompt.userPrompt,
-                    maxTokens = engineConfig.maxTokens,
-                    temperature = engineConfig.temperature,
-                    // llama.cpp's default sampling top-k: the driver enables
-                    // sampling only when topK > 1 (extraction stays greedy).
-                    topK = 40,
-                    cancelFlag = cancelFlag,
-                    onToken = onToken,
-                )
-            } else {
-                val textModelPath = registry.resolvedModelPath(ModelTask.TEXT)
-                    ?: error("text model file is missing")
-                // RAM honesty (ADR-0011/0109 §4): drop the experimental
-                // engine synchronously on this IO worker before the
-                // llama.cpp context loads — guarantees Gemma 4 E2B (~2 GB)
-                // is freed before llama.cpp allocates (idempotent no-op
-                // when nothing is resident).
-                LiteRtDriverHolder.releaseNow()
-                // Renamed local: inside the callback object an unqualified
-                // `onToken(piece)` would resolve to the member itself
-                // (members shadow the enclosing parameter) and recurse.
-                val pushToken: (String) -> Boolean = onToken
-                streamAskLlama(
-                    modelPath = textModelPath,
-                    systemPrompt = prompt.systemPrompt,
-                    userPrompt = prompt.userPrompt,
-                    config = AskRuntimeConfigFfi(
-                        // Bench-calibrated thread counts (0 falls back to
-                        // the engine defaults inside Rust).
-                        threads = registry.benchThreads.toUInt(),
-                        threadsBatch = ModelRegistry.effectiveThreadsBatch(
-                            registry.benchThreads,
-                            registry.benchThreadsBatch,
-                        ).toUInt(),
-                        nCtx = engineConfig.contextTokens.toUInt(),
-                        maxTokens = engineConfig.maxTokens.toUInt(),
+            return when (engineConfig.engine) {
+                InferenceEngine.LITERT_EXPERIMENTAL -> {
+                    // Experimental engine: the process-scoped LiteRT-LM driver
+                    // (self-contained RAM handoff inside the processor).
+                    processor.streamAskTurn(
+                        systemPrompt = prompt.systemPrompt,
+                        userText = prompt.userPrompt,
+                        maxTokens = engineConfig.maxTokens,
                         temperature = engineConfig.temperature,
-                    ),
-                    callback = object : AskTokenCallback {
-                        // Engine thread → the controller's lock-guarded
-                        // accumulator; never block inside.
-                        override fun onToken(piece: String): Boolean = pushToken(piece)
-                    },
-                )
+                        // llama.cpp's default sampling top-k: the driver enables
+                        // sampling only when topK > 1 (extraction stays greedy).
+                        topK = 40,
+                        cancelFlag = cancelFlag,
+                        onToken = onToken,
+                    )
+                }
+                InferenceEngine.CUSTOM_ENDPOINT -> {
+                    val endpointConfig = CustomEndpointStore.load(context)
+                    val validationError = endpointConfig.validate()
+                    if (validationError != null) {
+                        error(validationError)
+                    }
+                    val apiKey = CustomEndpointStore.loadApiKey(context)
+                    CustomEndpointDriver(endpointConfig, apiKey).generateStream(
+                        systemPrompt = prompt.systemPrompt,
+                        userText = prompt.userPrompt,
+                        maxTokens = engineConfig.maxTokens,
+                        temperature = engineConfig.temperature,
+                        cancelFlag = cancelFlag,
+                        onToken = onToken,
+                    )
+                }
+                InferenceEngine.LLAMA_STABLE -> {
+                    val textModelPath = registry.resolvedModelPath(ModelTask.TEXT)
+                        ?: error("text model file is missing")
+                    // RAM honesty (ADR-0011/0109 §4): drop the experimental
+                    // engine synchronously on this IO worker before the
+                    // llama.cpp context loads — guarantees Gemma 4 E2B (~2 GB)
+                    // is freed before llama.cpp allocates (idempotent no-op
+                    // when nothing is resident).
+                    LiteRtDriverHolder.releaseNow()
+                    // Renamed local: inside the callback object an unqualified
+                    // `onToken(piece)` would resolve to the member itself
+                    // (members shadow the enclosing parameter) and recurse.
+                    val pushToken: (String) -> Boolean = onToken
+                    streamAskLlama(
+                        modelPath = textModelPath,
+                        systemPrompt = prompt.systemPrompt,
+                        userPrompt = prompt.userPrompt,
+                        config = AskRuntimeConfigFfi(
+                            // Bench-calibrated thread counts (0 falls back to
+                            // the engine defaults inside Rust).
+                            threads = registry.benchThreads.toUInt(),
+                            threadsBatch = ModelRegistry.effectiveThreadsBatch(
+                                registry.benchThreads,
+                                registry.benchThreadsBatch,
+                            ).toUInt(),
+                            nCtx = engineConfig.contextTokens.toUInt(),
+                            maxTokens = engineConfig.maxTokens.toUInt(),
+                            temperature = engineConfig.temperature,
+                        ),
+                        callback = object : AskTokenCallback {
+                            // Engine thread → the controller's lock-guarded
+                            // accumulator; never block inside.
+                            override fun onToken(piece: String): Boolean = pushToken(piece)
+                        },
+                    )
+                }
             }
         } finally {
             // Invariant: re-arm the 120 s idle unload after the
@@ -288,7 +312,8 @@ class CoreAskVaultBackend(
         engineConfig: EngineConfig,
         registry: ModelRegistry,
     ): Int = when {
-        engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL ->
+        engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL ||
+            engineConfig.engine == InferenceEngine.CUSTOM_ENDPOINT ->
             ASK_CONTEXT_CHARS_STANDARD
         !registry.isReasoningAllowed() -> ASK_CONTEXT_CHARS_LITE
         else -> ASK_CONTEXT_CHARS_STANDARD

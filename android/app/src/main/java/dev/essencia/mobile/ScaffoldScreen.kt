@@ -1030,6 +1030,9 @@ internal fun EssenciaScaffoldScreen(
                         onProbeLiteRtEngine = { callback ->
                             processor.probeLiteRtEngine(callback)
                         },
+                        onProbeCustomEndpoint = { callback ->
+                            processor.probeCustomEndpoint(callback)
+                        },
                         onLiteRtFallbackToStable = {
                             processor.fallbackToStableEngine()
                         },

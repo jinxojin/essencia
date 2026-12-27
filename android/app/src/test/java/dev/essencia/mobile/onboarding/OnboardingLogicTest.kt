@@ -269,6 +269,24 @@ class OnboardingLogicTest {
         )
     }
 
+    @Test
+    fun onboardingCtaHandlesCustomEndpointSelection() {
+        assertEquals(
+            "Continue",
+            onboardingCtaLabel(tierAlreadyInstalled = false, usingCustom = false, usingEndpoint = true),
+        )
+        assertFalse(
+            onboardingCtaInstallsTier(usingCustom = false, usingEndpoint = true),
+        )
+        assertEquals(
+            "Download & continue",
+            onboardingCtaLabel(tierAlreadyInstalled = false, usingCustom = false, usingEndpoint = false),
+        )
+        assertTrue(
+            onboardingCtaInstallsTier(usingCustom = false, usingEndpoint = false),
+        )
+    }
+
     private companion object {
         const val DEFAULT_STORAGE_BYTES = 64L * 1024L * 1024L * 1024L
     }

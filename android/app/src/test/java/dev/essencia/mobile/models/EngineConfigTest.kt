@@ -49,6 +49,20 @@ class EngineConfigTest {
             InferenceEngine.LITERT_EXPERIMENTAL,
             InferenceEngine.fromStorageKey("litert_experimental"),
         )
+        assertEquals(
+            InferenceEngine.CUSTOM_ENDPOINT,
+            InferenceEngine.fromStorageKey("custom_endpoint"),
+        )
+        EngineConfigStore.save(
+            context,
+            EngineConfigStore.load(context).copy(
+                engine = InferenceEngine.CUSTOM_ENDPOINT,
+            ),
+        )
+        assertEquals(
+            InferenceEngine.CUSTOM_ENDPOINT,
+            EngineConfigStore.load(context).engine,
+        )
         // The one-tap fallback switch keeps every other value.
         EngineConfigStore.save(
             context,

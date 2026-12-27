@@ -174,6 +174,10 @@ data class ModelsUiState(
     val litertBuiltinInstalled: Boolean = false,
     val litertDownloading: Boolean = false,
     val litertProgress: Float = 0f,
+    /** Opt-in OpenAI-compatible custom endpoint (non-secret fields;
+     *  API key stays in Android Keystore via [CustomEndpointStore]). */
+    val customEndpoint: CustomEndpointConfig = CustomEndpointConfig(),
+    val customEndpointHasApiKey: Boolean = false,
     /** Standalone embedding model (ADR-0109 phase 3): the verified
       *  file is installed, its own download channel, and honest index
       *  counts from the core (null when the workspace is closed or the
@@ -381,15 +385,26 @@ class ModelsController(
             val labels = withContext(ioDispatcher) {
                 modelsDirUsageLabel(appContext) to engineDetailsStatusLabel(appContext)
             }
+            val endpoint = withContext(ioDispatcher) {
+                CustomEndpointStore.load(appContext) to CustomEndpointStore.hasApiKey(appContext)
+            }
+            val activeKey = currentTextModelKey()
+            val textReady = if (activeKey == "endpoint") {
+                endpoint.first.isConfigured
+            } else {
+                snapshot.activeTextModelReady
+            }
             _state.update {
                 it.copy(
                     installedIds = snapshot.installedIds,
                     missingRefs = snapshot.missingRefs,
                     missingActiveTasks = snapshot.missingActiveTasks,
-                    activeTextModelReady = snapshot.activeTextModelReady,
+                    activeTextModelReady = textReady,
                     presets = registry.presets(),
                     litertImports = litert.first,
                     litertBuiltinInstalled = litert.second,
+                    customEndpoint = endpoint.first,
+                    customEndpointHasApiKey = endpoint.second,
                     embeddingBuiltinInstalled = embedding.first.first,
                     activeEmbeddingRef = embedding.first.second,
                     embeddingInstalled = embedding.first.third,
@@ -399,7 +414,7 @@ class ModelsController(
                     activeSpeechModelName = litert.third?.let {
                         slotDisplayName(it, registry.customs())
                     },
-                    activeTextModelKey = currentTextModelKey(),
+                    activeTextModelKey = activeKey,
                     activeTextFileName = registry.resolvedModelPath(ModelTask.TEXT)
                         ?.let { File(it).name },
                     modelDirUsageLabel = labels.first,
@@ -481,10 +496,11 @@ class ModelsController(
       *  otherwise the registry config key. */
     private fun currentTextModelKey(): String {
         val engineConfig = EngineConfigStore.load(appContext)
-        return if (engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL) {
-            "litert:${engineConfig.activeLiteRtPresetId}"
-        } else {
-            registry.activeConfigKey
+        return when (engineConfig.engine) {
+            InferenceEngine.LITERT_EXPERIMENTAL ->
+                "litert:${engineConfig.activeLiteRtPresetId}"
+            InferenceEngine.CUSTOM_ENDPOINT -> "endpoint"
+            InferenceEngine.LLAMA_STABLE -> registry.activeConfigKey
         }
     }
 
@@ -726,6 +742,32 @@ class ModelsController(
         var counter = 2
         while ("$base-$counter" in existing) counter++
         return "$base-$counter"
+    }
+
+    /** Persist and activate the opt-in OpenAI-compatible custom endpoint.
+     *  When [clearApiKey] is true the stored key is deleted; otherwise a
+     *  non-blank [apiKey] replaces it and a null/blank value keeps the
+     *  existing saved key untouched. */
+    fun useCustomEndpoint(
+        config: CustomEndpointConfig,
+        apiKey: String? = null,
+        clearApiKey: Boolean = false,
+    ) {
+        val previousKey = currentTextModelKey()
+        CustomEndpointStore.save(appContext, config)
+        if (clearApiKey) {
+            CustomEndpointStore.clearApiKey(appContext)
+        } else if (!apiKey.isNullOrBlank()) {
+            CustomEndpointStore.saveApiKey(appContext, apiKey)
+        }
+        val current = EngineConfigStore.load(appContext)
+        EngineConfigStore.save(
+            appContext,
+            current.copy(engine = InferenceEngine.CUSTOM_ENDPOINT),
+        )
+        resetBenchCalibrationIfNeeded(previousKey, "endpoint")
+        onActiveConfigChange()
+        refreshInstalledModels()
     }
 
     /** Activate a Whisper model for transcription (Speech card) or

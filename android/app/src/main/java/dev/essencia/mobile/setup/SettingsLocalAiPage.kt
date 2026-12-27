@@ -85,6 +85,7 @@ internal fun SettingsLocalAiPage(
     // probe + one-tap switch back to Stable (the live capture
     // fallback notice renders scaffold-wide, never duplicated here).
     onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit = {},
+    onProbeCustomEndpoint: ((LiteRtProbeResult) -> Unit) -> Unit = {},
     onLiteRtFallbackToStable: () -> Unit = {},
     onReleaseLiteRtDriver: () -> Unit = {},
 ) {
@@ -152,6 +153,7 @@ internal fun SettingsLocalAiPage(
             onEngineAlwaysOnChange = onEngineAlwaysOnChange,
             onWarmEngine = onWarmEngine,
             onProbeLiteRtEngine = onProbeLiteRtEngine,
+            onProbeCustomEndpoint = onProbeCustomEndpoint,
             onLiteRtFallbackToStable = onLiteRtFallbackToStable,
             onReleaseLiteRtDriver = onReleaseLiteRtDriver,
         )
@@ -326,6 +328,7 @@ private fun TextVisionModelRow(
     val textPackDownloading = state.downloadingId != null &&
         liteTextModels.any { it.id == state.downloadingId }
     var showModelPicker by remember { mutableStateOf(false) }
+    var showEndpointSheet by remember { mutableStateOf(false) }
     val entries = customTextEntries(state)
 
     if (textPackDownloading || state.litertDownloading) {
@@ -360,7 +363,22 @@ private fun TextVisionModelRow(
             state = state,
             entries = entries,
             onImportModel = importModel,
+            onConfigureEndpoint = { showEndpointSheet = true },
             onDismiss = { showModelPicker = false },
+        )
+    }
+    if (showEndpointSheet) {
+        CustomEndpointSheet(
+            initialConfig = state.customEndpoint,
+            hasSavedApiKey = state.customEndpointHasApiKey,
+            onSave = { config, apiKey, clearKey ->
+                controller.useCustomEndpoint(
+                    config = config,
+                    apiKey = apiKey,
+                    clearApiKey = clearKey,
+                )
+            },
+            onDismiss = { showEndpointSheet = false },
         )
     }
 }
@@ -382,6 +400,12 @@ private fun activeTextSummary(
     return when {
         key == "pack:lite" -> liteName to liteMeta
         key == "litert:${LiteRtPreset.ID}" -> standardName to standardMeta
+        key == "endpoint" -> {
+            val endpoint = state.customEndpoint
+            val mode = if (endpoint.supportsVision) "Text + Vision" else "Text only"
+            endpoint.modelId.ifBlank { "Custom endpoint" } to
+                "ENDPOINT · ${endpoint.hostLabel().ifBlank { "not set" }} · $mode"
+        }
         key.startsWith("litert:") -> {
             val fileName = key.removePrefix("litert:")
             state.litertImports.firstOrNull { it.fileName == fileName }

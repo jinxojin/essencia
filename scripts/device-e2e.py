@@ -43,8 +43,8 @@ from typing import Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PKG = "dev.essencia.mobile.debug"
-DEFAULT_SUITES = "smoke,ui,capture,ask-vault,mcp,backup"
-ALL_SUITES = ("smoke", "ui", "capture", "ask-vault", "mcp", "backup", "sync")
+DEFAULT_SUITES = "smoke,ui,capture,ask-vault,mcp,backup,custom-endpoint"
+ALL_SUITES = ("smoke", "ui", "capture", "ask-vault", "mcp", "backup", "custom-endpoint", "sync")
 ACCESSIBILITY_COMPONENT = "{pkg}/dev.essencia.mobile.essentialkey.EssentialKeyService"
 BACKUP_DIR_NAME = "_e2e_backup"
 SECRET_PATTERNS = (
@@ -1129,6 +1129,238 @@ def run_backup_suite(desktop_backup_dir: Optional[Path], recorder: Recorder) -> 
     recorder.add("backup", "desktop-export-check", "pass" if ok else "fail", detail)
 
 
+def _clear_focused_field(adb: Adb) -> None:
+    """Select all and delete in the currently focused text field."""
+    adb.shell("input keyevent --longpress 29", check=False)  # fallback safe noop
+    adb.shell("input keycombination 113 29", check=False)  # Ctrl+A
+    adb.shell("input keyevent 67", check=False)  # DEL
+
+
+def run_custom_endpoint_suite(
+    adb: Adb,
+    ui: UiDriver,
+    pkg: str,
+    recorder: Recorder,
+    *,
+    endpoint_url: Optional[str] = None,
+    endpoint_model: Optional[str] = None,
+    reverse_port: Optional[int] = None,
+) -> None:
+    """Verify Custom AI endpoint UI in Settings + Onboarding and optional live probe."""
+    reverse_added = False
+    try:
+        activity = resolve_activity(adb, pkg)
+        ui.ensure_on_home(activity)
+        if not ui.tap_nav_tab("Settings", wait_s=1.0):
+            recorder.add("custom-endpoint", "settings-entry", "fail", "could not tap Settings tab")
+            return
+        if not ui.scroll_and_tap("Local Models", max_swipes=3, wait_s=1.0):
+            recorder.add("custom-endpoint", "local-models-entry", "fail", "could not open Local Models")
+            return
+        if not ui.tap(text="Text / Vision", contains=True, wait_s=1.0):
+            recorder.add("custom-endpoint", "picker-open", "fail", "could not open Text / Vision picker")
+            return
+
+        picker_nodes = ui.dump_nodes()
+        configure_btn = ui.find(text="Configure custom endpoint", contains=True, nodes=picker_nodes)
+        edit_btn = ui.find(text="Edit custom endpoint", contains=True, nodes=picker_nodes)
+        target_btn = configure_btn or edit_btn
+        if target_btn is None:
+            recorder.add("custom-endpoint", "settings-sheet", "fail", "missing Configure/Edit custom endpoint button")
+            ui.back(wait_s=0.6)
+            return
+        ui.tap_node(target_btn, wait_s=1.0)
+
+        sheet_nodes = ui.dump_nodes()
+        expected_sheet = [
+            "Custom AI endpoint",
+            "Base URL",
+            "Model",
+            "API key",
+            "Vision",
+            "Test connection",
+            "Save & use",
+            "Cancel",
+        ]
+        found_sheet = [m for m in expected_sheet if ui.has_any([m], sheet_nodes)]
+        if len(found_sheet) == len(expected_sheet):
+            recorder.add("custom-endpoint", "settings-sheet", "pass", f"found: {', '.join(found_sheet)}")
+        else:
+            missing = [m for m in expected_sheet if m not in found_sheet]
+            recorder.add("custom-endpoint", "settings-sheet", "fail", f"missing markers: {', '.join(missing)}")
+            ui.back(wait_s=0.6)
+            return
+
+        if endpoint_url and endpoint_model:
+            if reverse_port is not None:
+                rev = adb.run("reverse", f"tcp:{reverse_port}", f"tcp:{reverse_port}", check=False)
+                if rev.returncode != 0:
+                    recorder.add(
+                        "custom-endpoint",
+                        "live-test-connection",
+                        "fail",
+                        f"adb reverse tcp:{reverse_port} failed: {rev.stderr.strip()}",
+                    )
+                    ui.tap(text="Cancel", contains=False, wait_s=0.6)
+                    return
+                reverse_added = True
+
+            # Tap Base URL input (placeholder first, else just below Base URL label).
+            url_field = ui.find(text="https://api.openai.com/v1", contains=True, nodes=sheet_nodes)
+            if url_field is None:
+                label = ui.find(text="Base URL", contains=False, nodes=sheet_nodes)
+                if label is not None:
+                    cx, _ = label.center()
+                    url_field = UiNode(text="", desc="", bounds=(cx - 100, label.bounds[3] + 20, cx + 100, label.bounds[3] + 100))
+            if url_field is None:
+                recorder.add("custom-endpoint", "live-test-connection", "fail", "could not locate Base URL field")
+                ui.tap(text="Cancel", contains=False, wait_s=0.6)
+                return
+            ui.tap_node(url_field, wait_s=0.5)
+            _clear_focused_field(adb)
+            ui.input_text(endpoint_url, wait_s=0.5)
+
+            # Re-dump after entering URL so Model field coordinates stay accurate.
+            model_nodes = ui.dump_nodes()
+            model_field = ui.find(text="gpt-4o-mini", contains=True, nodes=model_nodes)
+            if model_field is None:
+                label = ui.find(text="Model", contains=False, nodes=model_nodes)
+                if label is not None:
+                    cx, _ = label.center()
+                    model_field = UiNode(text="", desc="", bounds=(cx - 100, label.bounds[3] + 20, cx + 100, label.bounds[3] + 100))
+            if model_field is None:
+                recorder.add("custom-endpoint", "live-test-connection", "fail", "could not locate Model field")
+                ui.tap(text="Cancel", contains=False, wait_s=0.6)
+                return
+            ui.tap_node(model_field, wait_s=0.5)
+            _clear_focused_field(adb)
+            ui.input_text(endpoint_model, wait_s=0.5)
+
+            # Hide keyboard if Test connection is obscured.
+            test_nodes = ui.dump_nodes()
+            test_btn = ui.find(text="Test connection", contains=False, nodes=test_nodes)
+            if test_btn is None:
+                adb.shell("input keyevent 111", check=False)  # KEYCODE_ESCAPE closes IME without dismissing dialog
+                time.sleep(0.5)
+                test_nodes = ui.dump_nodes()
+                test_btn = ui.find(text="Test connection", contains=False, nodes=test_nodes)
+            if test_btn is None:
+                adb.shell("input keyevent 4", check=False)
+                time.sleep(0.5)
+                test_nodes = ui.dump_nodes()
+                test_btn = ui.find(text="Test connection", contains=False, nodes=test_nodes)
+            if test_btn is None:
+                recorder.add("custom-endpoint", "live-test-connection", "fail", "could not locate Test connection button")
+                ui.back(wait_s=0.6)
+                return
+            ui.tap_node(test_btn, wait_s=1.0)
+
+            connected = ui.wait_for(text="Connected (", contains=True, timeout_s=30.0, poll_s=1.0)
+            if connected is None:
+                err_nodes = ui.dump_nodes()
+                err_texts = [n.text for n in err_nodes if n.text and any(k in n.text.lower() for k in ("http ", "error", "failed", "valid", "timeout", "refused"))]
+                detail = "; ".join(err_texts[:3]) if err_texts else "timed out waiting for Connected (...)"
+                recorder.add("custom-endpoint", "live-test-connection", "fail", redact(detail))
+                ui.tap(text="Cancel", contains=False, wait_s=0.6)
+            else:
+                recorder.add("custom-endpoint", "live-test-connection", "pass", redact(connected.text))
+                save_btn = ui.find(text="Save & use", contains=False, nodes=ui.dump_nodes())
+                if save_btn is None:
+                    recorder.add("custom-endpoint", "save-and-run-check", "fail", "could not locate Save & use button")
+                else:
+                    ui.tap_node(save_btn, wait_s=1.2)
+                    row_nodes = ui.dump_nodes()
+                    has_endpoint_row = ui.has_any(["ENDPOINT", endpoint_model], row_nodes)
+                    if not has_endpoint_row:
+                        recorder.add("custom-endpoint", "save-and-run-check", "fail", "Text / Vision row did not show ENDPOINT after save")
+                    else:
+                        run_check = ui.find(text="Run check", contains=False, nodes=row_nodes)
+                        if run_check is None:
+                            recorder.add("custom-endpoint", "save-and-run-check", "fail", "missing Run check button")
+                        else:
+                            ui.tap_node(run_check, wait_s=1.0)
+                            check_ok = ui.wait_for(text="Connected (", contains=True, timeout_s=30.0, poll_s=1.0)
+                            if check_ok is not None:
+                                recorder.add("custom-endpoint", "save-and-run-check", "pass", redact(check_ok.text))
+                            else:
+                                recorder.add("custom-endpoint", "save-and-run-check", "fail", "Run check did not report Connected")
+        else:
+            ui.tap(text="Cancel", contains=False, wait_s=0.6)
+            recorder.add(
+                "custom-endpoint",
+                "live-test-connection",
+                "skip",
+                "no --endpoint-url/--endpoint-model provided",
+            )
+
+        # Onboarding Step 1 card check (via Settings -> About -> Setup guide).
+        if not ui.go_back_to_settings_root():
+            ui.ensure_on_home(activity)
+            ui.tap_nav_tab("Settings", wait_s=1.0)
+        if not ui.scroll_and_tap("About", max_swipes=3, wait_s=1.0):
+            recorder.add("custom-endpoint", "onboarding-card", "fail", "could not open About")
+            return
+        opened_guide = (
+            ui.scroll_and_tap("Setup guide", max_swipes=4, wait_s=1.2)
+            or ui.scroll_and_tap("Replay setup", max_swipes=2, wait_s=1.2)
+            or ui.scroll_and_tap("Onboarding", max_swipes=2, wait_s=1.2)
+        )
+        if not opened_guide:
+            recorder.add("custom-endpoint", "onboarding-card", "fail", "could not open Setup guide from About")
+            return
+
+        ob_nodes = ui.dump_nodes()
+        import_node = ui.find(text="Import your own model", contains=True, nodes=ob_nodes)
+        endpoint_node = ui.find(desc="Custom AI endpoint", contains=False, nodes=ob_nodes) or ui.find(
+            text="Custom AI endpoint", contains=False, nodes=ob_nodes
+        )
+        if endpoint_node is None:
+            ui.swipe_up(wait_s=0.6)
+            ob_nodes = ui.dump_nodes()
+            import_node = ui.find(text="Import your own model", contains=True, nodes=ob_nodes)
+            endpoint_node = ui.find(desc="Custom AI endpoint", contains=False, nodes=ob_nodes) or ui.find(
+                text="Custom AI endpoint", contains=False, nodes=ob_nodes
+            )
+        if import_node is None or endpoint_node is None:
+            recorder.add("custom-endpoint", "onboarding-card", "fail", "missing Import or Custom AI endpoint card")
+            return
+        if endpoint_node.bounds[1] < import_node.bounds[1]:
+            recorder.add("custom-endpoint", "onboarding-card", "fail", "Custom AI endpoint card is above Import card")
+            return
+
+        ui.tap_node(endpoint_node, wait_s=0.9)
+        expected_ob = ["Base URL", "Model", "API key", "Vision", "Test connection", "Continue"]
+        found_ob: set[str] = set()
+        last_texts: list[str] = []
+        w, h = ui.screen_size
+        for _ in range(4):
+            exp_nodes = ui.dump_nodes()
+            last_texts = [n.text or n.desc for n in exp_nodes if n.text or n.desc]
+            found_ob.update(m for m in expected_ob if ui.has_any([m], exp_nodes))
+            if len(found_ob) == len(expected_ob):
+                break
+            adb.shell(f"input swipe {w // 2} {int(h * 0.65)} {w // 2} {int(h * 0.20)} 400")
+            time.sleep(0.7)
+        if len(found_ob) == len(expected_ob):
+            recorder.add("custom-endpoint", "onboarding-card", "pass", "below Import card, inline form expanded")
+        else:
+            missing = [m for m in expected_ob if m not in found_ob]
+            tail = ", ".join(last_texts[-12:])
+            recorder.add(
+                "custom-endpoint",
+                "onboarding-card",
+                "fail",
+                f"missing expanded markers: {', '.join(missing)} (visible: {tail})",
+            )
+
+        close_btn = ui.find(text="Close", contains=False, nodes=ui.dump_nodes())
+        if close_btn is not None:
+            ui.tap_node(close_btn, wait_s=0.8)
+    finally:
+        if reverse_added and reverse_port is not None:
+            adb.run("reverse", "--remove", f"tcp:{reverse_port}", check=False)
+
+
 def run_sync_suite(
     guard: VaultGuard,
     desktop_bin: Path,
@@ -1216,6 +1448,22 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional backup folder to validate in the backup suite.",
     )
+    parser.add_argument(
+        "--endpoint-url",
+        default=None,
+        help="Optional OpenAI-compatible base URL for live custom-endpoint testing.",
+    )
+    parser.add_argument(
+        "--endpoint-model",
+        default=None,
+        help="Optional model ID for live custom-endpoint testing.",
+    )
+    parser.add_argument(
+        "--endpoint-reverse-port",
+        type=int,
+        default=None,
+        help="Optional local TCP port to expose to the phone via `adb reverse` during custom-endpoint suite.",
+    )
     parser.add_argument("--report", type=Path, default=None, help="Output Markdown report path.")
     parser.add_argument("--no-restore", action="store_true", help="Keep files/_e2e_backup/ instead of restoring on exit.")
     parser.add_argument("--dry-run", action="store_true", help="Print planned actions and exit without touching ADB.")
@@ -1265,6 +1513,16 @@ def main(argv: Optional[list[str]] = None) -> int:
             run_mcp_suite(adb, ui, args.pkg, recorder)
         if "backup" in suites:
             run_backup_suite(args.desktop_backup_dir, recorder)
+        if "custom-endpoint" in suites:
+            run_custom_endpoint_suite(
+                adb,
+                ui,
+                args.pkg,
+                recorder,
+                endpoint_url=args.endpoint_url,
+                endpoint_model=args.endpoint_model,
+                reverse_port=args.endpoint_reverse_port,
+            )
         if "sync" in suites:
             run_sync_suite(guard, args.desktop_bin, recorder)
 

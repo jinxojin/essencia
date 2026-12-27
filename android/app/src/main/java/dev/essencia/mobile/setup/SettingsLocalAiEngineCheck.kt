@@ -51,18 +51,23 @@ internal fun EngineCheckGroup(
     onEngineAlwaysOnChange: (Boolean) -> Unit,
     onWarmEngine: () -> Unit,
     onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit,
+    onProbeCustomEndpoint: ((LiteRtProbeResult) -> Unit) -> Unit = {},
     onLiteRtFallbackToStable: () -> Unit,
     onReleaseLiteRtDriver: () -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current.applicationContext
     val liteRtActive = state.activeTextModelKey.startsWith("litert:")
+    val endpointActive = state.activeTextModelKey == "endpoint"
     val liteRtReady = state.litertBuiltinInstalled ||
         state.litertImports.any {
             "litert:${it.fileName}" == state.activeTextModelKey
         }
-    val canRunCheck = !state.benchRunning && transport != null &&
-        if (liteRtActive) liteRtReady else state.activeTextModelReady
+    val canRunCheck = !state.benchRunning && when {
+        endpointActive -> state.customEndpoint.isConfigured
+        liteRtActive -> transport != null && liteRtReady
+        else -> transport != null && state.activeTextModelReady
+    }
     var probeRunning by remember { mutableStateOf(false) }
     var probeResult by remember { mutableStateOf<LiteRtProbeResult?>(null) }
     // Advanced-feature dropdown (ADR-0085): collapsed by default so the
@@ -88,7 +93,24 @@ internal fun EngineCheckGroup(
                     enabled = canRunCheck && !probeRunning,
                     onClick = {
                         if (probeRunning) return@AdwButton
-                        if (liteRtActive) {
+                        if (endpointActive) {
+                            probeRunning = true
+                            probeResult = null
+                            AppToasts.show("Running engine check…")
+                            onProbeCustomEndpoint { result ->
+                                probeRunning = false
+                                probeResult = result
+                                AppToasts.notify(
+                                    context,
+                                    when (result) {
+                                        is LiteRtProbeResult.Success ->
+                                            "${result.backendLabel} · Connected (${result.elapsedMs} ms)"
+                                        is LiteRtProbeResult.Failure ->
+                                            "Engine check failed: ${result.message}"
+                                    },
+                                )
+                            }
+                        } else if (liteRtActive) {
                             probeRunning = true
                             probeResult = null
                             AppToasts.show("Running engine check…")
@@ -120,7 +142,13 @@ internal fun EngineCheckGroup(
         when (val result = probeResult) {
             is LiteRtProbeResult.Success -> {
                 AdwRowContainer {
-                    SettingsMonoPanel(formatLiteRtEngineCheck(result))
+                    SettingsMonoPanel(
+                        if (endpointActive) {
+                            "${result.backendLabel} · Connected (${result.elapsedMs} ms)"
+                        } else {
+                            formatLiteRtEngineCheck(result)
+                        },
+                    )
                 }
             }
             is LiteRtProbeResult.Failure -> {

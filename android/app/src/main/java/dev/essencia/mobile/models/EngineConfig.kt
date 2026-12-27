@@ -16,6 +16,7 @@ import java.io.File
 enum class InferenceEngine(val storageKey: String, val label: String) {
     LLAMA_STABLE("llama_stable", "llama.cpp (Stable)"),
     LITERT_EXPERIMENTAL("litert_experimental", "LiteRT-LM (Experimental)"),
+    CUSTOM_ENDPOINT("custom_endpoint", "Custom endpoint"),
     ;
 
     companion object {
@@ -212,6 +213,7 @@ fun availablePresetsForEngine(
             ?.let(LiteRtImport::scanImported)
             ?.map { it.id }
             .orEmpty()
+    InferenceEngine.CUSTOM_ENDPOINT -> emptyList()
 }
 
 /** Engine-scoped model storage root: llama.cpp packs live in
@@ -219,6 +221,7 @@ fun availablePresetsForEngine(
 fun storageDirForEngine(modelsDir: File, engine: InferenceEngine): File = when (engine) {
     InferenceEngine.LLAMA_STABLE -> modelsDir
     InferenceEngine.LITERT_EXPERIMENTAL -> LiteRtPreset.storageDir(modelsDir)
+    InferenceEngine.CUSTOM_ENDPOINT -> modelsDir
 }
 
 /**

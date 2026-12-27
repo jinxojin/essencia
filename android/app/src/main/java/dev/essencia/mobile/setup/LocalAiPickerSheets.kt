@@ -244,6 +244,7 @@ internal fun TextModelPickerSheet(
     state: ModelsUiState,
     entries: List<CustomTextEntry>,
     onImportModel: () -> Unit,
+    onConfigureEndpoint: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -375,11 +376,57 @@ internal fun TextModelPickerSheet(
                     )
                 }
             }
+            if (state.customEndpoint.isConfigured) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+                Text(
+                    text = "Custom endpoint",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = EssenciaSpacing.xs),
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                val mode = if (state.customEndpoint.supportsVision) "Text + Vision" else "Text only"
+                ModelOptionRow(
+                    name = state.customEndpoint.modelId,
+                    meta = "ENDPOINT · ${state.customEndpoint.hostLabel()} · $mode",
+                    selected = state.activeTextModelKey == "endpoint",
+                    enabled = !busy,
+                    onClick = {
+                        controller.useCustomEndpoint(state.customEndpoint)
+                        onDismiss()
+                    },
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                AdwButton(
+                    label = "Edit custom endpoint",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Ghost,
+                    enabled = !busy,
+                    onClick = {
+                        onDismiss()
+                        onConfigureEndpoint()
+                    },
+                )
+            }
             PickerImportFooter(
                 enabled = !busy,
                 onImportModel = onImportModel,
                 onDismiss = onDismiss,
             )
+            if (!state.customEndpoint.isConfigured) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                AdwButton(
+                    label = "Configure custom endpoint",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Ghost,
+                    enabled = !busy,
+                    onClick = {
+                        onDismiss()
+                        onConfigureEndpoint()
+                    },
+                )
+            }
         }
     }
 }

@@ -191,18 +191,20 @@ class ArchitectureRulesTest {
     }
 
     @Test
-    fun networkPolicyForbidsCleartextAndUserCas() {
-        // 2026-12-22 security: Essencia makes HTTPS-only calls, so a
-        // cleartext allowance or a user-installed CA would widen the
-        // download surface for no product reason.
+    fun networkPolicyAllowsPrivateCleartextAndSystemCasOnly() {
+        // 2026-12-27 private LAN/Tailscale HTTP slice: the custom endpoint
+        // form accepts http:// for loopback/RFC1918/CGNAT/.local hosts,
+        // gated in code by CustomEndpointConfig.validateUrl. The platform
+        // config therefore permits cleartext in base-config; downloads and
+        // self-updates keep their own HTTPS-only gates (pinned below).
         val manifest = locateManifest().readText()
-        assertTrue(
-            "manifest must set android:usesCleartextTraffic=\"false\"",
-            manifest.contains("""android:usesCleartextTraffic="false""""),
-        )
         assertTrue(
             "manifest must reference android:networkSecurityConfig",
             manifest.contains("android:networkSecurityConfig="),
+        )
+        assertTrue(
+            "manifest must not re-pin usesCleartextTraffic=\"false\" — the network config owns the cleartext policy",
+            !manifest.contains("""android:usesCleartextTraffic="false""""),
         )
 
         val sourcesDir = locateSourcesDir()
@@ -214,8 +216,8 @@ class ArchitectureRulesTest {
         assertTrue("missing network_security_config.xml at $config", config.isFile)
         val text = config.readText()
         assertTrue(
-            "base-config must forbid cleartext traffic",
-            text.contains("""cleartextTrafficPermitted="false""""),
+            "base-config must permit cleartext for private LAN/Tailscale endpoints",
+            text.contains("""cleartextTrafficPermitted="true""""),
         )
         assertTrue(
             "trust anchors must include the system store",
@@ -224,6 +226,25 @@ class ArchitectureRulesTest {
         assertTrue(
             "no user CA trust anchor may ship in the release config",
             !text.contains("""src="user""""),
+        )
+    }
+
+    @Test
+    fun downloadAndUpdateUrlGatesStayHttpsOnly() {
+        // The private-cleartext allowance (2026-12-27) must never leak
+        // into model downloads or the self-update check: both keep their
+        // code-level HTTPS-only scheme gates.
+        val sourcesDir = locateSourcesDir()
+            ?: error("could not locate android sources")
+        val downloader = File(sourcesDir, "models/ModelDownloader.kt").readText()
+        assertTrue(
+            "ModelDownloader must keep its HTTPS-only requireHttpsUrl gate",
+            downloader.contains("""!uri.scheme.equals("https", ignoreCase = true)"""),
+        )
+        val updater = File(sourcesDir, "update/UpdateChecker.kt").readText()
+        assertTrue(
+            "UpdateChecker must keep its HTTPS-only scheme gate",
+            updater.contains("""!uri.scheme.equals("https", ignoreCase = true)"""),
         )
     }
 

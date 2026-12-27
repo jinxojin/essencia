@@ -42,6 +42,7 @@ import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaChevronToggle
 import dev.essencia.mobile.components.EssenciaStatusChip
+import dev.essencia.mobile.models.CustomEndpointConfig
 import dev.essencia.mobile.models.CustomModel
 import dev.essencia.mobile.models.CustomModelKind
 import dev.essencia.mobile.models.LiteRtImportedModel
@@ -52,6 +53,7 @@ import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.models.STANDARD_TIER_SPEECH_MODEL_ID
 import dev.essencia.mobile.models.formatModelSize
 import dev.essencia.mobile.models.rememberModelImportLauncher
+import dev.essencia.mobile.setup.CustomEndpointFormFields
 import dev.essencia.mobile.setup.SettingsCardDescription
 import dev.essencia.mobile.setup.SettingsCardTitle
 import dev.essencia.mobile.setup.formatBytes
@@ -122,10 +124,23 @@ internal fun OnboardingModelStep(
     // any tier download — the CTA becomes a plain "Continue" and
     // installLiteTier()/installStandardTier() are never called.
     var customSelected by remember { mutableStateOf(false) }
+    var endpointSelected by remember { mutableStateOf(false) }
+    var endpointExpanded by remember { mutableStateOf(false) }
+    var endpointDraft by remember { mutableStateOf(models.customEndpoint) }
+    var endpointApiKeyDraft by remember { mutableStateOf("") }
+    var endpointClearSavedKey by remember { mutableStateOf(false) }
+    LaunchedEffect(models.customEndpoint) {
+        if (endpointDraft.baseUrl.isBlank() && endpointDraft.modelId.isBlank() &&
+            models.customEndpoint.isConfigured
+        ) {
+            endpointDraft = models.customEndpoint
+        }
+    }
     val hasCustomImports =
         models.customs.isNotEmpty() || models.litertImports.isNotEmpty()
-    val usingCustom = customSelected && hasCustomImports
-    val tier = if (usingCustom) null else selectedTier ?: recommended
+    val usingCustom = customSelected && !endpointSelected && hasCustomImports
+    val usingEndpoint = endpointSelected
+    val tier = if (usingCustom || usingEndpoint) null else selectedTier ?: recommended
     // Auto-select on import completion: a false->true flip during this
     // session means the tour just imported a file, so the imported models
     // become the selection. A mount-time import list is left alone — the
@@ -171,6 +186,7 @@ internal fun OnboardingModelStep(
         onClick = {
             selectedTier = OnboardingTier.LITE
             customSelected = false
+            endpointSelected = false
         },
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -183,6 +199,7 @@ internal fun OnboardingModelStep(
         onClick = {
             selectedTier = OnboardingTier.STANDARD
             customSelected = false
+            endpointSelected = false
         },
     )
     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -254,9 +271,31 @@ internal fun OnboardingModelStep(
             // CTA downloads nothing.
             if (hasCustomImports) {
                 customSelected = true
+                endpointSelected = false
             } else {
                 importModel()
             }
+        },
+    )
+    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+    CustomEndpointCard(
+        enabled = !downloadBusy,
+        selected = usingEndpoint,
+        expanded = endpointExpanded,
+        config = endpointDraft,
+        onConfigChange = { endpointDraft = it },
+        apiKeyDraft = endpointApiKeyDraft,
+        onApiKeyDraftChange = {
+            endpointApiKeyDraft = it
+            if (it.isNotEmpty()) endpointClearSavedKey = false
+        },
+        hasSavedApiKey = models.customEndpointHasApiKey && !endpointClearSavedKey,
+        onClearSavedApiKey = { endpointClearSavedKey = true },
+        onToggleExpanded = { endpointExpanded = !endpointExpanded },
+        onClick = {
+            endpointSelected = true
+            customSelected = false
+            endpointExpanded = true
         },
     )
 
@@ -274,17 +313,33 @@ internal fun OnboardingModelStep(
 
     // Floating-CTA spec (2026-12-22): republished whenever the label,
     // enabled state, or install action inputs change.
-    LaunchedEffect(tier, usingCustom, downloadBusy, tierAlreadyInstalled) {
+    LaunchedEffect(
+        tier,
+        usingCustom,
+        usingEndpoint,
+        endpointDraft,
+        endpointApiKeyDraft,
+        endpointClearSavedKey,
+        downloadBusy,
+        tierAlreadyInstalled,
+    ) {
         onCta(
             OnboardingCta(
-                label = onboardingCtaLabel(tierAlreadyInstalled, usingCustom),
-                enabled = !downloadBusy && (tier != null || usingCustom),
+                label = onboardingCtaLabel(tierAlreadyInstalled, usingCustom, usingEndpoint),
+                enabled = !downloadBusy && (
+                    if (usingEndpoint) endpointDraft.isConfigured
+                    else (tier != null || usingCustom)
+                ),
                 variant = EssenciaButtonVariant.Primary,
                 onClick = {
-                    // Custom selection never touches the tier installers
-                    // (2026-12-22 polish): the imported files are already
-                    // on disk, so the CTA only advances the tour.
-                    if (onboardingCtaInstallsTier(usingCustom)) {
+                    if (usingEndpoint) {
+                        controller.useCustomEndpoint(
+                            config = endpointDraft,
+                            apiKey = endpointApiKeyDraft.trim().ifEmpty { null },
+                            clearApiKey = endpointClearSavedKey &&
+                                endpointApiKeyDraft.trim().isEmpty(),
+                        )
+                    } else if (onboardingCtaInstallsTier(usingCustom, usingEndpoint)) {
                         when (tier) {
                             // installLiteTier always queues the pack's
                             // missing files — usePack would no-op on the
@@ -302,19 +357,22 @@ internal fun OnboardingModelStep(
 }
 
 /** Pure CTA-label rule (ADR-0108 phase 4 fix, 2026-12-22 polish): a
- *  custom-model selection or a fully installed tier reads a plain
- *  "Continue"; a selected tier with missing files downloads first.
+ *  custom-model selection, custom endpoint, or fully installed tier reads
+ *  a plain "Continue"; a selected tier with missing files downloads first.
  *  Unit-tested on JVM. */
 internal fun onboardingCtaLabel(
     tierAlreadyInstalled: Boolean,
     usingCustom: Boolean,
+    usingEndpoint: Boolean = false,
 ): String =
-    if (tierAlreadyInstalled || usingCustom) "Continue" else "Download & continue"
+    if (tierAlreadyInstalled || usingCustom || usingEndpoint) "Continue" else "Download & continue"
 
-/** Whether the Primary CTA still runs a tier installer. Only a custom
- *  selection skips it — the imported files are already on disk, so
- *  installLiteTier()/installStandardTier() must never fire. */
-internal fun onboardingCtaInstallsTier(usingCustom: Boolean): Boolean = !usingCustom
+/** Whether the Primary CTA still runs a tier installer. Custom model and
+ *  custom endpoint selections skip it. */
+internal fun onboardingCtaInstallsTier(
+    usingCustom: Boolean,
+    usingEndpoint: Boolean = false,
+): Boolean = !usingCustom && !usingEndpoint
 
 /** One expandable model-list row: display name left, tabular-mono
  *  "task · size" readout flush right (2026-12-22 polish). */
@@ -614,6 +672,95 @@ private fun ImportCard(
                     variant = EssenciaButtonVariant.Secondary,
                     enabled = enabled,
                     onClick = onImportAnother,
+                )
+            }
+        }
+    }
+}
+
+/** Selectable OpenAI-compatible custom endpoint card below [ImportCard]:
+ *  collapsed it matches the 48.dp header row of [TierCard]/[ImportCard];
+ *  tapping selects it and reveals the inline endpoint form. */
+@Composable
+private fun CustomEndpointCard(
+    enabled: Boolean,
+    selected: Boolean,
+    expanded: Boolean,
+    config: CustomEndpointConfig,
+    onConfigChange: (CustomEndpointConfig) -> Unit,
+    apiKeyDraft: String,
+    onApiKeyDraftChange: (String) -> Unit,
+    hasSavedApiKey: Boolean,
+    onClearSavedApiKey: () -> Unit,
+    onToggleExpanded: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    val cardShape = RoundedCornerShape(ADW_CARD_RADIUS)
+    AdwBoxedList(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .semantics {
+                role = Role.Button
+                this.selected = selected
+                contentDescription = "Custom AI endpoint"
+            }
+            .clickable(enabled = enabled, onClick = onClick)
+            .then(
+                if (selected) {
+                    Modifier.border(1.5.dp, colors.highlightFill, cardShape)
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
+        AdwRowContainer {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = EssenciaSpacing.xxl),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Custom AI endpoint",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                Text(
+                    text = "OpenAI API",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                )
+                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                EssenciaChevronToggle(
+                    expanded = expanded,
+                    contentDescription = if (expanded) {
+                        "Hide custom endpoint settings"
+                    } else {
+                        "Show custom endpoint settings"
+                    },
+                    onToggle = onToggleExpanded,
+                    raised = true,
+                )
+            }
+            if (expanded) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                CustomEndpointFormFields(
+                    config = config,
+                    onConfigChange = onConfigChange,
+                    apiKeyDraft = apiKeyDraft,
+                    onApiKeyDraftChange = onApiKeyDraftChange,
+                    hasSavedApiKey = hasSavedApiKey,
+                    onClearSavedApiKey = onClearSavedApiKey,
+                    enabled = enabled,
                 )
             }
         }

@@ -41,6 +41,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.withStyle
@@ -391,6 +392,7 @@ fun EssenciaTextField(
     // the call site — the M3 field exposes no focusRequester param.
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
     val colors = EssenciaTheme.colors
     OutlinedTextField(
@@ -399,6 +401,7 @@ fun EssenciaTextField(
         modifier = modifier.heightIn(min = 48.dp),
         enabled = enabled,
         singleLine = singleLine,
+        visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions,
         keyboardActions = keyboardActions,
         shape = RoundedCornerShape(EssenciaRadius.small),

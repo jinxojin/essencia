@@ -30,6 +30,7 @@ import dev.essencia.mobile.capture.ClipboardSuggestion
 import dev.essencia.mobile.capture.EngineAlwaysOn
 import dev.essencia.mobile.capture.VoiceRecorder
 import dev.essencia.mobile.capture.saveSharedTextCapture
+import dev.essencia.mobile.models.CustomEndpointStore
 import dev.essencia.mobile.models.EngineConfig
 import dev.essencia.mobile.models.EngineConfigStore
 import dev.essencia.mobile.models.InferenceEngine
@@ -118,6 +119,9 @@ class CaptureProcessor(
     // cannot run (model missing / init failure) and cleared by the user
     // switching back to llama.cpp (Stable).
     var engineFallbackNotice by mutableStateOf<String?>(null)
+
+    @Volatile
+    private var activeEndpointDriver: CustomEndpointDriver? = null
 
     // Clipboard suggestion (ADR-0089): owned by
     // [ClipboardCaptureController] (Pass 3 extraction); the
@@ -549,6 +553,7 @@ class CaptureProcessor(
                 // transport write guard skips the commit (both engines);
                 // the experimental driver checks its own shell-side flag.
                 LiteRtDriverHolder.requestCaptureCancel()
+                activeEndpointDriver?.requestCaptureCancel()
                 runCatching { cancelProcessingEngine() }
             },
             clearActiveState = {
@@ -575,6 +580,7 @@ class CaptureProcessor(
         activeIdsState.update { it + note.id }
         entry.job = scope.launch {
             var liteRtAttempted = false
+            var endpointAttempted = false
             try {
                 val blobDir = File(
                     context.filesDir,
@@ -600,6 +606,24 @@ class CaptureProcessor(
                 // instead of an error.
                 val useLiteRt =
                     selection.engineConfig.engine == InferenceEngine.LITERT_EXPERIMENTAL
+                val useCustomEndpoint =
+                    selection.engineConfig.engine == InferenceEngine.CUSTOM_ENDPOINT
+                val endpointConfig = if (useCustomEndpoint) {
+                    CustomEndpointStore.load(context)
+                } else {
+                    null
+                }
+                if (useCustomEndpoint && endpointConfig?.isConfigured != true) {
+                    engineFallbackNotice =
+                        "Custom endpoint is not configured. Configure it in " +
+                            "Settings > Local Models, or switch back to llama.cpp (Stable)."
+                    return@launch
+                }
+                val endpointApiKey = if (useCustomEndpoint) {
+                    CustomEndpointStore.loadApiKey(context)
+                } else {
+                    ""
+                }
                 val liteRtActiveFile = if (useLiteRt) {
                     LiteRtImport.activeModelFile(
                         File(context.filesDir, "models"),
@@ -675,6 +699,19 @@ class CaptureProcessor(
                         // this one: the flag is per capture run.
                         driver.clearCaptureCancel()
                         currentTransport.processAndApplyCaptureWithDriver(request, driver)
+                    } else if (useCustomEndpoint && endpointConfig != null) {
+                        endpointAttempted = true
+                        runCatching { currentTransport.unloadProcessingEngine() }
+                        closeLiteRtDriver()
+                        val driver = CustomEndpointDriver(endpointConfig, endpointApiKey)
+                        activeEndpointDriver = driver
+                        try {
+                            currentTransport.processAndApplyCaptureWithDriver(request, driver)
+                        } finally {
+                            if (activeEndpointDriver === driver) {
+                                activeEndpointDriver = null
+                            }
+                        }
                     } else {
                         // Stable path unchanged — but free the
                         // experimental engine's memory first if it was
@@ -744,6 +781,10 @@ class CaptureProcessor(
                                 (liteRtError ?: "pipeline reported \"${outcome.aiStatus}\"") +
                                 ". Switch back to llama.cpp (Stable), or " +
                                 "re-download the experimental model."
+                    } else if (useCustomEndpoint && outcome.aiStatus == "fallback") {
+                        engineFallbackNotice =
+                            "Custom endpoint fell back. Check Settings > Local Models, " +
+                                "or switch back to llama.cpp (Stable)."
                     } else {
                         engineFallbackNotice = null
                     }
@@ -765,6 +806,12 @@ class CaptureProcessor(
                             (e.message ?: "unknown error") +
                             ". Switch back to llama.cpp (Stable), or " +
                             "re-download the experimental model."
+                } else if (endpointAttempted) {
+                    engineFallbackNotice =
+                        "Custom endpoint failed: " +
+                            (e.message ?: "unknown error") +
+                            ". Check Settings > Local Models, or switch back to " +
+                            "llama.cpp (Stable)."
                 } else {
                     error = e.message ?: "processing failed"
                 }
@@ -1042,6 +1089,18 @@ class CaptureProcessor(
             cancelFlag = cancelFlag,
             onToken = onToken,
         )
+    }
+
+    /** Scaffold-owned "Run check" probe for the custom OpenAI-compatible endpoint. */
+    fun probeCustomEndpoint(onResult: (LiteRtProbeResult) -> Unit) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val config = CustomEndpointStore.load(context)
+                val apiKey = CustomEndpointStore.loadApiKey(context)
+                CustomEndpointDriver(config, apiKey).probe()
+            }
+            onResult(result)
+        }
     }
 
     /** One-tap fallback (notice action): persist llama.cpp (Stable),

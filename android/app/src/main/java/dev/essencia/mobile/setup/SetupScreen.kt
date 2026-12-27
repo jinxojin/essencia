@@ -103,6 +103,7 @@ fun SettingsScreen(
     // Models page's Standard tier (Engine check & Diagnostics
     // probe). The fallback notice renders scaffold-wide.
     onProbeLiteRtEngine: ((LiteRtProbeResult) -> Unit) -> Unit = {},
+    onProbeCustomEndpoint: ((LiteRtProbeResult) -> Unit) -> Unit = {},
     onLiteRtFallbackToStable: () -> Unit = {},
     onReleaseLiteRtDriver: () -> Unit = {},
     // Setup guide (ADR-0108 phase 4): Settings > About reopens the
@@ -354,6 +355,7 @@ fun SettingsScreen(
                             onWarmEngine = { warmEngineNow() },
                             transport = transport,
                             onProbeLiteRtEngine = onProbeLiteRtEngine,
+                            onProbeCustomEndpoint = onProbeCustomEndpoint,
                             onLiteRtFallbackToStable = onLiteRtFallbackToStable,
                             onReleaseLiteRtDriver = onReleaseLiteRtDriver,
                         )

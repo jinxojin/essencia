@@ -1,13 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Network policy (2026-12-22 security hardening): Essencia makes one
-     kind of network call — HTTPS model downloads and the self-update
-     check. Cleartext HTTP is refused everywhere, and only the system
-     trust store is trusted, so no user-installed CA can MITM a
-     download. The Local API server binds loopback/LAN for other
-     devices; that is inbound traffic and this policy does not touch
-     it. -->
+<!-- Network policy (2026-12-27 private LAN/Tailscale HTTP slice): the
+     custom OpenAI-compatible endpoint accepts http:// for loopback,
+     RFC1918 LAN, CGNAT/Tailscale (100.64/10), and .local hosts —
+     CustomEndpointConfig.validateUrl enforces that in code, so the
+     platform config permits cleartext in base-config. Only the system
+     trust store stays trusted, so no user-installed CA can MITM a TLS
+     call. Model downloads and the self-update check keep their own
+     HTTPS-only gates in code (ModelDownloader.requireHttpsUrl and
+     UpdateChecker's scheme check); the Local API server binds
+     loopback/LAN for other devices — that is inbound traffic and this
+     policy does not touch it. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false">
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
