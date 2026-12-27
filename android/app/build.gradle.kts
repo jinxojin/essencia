@@ -23,7 +23,6 @@ val releaseVersionName = (findProperty("versionName") as? String) ?: "0.1.0"
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     // Host-rendered screenshot tests (ADR-0009): goldens under
     // src/test/screenshots/, record with :app:recordPaparazziDebug.
@@ -126,8 +125,8 @@ android {
 // testDebugUnitTest green with these forces under Kotlin 2.4.21.
 configurations.all {
     resolutionStrategy.force(
-        "org.jetbrains.kotlin:kotlin-stdlib:2.4.21",
-        "org.jetbrains.kotlin:kotlin-reflect:2.4.21",
+        "org.jetbrains.kotlin:kotlin-stdlib:2.5.0",
+        "org.jetbrains.kotlin:kotlin-reflect:2.5.0",
         "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0",
         "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0",
         "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0",
@@ -145,9 +144,9 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // UniFFI Kotlin bindings need JNA on Android (com.sun.jna.Pointer etc.).
-    implementation("net.java.dev.jna:jna:5.14.0@aar")
+    implementation("net.java.dev.jna:jna:5.19.1@aar")
     // QR pairing (ADR-0007): generation + camera scanning, Apache-2.0.
-    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.zxing:core:3.6.0")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     // Experimental inference engine (2026-12-19, ADR-0104): Google
     // LiteRT-LM Kotlin SDK, Apache-2.0 — powers the
@@ -165,7 +164,7 @@ dependencies {
     // Test-only JSON parser (supply-chain hardening slice 2): the main
     // source set compiles against the platform org.json; JVM unit tests
     // need the standalone artifact on the test classpath. Never ships.
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20261213")
 }
 
 // ---------------------------------------------------------------------------
