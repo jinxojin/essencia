@@ -538,12 +538,13 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   (`docs/DEVICE_VERIFICATION.md` — most rows still unchecked;
   homescreen widgets section completed 2026-12-15).
 
-- [ ] **Desktop parity gap — capture-processing Stop** (recorded
-  2026-12-27, `docs/DESIGN_SYNC.md`): mobile ships a per-capture
-  "Stop processing" in the Capture Inspector (queue dequeue + cooperative
-  llama.cpp/LiteRT-LM cancel + write guard). Desktop has no equivalent
-  stop for a running capture extraction; confirm with the desktop lead
-  before mirroring, and record the outcome here.
+- [x] **Desktop parity gap — capture-processing Stop** ✅ closed
+  2026-12-27 (recorded in `docs/DESIGN_SYNC.md`, Converged): Desktop
+  shipped the matching per-capture Stop in `essencia-desktop` `75c14c2`
+  (Stop/Process gated by `ai_status`, cooperative cancellation, single
+  guarded sync commit). Mobile carries the equivalent "Stop processing"
+  in the Capture Inspector (queue dequeue + cooperative llama.cpp/LiteRT-LM
+  cancel + write guard); both sides ship with v0.7.1.
 
 ## Future — parked ideas (not scheduled)
 

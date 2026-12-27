@@ -196,6 +196,15 @@ The page is now five cards — **Text/Vision model** (Lite `Qwen3.5-0.8B Q6_K` o
   workspace empty under the peer vault, device recorded as
   paired on the fresh DB. (Destructive — run only against a
   disposable/backup-backed workspace.)
+- [ ] **Cross-device sync smoke (v0.7.1)**: capture a note on the
+  phone, process it on Desktop with Local AI (tags + summary), then
+  sync back. Expected: the phone inspector shows the Desktop tags
+  cleanly and the summary lands in the AI field group.
+- [ ] **Stop processing then Trash (v0.7.1)**: press Stop on a queued
+  or processing capture, then Move it to Trash. Expected: Stop halts
+  the job and the capture lands in Trash. The late AI commit guard
+  (`cancelled` / `trashed_at.is_some()`) discards the result, and the
+  tombstone syncs to the paired device.
 
 ## Local API — Settings > Local API (ADR-0105)
 
