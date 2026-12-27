@@ -1,6 +1,8 @@
 package dev.essencia.mobile.setup
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.view.accessibility.AccessibilityManager
@@ -33,6 +35,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaSwitch
 import dev.essencia.mobile.essentialkey.CaptureAccessibles
 import dev.essencia.mobile.essentialkey.EssentialKeyService
@@ -135,78 +138,6 @@ internal enum class SetupPage(
     ),
 }
 
-/** Settings root row (ADR-0028, type tier ADR-0030): 48dp icon tile on
- *  `surfaceRaised`, body SemiBold title + readable subtitle, live current
- *  [value] (tabular mono) and chevron trailing, ≥64dp row height. */
-@Composable
-internal fun SetupMenuRow(entry: SetupPage, value: String, onClick: () -> Unit) {
-    val colors = EssenciaTheme.colors
-    val tileShape = RoundedCornerShape(EssenciaRadius.medium)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            // No vertical row padding (ADR-0036): the panel's uniform
-            // md card padding is the only inset, so top/bottom panel
-            // spacing matches the left/right. Rows stay ≥56dp.
-            .heightIn(min = 56.dp)
-            .clickable(onClick = onClick)
-            .semantics { contentDescription = entry.label },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(EssenciaSpacing.xxl)
-                .clip(tileShape)
-                .background(colors.surfaceRaised)
-                .border(1.dp, colors.dividerSubtle, tileShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = EssenciaIcons.painter(entry.icon),
-                contentDescription = null,
-                tint = colors.textPrimary,
-                modifier = Modifier.size(24.dp),
-            )
-        }
-        Spacer(modifier = Modifier.width(EssenciaSpacing.md))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = entry.label,
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            Text(
-                text = entry.subtitle,
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.small,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(modifier = Modifier.width(EssenciaSpacing.md))
-        Text(
-            text = value,
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = FontFamily.Monospace,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-        )
-        Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
-        Icon(
-            painter = EssenciaIcons.painter(UiIcon.ChevronRight),
-            contentDescription = null,
-            tint = colors.textMuted,
-            modifier = Modifier.size(24.dp),
-        )
-    }
-}
-
 /** Detail-card section title: body SemiBold, the same tier as capture
  *  card titles on the other tabs (ADR-0030 — Settings type matched the
  *  app instead of shouting a tier louder). */
@@ -233,90 +164,6 @@ internal fun SettingsCardDescription(text: String) {
         color = EssenciaTheme.colors.textSecondary,
         fontSize = EssenciaTypeSizes.small,
     )
-}
-
-/** Essential Key gesture row (ADR-0037): gesture label left, current
- *  action as a tabular-mono value with chevron trailing; whole row
- *  opens the action picker sheet. Disabled rows (single press while
- *  Essential Space still owns it) mute and do not respond. */
-@Composable
-internal fun EssentialGestureRow(
-    label: String,
-    valueLabel: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = EssenciaTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(enabled = enabled, onClick = onClick)
-            .semantics { contentDescription = label },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            color = if (enabled) colors.textPrimary else colors.textMuted,
-            fontSize = EssenciaTypeSizes.body,
-            maxLines = 1,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = valueLabel,
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-            fontFamily = FontFamily.Monospace,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-        )
-        Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
-        Icon(
-            painter = EssenciaIcons.painter(UiIcon.ChevronRight),
-            contentDescription = null,
-            tint = colors.textMuted,
-            modifier = Modifier.size(24.dp),
-        )
-    }
-}
-
-/** Switch section (ADR-0028, amended ADR-0083): title and
- *  description stack in one column with no spacer between them
- *  (font padding only), and the switch centres vertically against
- *  the combined title+description block rather than the title
- *  line alone. */
-@Composable
-internal fun SettingsSwitchSection(
-    title: String,
-    description: String = "",
-    checked: Boolean,
-    enabled: Boolean = true,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    val colors = EssenciaTheme.colors
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            SettingsCardDescription(description)
-        }
-        Spacer(modifier = Modifier.width(EssenciaSpacing.md))
-        EssenciaSwitch(
-            checked = checked,
-            enabled = enabled,
-            contentDescription = title,
-            onCheckedChange = onCheckedChange,
-        )
-    }
 }
 
 /** Copyable mono readout on a raised sub-panel (engine check, device id,
@@ -378,31 +225,19 @@ internal fun SettingsMonoPanel(
     }
 }
 
-/** Storage breakdown row: label left, tabular-mono size flush right. */
-@Composable
-internal fun SettingsStorageRow(label: String, size: String) {
-    val colors = EssenciaTheme.colors
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            color = colors.textPrimary,
-            fontSize = EssenciaTypeSizes.body,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = size,
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.small,
-            fontFamily = FontFamily.Monospace,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-        )
-    }
+internal fun copyTextToClipboard(
+    context: Context,
+    label: String,
+    text: String,
+    toastMessage: String,
+) {
+    context.getSystemService(ClipboardManager::class.java)
+        ?.setPrimaryClip(ClipData.newPlainText(label, text))
+    AppToasts.notify(
+        context = context,
+        text = toastMessage,
+        showCopy = false,
+    )
 }
 
 internal fun formatBytes(bytes: Long): String = when {

@@ -143,7 +143,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // UniFFI Kotlin bindings need JNA on Android (com.sun.jna.Pointer etc.).
     implementation("net.java.dev.jna:jna:5.14.0@aar")
     // QR pairing (ADR-0007): generation + camera scanning, Apache-2.0.

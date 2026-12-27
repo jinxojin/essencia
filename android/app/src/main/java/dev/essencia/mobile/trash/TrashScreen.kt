@@ -51,15 +51,16 @@ import uniffi.essencia_core.TaskFfi
 /** Shared page cap for trash list reads (scaffold count + Trash screen). */
 internal const val TRASH_LIST_LIMIT = 500u
 
+private val LOCAL_TIMESTAMP_FORMATTER: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
+
 /**
  * Current local time in the floating `YYYY-MM-DDTHH:MM:SS` shape the
  * core's trash retention sweep expects (ADR-0075). Shared with the
  * scaffold's startup sweep.
  */
 internal fun localTimestampNow(): String =
-    java.time.LocalDateTime.now().format(
-        java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"),
-    )
+    java.time.LocalDateTime.now().format(LOCAL_TIMESTAMP_FORMATTER)
 
 /**
  * Trash: soft-deleted captures waiting for an explicit decision —

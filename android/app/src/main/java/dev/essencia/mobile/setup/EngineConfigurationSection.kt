@@ -23,7 +23,6 @@ import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AdwSegmentedRow
 import dev.essencia.mobile.components.AdwSwitchRow
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaChevronToggle
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.models.EngineConfig
@@ -32,48 +31,6 @@ import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
-
-/** Collapsed-by-default chevron toggle (48dp target) with a mono
- *  status readout — the pack-box/imported-files pattern. */
-@Composable
-internal fun DetailsToggleRow(
-    expanded: Boolean,
-    status: String,
-    onToggle: () -> Unit,
-) {
-    val colors = EssenciaTheme.colors
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            "Details",
-            color = colors.textPrimary,
-            fontSize = EssenciaTypeSizes.body,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            status,
-            color = colors.textSecondary,
-            fontSize = EssenciaTypeSizes.caption,
-            fontFamily = FontFamily.Monospace,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-        )
-        EssenciaChevronToggle(
-            expanded = expanded,
-            contentDescription = if (expanded) {
-                "Hide details"
-            } else {
-                "Show details"
-            },
-            onToggle = onToggle,
-        )
-    }
-}
 
 /**
  * Basic engine tuning (ADR-0084/0085) inside the Details section:
@@ -164,7 +121,7 @@ internal fun EngineConfigurationSection(
             selected = config.temperature,
             onSelect = { apply(config.copy(temperature = it)) },
         )
-        if (config != EngineConfig()) {
+        if (hasCustomTuning(config)) {
             EssenciaDivider()
             AdwRowContainer {
                 AdwButton(
@@ -172,14 +129,34 @@ internal fun EngineConfigurationSection(
                     label = "Reset to defaults",
                     variant = EssenciaButtonVariant.Ghost,
                     onClick = {
-                        EngineConfigStore.reset(context)
-                        config = EngineConfig()
+                        apply(resetTuningFields(config))
                     },
                 )
             }
         }
     }
 }
+
+internal fun hasCustomTuning(
+    config: EngineConfig,
+    defaults: EngineConfig = EngineConfig(),
+): Boolean =
+    config.extraInstructions != defaults.extraInstructions ||
+        config.contextTokens != defaults.contextTokens ||
+        config.maxTokens != defaults.maxTokens ||
+        config.enableReasoning != defaults.enableReasoning ||
+        config.temperature != defaults.temperature
+
+internal fun resetTuningFields(
+    config: EngineConfig,
+    defaults: EngineConfig = EngineConfig(),
+): EngineConfig = config.copy(
+    extraInstructions = defaults.extraInstructions,
+    contextTokens = defaults.contextTokens,
+    maxTokens = defaults.maxTokens,
+    enableReasoning = defaults.enableReasoning,
+    temperature = defaults.temperature,
+)
 
 @Composable
 private fun <T> EngineChoiceRow(

@@ -1,7 +1,5 @@
 package dev.essencia.mobile.setup
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -285,14 +283,11 @@ internal fun SettingsSyncPage(
                         icon = UiIcon.Copy,
                         contentDescription = "Copy device ID",
                         onClick = {
-                            context.getSystemService(ClipboardManager::class.java)
-                                ?.setPrimaryClip(
-                                    ClipData.newPlainText("Essencia Device ID", deviceId),
-                                )
-                            AppToasts.notify(
+                            copyTextToClipboard(
                                 context = context,
-                                text = "Device ID copied.",
-                                showCopy = false,
+                                label = "Essencia Device ID",
+                                text = deviceId,
+                                toastMessage = "Device ID copied.",
                             )
                         },
                     )

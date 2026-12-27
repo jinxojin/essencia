@@ -27,13 +27,14 @@ use serde_json::{Value, json};
 
 use crate::auth;
 use crate::dto::ApiError;
-use crate::mutate::{CreateCaptureInput, CreateTaskInput, UpdateCaptureInput, UpdateTaskInput};
 use crate::query::{
     CapturesQuery, InlineBlob, LocalApiService, MAX_CAPTURE_LIMIT, MAX_SEARCH_LIMIT,
     MAX_TASK_LIMIT, SearchQuery, TasksQuery,
 };
 use crate::sanitize_client_label;
-use crate::scopes::Scope;
+
+#[path = "mcp_schema.rs"]
+mod mcp_schema;
 
 /// Advertised protocol versions, newest first.
 pub const SUPPORTED_PROTOCOL_VERSIONS: [&str; 3] = ["2026-07-28", "2025-11-25", "2025-03-26"];
@@ -69,320 +70,6 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 /// UnsupportedProtocolVersionError (2026-07-28 schema).
 const UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
-
-/// Read-tool annotations (ADR-0105 shape, kept verbatim).
-fn read_annotations() -> Value {
-    json!({
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-    })
-}
-
-/// Write-tool annotations: no idempotency claim (a retry creates a
-/// second entity), nothing destructive.
-fn write_annotations() -> Value {
-    json!({
-        "readOnlyHint": false,
-        "destructiveHint": false,
-        "idempotentHint": false,
-        "openWorldHint": false,
-    })
-}
-
-/// Update-tool annotations: idempotent (re-patching is a no-op on an
-/// unchanged value), nothing destructive.
-fn update_annotations() -> Value {
-    json!({
-        "readOnlyHint": false,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": false,
-    })
-}
-
-/// Delete-tool annotations: destructive by design, idempotent (a
-/// repeat delete reports the same tombstone stamp).
-fn delete_annotations() -> Value {
-    json!({
-        "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": true,
-        "openWorldHint": false,
-    })
-}
-
-/// The eight always-advertised read tools (the six v1 tools plus
-/// `list_collections` + `list_trashed_captures`, ADR-0106).
-fn read_tool_definitions() -> Value {
-    let annotations = read_annotations();
-    json!([
-        {
-            "name": "list_captures",
-            "description": "List active captures, newest first, with kind/tag/since filters and a cursor for the next page.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
-                    "cursor": { "type": "string", "description": "next_cursor from a previous page" },
-                    "kind": { "type": "string", "enum": ["note", "voice", "screenshot", "web"] },
-                    "tag": { "type": "string" },
-                    "since": { "type": "string", "description": "floating-local YYYY-MM-DDTHH:MM:SS lower bound on created_at" }
-                }
-            },
-            "annotations": annotations
-        },
-        {
-            "name": "get_capture",
-            "description": "One active capture with body, transcript, caption, links, collections, and extracted tasks.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "id": { "type": "string" } },
-                "required": ["id"]
-            },
-            "annotations": annotations
-        },
-        {
-            "name": "list_tasks",
-            "description": "Active tasks filtered by status (pending/done/all) and optionally one capture.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "status": { "type": "string", "enum": ["pending", "done", "all"] },
-                    "capture_id": { "type": "string" },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
-                }
-            },
-            "annotations": annotations
-        },
-        {
-            "name": "search",
-            "description": "Full-text search over captures and tasks.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "q": { "type": "string" },
-                    "scope": { "type": "string", "enum": ["all", "captures", "tasks"] },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 50 }
-                },
-                "required": ["q"]
-            },
-            "annotations": annotations
-        },
-        {
-            "name": "get_blob",
-            "description": "Content-addressed blob metadata, or the bytes inline as base64 for images.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "hash": { "type": "string", "description": "64 lowercase hex BLAKE3 hash" },
-                    "inline_base64": { "type": "boolean" }
-                },
-                "required": ["hash"]
-            },
-            "annotations": annotations
-        },
-        {
-            "name": "get_stats",
-            "description": "Workspace counters: captures by kind, tasks pending/done, collections, events, schema version.",
-            "inputSchema": { "type": "object", "properties": {} },
-            "annotations": annotations
-        },
-        {
-            "name": "list_collections",
-            "description": "Active collections (manual and smart), each with id, name, kind, and rule.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }
-            },
-            "annotations": annotations
-        },
-        {
-            "name": "list_trashed_captures",
-            "description": "Trashed captures (soft delete), most recently trashed first, with their trashed_at stamp.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "limit": { "type": "integer", "minimum": 1, "maximum": 100 } }
-            },
-            "annotations": annotations
-        },
-    ])
-}
-
-/// `write`-scope tools (ADR-0106): creation only, manual note/web
-/// captures, tasks, and collections.
-fn write_tool_definitions() -> Value {
-    let annotations = write_annotations();
-    json!([
-        {
-            "name": "create_capture",
-            "description": "Create a manual note or web capture (title or body required; kind note/web only).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "title": { "type": "string" },
-                    "body": { "type": "string" },
-                    "kind": { "type": "string", "enum": ["note", "web"] },
-                    "tags": { "type": "array", "items": { "type": "string" } },
-                    "links": { "type": "array", "items": { "type": "object", "properties": { "url": { "type": "string" }, "title": { "type": "string" }, "domain": { "type": "string" } } } },
-                    "collection_ids": { "type": "array", "items": { "type": "string" } },
-                    "created_at": { "type": "string", "description": "floating-local YYYY-MM-DDTHH:MM:SS; defaults to now" }
-                }
-            },
-            "annotations": annotations
-        },
-        {
-            "name": "create_task",
-            "description": "Create a task with title (required) and optional capture link, due label/time, status.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "title": { "type": "string" },
-                    "capture_id": { "type": "string" },
-                    "due_label": { "type": "string" },
-                    "due_at": { "type": "string", "description": "floating-local YYYY-MM-DDTHH:MM:SS" },
-                    "status": { "type": "string", "enum": ["upcoming", "pending", "done", "completed"] }
-                },
-                "required": ["title"]
-            },
-            "annotations": annotations
-        },
-        {
-            "name": "create_collection",
-            "description": "Create a manual collection with a name.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "name": { "type": "string" } },
-                "required": ["name"]
-            },
-            "annotations": annotations
-        },
-    ])
-}
-
-/// `update`-scope tools (ADR-0106).
-fn update_tool_definitions() -> Value {
-    let annotations = update_annotations();
-    json!([
-        {
-            "name": "update_capture",
-            "description": "Patch a capture: title/body/tags/links/collection_ids (omitted keys preserved, null clears where allowed). AI fields and blobs are never touched.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "id": { "type": "string" },
-                    "title": { "type": "string" },
-                    "body": { "type": "string" },
-                    "tags": { "type": "array", "items": { "type": "string" } },
-                    "links": { "type": "array", "items": { "type": "object" } },
-                    "collection_ids": { "type": "array", "items": { "type": "string" } }
-                },
-                "required": ["id"]
-            },
-            "annotations": annotations
-        },
-        {
-            "name": "update_task",
-            "description": "Patch a task: title/status/due_label/due_at (null clears due_label/due_at only).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "id": { "type": "string" },
-                    "title": { "type": "string" },
-                    "status": { "type": "string", "enum": ["upcoming", "pending", "done", "completed"] },
-                    "due_label": { "type": "string" },
-                    "due_at": { "type": "string", "description": "floating-local YYYY-MM-DDTHH:MM:SS" }
-                },
-                "required": ["id"]
-            },
-            "annotations": annotations
-        },
-        {
-            "name": "rename_collection",
-            "description": "Rename a manual or smart collection.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "id": { "type": "string" },
-                    "name": { "type": "string" }
-                },
-                "required": ["id", "name"]
-            },
-            "annotations": annotations
-        },
-        {
-            "name": "restore_capture",
-            "description": "Restore a trashed capture to the active library (idempotent when already active).",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "id": { "type": "string" } },
-                "required": ["id"]
-            },
-            "annotations": annotations
-        },
-    ])
-}
-
-/// `delete`-scope tools (ADR-0106): soft delete only — captures go to
-/// Trash, tasks/collections are tombstoned through the sync engine.
-fn delete_tool_definitions() -> Value {
-    let annotations = delete_annotations();
-    json!([
-        {
-            "name": "trash_capture",
-            "description": "Move a capture to Trash (soft delete, restorable; idempotent when already trashed).",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "id": { "type": "string" } },
-                "required": ["id"]
-            },
-            "annotations": annotations
-        },
-        {
-            "name": "delete_task",
-            "description": "Tombstone a task through the sync engine (never a hard delete).",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "id": { "type": "string" } },
-                "required": ["id"]
-            },
-            "annotations": annotations
-        },
-        {
-            "name": "delete_collection",
-            "description": "Tombstone a manual collection (smart collections are refused: their membership is derived).",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "id": { "type": "string" } },
-                "required": ["id"]
-            },
-            "annotations": annotations
-        },
-    ])
-}
-
-/// The tools advertised for one scope set: eight read tools always,
-/// then the mutation tools of every enabled scope (ADR-0106).
-fn tool_definitions(service: &LocalApiService) -> Value {
-    let mut tools = read_tool_definitions();
-    let mut extra = |value: Value| {
-        tools
-            .as_array_mut()
-            .expect("tool catalog is a JSON array")
-            .extend(value.as_array().expect("tool group is an array").clone());
-    };
-    if service.scopes.allows(Scope::Write) {
-        extra(write_tool_definitions());
-    }
-    if service.scopes.allows(Scope::Update) {
-        extra(update_tool_definitions());
-    }
-    if service.scopes.allows(Scope::Delete) {
-        extra(delete_tool_definitions());
-    }
-    tools
-}
 
 /// Handle one `POST /mcp` request. Non-POST methods are refused with
 /// `405` + `Allow: POST` before the body is even read. `user_agent` is
@@ -521,7 +208,7 @@ pub async fn handle(
             id,
             json!({
                 "resultType": "complete",
-                "tools": tool_definitions(&service),
+                "tools": mcp_schema::tool_definitions(&service),
                 "ttlMs": CATALOG_CACHE_TTL_MS,
                 "cacheScope": CATALOG_CACHE_SCOPE,
             }),
@@ -589,39 +276,117 @@ async fn call_tool(
     id: Value,
     params: &Value,
 ) -> Response<Full<Bytes>> {
+    match dispatch_tool(service, id, params).await {
+        Ok(response) | Err(response) => response,
+    }
+}
+
+async fn dispatch_tool(
+    service: Arc<LocalApiService>,
+    id: Value,
+    params: &Value,
+) -> Result<Response<Full<Bytes>>, Response<Full<Bytes>>> {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
-        return rpc_error(id, INVALID_PARAMS, "invalid params");
+        return Err(rpc_error(id, INVALID_PARAMS, "invalid params"));
     };
     // `arguments` is optional; an explicit JSON `null` means "none".
     // Anything else that is not an object is a hard -32602.
     let args = match params.get("arguments") {
         None | Some(Value::Null) => json!({}),
         Some(other) if other.is_object() => other.clone(),
-        Some(_) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
+        Some(_) => return Err(rpc_error(id, INVALID_PARAMS, "invalid params")),
     };
     match name {
-        "list_captures" => list_captures(service, id, &args).await,
-        "get_capture" => get_capture(service, id, &args).await,
-        "list_tasks" => list_tasks(service, id, &args).await,
-        "search" => search(service, id, &args).await,
-        "get_blob" => get_blob(service, id, &args).await,
-        "get_stats" => get_stats(service, id).await,
-        "list_collections" => list_collections_tool(service, id, &args).await,
-        "list_trashed_captures" => list_trashed_captures_tool(service, id, &args).await,
+        "list_captures" => Ok(list_captures(service, id, &args).await),
+        "get_capture" => Ok(finish_tool(
+            id.clone(),
+            service
+                .get_capture(required_str(&id, &args, "id")?)
+                .await,
+        )),
+        "list_tasks" => Ok(list_tasks(service, id, &args).await),
+        "search" => Ok(search(service, id, &args).await),
+        "get_blob" => Ok(get_blob(service, id, &args).await),
+        "get_stats" => Ok(finish_tool(id, service.stats().await)),
+        "list_collections" => Ok(finish_tool(
+            id.clone(),
+            service
+                .list_collections(arg_limit(&id, &args)?)
+                .await
+                .map(|collections| json!({ "items": collections })),
+        )),
+        "list_trashed_captures" => Ok(finish_tool(
+            id.clone(),
+            service
+                .list_trashed_captures(arg_limit(&id, &args)?)
+                .await
+                .map(|items| json!({ "items": items })),
+        )),
         // Mutation tools (ADR-0106): the shared service methods enforce
         // the scopes, so a disabled scope answers isError + scope_disabled
         // here (never -32601 — the tool is known and callable).
-        "create_capture" => create_capture_tool(service, id, &args).await,
-        "create_task" => create_task_tool(service, id, &args).await,
-        "create_collection" => create_collection_tool(service, id, &args).await,
-        "update_capture" => update_capture_tool(service, id, &args).await,
-        "update_task" => update_task_tool(service, id, &args).await,
-        "rename_collection" => rename_collection_tool(service, id, &args).await,
-        "restore_capture" => restore_capture_tool(service, id, &args).await,
-        "trash_capture" => trash_capture_tool(service, id, &args).await,
-        "delete_task" => delete_task_tool(service, id, &args).await,
-        "delete_collection" => delete_collection_tool(service, id, &args).await,
-        _ => rpc_error(id, INVALID_PARAMS, "invalid params"),
+        "create_capture" => Ok(finish_tool(
+            id.clone(),
+            service
+                .create_capture(deserialize_args(&id, &args)?)
+                .await,
+        )),
+        "create_task" => Ok(finish_tool(
+            id.clone(),
+            service.create_task(deserialize_args(&id, &args)?).await,
+        )),
+        "create_collection" => Ok(finish_tool(
+            id.clone(),
+            service
+                .create_collection(required_str(&id, &args, "name")?)
+                .await,
+        )),
+        "update_capture" => {
+            let capture_id = required_str(&id, &args, "id")?;
+            let input = deserialize_args(&id, &args)?;
+            Ok(finish_tool(
+                id,
+                service.update_capture(capture_id, input).await,
+            ))
+        }
+        "update_task" => {
+            let task_id = required_str(&id, &args, "id")?;
+            let input = deserialize_args(&id, &args)?;
+            Ok(finish_tool(id, service.update_task(task_id, input).await))
+        }
+        "rename_collection" => {
+            let collection_id = required_str(&id, &args, "id")?;
+            let name = required_str(&id, &args, "name")?;
+            Ok(finish_tool(
+                id,
+                service.rename_collection(collection_id, name).await,
+            ))
+        }
+        "restore_capture" => Ok(finish_tool(
+            id.clone(),
+            service
+                .restore_capture(required_str(&id, &args, "id")?)
+                .await,
+        )),
+        "trash_capture" => Ok(finish_tool(
+            id.clone(),
+            service
+                .trash_capture(required_str(&id, &args, "id")?)
+                .await,
+        )),
+        "delete_task" => Ok(finish_tool(
+            id.clone(),
+            service
+                .delete_task(required_str(&id, &args, "id")?)
+                .await,
+        )),
+        "delete_collection" => Ok(finish_tool(
+            id.clone(),
+            service
+                .delete_collection(required_str(&id, &args, "id")?)
+                .await,
+        )),
+        _ => Err(rpc_error(id, INVALID_PARAMS, "invalid params")),
     }
 }
 
@@ -671,18 +436,6 @@ async fn list_captures(
         since,
     };
     finish_tool(id, service.list_captures(query).await)
-}
-
-async fn get_capture(
-    service: Arc<LocalApiService>,
-    id: Value,
-    args: &Value,
-) -> Response<Full<Bytes>> {
-    let capture_id = match required_str(&id, args, "id") {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
-    finish_tool(id, service.get_capture(capture_id).await)
 }
 
 async fn list_tasks(
@@ -817,44 +570,11 @@ async fn get_blob(service: Arc<LocalApiService>, id: Value, args: &Value) -> Res
     }
 }
 
-async fn get_stats(service: Arc<LocalApiService>, id: Value) -> Response<Full<Bytes>> {
-    finish_tool(id, service.stats().await)
-}
-
-async fn list_collections_tool(
-    service: Arc<LocalApiService>,
-    id: Value,
-    args: &Value,
-) -> Response<Full<Bytes>> {
-    let limit = match arg_usize(args, "limit") {
-        Err(()) | Ok(Some(0)) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
-        Ok(value) => value,
-    };
-    finish_tool(
-        id,
-        service
-            .list_collections(limit)
-            .await
-            .map(|collections| json!({ "items": collections })),
-    )
-}
-
-async fn list_trashed_captures_tool(
-    service: Arc<LocalApiService>,
-    id: Value,
-    args: &Value,
-) -> Response<Full<Bytes>> {
-    let limit = match arg_usize(args, "limit") {
-        Err(()) | Ok(Some(0)) => return rpc_error(id, INVALID_PARAMS, "invalid params"),
-        Ok(value) => value,
-    };
-    finish_tool(
-        id,
-        service
-            .list_trashed_captures(limit)
-            .await
-            .map(|items| json!({ "items": items })),
-    )
+fn arg_limit(id: &Value, args: &Value) -> Result<Option<usize>, Response<Full<Bytes>>> {
+    match arg_usize(args, "limit") {
+        Err(()) | Ok(Some(0)) => Err(rpc_error(id.clone(), INVALID_PARAMS, "invalid params")),
+        Ok(value) => Ok(value),
+    }
 }
 
 /// Typed-input tools: a structurally wrong `arguments` payload (e.g.
@@ -879,138 +599,6 @@ fn required_str<'a>(
         Ok(Some(value)) => Ok(value),
         Ok(None) | Err(()) => Err(rpc_error(id.clone(), INVALID_PARAMS, "invalid params")),
     }
-}
-
-async fn create_capture_tool(
-    service: Arc<LocalApiService>,
-    id: Value,
-    args: &Value,
-) -> Response<Full<Bytes>> {
-    let input: CreateCaptureInput = match deserialize_args(&id, args) {
-        Ok(input) => input,
-        Err(response) => return response,
-    };
-    finish_tool(id, service.create_capture(input).await)
-}
-
-async fn create_task_tool(
-    service: Arc<LocalApiService>,
-    id: Value,
-    args: &Value,
-) -> Response<Full<Bytes>> {
-    let input: CreateTaskInput = match deserialize_args(&id, args) {
-        Ok(input) => input,
-        Err(response) => return response,
-    };
-    finish_tool(id, service.create_task(input).await)
-}
-
-async fn create_collection_tool(
-    service: Arc<LocalApiService>,
-    id: Value,
-    args: &Value,
-) -> Response<Full<Bytes>> {
-    let name = match required_str(&id, args, "name") {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
-    finish_tool(id, service.create_collection(name).await)
-}
-
-async fn update_capture_tool(
-    service: Arc<LocalApiService>,
-    id: Value,
-    args: &Value,
-) -> Response<Full<Bytes>> {
-    let capture_id = match required_str(&id, args, "id") {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
-    let input: UpdateCaptureInput = match deserialize_args(&id, args) {
-        Ok(input) => input,
-        Err(response) => return response,
-    };
-    finish_tool(id, service.update_capture(capture_id, input).await)
-}
-
-async fn update_task_tool(
-    service: Arc<LocalApiService>,
-    id: Value,
-    args: &Value,
-) -> Response<Full<Bytes>> {
-    let task_id = match required_str(&id, args, "id") {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
-    let input: UpdateTaskInput = match deserialize_args(&id, args) {
-        Ok(input) => input,
-        Err(response) => return response,
-    };
-    finish_tool(id, service.update_task(task_id, input).await)
-}
-
-async fn rename_collection_tool(
-    service: Arc<LocalApiService>,
-    id: Value,
-    args: &Value,
-) -> Response<Full<Bytes>> {
-    let collection_id = match required_str(&id, args, "id") {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
-    let name = match required_str(&id, args, "name") {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
-    finish_tool(id, service.rename_collection(collection_id, name).await)
-}
-
-async fn restore_capture_tool(
-    service: Arc<LocalApiService>,
-    id: Value,
-    args: &Value,
-) -> Response<Full<Bytes>> {
-    let capture_id = match required_str(&id, args, "id") {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
-    finish_tool(id, service.restore_capture(capture_id).await)
-}
-
-async fn trash_capture_tool(
-    service: Arc<LocalApiService>,
-    id: Value,
-    args: &Value,
-) -> Response<Full<Bytes>> {
-    let capture_id = match required_str(&id, args, "id") {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
-    finish_tool(id, service.trash_capture(capture_id).await)
-}
-
-async fn delete_task_tool(
-    service: Arc<LocalApiService>,
-    id: Value,
-    args: &Value,
-) -> Response<Full<Bytes>> {
-    let task_id = match required_str(&id, args, "id") {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
-    finish_tool(id, service.delete_task(task_id).await)
-}
-
-async fn delete_collection_tool(
-    service: Arc<LocalApiService>,
-    id: Value,
-    args: &Value,
-) -> Response<Full<Bytes>> {
-    let collection_id = match required_str(&id, args, "id") {
-        Ok(value) => value,
-        Err(response) => return response,
-    };
-    finish_tool(id, service.delete_collection(collection_id).await)
 }
 
 /// Map an [`ApiError`] onto an `isError: true` tool result. Scope

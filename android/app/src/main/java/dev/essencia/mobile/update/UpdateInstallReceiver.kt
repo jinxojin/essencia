@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.util.Log
+import androidx.core.content.IntentCompat
 
 /**
  * Holds the PackageInstaller user-confirmation intent between the
@@ -83,8 +84,11 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -1)
             when (status) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                    @Suppress("DEPRECATION")
-                    val confirmation = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                    val confirmation = IntentCompat.getParcelableExtra(
+                        intent,
+                        Intent.EXTRA_INTENT,
+                        Intent::class.java,
+                    )
                     if (confirmation != null) {
                         InstallConfirmationStore.offer(confirmation)
                     }

@@ -9,9 +9,12 @@ import uniffi.essencia_core.CoreException
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.blobHashFile
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+private val BACKUP_STAMP_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.US)
 
 /** Outcome of one completed backup export (counts mirror the tree). */
 data class BackupOutcome(
@@ -136,7 +139,7 @@ object WorkspaceBackup {
             }
         }
         val rendered = core.renderWorkspaceBackup()
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val stamp = LocalDateTime.now().format(BACKUP_STAMP_FORMATTER)
         val folderName = "$FOLDER_PREFIX$stamp"
         val resolver = context.contentResolver
         val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)

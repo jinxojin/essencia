@@ -167,10 +167,6 @@ object LocalApiRules {
             .toList()
     }.getOrDefault(emptyList())
 
-    /** String-only compatibility view of [detectLocalIpv4Entries]. */
-    fun detectLocalIpv4Addresses(): List<String> =
-        detectLocalIpv4Entries().map { entry -> entry.host }
-
     /** Preferred client host: Tailscale first, private LAN second, clear
      *  placeholder last. Never returns `0.0.0.0` or a loopback address. */
     fun pickLanHost(addresses: List<String>): String {
@@ -369,10 +365,6 @@ class LocalApiStore(context: Context) {
                 VaultCipher(keystoreKey()).encrypt(token.toByteArray(Charsets.UTF_8)),
             )
             .commit()
-    }
-
-    fun clearToken() {
-        prefs.edit().remove(KEY_TOKEN_ENC).commit()
     }
 
     private fun keystoreKey(): SecretKey {

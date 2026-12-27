@@ -54,6 +54,12 @@ import uniffi.essencia_core.TaskFfi
 private val sheetDateFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.ENGLISH)
 
+private val sheetTime24hFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
+
+private val sheetTime12hFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
+
 /**
  * Manual due-date/time editor for a linked task (inspector parity with
  * desktop Quick Capture's due field). A flat [EssenciaModalSheet]: a
@@ -97,12 +103,8 @@ fun TaskDueSheet(
     // the platform picker both follow the OS 12h/24h setting instead
     // of hardcoding 24h.
     val is24Hour = DateFormat.is24HourFormat(context)
-    val sheetTimeFormatter = remember(is24Hour) {
-        DateTimeFormatter.ofPattern(
-            if (is24Hour) "HH:mm" else "h:mm a",
-            Locale.ENGLISH,
-        )
-    }
+    val sheetTimeFormatter =
+        if (is24Hour) sheetTime24hFormatter else sheetTime12hFormatter
     val today = LocalDate.now()
 
     EssenciaModalSheet(onDismiss = onDismiss) {

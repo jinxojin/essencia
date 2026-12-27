@@ -160,8 +160,6 @@ class KeyGestureClassifier(
         return action
     }
 
-    fun hasPendingDecision(): Boolean = pressCount > 0 && !isDown
-
     private fun consumeWhileDown(): Boolean = when (source) {
         KeySource.ESSENTIAL -> true
         KeySource.VOLUME_DOWN -> pressCount > 0 || holdFired

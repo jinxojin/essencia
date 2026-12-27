@@ -137,62 +137,6 @@ fun EssenciaModalSheet(
     }
 }
 
-/**
- * Drill-down back header (Settings detail anatomy, ADR-0028/0034):
- * back arrow in a raised tile + title (body SemiBold) with the mono
- * uppercase group label stacked under it. The whole row is the tap
- * target (min 56.dp); system Back is handled by the caller's
- * `BackHandler`, this is the visual affordance.
- */
-@Composable
-fun EssenciaBackHeader(
-    groupLabel: String,
-    onBack: () -> Unit,
-    title: String = "Settings",
-    modifier: Modifier = Modifier,
-) {
-    val colors = EssenciaTheme.colors
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = EssenciaSpacing.xxxl + EssenciaSpacing.sm)
-            .clickable { onBack() }
-            .semantics { contentDescription = "Back to $title" },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(EssenciaSpacing.xxl)
-                .clip(RoundedCornerShape(EssenciaRadius.medium))
-                .background(colors.surfaceRaised)
-                .border(
-                    1.dp,
-                    colors.dividerSubtle,
-                    RoundedCornerShape(EssenciaRadius.medium),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = EssenciaIcons.painter(UiIcon.ArrowBack),
-                contentDescription = null,
-                tint = colors.textPrimary,
-                modifier = Modifier.size(EssenciaSpacing.xl),
-            )
-        }
-        Spacer(modifier = Modifier.width(EssenciaSpacing.md))
-        Column {
-            Text(
-                title,
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-            )
-            EssenciaSectionLabel(groupLabel.uppercase())
-        }
-    }
-}
-
 /** 1.dp hairline divider in `dividerSubtle`. */
 @Composable
 fun EssenciaDivider(modifier: Modifier = Modifier) {

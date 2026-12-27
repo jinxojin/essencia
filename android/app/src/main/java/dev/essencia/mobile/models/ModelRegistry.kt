@@ -155,9 +155,6 @@ class ModelRegistry(context: Context) {
     /** Reasoning is always disabled for the Lite (0.8B) pack. */
     fun isReasoningAllowed(): Boolean = activePackId != "lite"
 
-    fun isPresetActive(presetId: String): Boolean =
-        activeConfigKey == "preset:$presetId"
-
     /** Last builtin pack chosen (fallback when a preset is deleted). */
     var selectedPackId: String
         get() = prefs.getString(KEY_PACK, ModelCatalog.PACKS.first().id) ?: "lite"
@@ -187,15 +184,6 @@ class ModelRegistry(context: Context) {
             throw IllegalArgumentException("Preset no longer exists.")
         }
         savePresets(updated)
-    }
-
-    fun removePreset(id: String) {
-        savePresets(presets().filter { it.id != id })
-        if (activeConfigKey == "preset:$id") {
-            prefs.edit()
-                .putString(KEY_ACTIVE_CONFIG, "pack:$selectedPackId")
-                .commit()
-        }
     }
 
     private fun savePresets(list: List<ModelPreset>) {
@@ -389,22 +377,10 @@ class ModelRegistry(context: Context) {
     fun taskOverride(task: ModelTask): String? =
         overrideKey(task)?.let { prefs.getString(it, null) }
 
-    fun setTaskOverride(task: ModelTask, ref: String?) {
-        // Embeddings have no legacy override slot (ADR-0109): nothing
-        // to read or write for them.
-        val key = overrideKey(task) ?: return
-        val editor = prefs.edit()
-        if (ref == null) editor.remove(key) else editor.putString(key, ref)
-        editor.commit()
-    }
-
     // -- Calibration (per active config, ADR-0081) -------------------------
 
     private fun benchKey(base: String, config: String = activeConfigKey): String =
         "${base}_$config"
-
-    fun hasBenchFor(config: String): Boolean =
-        prefs.getString(benchKey(KEY_BENCH_SUMMARY, config), null) != null
 
     /** Calibration summary for the active config, if run. */
     var benchSummary: String?

@@ -1,8 +1,6 @@
 package dev.essencia.mobile.setup
 
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -44,7 +42,6 @@ import dev.essencia.mobile.components.AdwNavigationRow
 import dev.essencia.mobile.components.AdwPreferencesGroup
 import dev.essencia.mobile.components.AdwPropertyRow
 import dev.essencia.mobile.components.AdwRowContainer
-import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -430,17 +427,11 @@ internal fun SettingsAboutPage(onOpenSetupGuide: () -> Unit) {
                     icon = UiIcon.Copy,
                     contentDescription = "Copy Bitcoin address",
                     onClick = {
-                        context.getSystemService(ClipboardManager::class.java)
-                            ?.setPrimaryClip(
-                                ClipData.newPlainText(
-                                    "Essencia Bitcoin address",
-                                    ESSENCIA_BITCOIN_ADDRESS,
-                                ),
-                            )
-                        AppToasts.notify(
+                        copyTextToClipboard(
                             context = context,
-                            text = "Bitcoin address copied.",
-                            showCopy = false,
+                            label = "Essencia Bitcoin address",
+                            text = ESSENCIA_BITCOIN_ADDRESS,
+                            toastMessage = "Bitcoin address copied.",
                         )
                     },
                 )

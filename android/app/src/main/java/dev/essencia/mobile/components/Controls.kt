@@ -525,19 +525,3 @@ fun EssenciaSwitch(
         }
     }
 }
-
-/** Row of pill chips; keeps 4.dp-grid breathing room between items.
- *  Content runs in [RowScope] so callers can weight pills to equal
- *  widths (Settings theme modes, ADR-0029). */
-@Composable
-fun EssenciaPillRow(
-    modifier: Modifier = Modifier,
-    content: @Composable RowScope.() -> Unit,
-) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        content = { content() },
-    )
-}
