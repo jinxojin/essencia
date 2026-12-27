@@ -681,20 +681,24 @@ impl TransportHandle {
             None
         };
 
-        // User-group fields through the normal stamped save (the
-        // engine preserves any newer AI fields, ADR-0005).
-        // Stop guard: a cancelled run commits nothing at all, and the
-        // user-field save below re-reads through `db.capture` (which
-        // filters tombstones), so a capture trashed mid-run is never
-        // written back by a late AI result.
-        if cancelled() {
-            return Err(failure("capture processing cancelled"));
-        }
-        self.workspace
-            .with(|db, engine| -> Result<(), CoreError> {
+        // User-group fields, AI-group fields, and extracted tasks commit
+        // under a single workspace lock so Stop cannot land between
+        // `save_capture` and `enrich_capture` and leave a partial write.
+        // Both reads guard `stamp.deleted` and `trashed_at.is_some()`, so
+        // a capture trashed or deleted mid-run is never written back or
+        // enriched by a late AI result.
+        let tasks_created = self
+            .workspace
+            .with(|db, engine| -> Result<i64, CoreError> {
+                if cancelled() {
+                    return Err(failure("capture processing cancelled"));
+                }
                 let mut updated = db
                     .capture(&entity)?
                     .ok_or_else(|| failure("capture not found"))?;
+                if updated.stamp.deleted || updated.trashed_at.is_some() {
+                    return Err(failure("capture not found"));
+                }
                 updated.title = out.title.clone();
                 updated.body = out.body.clone();
                 if !out.tags.is_empty() {
@@ -704,24 +708,11 @@ impl TransportHandle {
                     updated.image_asset = None;
                 }
                 engine.save_capture(db, &mut updated)?;
-                Ok(())
-            })
-            .map_err(|e| failure(&e.to_string()))??;
 
-        // AI-group fields through enrich_capture (fresh ai_stamp).
-        // Same Stop guard, plus an explicit tombstone check: this block
-        // reads through `capture_raw` on purpose (the merge needs the
-        // stored row), so a capture trashed mid-run would otherwise be
-        // enriched and resurrect its AI fields.
-        if cancelled() {
-            return Err(failure("capture processing cancelled"));
-        }
-        self.workspace
-            .with(|db, engine| -> Result<(), CoreError> {
                 let mut enrichment = db
                     .capture_raw(&entity)?
                     .ok_or_else(|| failure("capture not found"))?;
-                if enrichment.stamp.deleted {
+                if enrichment.stamp.deleted || enrichment.trashed_at.is_some() {
                     return Err(failure("capture not found"));
                 }
                 enrichment.summary = out.summary.clone();
@@ -732,32 +723,18 @@ impl TransportHandle {
                 enrichment.ai_status = out.ai_status.clone();
                 enrichment.ai_discarded_image = discard_image;
                 engine.enrich_capture(db, &enrichment)?;
-                Ok(())
-            })
-            .map_err(|e| failure(&e.to_string()))??;
 
-        // Extracted tasks: same Stop guard (a cancelled run must not
-        // leave orphan task rows behind either).
-        if cancelled() {
-            return Err(failure("capture processing cancelled"));
-        }
-
-        let mut seen_titles: std::collections::HashSet<String> = self
-            .workspace
-            .with(|db, _engine| db.tasks_for_capture(&entity.to_string()))
-            .map_err(|e| failure(&e.to_string()))?
-            .map_err(|e| failure(&e.to_string()))?
-            .into_iter()
-            .map(|task| task.title.trim().to_lowercase())
-            .collect();
-        let mut tasks_created: i64 = 0;
-        for spec in &out.extracted_tasks {
-            let key = spec.title.trim().to_lowercase();
-            if !seen_titles.insert(key) {
-                continue;
-            }
-            self.workspace
-                .with(|db, engine| -> Result<(), CoreError> {
+                let mut seen_titles: std::collections::HashSet<String> = db
+                    .tasks_for_capture(&entity.to_string())?
+                    .into_iter()
+                    .map(|task| task.title.trim().to_lowercase())
+                    .collect();
+                let mut tasks_created: i64 = 0;
+                for spec in &out.extracted_tasks {
+                    let key = spec.title.trim().to_lowercase();
+                    if !seen_titles.insert(key) {
+                        continue;
+                    }
                     let mut task = Task {
                         id: EntityId::new(),
                         source_id: "local".to_owned(),
@@ -769,11 +746,11 @@ impl TransportHandle {
                         stamp: SyncStamp::legacy(),
                     };
                     engine.save_task(db, &mut task)?;
-                    Ok(())
-                })
-                .map_err(|e| failure(&e.to_string()))??;
-            tasks_created += 1;
-        }
+                    tasks_created += 1;
+                }
+                Ok(tasks_created)
+            })
+            .map_err(|e| failure(&e.to_string()))??;
 
         Ok(ProcessOutcomeFfi {
             capture_id: entity.to_string(),

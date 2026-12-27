@@ -611,6 +611,64 @@ fn cancelled_run_commits_nothing() {
     assert!(core_a.list_tasks(10).unwrap().is_empty());
 }
 
+/// Soft-trash guard: a capture trashed (`trashed_at` set, `stamp.deleted`
+/// still false) before commit is rejected cleanly without writing user
+/// fields, AI fields, or extracted tasks.
+#[test]
+fn process_and_apply_skips_soft_trashed_capture() {
+    let (core_a, _core_b, secret_a, _secret_b, _device_b) = pair_handles();
+    let saved = core_a
+        .save_note(
+            "Remind me to buy coffee tomorrow 14:00".into(),
+            "Remind me to buy coffee tomorrow 14:00".into(),
+            None,
+        )
+        .unwrap();
+    let handle = new_transport_handle(core_a.clone(), secret_a).unwrap();
+    let entity = essencia_core::EntityId::parse(&saved.id).unwrap();
+    handle
+        .workspace
+        .with(|db, engine| -> Result<(), CoreError> {
+            let mut cap = db.capture(&entity)?.unwrap();
+            engine.trash_capture(db, &mut cap)?;
+            Ok(())
+        })
+        .unwrap()
+        .unwrap();
+
+    let dir = unique_dir("process-soft-trashed");
+    let request = ProcessCaptureRequestFfi {
+        capture_id: saved.id.clone(),
+        blob_dir: dir.to_string_lossy().into_owned(),
+        text_model_path: String::new(),
+        text_threads: 0,
+        text_threads_batch: 0,
+        speech_model_path: String::new(),
+        vision_projector_path: String::new(),
+        engine_config: EngineConfigFfi::default(),
+    };
+
+    let err = handle
+        .process_and_apply_inner(request, Box::new(LockscreenBackend), &|| false)
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("capture not found"),
+        "expected capture not found for soft-trashed row, got: {err}"
+    );
+
+    let stored = handle
+        .workspace
+        .with(|db, _engine| db.capture_raw(&entity))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(!stored.stamp.deleted);
+    assert!(stored.trashed_at.is_some());
+    assert_eq!(stored.ai_status, "idle");
+    assert_eq!(stored.title, "Remind me to buy coffee tomorrow 14:00");
+    assert!(core_a.list_tasks(10).unwrap().is_empty());
+}
+
 #[test]
 fn benchmark_without_model_passes_nothing() {
     let (core_a, _core_b, secret_a, _secret_b, _device_b) = pair_handles();
