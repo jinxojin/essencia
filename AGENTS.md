@@ -99,7 +99,8 @@ capabilities — record unknowns as unknown and stop.
    - `scripts/release-gate.sh --full --release-build --pkg dev.essencia.mobile.debug`
      exits 0 (Gate A + strict STE100 + Gate C debug verify + R8
      `assembleRelease` + fresh `app-debug.apk` install onto
-     `dev.essencia.mobile.debug` + Gate B `adb-smoke` C0–C6 + ProGuard parity).
+     `dev.essencia.mobile.debug` + Gate B `adb-smoke` C0–C6 + mandatory
+     `scripts/device-e2e.py --suites smoke,ui,mcp,backup` + ProGuard parity).
    - **On-device changed-feature verification (Gate B2):** the delegate agent
      enumerates every user-facing feature and fix in
      `git log <prev-tag>..HEAD` and exercises each one live on the freshly
@@ -135,6 +136,7 @@ the usual cause of a regression that green tests miss.
    `android/` or `src/ffi.rs` changed.
 5. **Pre-tag release gate.** Before creating or pushing any `vX.Y.Z` tag
    (before CI builds it), `scripts/release-gate.sh --full --release-build`
+   (which runs `scripts/adb-smoke.sh` and mandatory `scripts/device-e2e.py`)
    must exit 0 AND the delegate agent must complete Gate B2 (live on-device
    verification of every feature/fix in `git log <prev-tag>..HEAD` on the
    freshly installed `dev.essencia.mobile.debug` build — rule 10). Attach the

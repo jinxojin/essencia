@@ -21,6 +21,7 @@
 #                                           # top of the debug verify
 #   scripts/release-gate.sh --device        # add Gate B (needs adb)
 #   scripts/release-gate.sh --pkg PKG       # package for Gate B
+#   scripts/release-gate.sh --e2e-suites S  # device-e2e.py suites (default: smoke,ui,mcp,backup)
 #   scripts/release-gate.sh --tag v0.x.y    # Gate E tag integrity
 #   scripts/release-gate.sh --fixtures      # run C3 AI harness inside Gate B
 #   scripts/release-gate.sh --suite SUITE   # C3 suite: llama | litert
@@ -43,6 +44,7 @@ STE100_STRICT=1
 RUN_FIXTURES=0
 SUITE="llama"
 PKG="dev.essencia.mobile.debug"
+E2E_SUITES="smoke,ui,mcp,backup"
 TAG=""
 SIGNED_SMOKE=0
 
@@ -99,6 +101,7 @@ while [ $# -gt 0 ]; do
         --full)          MODE_FULL=1; MODE_HOST=1; MODE_DEVICE=1; shift ;;
         --release-build) MODE_RELEASE_BUILD=1; shift ;;
         --pkg)           [ $# -ge 2 ] || die "--pkg needs a value"; PKG="$2"; shift 2 ;;
+        --e2e-suites)    [ $# -ge 2 ] || die "--e2e-suites needs a value"; E2E_SUITES="$2"; shift 2 ;;
         --tag)           [ $# -ge 2 ] || die "--tag needs a value"; TAG="$2"; shift 2 ;;
         --signed-smoke)       SIGNED_SMOKE=1; shift ;;
         --ste100-strict)      STE100_STRICT=1; shift ;;
@@ -261,6 +264,19 @@ run_gate_b() {
     else
         note_row B "adb-smoke" "pass" "C1-C6 passed"
     fi
+    case "$PKG" in
+        *.debug)
+            if ! python3 scripts/device-e2e.py --pkg "$PKG" --suites "$E2E_SUITES"; then
+                note_row B "device-e2e" "fail" "device-e2e.py ($E2E_SUITES) exited non-zero"
+            else
+                note_row B "device-e2e" "pass" "suites=$E2E_SUITES passed"
+            fi
+            ;;
+        *)
+            note_row B "device-e2e" "unverified" \
+                "PKG is not *.debug — device-e2e.py skipped (never touch a signed install)"
+            ;;
+    esac
     if [ "$SIGNED_SMOKE" -eq 1 ]; then
         note_row B "signed-smoke" "unverified" \
             "signed release install is physical (docs/RELEASE_GATE.md Gate D)"
