@@ -385,6 +385,9 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [ ] Self-hosted `essencia-node` client (HTTPS mailbox, ADR-0003 §2) with
   offline outbox; pairing payload gains `vault_id` (pre-release ESSA1).
 - [ ] Battery/thermal validation: sync session budget, no polling.
+  *(2026-12-28: 41m 32s idle standby passed on Nothing Phone 3a — `0.180 mAh`,
+  `Thermal Status: 0`, zero stuck wakelocks; see `docs/DEVICE_VERIFICATION.md`.
+  25+ capture sustained LAN/N0 burst soak remains.)*
 
 ## M4 — Desktop interop — ◐ in progress (coordination with desktop team)
 Coordination protocol: `docs/PRINCIPLES.md` §Coordination. Mobile lead does

@@ -387,6 +387,17 @@ Tokens, LAN IPs, and pairing codes are redacted (`<token>`, `<ip>`, `<pairing-co
 | Live Peer Sync E2E (Mobile to Desktop and Desktop to Mobile) | pass | Merge and pair accepted (`377` events, `26/26` BLAKE3 blobs, `0` failed, task completion synced). Desktop capture and task synced to Mobile SQLite WAL (`2` events sent, `0` failed). Note: Library tab did not auto-refresh count after `Sync now`. |
 | C3 AI fixture suite | skip | Inference, prompts, and migrations did not change since `v0.6.4`. |
 
+### M3 sync idle standby — battery & thermal check (2026-12-28)
+
+Live ADB measurement on `dev.essencia.mobile.debug` (UID `u0a430`, serial `00143154F000085`, Nothing Phone 3a, desktop peer offline).
+
+- **Window:** `2026-12-28T08:32:28Z` → `09:14:00Z` (**41m 32s** background idle after launching app and pressing Home).
+- **Power (`dumpsys batterystats dev.essencia.mobile.debug`):** `0.180 mAh` total (`cpu=0.161 mAh`, `wifi=0.0192 mAh` across `41m 14s` fgs — **0.00% of 4,595 mAh capacity**).
+- **Battery level:** `83%` → `86%` (charge counter `3825532` → `3996121`; phone stayed USB-powered while idling, so UID power estimate from `batterystats` is the drain metric).
+- **Thermal (`dumpsys thermalservice`):** `Thermal Status: 0` before and after (`battery=20.738°C`, secondary sensor `29.229°C` → `29.103°C`).
+- **Wakelocks (`dumpsys power`):** zero stuck Essencia wakelocks held (only historical `ACQ` entries from Dec 18–24).
+- **Pending:** 25+ capture sustained LAN / opt-in N0 relay sync burst (deferred to avoid disturbing the phone's live pairing against a throwaway `/tmp/essencia-m3-soak-...` desktop profile).
+
 ### Gate B2 feature matrix — v0.6.3 (`e019c04`, 2026-12-23)
 
 Live ADB verification on `dev.essencia.mobile.debug` (serial `00143154F000085`).
