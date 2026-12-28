@@ -9,6 +9,7 @@ All notable changes to Essencia Mobile are documented here. Entries match the an
 
 ### Bug Fixes
 - Anchored composer dock and live meeting chronometer (`c34b656`): the composer mode toggle and send button stay stationary outside `AnimatedContent` (`VoiceDockBridge` publishes the voice slot only while it is live), so Text ↔ Voice switching glides only the middle slot; the Meeting Mode pill centers above the dock and fades on mode switch; the meeting recording notification ticks via the native SystemUI chronometer with a wall-clock rebase and a pause freeze (`ComposerContent`, `ComposerDock`, `MeetingRecorderService`, `MeetingNotificationSpecTest`).
+- Locked voice row geometry and rapid re-entry guard (`cb7b308`): the voice recording row locks to 56dp with `CenterStart` alignment — zero vertical bounce on the Text ↔ Voice glide; a monotonic `voiceEntryGen` recomposes the voice slot on every re-entry (republishing the bridge), drops stale-generation starts, and serializes the mode-switch discard so rapid toggles never double-start or drop a recording (`ComposerContent`, `ComposerDock`).
 
 ## [v0.7.1] — 2026-12-27
 
