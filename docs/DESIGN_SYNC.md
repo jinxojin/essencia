@@ -99,6 +99,7 @@ read there, never restate from memory).
 | Peer-sync UI | Settings peer-sync surface (D11); ESSA2 code + scannable QR, paste-to-pair (Phase 6b) | Settings > Sync + pairing; QR + copyable text + paste entry (ADR-0088) | **Converged** (2026-12-16): both directions of code transfer live; real phone↔desktop LAN pairing + sync convergence verified 2026-12-13 (108 captures / 37 tasks, TASKS §M3) |
 | Pairing payload format | ESSA2 compact binary via shared core (v1 decode retained, Phase 6b) | ESSA2 compact binary via shared core; v1 decode retained (ADR-0091) | **Same codec** (core-owned); converged — desktop ships ESSA2 encode + QR |
 | Vault adoption on conflict | Merge / two-step erase offer (ADR-0090, Phase 6b) | Merge (core `rewrap_vault` re-seals phone log to peer vault) or erase-phone choice (ADR-0090) | **Same** (converged 2026-12-16: desktop ships the mirror merge/erase offer) |
+| Vault-key recovery envelope (ESSAKEY1) | Not built yet — needs the shared vector run (HANDOFF D12) before either side ships (ADR-0110 §5 invariant 6) | **Core codec shipped 2026-12-28**: `essencia_core::vault_envelope` (Argon2id 64 MiB/3/1 KDF, XChaCha20-Poly1305 sealing, 16-byte salt, one uniform import error, committed golden vector) + FFI `export_vault_recovery_envelope` / `import_vault_recovery_envelope` / `estimate_passphrase_entropy_bits`; no Settings UI yet (ADR-0110 §6.3) | **Same format + shared golden vectors** (ADR-0110 §3/§5.6) — **open gap**: desktop mirror pending, tracked in `TASKS.md` |
 | Settings IA | Drill-down tabs (Appearance/Local AI/Hotkeys/Storage/Peer Sync/About — 6 tabs) | Drill-down pages (Appearance/Local Models/Capture/Storage/Sync/Local API/About — 7 pages) | **Different form**; groups mirror jobs |
 | App self-update | None (package-manager updates) | Settings → About: manual check of public GitHub releases, checksum-verified PackageInstaller handoff (ADR-0092) | **Mobile-only platform feature**; repo made public 2026-12-14 to serve it; needs CI signing secrets for the production chain |
 | Homescreen widgets | — | 2×2 next-task (live vault read; tap morphs open/return from widget bounds via `CLEAR_TASK` fresh launch) + 2×2 Text/Voice quick-capture pill buttons via trampoline (own `taskAffinity` — full app never opens) into the standalone composer no-screenshot branch, bottom-glide only; long-press app shortcuts Text/Voice/Sync via the same trampoline (Sync runs in background via SyncService cold-open). Theming is resource-based and device-matched (dark card = mobile-only `widgetSurface #1B1B1B` token); shortcut icons: Light transparent black glyphs, Dark adaptive icons (`#1B1B1B` background fills the circle, white glyphs at Light proportions) (ADR-0097) | **Mobile-only platform feature** |
@@ -125,6 +126,15 @@ read there, never restate from memory).
   not edit desktop.
 
 ## Log
+
+- **2026-12-28**: ADR-0110 accepted (maintainer sign-off on the ESSAKEY1
+  envelope, the Argon2id KDF, and `argon2` 0.6 as the one added crate).
+  Mobile landed Step 2b-1 only: `essencia-core::vault_envelope` (seal /
+  unseal, entropy estimator, zeroization, committed golden vector) and the
+  three plain-data FFI functions. No shell UI, no schema, no backup-format
+  change. **Open gap for desktop**: mirror the codec and run the shared
+  golden vector (HANDOFF D12) before either platform ships recovery UI —
+  row added above, item tracked in `TASKS.md`.
 
 - **2026-12-27**: Closed the Desktop Stop button gap in `essencia-desktop`
   (`src/ui/views/inspector.rs`: Stop/Process gated by `ai_status`,

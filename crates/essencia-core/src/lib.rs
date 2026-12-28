@@ -40,6 +40,7 @@ pub mod store;
 #[cfg(feature = "store")]
 pub mod store_embeddings;
 pub mod sync;
+pub mod vault_envelope;
 #[cfg(feature = "store")]
 pub mod workspace;
 
@@ -55,6 +56,10 @@ pub use pairing::{PairingError, PairingPayload};
 #[cfg(feature = "store")]
 pub use store::{Database, PairedDevice, StoreError};
 pub use sync::{EntityKind, EventBatch, Op, SyncError, SyncEvent, should_apply};
+pub use vault_envelope::{
+    RecoveredVault, VaultEnvelopeError, estimate_passphrase_entropy_bits, open_vault_recovery,
+    seal_vault_recovery,
+};
 #[cfg(feature = "store")]
 pub use workspace::{CoreInner, Workspace, WorkspaceError};
 

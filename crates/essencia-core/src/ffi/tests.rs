@@ -1116,3 +1116,58 @@ fn ffi_embedding_queue_stats_and_hybrid_search() {
             .is_err()
     );
 }
+
+/// ADR-0110 Step 2b: the recovery envelope crosses the boundary as plain
+/// strings, and import never says whether a passphrase or the file failed.
+#[test]
+fn ffi_vault_recovery_envelope_round_trips() {
+    let device = generate_device_identity();
+    let vault = generate_vault_key();
+    let passphrase = "correct horse battery staple";
+    let envelope = export_vault_recovery_envelope(
+        passphrase.to_string(),
+        vault.clone(),
+        device.device_id.clone(),
+    )
+    .unwrap();
+    assert!(envelope.starts_with("{\"format\":\"ESSAKEY1\""));
+
+    let recovered =
+        import_vault_recovery_envelope(envelope.clone(), passphrase.to_string()).unwrap();
+    assert_eq!(recovered.vault_key_base64, vault);
+    assert_eq!(recovered.device_id, device.device_id);
+    assert!(recovered.created_at.ends_with('Z'));
+
+    // A wrong passphrase and a tampered file share one secret-free message.
+    let wrong = import_vault_recovery_envelope(
+        export_vault_recovery_envelope(
+            passphrase.to_string(),
+            vault.clone(),
+            device.device_id.clone(),
+        )
+        .unwrap(),
+        "Tr0ub4dor&3-night".to_string(),
+    )
+    .unwrap_err();
+    let mut tampered: serde_json::Value = serde_json::from_str(&envelope).unwrap();
+    let mut bytes = URL_SAFE_NO_PAD
+        .decode(tampered["ciphertext_b64"].as_str().unwrap())
+        .unwrap();
+    bytes[0] ^= 0x01;
+    tampered["ciphertext_b64"] = serde_json::Value::String(URL_SAFE_NO_PAD.encode(&bytes));
+    let corrupt =
+        import_vault_recovery_envelope(tampered.to_string(), passphrase.to_string()).unwrap_err();
+    match (wrong, corrupt) {
+        (CoreError::Failure { text: a }, CoreError::Failure { text: b }) => assert_eq!(a, b),
+    }
+
+    // Weak and short passphrases are refused on export, with their own text.
+    assert!(
+        export_vault_recovery_envelope("short".to_string(), vault, device.device_id.clone())
+            .is_err()
+    );
+
+    // The live meter agrees with the export floor.
+    assert!(estimate_passphrase_entropy_bits(passphrase.to_string()) >= 60);
+    assert!(estimate_passphrase_entropy_bits("password".to_string()) < 60);
+}

@@ -11,6 +11,7 @@ transitive graph is in `Cargo.lock`.
 
 | Crate | Version | License | Notes |
 |---|---|---|---|
+| argon2 | 0.6.0 | MIT OR Apache-2.0 | Argon2id passphrase KDF for the ESSAKEY1 recovery envelope (ADR-0110 §4, the one crate that slice adds). Transitive: base64ct 1.8.3 (Apache-2.0 OR MIT), blake2 0.11.0, cpufeatures 0.3.1, password-hash 0.6.1 (all MIT OR Apache-2.0). Pure Rust; `essencia-core` only, so it never enters a transport build. |
 | base64 | 0.22.1 | MIT OR Apache-2.0 | |
 | blake3 | 1.8.9 | CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception | Content hashing |
 | chacha20poly1305 | 0.11.0 | Apache-2.0 OR MIT | Sealed envelopes |

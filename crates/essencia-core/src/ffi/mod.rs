@@ -66,10 +66,12 @@ impl From<crate::ids::IdError> for CoreError {
 pub mod handle;
 pub mod identity;
 pub mod records;
+pub mod vault;
 
 pub use handle::CoreHandle;
 pub use identity::*;
 pub use records::*;
+pub use vault::*;
 
 #[cfg(test)]
 mod tests;

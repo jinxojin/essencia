@@ -1,9 +1,11 @@
-# ADR-0110: Vault-key recovery envelope (ESSAKEY1) and rotation UX — proposed
+# ADR-0110: Vault-key recovery envelope (ESSAKEY1) and rotation UX
 
-Status: **proposed — pending maintainer sign-off.** This ADR is the
-ratification request for the ADR-0107 §4 v2 proposal. Nothing here
-changes code, dependencies, or UI until the maintainer signs off. When
-sign-off lands, this file flips to accepted and Step 2b (§6) executes.
+Status: accepted (2026-12-28) — the maintainer signed off on the
+envelope format, the Argon2id KDF, and the single `argon2` 0.6
+dependency on 2026-12-28, so Step 2b (§6) executes. Step 2b-1 shipped
+the core codec and the narrow FFI functions (this commit); the Android
+UI in §6.3 and the shared desktop vector run in §6.4 stay open and
+tracked in `TASKS.md` / `docs/DESIGN_SYNC.md`.
 
 Related: ADR-0107 (vault-key lifecycle — this ADR ratifies its §4
 proposal), ADR-0036/0075/0096 (backup export/import — the plaintext

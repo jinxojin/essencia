@@ -29,10 +29,13 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   sync-vs-derive still awaits a desktop ADR (D2); `audio_asset` core
   field landed (domain + store, desktop Phase B3 blob store);
   vault-key lifecycle: v1 storage + explicit revocation/recovery limits
-  documented (ADR-0107, 2026-12-21; §6) — v2 encrypted recovery export
-  + rotation UX remain open pending maintainer sign-off on the envelope
-  format; MPL-2.0 `uniffi` license review (ADR-0100, closed 2026-12-15;
-  §10).
+  documented (ADR-0107, 2026-12-21; §6); v2 envelope ratified by
+  ADR-0110 (2026-12-28) and Step 2b-1 shipped the core ESSAKEY1 codec
+  (`essencia_core::vault_envelope`) + the narrow FFI export/import/entropy
+  functions. Still open: the Settings → Sync export/restore/rotate UI
+  (ADR-0110 §6.3) and the desktop mirror running the shared golden
+  vector (ADR-0110 §6.4, HANDOFF D12); MPL-2.0 `uniffi` license review
+  (ADR-0100, closed 2026-12-15; §10).
 - [x] Compose token generation from desktop `TOKENS.toml` — done
   (2026-12-21): `scripts/gen_tokens.py` (Python stdlib only; `--input` /
   `--output` / `--check` flags) generates `theme/GeneratedTokens.kt` from
