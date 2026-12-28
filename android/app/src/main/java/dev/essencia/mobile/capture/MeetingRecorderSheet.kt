@@ -48,7 +48,6 @@ import dev.essencia.mobile.components.ADW_ROW_PAD_H
 import dev.essencia.mobile.components.ADW_ROW_PAD_V
 import dev.essencia.mobile.components.AdwBoxedList
 import dev.essencia.mobile.components.AdwButton
-import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButtonVariant
@@ -73,7 +72,7 @@ import uniffi.essencia_core.CoreHandle
  * Add marker, the marker list (tap a row to relabel it, IME Done
  * commits), and Save as the sheet's single Execute. Discard is Ghost
  * behind a confirm sheet whose destructive button arms after a
- * 5-second count.
+ * 3-second count.
  *
  * Closing the sheet never stops a live session: the foreground service
  * keeps recording with its notification actions, and the sheet reopens
@@ -189,18 +188,16 @@ fun MeetingRecorderSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
+            // One header row (2026-12-28 on-device handout): the timer,
+            // the live status, and the level-meter boxes share a single
+            // row — no "Meeting" title, no gray telemetry card. Signal
+            // Red dot stays reserved for live recording (design §0.2);
+            // it never lights while paused.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    text = "Meeting",
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.md,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.weight(1f))
                 Text(
                     text = formatMeetingTimestamp(elapsedMs),
                     color = colors.textPrimary,
@@ -208,14 +205,7 @@ fun MeetingRecorderSheet(
                     fontFamily = FontFamily.Monospace,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                 )
-            }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-            ) {
-                // Signal Red dot: reserved for live recording (design
-                // §0.2); never lights while paused.
+                Spacer(modifier = Modifier.weight(1f))
                 if (active && !paused) {
                     Box(
                         modifier = Modifier
@@ -238,17 +228,9 @@ fun MeetingRecorderSheet(
                     fontSize = EssenciaTypeSizes.small,
                     fontWeight = FontWeight.SemiBold,
                 )
-            }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            // Telemetry card (2026-12-28 handout): the level meter rides
-            // the Settings boxed-group language (surface fill + hairline)
-            // instead of floating loose under the status line.
-            AdwBoxedList {
-                AdwRowContainer {
-                    RecordingLevelMeter(
-                        level = if (active && !paused) MeetingRecorderService.inputLevel() else 0f,
-                    )
-                }
+                RecordingLevelMeter(
+                    level = if (active && !paused) MeetingRecorderService.inputLevel() else 0f,
+                )
             }
             if (startError != null) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
@@ -428,7 +410,7 @@ fun MeetingRecorderSheet(
 
 /**
  * Discard confirm (Slice B): the destructive button arms only after a
- * 5-second count, so a mis-tap on Discard never deletes a recording
+ * 3-second count, so a mis-tap on Discard never deletes a recording
  * inside the reflex window. Cancel leaves the session untouched.
  */
 @Composable
@@ -437,7 +419,7 @@ private fun DiscardConfirmSheet(
     onDiscard: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
-    var countdown by remember { mutableIntStateOf(5) }
+    var countdown by remember { mutableIntStateOf(3) }
     LaunchedEffect(Unit) {
         while (countdown > 0) {
             delay(1_000)

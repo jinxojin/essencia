@@ -36,6 +36,7 @@ import dev.essencia.mobile.components.AdwStatusRow
 import dev.essencia.mobile.components.AdwSwitchRow
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.EssenciaChevronToggle
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.sync.BackgroundSyncScheduler
@@ -447,6 +448,11 @@ internal fun SettingsSyncPage(
 @Composable
 private fun LastSyncOutcomeRow(outcome: SyncStateHolder.LastSyncOutcome) {
     val colors = EssenciaTheme.colors
+    // Truncation recovery (2026-12-28 on-device handout): a long
+    // failure summary clips unreadably ("Failed · No addre…") — detect
+    // the clip and offer the Adw chevron that expands the full message.
+    var truncated by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
     AdwRowContainer {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -464,8 +470,21 @@ private fun LastSyncOutcomeRow(outcome: SyncStateHolder.LastSyncOutcome) {
                     text = outcome.summary,
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.body,
-                    maxLines = 1,
+                    maxLines = if (expanded) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { layout ->
+                        truncated = layout.didOverflowHeight || layout.didOverflowWidth
+                    },
+                )
+            }
+            // The chevron stays while expanded (the re-measured full
+            // text no longer overflows) so the row can collapse again.
+            if (truncated || expanded) {
+                EssenciaChevronToggle(
+                    expanded = expanded,
+                    contentDescription =
+                        if (expanded) "Collapse last sync" else "Expand last sync",
+                    onToggle = { expanded = !expanded },
                 )
             }
             Spacer(modifier = Modifier.width(EssenciaSpacing.sm))

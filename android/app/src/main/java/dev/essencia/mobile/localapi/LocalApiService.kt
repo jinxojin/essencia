@@ -399,13 +399,14 @@ class LocalApiService : Service() {
     }
 
     private fun buildNotification(text: String, ongoing: Boolean): android.app.Notification {
-        // Deep-link (2026-12-28 handout): the tap reopens the scaffold
-        // at Settings > Local API — NEW_TASK|CLEAR_TOP rides the
-        // singleTop host cleanly; request code 0 stays distinct from
-        // the Stop action's 1.
+        // Deep-link (2026-12-28 on-device handout): the tap reopens the
+        // scaffold at Settings > Local API. Request code 3 stays distinct
+        // from the shared code-0 activity PendingIntent family (sync,
+        // capture, meeting, reminders) — filterEquals ignores extras, so
+        // a shared code let the last writer clobber this tap's mode.
         val openIntent = PendingIntent.getActivity(
             this,
-            0,
+            3,
             Intent(this, dev.essencia.mobile.EssenciaActivity::class.java)
                 .putExtra(
                     dev.essencia.mobile.EssenciaActivity.EXTRA_MODE,

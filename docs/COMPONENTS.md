@@ -311,18 +311,23 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   integrates into the group's boxed rhythm (`AdwRowContainer`): a
   "Last sync" label (body), the calm status summary (secondary text,
   ellipsis — failure never uses bright error text), and the monospace
-  tabular `yyyy-MM-dd HH:mm` stamp at the trailing edge. The record
+  tabular `yyyy-MM-dd HH:mm` stamp at the trailing edge. A clipped
+  summary shows the flat Adw chevron (`EssenciaChevronToggle`) that
+  expands the full message (2026-12-28 on-device handout). The record
   persists across process restarts (SharedPreferences); the live
   listener fires on the main thread only.
 
 ## 5. Meeting Mode (`capture/`, ADR-0111 Phase 1 Slice B)
 
 - **`MeetingRecorderSheet` (`capture/MeetingRecorderSheet.kt`)** —
-  bottom sheet for a meeting recording: live `MM:SS`/`H:MM:SS` timer +
-  level meter, Pause/Resume, Add marker, marker list (tap a row to
-  relabel it, IME Done commits), Save as the sheet's single Execute.
-  Discard is a Ghost confirm whose destructive button arms after a
-  5-second count. Recording state lives in `MeetingRecorderService`
+  bottom sheet for a meeting recording: one header row carrying the
+  live `MM:SS`/`H:MM:SS` timer, the recording/paused status, and the
+  inline level-meter boxes (2026-12-28 on-device handout — no sheet
+  title, no gray telemetry card), Pause/Resume, Add marker, marker
+  list (tap a row to relabel it, IME Done commits), Save as the
+  sheet's single Execute. Discard is a Ghost confirm whose destructive
+  button arms after a 3-second count. Recording state lives in
+  `MeetingRecorderService`
   (user-started foreground mic service, `exported=false`, partial wake
   lock only while actively recording); the sheet polls elapsed,
   paused, markers, and AI stage progress.

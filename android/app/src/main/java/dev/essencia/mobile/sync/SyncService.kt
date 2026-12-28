@@ -452,7 +452,7 @@ class SyncService : Service() {
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("Essencia sync")
+            .setContentTitle("Sync")
             .setContentText(text)
             .setOngoing(ongoing)
             .setOnlyAlertOnce(true)
