@@ -36,6 +36,64 @@ import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CoreHandle
 
 /**
+ * Pure notification spec for the ongoing meeting recording (2026-12-28
+ * handout): active recording ticks inside SystemUI via the native
+ * chronometer — zero service wakeups and no 1 Hz timer loop — while a
+ * pause freezes the text at "Paused · MM:SS" and resuming rebases the
+ * chronometer so the paused gap never counts. Unit-tested by
+ * MeetingNotificationSpecTest.
+ */
+internal data class MeetingNotificationSpec(
+    val contentText: String,
+    val usesChronometer: Boolean,
+    val showWhen: Boolean,
+    val whenMs: Long,
+    val isPaused: Boolean,
+)
+
+internal fun meetingNotificationSpec(
+    starting: Boolean,
+    paused: Boolean,
+    elapsedMs: Long,
+    markerCount: Int,
+    nowWallMs: Long,
+): MeetingNotificationSpec {
+    if (starting) {
+        return MeetingNotificationSpec(
+            contentText = "Starting recording…",
+            usesChronometer = false,
+            showWhen = false,
+            whenMs = nowWallMs,
+            isPaused = false,
+        )
+    }
+    val markerSuffix = when (markerCount) {
+        0 -> ""
+        1 -> " · 1 marker"
+        else -> " · $markerCount markers"
+    }
+    return if (paused) {
+        MeetingNotificationSpec(
+            contentText = "Paused · ${formatMeetingTimestamp(elapsedMs)}$markerSuffix",
+            usesChronometer = false,
+            showWhen = false,
+            whenMs = nowWallMs,
+            isPaused = true,
+        )
+    } else {
+        MeetingNotificationSpec(
+            contentText = "Recording$markerSuffix",
+            usesChronometer = true,
+            showWhen = true,
+            // NotificationCompat.Builder.setWhen takes WALL-CLOCK epoch ms
+            // (System.currentTimeMillis()), NOT SystemClock.elapsedRealtime().
+            whenMs = (nowWallMs - elapsedMs).coerceAtLeast(0L),
+            isPaused = false,
+        )
+    }
+}
+
+/**
  * Meeting recording foreground service (ADR-0111 Phase 1 Slice B): owns
  * the [StreamingWavWriter] session, the IMPORTANCE_LOW
  * "meeting_recording" notification (Pause/Resume, Add marker, Stop
@@ -99,7 +157,15 @@ class MeetingRecorderService : Service() {
         // startForegroundService, before any validation below.
         startForeground(
             NOTIFICATION_ID,
-            buildNotification("Starting recording…"),
+            buildNotification(
+                meetingNotificationSpec(
+                    starting = true,
+                    paused = false,
+                    elapsedMs = 0L,
+                    markerCount = 0,
+                    nowWallMs = System.currentTimeMillis(),
+                ),
+            ),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
         )
         if (isSessionActive()) {
@@ -318,11 +384,16 @@ class MeetingRecorderService : Service() {
     // -- Notification --------------------------------------------------
 
     private fun updateNotification() {
-        val text = synchronized(stateLock) {
-            val elapsed = formatMeetingTimestamp(activeWriter?.elapsedMs() ?: 0L)
-            if (paused) "Paused $elapsed" else "Recording $elapsed"
+        val spec = synchronized(stateLock) {
+            meetingNotificationSpec(
+                starting = false,
+                paused = paused,
+                elapsedMs = activeWriter?.elapsedMs() ?: 0L,
+                markerCount = activeWriter?.markers()?.size ?: 0,
+                nowWallMs = System.currentTimeMillis(),
+            )
         }
-        notifySafely(buildNotification(text))
+        notifySafely(buildNotification(spec))
     }
 
     private fun notifySafely(notification: Notification) {
@@ -341,7 +412,7 @@ class MeetingRecorderService : Service() {
         }
     }
 
-    private fun buildNotification(text: String): Notification {
+    private fun buildNotification(spec: MeetingNotificationSpec): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -349,8 +420,7 @@ class MeetingRecorderService : Service() {
                 .putExtra(EssenciaActivity.EXTRA_MODE, EssenciaActivity.MODE_MEETING),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val isPaused = synchronized(stateLock) { paused }
-        val toggleAction = if (isPaused) ACTION_RESUME else ACTION_PAUSE
+        val toggleAction = if (spec.isPaused) ACTION_RESUME else ACTION_PAUSE
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(
                 EssenciaIcons.resource(
@@ -359,13 +429,19 @@ class MeetingRecorderService : Service() {
                 ),
             )
             .setContentTitle("Meeting recording")
-            .setContentText(text)
+            .setContentText(spec.contentText)
+            // Native SystemUI chronometer (2026-12-28 handout): active
+            // recording ticks every second with zero service work;
+            // pause freezes the text and hides the chronometer.
+            .setShowWhen(spec.showWhen)
+            .setUsesChronometer(spec.usesChronometer)
+            .setWhen(spec.whenMs)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openIntent)
             .addAction(
                 0,
-                if (isPaused) "Resume" else "Pause",
+                if (spec.isPaused) "Resume" else "Pause",
                 servicePendingIntent(toggleAction, 1),
             )
             .addAction(0, "Add marker", servicePendingIntent(ACTION_ADD_MARKER, 2))

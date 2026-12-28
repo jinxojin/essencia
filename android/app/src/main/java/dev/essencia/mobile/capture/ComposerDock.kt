@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,10 +68,39 @@ import android.os.Handler
 import android.os.Looper
 
 /**
+ * State/action bridge for the voice middle slot (2026-12-28 anchored
+ * dock handout): the anchored ComposerModeToggle and ComposerSendButton
+ * in ComposerContent read this instead of the slot's internal state, so
+ * Text <-> Voice switching glides ONLY the middle slot and neither end
+ * button jitters. The slot publishes its live state inside a SideEffect
+ * only while [isActiveSlot] is true — the 2026-12-24 audit guarantee:
+ * an exiting slot can never overwrite a re-entering slot or stale-enable
+ * Send ([resetForEntry] clears it for a fresh entry).
+ */
+internal class VoiceDockBridge {
+    var canSend by mutableStateOf(false)
+    var submitted by mutableStateOf(false)
+    var saving by mutableStateOf(false)
+    var denied by mutableStateOf(false)
+    var submit: (() -> Unit)? = null
+    var discardForSwitch: (() -> Unit)? = null
+
+    fun resetForEntry() {
+        canSend = false
+        submitted = false
+        saving = false
+        denied = false
+        submit = null
+        discardForSwitch = null
+    }
+}
+
+/**
  * Left-edge mode toggle (ADR-0042): microphone in text mode,
  * keyboard in voice mode. A 48dp hit area with a 24dp glyph;
  * no fill — the yellow send at the other end is the sheet's
- * one action.
+ * one action. The glyph cross-fades in place (2026-12-28 handout):
+ * the 48dp touch target never moves across modes.
  */
 @Composable
 internal fun ComposerModeToggle(
@@ -104,13 +134,25 @@ internal fun ComposerModeToggle(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            painter = EssenciaIcons.painter(icon),
-            contentDescription = null,
-            tint = tint?.copy(alpha = if (enabled) 1f else 0.45f)
-                ?: if (enabled) colors.textPrimary else colors.textMuted,
-            modifier = Modifier.size(EssenciaSpacing.lg),
-        )
+        // Stationary glyph cross-fade (2026-12-28 handout): the icon
+        // swaps with a fade while the 48dp target stays put — no
+        // horizontal jitter of the anchored toggle.
+        AnimatedContent(
+            targetState = icon,
+            transitionSpec = {
+                (fadeIn(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)) togetherWith
+                    fadeOut(tween(80)))
+            },
+            label = "composerToggleIcon",
+        ) { glyph ->
+            Icon(
+                painter = EssenciaIcons.painter(glyph),
+                contentDescription = null,
+                tint = tint?.copy(alpha = if (enabled) 1f else 0.45f)
+                    ?: if (enabled) colors.textPrimary else colors.textMuted,
+                modifier = Modifier.size(EssenciaSpacing.lg),
+            )
+        }
     }
 }
 
@@ -206,6 +248,10 @@ internal fun VoiceComposer(
     // background start landing after the handoff undoes itself instead
     // of recording live over the meeting session.
     handedOff: () -> Boolean = { false },
+    // Anchored-dock bridge (2026-12-28 handout): this slot renders only
+    // the middle content (timer + level meter, or the mic-denied copy);
+    // the parent's anchored toggle/send read [bridge].
+    bridge: VoiceDockBridge,
     onSave: (File, Long, (Boolean) -> Unit) -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -435,26 +481,32 @@ internal fun VoiceComposer(
         }
     }
 
+    // Publish live state for the anchored dock buttons (2026-12-28
+    // handout) — ONLY while this slot is the composer's live voice
+    // mode: the 2026-12-24 audit guarantee, an exiting slot can never
+    // overwrite a re-entering slot or stale-enable Send.
+    SideEffect {
+        if (isActiveSlot()) {
+            bridge.canSend = recording && !saving && !denied && !handedOff()
+            bridge.submitted = submitted || saving
+            bridge.saving = saving
+            bridge.denied = denied
+            bridge.submit = { submitRecording() }
+            bridge.discardForSwitch = { discardRecordingForModeSwitch() }
+        }
+    }
+
     if (denied) {
-        // No header/Cancel (ADR-0042): the keyboard toggle on the
-        // left is the way back to a working mode.
+        // No header/Cancel (ADR-0042): the anchored keyboard toggle on
+        // the left is the way back to a working mode. The parent hides
+        // the anchored send in this state — the full-width denied copy
+        // keeps the old layout.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ComposerModeToggle(
-                icon = UiIcon.Keyboard,
-                description = "Text input",
-                enabled = isActiveSlot(),
-                tint = colors.essentialYellowInk,
-                onClick = {
-                    onSwitchToText()
-                    discardRecordingForModeSwitch()
-                },
-            )
-            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
             Text(
                 micDeniedMessage(hasImage, canRequestInPlace = hasRegistryOwner),
                 color = colors.essentialYellowInk,
@@ -463,57 +515,24 @@ internal fun VoiceComposer(
             )
         }
     } else {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ComposerModeToggle(
-                icon = UiIcon.Keyboard,
-                description = "Text input",
-                enabled = !saving && isActiveSlot(),
-                tint = colors.essentialYellowInk,
-                onClick = {
-                    onSwitchToText()
-                    discardRecordingForModeSwitch()
-                },
+        // Middle slot only (2026-12-28 handout): live timer + square-
+        // segment level meter (ADR-0048/0053, desktop recording strip
+        // order), ink-on-yellow per the ADR-0094 bar rework (official
+        // waveform: solid ink bars, dotted tail). No hint label
+        // (ADR-0053): timer + meter + send say it all.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = dev.essencia.mobile.home.formatElapsed(elapsedMs),
+                color = colors.essentialYellowInk,
+                fontSize = EssenciaTypeSizes.body,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
             )
             Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-            // Live timer + square-segment level meter in the
-            // middle (ADR-0048/0053, desktop recording strip
-            // order), ink-on-yellow per the ADR-0094 bar rework
-            // (official waveform: solid ink bars, dotted tail).
-            // No hint label (ADR-0053): timer + meter + send say
-            // it all.
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(
-                    text = dev.essencia.mobile.home.formatElapsed(elapsedMs),
-                    color = colors.essentialYellowInk,
-                    fontSize = EssenciaTypeSizes.body,
-                    fontFamily = FontFamily.Monospace,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
-                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                RecordingLevelMeter(
-                    level,
-                    litColor = colors.essentialYellowInk,
-                    unlitColor = colors.essentialYellowInk.copy(alpha = 0.25f),
-                )
-            }
-            // Yellow send = stop + attach (ADR-0042); it takes the
-            // Stop button's old place and action. Hold-to-talk
-            // entries submit through the same path on key-lift
-            // (ADR-0065) — the button stays as the fallback.
-            ComposerSendButton(
-                enabled = recording && !saving && isActiveSlot() && !handedOff(),
-                // Arrow snaps to the checkmark the moment the save is
-                // committed (2026-12-24 micro-interactions handout).
-                submitted = submitted || saving,
-                onClick = { submitRecording() },
+            RecordingLevelMeter(
+                level,
+                litColor = colors.essentialYellowInk,
+                unlitColor = colors.essentialYellowInk.copy(alpha = 0.25f),
             )
         }
     }
