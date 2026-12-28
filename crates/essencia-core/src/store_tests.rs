@@ -149,6 +149,29 @@ fn kind_counts_cover_active_captures_only() {
 }
 
 #[test]
+fn tag_counts_cover_active_captures_only() {
+    let mut db = db();
+    let device = DeviceId::generate();
+    let mut meeting = Capture::note("standup", "b", stamp(&device));
+    meeting.tags = vec!["meeting".to_string()];
+    db.upsert_capture(&meeting).unwrap();
+    let mut plain = Capture::note("groceries", "b", stamp(&device));
+    plain.tags = vec!["errands".to_string()];
+    db.upsert_capture(&plain).unwrap();
+    let mut trashed = Capture::note("old", "b", stamp(&device));
+    trashed.tags = vec!["meeting".to_string()];
+    trashed.trashed_at = Some("2026-12-12T00:00:00".to_string());
+    db.upsert_capture(&trashed).unwrap();
+
+    // Case-insensitive lookup (the client filter is ignoreCase) and
+    // trashed captures excluded, matching capture_kind_counts.
+    assert_eq!(db.count_captures_with_tag("meeting").unwrap(), 1);
+    assert_eq!(db.count_captures_with_tag("MEETING").unwrap(), 1);
+    assert_eq!(db.count_captures_with_tag("errands").unwrap(), 1);
+    assert_eq!(db.count_captures_with_tag("nope").unwrap(), 0);
+}
+
+#[test]
 fn search_finds_body_and_title_and_ignores_deleted() {
     let mut db = db();
     let device = DeviceId::generate();

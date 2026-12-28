@@ -108,11 +108,13 @@ private class FakePlaybackTransport(
 class VoiceMemoPlayerTest {
 
     @Test
-    fun clockTruncatesAndCountsPastAnHour() {
+    fun clockTruncatesAndRolloverPastAnHour() {
         assertEquals("00:00", formatAudioClock(0))
         assertEquals("00:27", formatAudioClock(27_999))
         assertEquals("01:05", formatAudioClock(65_000))
-        assertEquals("61:01", formatAudioClock(3_661_000))
+        // Meeting rollover: 1h 1m 1s reads H:MM:SS, never 61:01.
+        assertEquals("1:01:01", formatAudioClock(3_661_000))
+        assertEquals("2:30:00", formatAudioClock(9_000_000))
         assertEquals("00:00", formatAudioClock(-5_000))
     }
 
@@ -316,6 +318,20 @@ class VoiceMemoPlayerTest {
         controller.seekTo(400)
         assertEquals(listOf(400), fake.seekCalls)
         assertEquals(400, controller.positionMs)
+    }
+
+    @Test
+    fun seekClampsToKnownDuration() {
+        val fake = FakePlaybackTransport()
+        val controller = openPlaybackController(File("memo.wav")) { fake }!!
+        fake.firePrepared(1_000)
+        // A marker past EOF clamps to the duration, never past it.
+        controller.seekTo(5_000)
+        assertEquals(listOf(1_000), fake.seekCalls)
+        assertEquals(1_000, controller.positionMs)
+        controller.seekTo(-500)
+        assertEquals(listOf(1_000, 0), fake.seekCalls)
+        assertEquals(0, controller.positionMs)
     }
 
     @Test

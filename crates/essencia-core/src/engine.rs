@@ -768,28 +768,69 @@ fn merge_capture(
     incoming
 }
 
-/// Ingests one local audio file into the blob store: hashes its
-/// bytes (BLAKE3 content address, mirroring `image_asset`), stores
-/// them under `blob_dir/<hash>` when absent, and sets the capture's
-/// `audio_asset`. Returns `Ok(false)` — without touching the
-/// capture — when the source file is missing or empty (backfill
-/// skips those; fresh saves decide their own error policy).
+/// Ingests one local audio file into the blob store: hashes its bytes
+/// (BLAKE3 content address, mirroring `image_asset`), stores them under
+/// `blob_dir/<hash>` when absent, and sets the capture's `audio_asset`.
+/// Returns `Ok(false)` — without touching the capture — when the source
+/// file is missing or empty (backfill skips those; fresh saves decide
+/// their own error policy).
+///
+/// Streaming by contract (ADR-0111 Phase 1): a one-hour meeting recording
+/// is hashed and copied through 64 KiB buffers — the whole file is never
+/// buffered in RAM — and the copy lands through a temp file + rename, so
+/// a crash mid-copy never leaves a half blob under the content address.
 pub fn ingest_audio_blob_file(
     audio_path: &str,
     blob_dir: &std::path::Path,
     capture: &mut Capture,
 ) -> Result<bool, EngineError> {
-    let Ok(bytes) = std::fs::read(audio_path) else {
-        return Ok(false);
+    let source = match std::fs::File::open(audio_path) {
+        Ok(file) => file,
+        Err(_) => return Ok(false),
     };
-    if bytes.is_empty() {
+    // Missing or empty source: skip, exactly like the buffered path did.
+    if source
+        .metadata()
+        .map(|meta| meta.len() == 0)
+        .unwrap_or(true)
+    {
         return Ok(false);
     }
-    let hash = crate::crypto::content_hash(&bytes);
+    // Streamed BLAKE3 over a buffered reader: content address without
+    // holding the recording in memory.
+    let mut hasher = blake3::Hasher::new();
+    let mut reader = std::io::BufReader::with_capacity(64 * 1024, source);
+    hasher
+        .update_reader(&mut reader)
+        .map_err(|_| EngineError::Io)?;
+    let hash = hasher.finalize().to_hex().to_string();
     std::fs::create_dir_all(blob_dir).map_err(|_| EngineError::Io)?;
     let dest = blob_dir.join(&hash);
     if !dest.is_file() {
-        std::fs::write(&dest, &bytes).map_err(|_| EngineError::Io)?;
+        // Unique temp name (pid + sequence): concurrent ingests of the
+        // same hash never share a temp file.
+        static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = blob_dir.join(format!(".{hash}.{}.{}.tmp", std::process::id(), seq));
+        let copy = (|| -> Result<(), EngineError> {
+            let mut source = std::fs::File::open(audio_path).map_err(|_| EngineError::Io)?;
+            let mut writer = std::io::BufWriter::with_capacity(
+                64 * 1024,
+                std::fs::File::create(&tmp).map_err(|_| EngineError::Io)?,
+            );
+            std::io::copy(&mut source, &mut writer).map_err(|_| EngineError::Io)?;
+            std::io::Write::flush(&mut writer).map_err(|_| EngineError::Io)?;
+            Ok(())
+        })();
+        if let Err(err) = copy {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(err);
+        }
+        if let Err(err) = std::fs::rename(&tmp, &dest) {
+            let _ = std::fs::remove_file(&tmp);
+            let _ = err;
+            return Err(EngineError::Io);
+        }
     }
     capture.audio_asset = Some(hash);
     Ok(true)

@@ -63,8 +63,10 @@ import uniffi.essencia_mobile.EngineConfigFfi
 import uniffi.essencia_mobile.ProcessCaptureRequestFfi
 import uniffi.essencia_mobile.TransportHandle
 import uniffi.essencia_mobile.cancelProcessingEngine
+import uniffi.essencia_mobile.currentProcessingProgress
 import uniffi.essencia_mobile.setPrefixCacheDir
 import uniffi.essencia_mobile.unloadEmbeddingEngine
+import java.util.concurrent.atomic.AtomicReference
 
 /** Recording timer label, e.g. "1:05" (minutes not wrapped). */
 fun formatElapsed(ms: Long): String {
@@ -74,6 +76,20 @@ fun formatElapsed(ms: Long): String {
 
 /** Captures per Library page (ADR-0076); the first load is one page. */
 const val CAPTURE_PAGE_SIZE = 50
+
+/** Live processing stage row (ADR-0111 Phase 1): the stage label and
+ *  window counter the inspector renders while a long run is in flight.
+ *  Counts and stage labels only — never transcripts or user content. */
+data class ProcessingStage(
+    val captureId: String,
+    /** `transcribe` / `map` / `reduce`. */
+    val stage: String,
+    val completed: Long,
+    val total: Long,
+)
+
+/** Progress-poll cadence while a run is active (ADR-0111 Phase 1). */
+const val PROCESS_POLL_INTERVAL_MS = 300L
 
 /** Engine inputs resolved for one Process tap (ADR-0008 slices 3–5). */
 data class ProcessSelection(
@@ -111,6 +127,48 @@ class CaptureProcessor(
     var notice by mutableStateOf<String?>(null)
     var error by mutableStateOf<String?>(null)
     var notesLoaded by mutableStateOf(false)
+
+    // Live processing stage (ADR-0111 Phase 1): polled from the native
+    // progress slot every [PROCESS_POLL_INTERVAL_MS] WHILE
+    // processingNoteId != null, cleared the moment it clears. The poll
+    // stops with the run — no idle polling loop (battery rule).
+    private val _processingStage = MutableStateFlow<ProcessingStage?>(null)
+    val processingStage: StateFlow<ProcessingStage?> = _processingStage.asStateFlow()
+
+    private val progressPollJob = AtomicReference<Job?>(null)
+
+    private fun startProgressPolling() {
+        // A re-process replaces the previous loop: its identity check on
+        // exit keeps a stale loop from clearing the new run's stage.
+        progressPollJob.getAndSet(null)?.cancel()
+        val self = AtomicReference<Job?>()
+        val job = scope.launch {
+            while (processingNoteId != null) {
+                val id = processingNoteId
+                val progress = runCatching { currentProcessingProgress() }.getOrNull()
+                _processingStage.value =
+                    if (progress != null && progress.captureId == id) {
+                        ProcessingStage(
+                            captureId = progress.captureId,
+                            stage = progress.stage,
+                            completed = progress.completed.toLong(),
+                            total = progress.total.toLong(),
+                        )
+                    } else {
+                        null
+                    }
+                delay(PROCESS_POLL_INTERVAL_MS)
+            }
+            // Identity check: a cancelled/stale loop never clears the
+            // stage a newer run owns (self is set before the body can
+            // observe it — the scaffold scope is main-thread).
+            if (progressPollJob.get() === self.get()) {
+                _processingStage.value = null
+            }
+        }
+        self.set(job)
+        progressPollJob.set(job)
+    }
 
     // Experimental LiteRT-LM engine (2026-12-19): the driver instance
     // lives in the process-scoped [LiteRtDriverHolder] (shared with the
@@ -161,6 +219,12 @@ class CaptureProcessor(
     var hasMoreNotes by mutableStateOf(true)
     var loadingMoreNotes by mutableStateOf(false)
     var captureKindCounts by mutableStateOf<Map<String, Int>>(emptyMap())
+    // Workspace-wide count of captures carrying the invariant
+    // `meeting` tag (ADR-0111 §3): the Library Meeting pill badge and
+    // the meeting filter's pagination stop — a store count that never
+    // depends on loaded pages. Null until the first count load lands,
+    // so the check never settles on the first page alone.
+    var meetingNoteCount by mutableStateOf<Int?>(null)
 
     // Trashed captures for the Library Trash pill (2026-12-14):
     // the active notes list never contains them; loaded on
@@ -262,11 +326,16 @@ class CaptureProcessor(
         // loaded, so a refresh after deep paging (or a mutation)
         // never collapses the Library back to the first page.
         val wanted = maxOf(CAPTURE_PAGE_SIZE, getNotes().size)
-        val (list, counts) = withContext(Dispatchers.IO) {
-            current.listCaptures(wanted.toUInt()) to current.captureKindCounts()
+        val (list, counts, meetings) = withContext(Dispatchers.IO) {
+            Triple(
+                current.listCaptures(wanted.toUInt()),
+                current.captureKindCounts(),
+                current.meetingCaptureCount(),
+            )
         }
         setNotes(list)
         captureKindCounts = counts.associate { it.kind to it.count.toInt() }
+        meetingNoteCount = meetings.toInt()
         hasMoreNotes = list.size >= wanted
         notesLoaded = true
     }
@@ -570,6 +639,7 @@ class CaptureProcessor(
         val currentTransport = getTransport() ?: return
         val currentHandle = getHandle() ?: return
         processingNoteId = note.id
+        startProgressPolling()
         queuedIdsState.update { it - note.id }
         // Dequeue before entering native inference so a native abort/OOM
         // never leaves the offending capture stuck at the queue head.
@@ -1136,6 +1206,10 @@ fun rememberCaptureProcessor(
     // (permission + SyncService start live there); latest carried
     // via rememberUpdatedState like handle/transport above.
     onSyncRequest: () -> Unit = {},
+    // Meeting recording entry (ADR-0111 Phase 1 Slice B): the
+    // notification/hotkey "meeting" mode opens the scaffold's
+    // MeetingRecorderSheet; latest carried the same way.
+    onMeetingRequest: () -> Unit = {},
 ): CaptureProcessor {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
@@ -1146,6 +1220,7 @@ fun rememberCaptureProcessor(
     val currentHandle by rememberUpdatedState(handle)
     val currentTransport by rememberUpdatedState(transport)
     val currentOnSyncRequest by rememberUpdatedState(onSyncRequest)
+    val currentOnMeetingRequest by rememberUpdatedState(onMeetingRequest)
     val processor = remember {
         CaptureProcessor(
             scope = scope,
@@ -1265,6 +1340,8 @@ fun rememberCaptureProcessor(
             processor.requestVoiceCapture()
         } else if (mode == EssenciaActivity.MODE_SYNC) {
             currentOnSyncRequest()
+        } else if (mode == EssenciaActivity.MODE_MEETING) {
+            currentOnMeetingRequest()
         }
         // MODE_NOTE ("Open Essencia") and anything else: opening the
         // app is the whole action.

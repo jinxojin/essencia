@@ -99,8 +99,10 @@ internal interface AudioInputSource {
 /** Device default wrapping [AudioRecord] at the canonical contract
  *  with a double-sized buffer, exactly as before the seam. Throws
  *  (permission or unusable config) when the mic cannot start, which
- *  [VoiceRecorder.start] reports as a refused start. */
-private class AudioRecordInputSource(context: Context) : AudioInputSource {
+ *  [VoiceRecorder.start] reports as a refused start. Internal (not
+ *  private) so [StreamingWavWriter] reuses the same device default —
+ *  one mic seam, two writers. */
+internal class AudioRecordInputSource(context: Context) : AudioInputSource {
     private val record: AudioRecord
 
     init {
@@ -189,6 +191,12 @@ class VoiceRecorder internal constructor(
     private var currentFile: File? = null
 
     val isRecording: Boolean get() = recording.get()
+
+    /** The .wav this recorder is writing, or null when idle. The
+      *  meeting-mode handoff (ADR-0111 fast entry) captures the path
+      *  BEFORE [stop] clears the field, so the seed survives the
+      *  handoff instead of being deleted with the composer. */
+    fun currentFile(): File? = synchronized(lock) { currentFile }
 
     /** Live normalised RMS level of the latest buffer (`0.0` when
      *  idle) — drives the recording meter (ADR-0048). */

@@ -69,12 +69,52 @@ pub const EXTRACTION_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperti
 /// JSON Schema for the Stage 1 Vision Gate output.
 pub const VISION_GATE_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["screen_type","discard_reason","scene","ocr_text"],"properties":{"screen_type":{"type":"string","enum":["lockscreen","homescreen","useful_content"]},"discard_reason":{"type":["string","null"]},"scene":{"type":"string"},"ocr_text":{"type":"string"}}}"#;
 
+/// Meeting Mode Map stage (ADR-0111 Phase 1): condense ONE transcript
+/// chunk. Runs once per chunk, so it must stay cheap and never invent
+/// facts outside its slice.
+pub const MEETING_MAP_PROMPT: &str = r#"Summarize one chunk of a long meeting transcript. Output ONLY one JSON object with keys: "summary", "decisions", "open_items", "tasks" (array of {"title", "due_text"}).
+
+RULES:
+- Language: Write every field in the SAME language as the chunk. Never translate.
+- Accuracy: Keep names, numbers, codes, dates, and URLs exactly as spoken. Never invent facts, times, or actions.
+- "summary": 1-2 sentences covering what this chunk decided or discussed. No preamble, no speaker labels.
+- "decisions": concrete choices actually made ("Ship Phase 1 on Friday"), empty array when none.
+- "open_items": unresolved questions, blockers, or follow-ups, empty array when none.
+- "tasks": only explicit personal actions with an owner or a clear imperative. "due_text" only when a date/time is stated in this chunk.
+- Ignore filler, small talk, and transcription noise."#;
+
+/// JSON Schema for the Meeting Mode Map stage output.
+pub const MEETING_MAP_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["summary","decisions","open_items","tasks"],"properties":{"summary":{"type":"string"},"decisions":{"type":"array","items":{"type":"string"},"maxItems":6},"open_items":{"type":"array","items":{"type":"string"},"maxItems":6},"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string"},"due_text":{"type":["string","null"]}}},"maxItems":8}}"#;
+
+/// Meeting Mode Reduce stage (ADR-0111 Phase 1): merge the per-chunk Map
+/// notes into one meeting record. The Rust assembly owns the marker and
+/// tag invariants; the model only writes prose.
+pub const MEETING_REDUCE_PROMPT: &str = r#"Merge the per-chunk notes of one long meeting into a single record. Output ONLY one JSON object with keys: "title", "overview", "key_decisions", "highlights", "open_items", "tags", "tasks" (array of {"title", "due_text"}).
+
+RULES:
+- Language: Write every field in the SAME language as the notes. Never translate.
+- Accuracy: Keep names, numbers, codes, dates, and URLs exactly as written. Never invent facts, times, or actions, and never merge two different decisions into one.
+- "title": short sentence-case phrase (2-6 words, no ending period) naming the meeting's main subject.
+- "overview": 2-3 sentences summarizing the whole meeting.
+- "key_decisions": deduplicated concrete choices, most important first.
+- "highlights": notable quotes, numbers, or outcomes worth keeping.
+- "open_items": unresolved questions, blockers, and follow-ups.
+- "tags": 2-4 lowercase topical words. No dates, weekday names, or clock times.
+- "tasks": deduplicated explicit personal actions; keep a stated owner as a "Owner: action" prefix. "due_text" only when a date/time is stated."#;
+
+/// JSON Schema for the Meeting Mode Reduce stage output.
+pub const MEETING_REDUCE_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["title","overview","key_decisions","highlights","open_items","tags","tasks"],"properties":{"title":{"type":"string"},"overview":{"type":"string"},"key_decisions":{"type":"array","items":{"type":"string"},"maxItems":8},"highlights":{"type":"array","items":{"type":"string"},"maxItems":8},"open_items":{"type":"array","items":{"type":"string"},"maxItems":8},"tags":{"type":"array","items":{"type":"string"},"maxItems":4},"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string"},"due_text":{"type":["string","null"]}}},"maxItems":12}}"#;
+
 /// Select the JSON schema matching a known system prompt (used by the native
 /// backend for llama.cpp grammar sampling). Custom prompts get no grammar.
 pub fn json_schema_for_system_prompt(system_prompt: &str) -> Option<&'static str> {
     let trimmed = system_prompt.trim_start();
     if trimmed.starts_with(VISION_GATE_PROMPT) {
         Some(VISION_GATE_JSON_SCHEMA)
+    } else if trimmed.starts_with(MEETING_MAP_PROMPT) {
+        Some(MEETING_MAP_JSON_SCHEMA)
+    } else if trimmed.starts_with(MEETING_REDUCE_PROMPT) {
+        Some(MEETING_REDUCE_JSON_SCHEMA)
     } else if trimmed.starts_with(SYSTEM_PROMPT) {
         Some(EXTRACTION_JSON_SCHEMA)
     } else {

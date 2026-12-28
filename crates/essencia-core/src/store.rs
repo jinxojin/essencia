@@ -515,6 +515,22 @@ impl Database {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Active captures carrying [tag], case-insensitive (the Library
+    /// Meeting filter pill count, ADR-0111 §3 invariant tag: a
+    /// workspace-wide count that never depends on loaded pages).
+    /// Trashed and tombstoned captures are excluded, matching
+    /// `capture_kind_counts`.
+    pub fn count_captures_with_tag(&self, tag: &str) -> Result<u32, StoreError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT COUNT(*) FROM capture_tags ct
+             JOIN captures c ON c.capture_id = ct.capture_id
+             WHERE c.deleted = 0 AND c.deleted_at IS NULL
+               AND LOWER(ct.tag) = ?1",
+        )?;
+        let count: i64 = stmt.query_row(params![tag.to_lowercase()], |row| row.get(0))?;
+        Ok(count as u32)
+    }
+
     /// Trashed captures (`deleted_at` set, not tombstoned), most
     /// recently written first.
     pub fn list_trashed_captures(&self, limit: usize) -> Result<Vec<Capture>, StoreError> {

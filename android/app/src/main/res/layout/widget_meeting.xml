@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Meeting Mode homescreen widget (ADR-0111 fast entry, ADR-0097,
+     2x2): palette card with two groups the provider morphs —
+     idle (title + Record pill) and active (Signal Red dot, live
+     Chronometer, marker count, Highlight / Pause / Stop pills).
+     All colors/backgrounds are resources (@color/widget_* +
+     drawable-night variants) so the launcher re-resolves them on
+     device light/dark flips; providers set only text, chronometer
+     base, visibility, and clicks. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_meeting_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_widget_card"
+    android:orientation="vertical"
+    android:padding="12dp">
+
+    <!-- Idle group: title over one Record pill. -->
+    <LinearLayout
+        android:id="@+id/widget_meeting_idle"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/widget_meeting_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="serif"
+            android:maxLines="1"
+            android:text="Meeting"
+            android:textColor="@color/widget_title"
+            android:textSize="17sp"
+            android:textStyle="normal" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/widget_meeting_record"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_widget_meeting_button"
+            android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:gravity="center"
+            android:letterSpacing="0.04"
+            android:maxLines="1"
+            android:text="Start recording"
+            android:textColor="@color/widget_voice_icon"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <!-- Active group: dot + timer header, marker line, button row. -->
+    <LinearLayout
+        android:id="@+id/widget_meeting_actions"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/widget_meeting_header"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/widget_meeting_dot"
+                android:layout_width="10dp"
+                android:layout_height="10dp"
+                android:layout_marginEnd="8dp"
+                android:contentDescription="@string/widget_meeting_dot_desc"
+                android:src="@drawable/widget_meeting_dot" />
+
+            <Chronometer
+                android:id="@+id/widget_meeting_timer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:textColor="@color/widget_title"
+                android:textSize="20sp" />
+
+            <TextView
+                android:id="@+id/widget_meeting_paused_timer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:textColor="@color/widget_due"
+                android:textSize="16sp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/widget_meeting_markers"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.08"
+            android:maxLines="1"
+            android:textColor="@color/widget_due"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <!-- Icon-only pills (2026-12-28 pre-commit handout): the three
+             equal-weight monospace labels wrapped inside a 2x2 cell, so
+             each pill is a centered 20dp monochrome icon on the shared
+             button background (widget_capture.xml pattern). The
+             container carries the accessible label; the provider swaps
+             the toggle icon Play/Pause and its description at runtime. -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/widget_meeting_highlight"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_widget_meeting_button"
+                android:contentDescription="@string/widget_meeting_highlight_desc"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/widget_meeting_highlight_icon"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_widget_meeting_mark"
+                    android:tint="@color/widget_voice_icon" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/widget_meeting_toggle"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_widget_meeting_button"
+                android:contentDescription="@string/widget_meeting_toggle_desc"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/widget_meeting_toggle_icon"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_pause"
+                    android:tint="@color/widget_voice_icon" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/widget_meeting_stop"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_widget_meeting_button"
+                android:contentDescription="@string/widget_meeting_stop_desc"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/widget_meeting_stop_icon"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_widget_meeting_stop"
+                    android:tint="@color/widget_voice_icon" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

@@ -565,13 +565,43 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
 
 ## Future — parked ideas (not scheduled)
 
-- [ ] **Meeting mode** (maintainer idea, 2026-12-12; deliberately
-  deferred behind more important work): a long-form recording mode
-  producing important points, a summary, and a plan/action items.
-  Needs its own design pass first: long-audio handling beyond the
-  single-pass llama context (chunked/map-reduce extraction over
-  the Whisper transcript — Whisper itself segments internally, the
-  limit is the transcript fitting the extraction context), a
-  meeting-specific prompt/schema (decisions, owners, deadlines →
-  tasks), and recording UX (duration, pause/resume, markers).
-  Likely an ADR before any code.
+- [ ] **Meeting mode** (maintainer idea, 2026-12-12): **Phase 1
+  Slices A+B+C implemented 2026-12-28** under ADR-0111
+  (`docs/decisions/0111-meeting-mode-phase-1.md`; the desktop mirror
+  ships without a separate ADR): streaming crash-safe recorder
+  (foreground service, 5 s header flush), Library Meeting entry +
+  recording sheet (pause/resume, `[MM:SS]` markers, single Execute
+  Save, 5 s-armed Discard confirm), orphaned-draft recovery,
+  Map-Reduce summary, inspector marker jump rows. Desktop mirror
+  (Slice C): `MeetingRecorderOverlay` + Library Meeting entry,
+  `StreamingWavFile`/`StreamingAudioRecorder`, chunked Whisper,
+  `complete_structured_json` Map-Reduce mirror, clickable `[MM:SS]`
+  seek chips, live AI progress + 200 ms reduced-motion poll. Slice D
+  docs parity synced 2026-12-28 (`docs/DESIGN_SYNC.md` row +
+  TASKS/COMPONENTS in both repos); automated gates recorded done for
+  Slices A–C. On-device Slice D.3 smoke ran 2026-12-28 on the Nothing
+  Phone 3a: install/launch, foreground service + notification + wake-lock
+  scoping, pause/resume, markers, 60 s lock, Save + draft cleanup,
+  processing progress, mid-run Stop, reprocess, and marker seek all pass.
+  Live phone↔desktop iroh sync blocked (desktop peer unreachable).
+  Evidence: `docs/DEVICE_VERIFICATION.md`. **Fast entry points
+  (ADR-0111 addendum, 2026-12-28):** service-owned Stop-and-save +
+  seeded start, QS Meeting tile, morphing 2x2 Meeting widget (idle
+  Record pill; live Chronometer, marker count, Highlight/Pause/Stop),
+  Essential Key `meeting` gesture (`CaptureAccessibles.ACTION_MEETING`),
+  long-press `meeting` shortcut, one-shot autostart extra. Slice 5:
+  Library `Meeting` filter pill + floating Record/Open-meeting button +
+  "No meetings yet" empty state. Slice 6: Voice Composer Meeting Mode
+  pill with seeded handoff (`ACTION_START_SEEDED` + `handedOff` latch,
+  zero lost words). Slice 7a (F2): persistent last-sync outcome readout
+  in Settings > Sync. Slice 7b (desktop): clickable `Add marker` button,
+  muted idle/paused pills, two-step Discard confirm for takes > 5 s.
+  Automated tests, debug builds, and the Paparazzi golden gate pass for
+  slices 1–7b. On-device second-pass smoke ran 2026-12-28: install and
+  launch, F2 readout (fail + success), Library Meeting filter + floating
+  Record, trampoline autostart + marker + Save, and the seeded composer
+  handoff pass. Essential Key press, QS tile, widget placement, and
+  meeting blob sync stay blocked or pending (evidence in
+  `docs/DEVICE_VERIFICATION.md`). Phase 2 deferrals
+  (ADR-0111): Flip-to-Record, mid-meeting photos, speaker diarization,
+  live captions.

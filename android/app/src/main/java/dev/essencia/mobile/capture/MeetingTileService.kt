@@ -1,0 +1,81 @@
+package dev.essencia.mobile.capture
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.service.quicksettings.Tile
+import android.service.quicksettings.TileService
+import dev.essencia.mobile.EssenciaActivity
+import dev.essencia.mobile.R
+
+/**
+ * Quick Settings tile for Meeting Mode (ADR-0111 fast entry). The tile
+ * mirrors the live [MeetingRecorderService] session: STATE_ACTIVE while
+ * a session runs (subtitle "Recording", or "Paused" on API 29+),
+ * STATE_INACTIVE when nothing runs.
+ *
+ * One tap toggles the session: it opens [EssenciaActivity] in meeting
+ * mode with `EXTRA_MEETING_AUTOSTART` set only when no session is
+ * active, so the scaffold starts a fresh recording or just reopens the
+ * sheet. Like [EssenciaTileService] the tile is a plain action button —
+ * it never does background work, and the recording itself stays in the
+ * foreground service the user started.
+ */
+class MeetingTileService : TileService() {
+
+    override fun onStartListening() {
+        super.onStartListening()
+        val active = MeetingRecorderService.isSessionActive()
+        val paused = MeetingRecorderService.isPaused()
+        qsTile?.apply {
+            label = getString(R.string.meeting_tile_label)
+            icon = Icon.createWithResource(this@MeetingTileService, R.drawable.ic_tile)
+            subtitle = if (active && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                getString(
+                    if (paused) {
+                        R.string.meeting_tile_subtitle_paused
+                    } else {
+                        R.string.meeting_tile_subtitle_recording
+                    },
+                )
+            } else {
+                null
+            }
+            state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            updateTile()
+        }
+    }
+
+    override fun onClick() {
+        super.onClick()
+        val intent = Intent(this, EssenciaActivity::class.java)
+            .putExtra(EssenciaActivity.EXTRA_MODE, EssenciaActivity.MODE_MEETING)
+            .putExtra(
+                EssenciaActivity.EXTRA_MEETING_AUTOSTART,
+                !MeetingRecorderService.isSessionActive(),
+            )
+            .apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+        val start = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val pendingIntent = PendingIntent.getActivity(
+                    this,
+                    0,
+                    intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                startActivityAndCollapse(pendingIntent)
+            } else {
+                // Pre-34 overload (deprecated in 34+, hence the branch).
+                startActivityAndCollapse(intent)
+            }
+        }
+        if (isLocked) {
+            unlockAndRun(start)
+        } else {
+            start()
+        }
+    }
+}

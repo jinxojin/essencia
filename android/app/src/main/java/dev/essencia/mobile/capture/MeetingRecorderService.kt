@@ -1,0 +1,726 @@
+package dev.essencia.mobile.capture
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.VibratorManager
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import dev.essencia.mobile.EssenciaActivity
+import dev.essencia.mobile.home.CaptureProcessor
+import dev.essencia.mobile.identity.loadIdentityOrNull
+import dev.essencia.mobile.sync.AutoSync
+import dev.essencia.mobile.theme.EssenciaIcons
+import dev.essencia.mobile.theme.UiIcon
+import dev.essencia.mobile.widget.MeetingSurfaceRefresher
+import dev.essencia.mobile.widget.NextTaskWidgetRefresher
+import java.io.File
+import java.lang.ref.WeakReference
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.essencia_core.CoreHandle
+
+/**
+ * Meeting recording foreground service (ADR-0111 Phase 1 Slice B): owns
+ * the [StreamingWavWriter] session, the IMPORTANCE_LOW
+ * "meeting_recording" notification (Pause/Resume, Add marker, Stop
+ * actions; the content intent reopens [MeetingRecorderSheet]), and the
+ * PARTIAL_WAKE_LOCK scoped strictly to the ACTIVE recording — taken when
+ * recording starts, released on pause/stop/discard, never held while
+ * paused, processing, or idle (ADR-0111 §6 battery honesty).
+ *
+ * Save/Discard run app-side through [MeetingRecorderController] so the
+ * core write, cleanup, and auto-process enqueue stay on the scaffold
+ * scope; a killed process leaves the draft on disk for the orphaned
+ * recovery banner.
+ */
+class MeetingRecorderService : Service() {
+
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Meeting recording",
+            NotificationManager.IMPORTANCE_LOW,
+        )
+        getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+        serviceInstance = WeakReference(this)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> startSession(null)
+            ACTION_START_SEEDED ->
+                startSession(intent.getStringExtra(EXTRA_SEED_WAV_PATH)?.let(::File))
+            ACTION_PAUSE -> pauseSession()
+            ACTION_RESUME -> resumeSession()
+            ACTION_ADD_MARKER -> addMarker(
+                intent.getStringExtra(EXTRA_LABEL).orEmpty(),
+                intent.getBooleanExtra(EXTRA_HAPTIC, false),
+            )
+            ACTION_EDIT_MARKER ->
+                editMarkerLabel(
+                    intent.getStringExtra(EXTRA_MARKER_ID).orEmpty(),
+                    intent.getStringExtra(EXTRA_LABEL).orEmpty(),
+                )
+            ACTION_STOP -> stopSession()
+            ACTION_STOP_AND_SAVE -> stopAndSaveSession()
+            ACTION_DISCARD -> discardSession()
+            // Unknown action: nothing to do; never start a session.
+            else -> Unit
+        }
+        return START_NOT_STICKY
+    }
+
+    // -- Session lifecycle (main thread; state lock guards the reads the
+    // UI/controller make from elsewhere) ------------------------------
+
+    private fun startSession(seedWav: File?) {
+        // Must reach the foreground state promptly after
+        // startForegroundService, before any validation below.
+        startForeground(
+            NOTIFICATION_ID,
+            buildNotification("Starting recording…"),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+        )
+        if (isSessionActive()) {
+            // Duplicate start: the live session stays, state re-asserts.
+            updateNotification()
+            refreshSurfaces()
+            return
+        }
+        val writer = StreamingWavWriter(this)
+        val sessionId = "meeting-${System.currentTimeMillis()}"
+        val draftsDir = StreamingWavWriter.draftsDir(filesDir)
+        val started = if (seedWav == null) {
+            writer.start(sessionId, draftsDir)
+        } else {
+            writer.startSeeded(sessionId, draftsDir, seedWav)
+        }
+        if (!started) {
+            startError = "Microphone could not start recording."
+            stopSelf()
+            return
+        }
+        synchronized(stateLock) {
+            activeWriter = writer
+            activeSessionId = sessionId
+            sessionActive = true
+            paused = false
+        }
+        startError = null
+        // Wake lock only for the active recording (ADR-0111 §6).
+        acquireWakeLock()
+        updateNotification()
+        refreshSurfaces()
+    }
+
+    private fun pauseSession() = synchronized(stateLock) {
+        val writer = activeWriter ?: return@synchronized
+        paused = true
+        writer.pause()
+        // Paused: not actively recording — the lock is released.
+        releaseWakeLock()
+        updateNotification()
+        refreshSurfaces()
+    }
+
+    private fun resumeSession() = synchronized(stateLock) {
+        val writer = activeWriter ?: return@synchronized
+        paused = false
+        writer.resume()
+        acquireWakeLock()
+        updateNotification()
+        refreshSurfaces()
+    }
+
+    private fun addMarker(label: String, haptic: Boolean) = synchronized(stateLock) {
+        val writer = activeWriter ?: return@synchronized
+        writer.addMarker(label.ifBlank { "Marker" })
+        if (haptic) clickOnce()
+        updateNotification()
+        refreshSurfaces()
+    }
+
+    private fun editMarkerLabel(id: String, label: String) = synchronized(stateLock) {
+        val writer = activeWriter ?: return@synchronized
+        writer.editMarkerLabel(id, label)
+    }
+
+    /** Stop recording, keep the draft on disk (the orphaned recovery
+     *  banner then offers Save/Discard), release the lock, stop. */
+    private fun stopSession() {
+        val writer = takeSessionWriter()
+        releaseWakeLock()
+        writer?.let { runCatching { it.stop() } }
+        refreshSurfaces()
+        stopSelf()
+    }
+
+    /**
+     * Stop and save in one action (ADR-0111 fast entry: the widget Stop
+     * button lands here). Takes the live writer and releases the wake
+     * lock first, then runs the finalized draft through the same
+     * NonCancellable IO save the sheet uses: cold-open the workspace
+     * core, `saveMeetingNote`, close in `finally`. A saved capture
+     * deletes the draft + sidecar, enqueues auto-processing, and
+     * refreshes both widgets. A failed save keeps both files on disk so
+     * the orphaned-draft banner can still recover them.
+     */
+    private fun stopAndSaveSession() {
+        val writer = takeSessionWriter()
+        releaseWakeLock()
+        refreshSurfaces()
+        if (writer == null) {
+            stopSelf()
+            return
+        }
+        val appContext = applicationContext
+        saveScope.launch {
+            try {
+                val savedId = withContext(NonCancellable + Dispatchers.IO) {
+                    saveFinalizedDraft(writer, appContext) ?: return@withContext null
+                } ?: return@launch
+                if (AutoProcessQueue.isEnabled(appContext)) {
+                    AutoProcessQueue.enqueue(appContext, savedId)
+                }
+                // Headless Stop-and-save (widget/notification Stop with
+                // the app UI closed): queue sync here, matching the
+                // ComposerContent and CaptureProcessor save paths, so a
+                // widget-stopped meeting still reaches paired devices.
+                AutoSync.schedule(appContext)
+                NextTaskWidgetRefresher.refresh(appContext)
+                MeetingSurfaceRefresher.refreshAll(appContext)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                startError = e.message ?: "could not save meeting"
+            } finally {
+                stopSelf()
+            }
+        }
+    }
+
+    /** Final flush + core write for one finalized draft. Returns the
+      *  saved capture id, or null when there is nothing to save. Throws
+      *  past the cleanup on a core failure, so the draft + sidecar stay
+      *  on disk for the orphaned-draft banner. */
+    private suspend fun saveFinalizedDraft(
+        writer: StreamingWavWriter,
+        appContext: Context,
+    ): String? {
+        val draft = writer.file() ?: return null
+        val durationMs = writer.stop()
+        val body = formatMarkersBody(writer.markers())
+        val identity = loadIdentityOrNull(appContext) ?: return null
+        val core = CoreHandle.open(
+            File(appContext.filesDir, "essencia.db").absolutePath,
+            identity.deviceId,
+            identity.vaultKeyBase64,
+        )
+        // The old `return … finally … .also { … }` shape returned from
+        // inside the try, so the .also cleanup never ran: every
+        // widget/notification Stop stranded the WAV + sidecar in
+        // files/meeting_drafts/ and tripped the orphaned-draft banner.
+        // Assign first, clean up after the try-finally expression.
+        val savedId = try {
+            core.saveMeetingNote(
+                title = "Meeting note",
+                body = body,
+                audioPath = draft.absolutePath,
+                durationMs = durationMs.toULong(),
+                blobDir = File(appContext.filesDir, "blobs").absolutePath,
+            ).id
+        } finally {
+            runCatching { core.close() }
+        }
+        // Reached only when the write succeeded: a throw keeps both
+        // files on disk for the orphaned-draft recovery banner.
+        deleteDraftFiles(draft)
+        return savedId
+    }
+
+    private fun discardSession() {
+        val writer = takeSessionWriter()
+        releaseWakeLock()
+        writer?.discard()
+        refreshSurfaces()
+        stopSelf()
+    }
+
+    /** Clear the session state and hand back the live writer (null when
+      *  none was active). The caller owns the flush and the cleanup. */
+    private fun takeSessionWriter(): StreamingWavWriter? = synchronized(stateLock) {
+        val writer = activeWriter
+        activeWriter = null
+        activeSessionId = null
+        sessionActive = false
+        paused = false
+        writer
+    }
+
+    override fun onDestroy() {
+        releaseWakeLock()
+        val writer = takeSessionWriter()
+        // Service death never deletes a draft: stop it and leave it
+        // recoverable through the orphaned-draft banner.
+        writer?.let { runCatching { it.stop() } }
+        refreshSurfaces()
+        super.onDestroy()
+    }
+
+    /** Widget + tile refresh for one state transition: both read the
+      *  companion session state, so they re-render together. */
+    private fun refreshSurfaces() = MeetingSurfaceRefresher.refreshAll(this)
+
+    /** Guarded confirmation click for a marker tap: haptics are garnish,
+      *  never a failure path. */
+    private fun clickOnce() {
+        runCatching {
+            getSystemService(VibratorManager::class.java)?.defaultVibrator
+                ?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
+        }
+    }
+
+    // -- Wake lock (active recording only) -----------------------------
+
+    internal fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+        wakeLock?.acquire()
+    }
+
+    internal fun releaseWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+    }
+
+    // -- Notification --------------------------------------------------
+
+    private fun updateNotification() {
+        val text = synchronized(stateLock) {
+            val elapsed = formatMeetingTimestamp(activeWriter?.elapsedMs() ?: 0L)
+            if (paused) "Paused $elapsed" else "Recording $elapsed"
+        }
+        notifySafely(buildNotification(text))
+    }
+
+    private fun notifySafely(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.POST_NOTIFICATIONS,
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification)
+        } catch (e: SecurityException) {
+            // POST_NOTIFICATIONS denied; the sheet stays the surface.
+        }
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val openIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, EssenciaActivity::class.java)
+                .putExtra(EssenciaActivity.EXTRA_MODE, EssenciaActivity.MODE_MEETING),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val isPaused = synchronized(stateLock) { paused }
+        val toggleAction = if (isPaused) ACTION_RESUME else ACTION_PAUSE
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(
+                EssenciaIcons.resource(
+                    EssenciaIcons.savedIconPack(this),
+                    UiIcon.Microphone,
+                ),
+            )
+            .setContentTitle("Meeting recording")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openIntent)
+            .addAction(
+                0,
+                if (isPaused) "Resume" else "Pause",
+                servicePendingIntent(toggleAction, 1),
+            )
+            .addAction(0, "Add marker", servicePendingIntent(ACTION_ADD_MARKER, 2))
+            // Stop saves (ADR-0111 fast entry): the notification's one
+            // Stop action must never strand a recording as an orphan
+            // draft — it lands on the same stop-and-save path as the
+            // widget's Stop pill.
+            .addAction(0, "Stop", servicePendingIntent(ACTION_STOP_AND_SAVE, 3))
+            .build()
+    }
+
+    private fun servicePendingIntent(action: String, requestCode: Int): PendingIntent =
+        PendingIntent.getService(
+            this,
+            requestCode,
+            Intent(this, MeetingRecorderService::class.java).setAction(action),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+    companion object {
+        const val ACTION_START = "dev.essencia.mobile.capture.MEETING_START"
+        const val ACTION_START_SEEDED = "dev.essencia.mobile.capture.MEETING_START_SEEDED"
+        const val ACTION_PAUSE = "dev.essencia.mobile.capture.MEETING_PAUSE"
+        const val ACTION_RESUME = "dev.essencia.mobile.capture.MEETING_RESUME"
+        const val ACTION_ADD_MARKER = "dev.essencia.mobile.capture.MEETING_ADD_MARKER"
+        const val ACTION_EDIT_MARKER = "dev.essencia.mobile.capture.MEETING_EDIT_MARKER"
+        const val ACTION_STOP = "dev.essencia.mobile.capture.MEETING_STOP"
+        const val ACTION_STOP_AND_SAVE = "dev.essencia.mobile.capture.MEETING_STOP_AND_SAVE"
+        const val ACTION_DISCARD = "dev.essencia.mobile.capture.MEETING_DISCARD"
+        const val EXTRA_LABEL = "dev.essencia.mobile.capture.MEETING_LABEL"
+        const val EXTRA_MARKER_ID = "dev.essencia.mobile.capture.MEETING_MARKER_ID"
+        const val EXTRA_SEED_WAV_PATH = "dev.essencia.mobile.capture.MEETING_SEED_WAV"
+        /** Confirm the marker tap with one haptic click (widget/Essential
+          *  Key entries only; the sheet's inline rows stay silent). */
+        const val EXTRA_HAPTIC = "dev.essencia.mobile.capture.MEETING_HAPTIC"
+
+        /** Label the fast-entry marker buttons drop (Essential Key and
+          *  the Meeting widget); the sheet's inline rows use "Marker". */
+        const val MEETING_MARKER_LABEL = "Highlight"
+
+        private const val CHANNEL_ID = "meeting_recording"
+        private const val NOTIFICATION_ID = 73
+        private const val WAKE_LOCK_TAG = "essencia::meeting-recording"
+
+        /** Process-scoped save scope: the Stop-and-save coroutine must
+          *  outlive `stopSelf()`, so it never runs on the service scope. */
+        private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        private fun sidecarFor(draft: File): File =
+            File(draft.parentFile, "${draft.nameWithoutExtension}.markers.txt")
+
+        /** Delete a finalized draft and its markers sidecar after a
+          *  successful save (best-effort: a failed delete leaves both
+          *  files for the orphaned-draft banner). Pure filesystem —
+          *  unit-tested by MeetingRecorderDraftCleanupTest. */
+        internal fun deleteDraftFiles(draft: File) {
+            runCatching { draft.delete() }
+            runCatching { sidecarFor(draft).delete() }
+        }
+
+        private val stateLock = Any()
+        private var activeWriter: StreamingWavWriter? = null
+        private var activeSessionId: String? = null
+        private var sessionActive = false
+        private var paused = false
+        private var serviceInstance: WeakReference<MeetingRecorderService>? = null
+
+        /** Set when the mic fails to start; the sheet surfaces it. */
+        @Volatile
+        var startError: String? = null
+            private set
+
+        fun isSessionActive(): Boolean = synchronized(stateLock) { sessionActive }
+
+        fun isPaused(): Boolean = synchronized(stateLock) { paused }
+
+        fun elapsedMs(): Long = synchronized(stateLock) { activeWriter?.elapsedMs() ?: 0L }
+
+        /**
+         * Chronometer base for the widget's live timer (ADR-0111 fast
+         * entry): `RemoteViews.setChronometer` counts from an
+         * `elapsedRealtime` base, so the base is "now minus the bytes
+         * already recorded". The widget therefore shows a running timer
+         * without a poll loop, and the paused state hides it for a
+         * static label.
+         */
+        fun chronometerBaseMs(): Long =
+            SystemClock.elapsedRealtime() - elapsedMs()
+
+        /** Marker count for the widget's "N markers" line (0 hides it). */
+        fun markerCount(): Int = synchronized(stateLock) { activeWriter?.markers()?.size ?: 0 }
+
+        /** `0f` while paused — the meter never lights for discarded
+         *  samples. */
+        fun inputLevel(): Float = synchronized(stateLock) {
+            if (paused) 0f else activeWriter?.inputLevel ?: 0f
+        }
+
+        fun markers(): List<MeetingMarker> = synchronized(stateLock) {
+            activeWriter?.markers() ?: emptyList()
+        }
+
+        /** The live draft, or null when no session is active. */
+        fun activeDraftFile(): File? = synchronized(stateLock) { activeWriter?.file() }
+
+        internal fun clearStartError() {
+            startError = null
+        }
+
+        /** Take the live writer for Save: ends the session state here;
+         *  the caller owns the final flush, the core write, and the
+         *  draft/sidecar cleanup. Null when no session is active. */
+        internal fun takeWriter(): StreamingWavWriter? = synchronized(stateLock) {
+            val writer = activeWriter
+            activeWriter = null
+            activeSessionId = null
+            sessionActive = false
+            paused = false
+            writer
+        }
+
+        /** Controller-side session end after Save: releases the wake
+         *  lock and stops the service instance (no-op when none lives). */
+        internal fun finishServiceSession() {
+            serviceInstance?.get()?.let {
+                it.releaseWakeLock()
+                it.stopSelf()
+            }
+        }
+    }
+}
+
+/**
+ * App-side bridge for the recording session: starts the service actions
+ * and runs Save / orphaned-draft recovery on the scaffold scope. Save
+ * takes the live writer, stops it under [NonCancellable] on
+ * [Dispatchers.IO], writes the meeting capture through
+ * `core.saveMeetingNote` (markers in the body, transcript never
+ * overwritten — ADR-0111 invariant 1), deletes the draft + sidecar,
+ * enqueues auto-processing, and hands the saved id back so the scaffold
+ * opens the CaptureInspectorSheet.
+ */
+object MeetingRecorderController {
+
+    fun start(context: Context) {
+        MeetingRecorderService.clearStartError()
+        ContextCompat.startForegroundService(
+            context,
+            Intent(context, MeetingRecorderService::class.java)
+                .setAction(MeetingRecorderService.ACTION_START),
+        )
+    }
+
+    fun pause(context: Context) = sendAction(context, MeetingRecorderService.ACTION_PAUSE)
+
+    fun resume(context: Context) = sendAction(context, MeetingRecorderService.ACTION_RESUME)
+
+    /** Start with audio already on disk (ADR-0111 fast entry). A missing
+      *  or short seed falls back to a plain start inside the writer. */
+    fun startSeeded(context: Context, seedWav: File) {
+        MeetingRecorderService.clearStartError()
+        ContextCompat.startForegroundService(
+            context,
+            Intent(context, MeetingRecorderService::class.java)
+                .setAction(MeetingRecorderService.ACTION_START_SEEDED)
+                .putExtra(
+                    MeetingRecorderService.EXTRA_SEED_WAV_PATH,
+                    seedWav.absolutePath,
+                ),
+        )
+    }
+
+    /**
+     * Meeting handoff intent (ADR-0111 fast entry, Android 14+ safe):
+     * opens the app onto the meeting sheet with the composer's seed WAV
+     * path in [EXTRA_MEETING_SEED_WAV_PATH]. The launched foreground
+     * activity seeds the service from the foreground (sheet autostart),
+     * so a background overlay never calls startForegroundService
+     * itself. Autostart stays on because the composer no longer starts
+     * the session: the sheet's permission-gated start is the only one.
+     */
+    fun meetingHandoffIntent(context: Context, seedWavPath: String?): Intent =
+        Intent(context, EssenciaActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            )
+            putExtra(EssenciaActivity.EXTRA_MODE, EssenciaActivity.MODE_MEETING)
+            putExtra(EssenciaActivity.EXTRA_MEETING_AUTOSTART, true)
+            if (!seedWavPath.isNullOrBlank()) {
+                putExtra(EssenciaActivity.EXTRA_MEETING_SEED_WAV_PATH, seedWavPath)
+            }
+        }
+
+    /** Launch the meeting handoff from a plain-startActivity host
+      *  (widget, composer activity, key service overlay). */
+    fun launchMeetingHandoff(context: Context, seedWavPath: String?) {
+        context.startActivity(meetingHandoffIntent(context, seedWavPath))
+    }
+
+    fun addMarker(context: Context, label: String, haptic: Boolean = false) =
+        sendAction(
+            context,
+            MeetingRecorderService.ACTION_ADD_MARKER,
+            MeetingRecorderService.EXTRA_LABEL to label,
+            MeetingRecorderService.EXTRA_HAPTIC to haptic,
+        )
+
+    fun editMarkerLabel(context: Context, id: String, label: String) =
+        sendAction(
+            context,
+            MeetingRecorderService.ACTION_EDIT_MARKER,
+            MeetingRecorderService.EXTRA_MARKER_ID to id,
+            MeetingRecorderService.EXTRA_LABEL to label,
+        )
+
+    /** Stop recording; the draft stays on disk for recovery. */
+    fun stop(context: Context) = sendAction(context, MeetingRecorderService.ACTION_STOP)
+
+    /** Stop, save the capture, and delete the draft + sidecar. The
+      *  service owns the whole path, so a widget or hotkey can call it
+      *  with no app UI open. */
+    fun stopAndSave(context: Context) =
+        sendAction(context, MeetingRecorderService.ACTION_STOP_AND_SAVE)
+
+    /** Stop recording and delete the draft + sidecar. */
+    fun discard(context: Context) = sendAction(context, MeetingRecorderService.ACTION_DISCARD)
+
+    /**
+     * Fire one session-control action. Typed pairs keep the boolean
+     * haptic flag honest; the session must be active, because these
+     * actions drive a live foreground service and a background
+     * `startService` for a dead one is both illegal and meaningless.
+     */
+    private fun sendAction(
+        context: Context,
+        action: String,
+        vararg extras: Pair<String, Any>,
+    ) {
+        if (!MeetingRecorderService.isSessionActive()) return
+        val intent = Intent(context, MeetingRecorderService::class.java).setAction(action)
+        extras.forEach { (key, value) -> putExtraTyped(intent, key, value) }
+        context.startService(intent)
+    }
+
+    /** putExtra has no Any overload: route the two extra types we send
+      *  (marker label, haptic flag) to their typed setters. */
+    internal fun putExtraTyped(intent: Intent, key: String, value: Any) {
+        when (value) {
+            is String -> intent.putExtra(key, value)
+            is Boolean -> intent.putExtra(key, value)
+            is Int -> intent.putExtra(key, value)
+            else -> error("unsupported meeting extra type: ${value::class}")
+        }
+    }
+
+    /** Save the live session: NonCancellable IO block does the final
+     *  header flush + `saveMeetingNote` + draft/sidecar cleanup, then
+     *  auto-process and the inspector handoff run on the scaffold scope.
+     *  [onDone] fires on every path (saved, already-ended session,
+     *  failure) so the caller's busy latch always releases. */
+    fun save(
+        scope: CoroutineScope,
+        context: Context,
+        handle: CoreHandle?,
+        processor: CaptureProcessor,
+        onSaved: (String) -> Unit,
+        onDone: () -> Unit = {},
+    ) {
+        val current = handle
+        if (current == null) {
+            processor.error = "Workspace is not open."
+            onDone()
+            return
+        }
+        scope.launch {
+            try {
+                val saved = withContext(NonCancellable + Dispatchers.IO) {
+                    val writer = MeetingRecorderService.takeWriter() ?: return@withContext null
+                    val draft = writer.file() ?: return@withContext null
+                    val durationMs = writer.stop()
+                    val body = formatMarkersBody(writer.markers())
+                    val result = current.saveMeetingNote(
+                        title = "Meeting note",
+                        body = body,
+                        audioPath = draft.absolutePath,
+                        durationMs = durationMs.toULong(),
+                        blobDir = File(context.filesDir, "blobs").absolutePath,
+                    )
+                    runCatching { draft.delete() }
+                    runCatching { sidecarFor(draft).delete() }
+                    MeetingRecorderService.finishServiceSession()
+                    result
+                } ?: return@launch
+                processor.refreshNotes()
+                processor.maybeAutoProcess(saved.id)
+                onSaved(saved.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                processor.error = e.message ?: "could not save meeting"
+            } finally {
+                // Every path releases the caller's busy latch.
+                onDone()
+            }
+        }
+    }
+
+    /** Save an orphaned draft left by a killed process: repair the
+     *  header, take the sidecar markers verbatim as the body, save, and
+     *  clean up both files. */
+    fun saveOrphanDraft(
+        scope: CoroutineScope,
+        context: Context,
+        handle: CoreHandle?,
+        processor: CaptureProcessor,
+        draft: File,
+        onSaved: (String) -> Unit,
+    ) {
+        val current = handle ?: return
+        scope.launch {
+            try {
+                val saved = withContext(NonCancellable + Dispatchers.IO) {
+                    if (!draft.isFile) return@withContext null
+                    val durationMs = StreamingWavWriter.repairDraftHeaderIfNeeded(draft)
+                    val sidecar = sidecarFor(draft)
+                    val body = runCatching { sidecar.readText() }.getOrDefault("").trim()
+                    val result = current.saveMeetingNote(
+                        title = "Meeting note",
+                        body = body,
+                        audioPath = draft.absolutePath,
+                        durationMs = durationMs.toULong(),
+                        blobDir = File(context.filesDir, "blobs").absolutePath,
+                    )
+                    runCatching { draft.delete() }
+                    runCatching { sidecar.delete() }
+                    result
+                } ?: return@launch
+                processor.refreshNotes()
+                processor.maybeAutoProcess(saved.id)
+                onSaved(saved.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                processor.error = e.message ?: "could not save meeting"
+            }
+        }
+    }
+
+    /** Delete an orphaned draft + sidecar (Discard). */
+    fun discardOrphanDraft(draft: File) {
+        val sidecar = sidecarFor(draft)
+        runCatching { draft.delete() }
+        runCatching { sidecar.delete() }
+    }
+
+    private fun sidecarFor(draft: File): File =
+        File(draft.parentFile, "${draft.nameWithoutExtension}.markers.txt")
+}

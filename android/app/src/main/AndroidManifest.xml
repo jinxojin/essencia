@@ -35,6 +35,11 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Meeting Mode (ADR-0111 Phase 1 Slice B): the user-started
+         recording foreground service plus its active-recording-only
+         partial wake lock. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- In-app self-update (ADR-0092): PackageInstaller sessions need
          the install-packages special access (user-granted once in
          system settings); installs always show the system dialog. -->
@@ -195,9 +200,27 @@
                 android:resource="@xml/shortcuts" />
         </activity-alias>
 
+        <!-- Quick Settings tile → Meeting Mode (ADR-0111 fast entry):
+             opens the app in meeting mode; the recording itself stays
+             in the MeetingRecorderService foreground service. -->
+        <service
+            android:name=".capture.MeetingTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile"
+            android:label="@string/meeting_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="false" />
+        </service>
+
         <!-- App-shortcut trampoline (ADR-0097 addendum): exported
              so the launcher can deliver static-shortcut intents;
-             routes to the composer / sync start and finishes.
+             routes to the composer / sync start / meeting mode
+             and finishes.
              Any app can start it, but it only ever opens our own
              capture/sync surfaces — no data leaves the device.
              Own taskAffinity (2026-12-15): with the default
@@ -265,6 +288,14 @@
             android:name=".sync.SyncService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Meeting recording (ADR-0111 Phase 1 Slice B): user-started
+             foreground mic service; no background restart, wake lock
+             only while actively recording, exported=false. -->
+        <service
+            android:name=".capture.MeetingRecorderService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <!-- User-started foreground local API server (ADR-0105
              phase 2c): default OFF, explicit toggle only, strictly
@@ -357,6 +388,22 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_capture_info" />
+        </receiver>
+        <!-- Meeting Mode widget (ADR-0111 fast entry, ADR-0097):
+             live session state (idle / recording / paused) with
+             Highlight, Pause/Resume, and Stop buttons driving
+             MeetingRecorderService through PendingIntents. Colors are
+             resources only; the provider records no colors at all. -->
+        <receiver
+            android:name=".widget.MeetingWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_meeting_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_meeting_info" />
         </receiver>
 
         <!-- Due-task reminder chain (ADR-0099, opt-in), split

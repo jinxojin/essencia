@@ -8,8 +8,61 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::Mutex;
 
-use crate::whisper_dlopen::{whisper_facade_transcribe, whisper_facade_warm};
+use crate::whisper_dlopen::{
+    whisper_facade_transcribe, whisper_facade_transcribe_chunked, whisper_facade_warm,
+};
+
+/// Live Meeting Mode progress (ADR-0111 Phase 1): the stage/counter the
+/// shell polls while a long map/reduce run is in flight. Counts and stage
+/// labels only — never transcripts or user content.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct ProcessingProgressFfi {
+    pub capture_id: String,
+    /// `transcribe` / `map` / `reduce`.
+    pub stage: String,
+    pub completed: u64,
+    pub total: u64,
+}
+
+/// Process-scoped progress slot: one run at a time, cleared by
+/// [`ProcessingProgressGuard`] on the way out so a stale snapshot never
+/// outlives its run.
+static PROCESSING_PROGRESS: Mutex<Option<ProcessingProgressFfi>> = Mutex::new(None);
+
+pub(crate) fn set_processing_progress(progress: ProcessingProgressFfi) {
+    if let Ok(mut guard) = PROCESSING_PROGRESS.lock() {
+        *guard = Some(progress);
+    }
+}
+
+pub(crate) fn clear_processing_progress() {
+    if let Ok(mut guard) = PROCESSING_PROGRESS.lock() {
+        *guard = None;
+    }
+}
+
+/// Clears the progress slot when a processing run ends (normal return or
+/// unwind), so [`current_processing_progress`] never reports a finished
+/// run.
+pub(crate) struct ProcessingProgressGuard;
+
+impl Drop for ProcessingProgressGuard {
+    fn drop(&mut self) {
+        clear_processing_progress();
+    }
+}
+
+/// Latest progress of the run in flight, or `None` when nothing is
+/// processing. Poll-only: safe to call from any thread, never blocks.
+#[uniffi::export]
+pub fn current_processing_progress() -> Option<ProcessingProgressFfi> {
+    PROCESSING_PROGRESS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
 
 /// Runs one native inference call under `catch_unwind`: llama.cpp, ggml,
 /// and the whisper facade can panic instead of returning `Err` (ADR-0101
@@ -280,6 +333,28 @@ impl essencia_inference::InferenceBackend for CombinedBackend {
             wav_path,
             self.threads_batch.max(self.threads),
             initial_prompt,
+        )
+    }
+
+    /// Meeting Mode (ADR-0111 Phase 1): windowed facade transcription with
+    /// cooperative cancel + per-window progress through the observer.
+    fn transcribe_with_hooks(
+        &mut self,
+        wav_path: &str,
+        initial_prompt: Option<&str>,
+        observer: &mut dyn essencia_inference::PipelineObserver,
+    ) -> Result<String, essencia_inference::InferenceError> {
+        if self.speech_model_path.is_empty() {
+            return Err(essencia_inference::InferenceError::Unavailable(
+                "no speech model selected".to_owned(),
+            ));
+        }
+        whisper_facade_transcribe_chunked(
+            &self.speech_model_path,
+            wav_path,
+            self.threads_batch.max(self.threads),
+            initial_prompt,
+            observer,
         )
     }
 }
@@ -726,6 +801,24 @@ impl essencia_inference::InferenceBackend for ExternalBackend {
             wav_path,
             self.threads,
             initial_prompt,
+        )
+    }
+
+    /// Meeting Mode (ADR-0111 Phase 1): same RAM hand-off, then windowed
+    /// facade transcription with cancel + progress hooks.
+    fn transcribe_with_hooks(
+        &mut self,
+        wav_path: &str,
+        initial_prompt: Option<&str>,
+        observer: &mut dyn essencia_inference::PipelineObserver,
+    ) -> Result<String, essencia_inference::InferenceError> {
+        self.driver.release();
+        whisper_facade_transcribe_chunked(
+            &self.speech_model_path,
+            wav_path,
+            self.threads,
+            initial_prompt,
+            observer,
         )
     }
 }

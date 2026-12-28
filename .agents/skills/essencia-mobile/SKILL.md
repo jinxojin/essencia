@@ -59,7 +59,17 @@ Loaded for Rust core, transport, FFI, and Android platform work in
 9. **Battery honesty.** No polling loops, no alarms/wakelocks without an
    explicit user-visible foreground session, and every sync session is visible
    and cancellable.
-10. **Verify before claiming done (all applicable gates, 0 warnings):**
+10. **Meeting Mode invariants (ADR-0111).** A `meeting`-tagged capture or a
+    transcript over `MEETING_SINGLE_PASS_CHARS` runs Map-Reduce
+    (`crates/essencia-inference/src/meeting.rs` + `pipeline.rs`), never one
+    Stage 2 pass. The user's `[MM:SS]` body markers are never overwritten by
+    the transcript (it travels in its own field), the `meeting` tag always
+    survives tag normalization, and a cancelled/failed run falls back with
+    the full transcript + markers intact. Whisper cancel crosses the dlopen
+    boundary only via the chunked symbol's `cancel_cb` (the facade has its
+    own process state); keep `catch_unwind` on every new C ABI symbol and
+    never edit the legacy `essencia_whisper_transcribe*` signatures.
+11. **Verify before claiming done (all applicable gates, 0 warnings):**
     ```sh
     cargo fmt --check
     cargo check --workspace

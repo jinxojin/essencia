@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.core.content.ContextCompat
+import dev.essencia.mobile.EssenciaActivity
 import dev.essencia.mobile.capture.CaptureComposerActivity
 import dev.essencia.mobile.sync.SyncService
 
@@ -13,6 +14,10 @@ internal enum class ShortcutTarget {
     TEXT,
     VOICE,
     SYNC,
+
+    /** Meeting Mode (ADR-0111 fast entry): open the app in meeting
+      *  mode with the one-shot autostart extra. */
+    MEETING,
 }
 
 /** Pure action → target routing (unit-tested). */
@@ -21,12 +26,14 @@ internal fun shortcutTargetForAction(action: String?): ShortcutTarget? =
         ACTION_TEXT_CAPTURE -> ShortcutTarget.TEXT
         ACTION_VOICE_CAPTURE -> ShortcutTarget.VOICE
         ACTION_SYNC_NOW -> ShortcutTarget.SYNC
+        ACTION_MEETING_CAPTURE -> ShortcutTarget.MEETING
         else -> null
     }
 
 internal const val ACTION_TEXT_CAPTURE = "dev.essencia.mobile.action.SHORTCUT_TEXT"
 internal const val ACTION_VOICE_CAPTURE = "dev.essencia.mobile.action.SHORTCUT_VOICE"
 internal const val ACTION_SYNC_NOW = "dev.essencia.mobile.action.SHORTCUT_SYNC"
+internal const val ACTION_MEETING_CAPTURE = "dev.essencia.mobile.action.SHORTCUT_MEETING"
 
 /**
  * Exported no-display trampoline for static app shortcuts
@@ -77,6 +84,16 @@ class ShortcutTrampolineActivity : Activity() {
             ShortcutTarget.SYNC -> ContextCompat.startForegroundService(
                 this,
                 Intent(this, SyncService::class.java),
+            )
+            ShortcutTarget.MEETING -> startActivity(
+                Intent(this, EssenciaActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                    )
+                    putExtra(EssenciaActivity.EXTRA_MODE, EssenciaActivity.MODE_MEETING)
+                    putExtra(EssenciaActivity.EXTRA_MEETING_AUTOSTART, true)
+                },
             )
             null -> Unit
         }

@@ -50,10 +50,15 @@ import java.io.File
 import kotlinx.coroutines.delay
 
 /** Monospace clock mirroring desktop `format_mm_ss`: truncated seconds,
- *  zero-padded minutes that keep counting past an hour. */
+ *  zero-padded minutes below one hour; `H:MM:SS` rollover at one hour and
+ *  above (hours not zero-padded, meeting recordings run long). */
 internal fun formatAudioClock(ms: Long): String {
     val totalSecs = ms.coerceAtLeast(0L) / 1000
-    return "%02d:%02d".format(totalSecs / 60, totalSecs % 60)
+    return if (totalSecs >= 3600) {
+        "%d:%02d:%02d".format(totalSecs / 3600, (totalSecs % 3600) / 60, totalSecs % 60)
+    } else {
+        "%02d:%02d".format(totalSecs / 60, totalSecs % 60)
+    }
 }
 
 /** Playback fraction for the seek slider; 0 until a duration is known. */
@@ -269,8 +274,9 @@ internal class AudioPlaybackController(
      *  error there is no live transport to seek and no lie to commit. */
     fun seekTo(ms: Int) {
         if (!prepared || errored || durationMs <= 0) return
-        runCatching { transport.seekTo(ms) }
-        positionMs = ms
+        val clamped = ms.coerceIn(0, durationMs)
+        runCatching { transport.seekTo(clamped) }
+        positionMs = clamped
         onStateChanged()
     }
 
@@ -312,6 +318,11 @@ internal fun VoiceMemoPlayer(
     fallbackDurationLabel: String?,
     modifier: Modifier = Modifier,
     transportFactory: () -> AudioPlaybackTransport = ::MediaPlayerAudioTransport,
+    // External seek (ADR-0111 Phase 1, meeting markers): a
+    // `(timestampMs, nonce)` pair — the nonce changes on every tap so
+    // re-tapping the same marker re-seeks; null means no request.
+    // The controller's prepared/error gate applies as usual.
+    seekRequest: Pair<Long, Int>? = null,
 ) {
     val colors = EssenciaTheme.colors
     var uiTick by remember(file) { mutableIntStateOf(0) }
@@ -326,6 +337,10 @@ internal fun VoiceMemoPlayer(
         onDispose {
             controller?.release()
         }
+    }
+    LaunchedEffect(seekRequest) {
+        val request = seekRequest ?: return@LaunchedEffect
+        controller?.seekTo(request.first.toInt().coerceAtLeast(0))
     }
     LaunchedEffect(controller?.playing) {
         while (controller != null && controller.playing) {

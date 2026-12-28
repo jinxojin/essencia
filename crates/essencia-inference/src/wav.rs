@@ -1,16 +1,41 @@
-//! Minimal WAV reader for the speech path (ADR-0008 §7).
+//! Minimal WAV reader for the speech path (ADR-0008 §7) plus the
+//! streaming chunk reader Meeting Mode uses (ADR-0111 Phase 1).
 //!
 //! The voice recorder contract is 16 kHz mono PCM16, but this reader
 //! also accepts stereo PCM16 and float32 WAV, downmixing to mono and
 //! linearly resampling to 16 kHz f32 samples for whisper.cpp — no
 //! external audio crate. Pure logic, always compiled.
+//!
+//! [`WavChunkReader`] decodes 30 s windows (2 s overlap) straight off
+//! disk with bounded peak memory: a whole meeting recording never has to
+//! fit in RAM as PCM.
+
+use std::fs::File;
+use std::io::{BufReader, Read, Seek, SeekFrom};
 
 use crate::extraction::InferenceError;
 
-const TARGET_RATE: u32 = 16_000;
+/// Canonical decode target: every WAV is resampled to 16 kHz mono f32.
+pub const TARGET_RATE: u32 = 16_000;
 
-fn io(message: &str) -> InferenceError {
-    InferenceError::Io(message.to_owned())
+/// Meeting chunk window length (ADR-0111 Phase 1): 30 s of audio per
+/// whisper call so a long recording decodes in bounded steps.
+pub const CHUNK_WINDOW_MS: u64 = 30_000;
+/// Overlap carried between consecutive windows (2 s) so a sentence cut
+/// at a window edge is still decodable with its context.
+pub const CHUNK_OVERLAP_MS: u64 = 2_000;
+/// [`CHUNK_WINDOW_MS`] in 16 kHz mono samples (480 000 ≈ 1.9 MB of f32).
+pub const CHUNK_WINDOW_SAMPLES: usize = 480_000;
+/// [`CHUNK_OVERLAP_MS`] in 16 kHz mono samples.
+pub const CHUNK_OVERLAP_SAMPLES: usize = 32_000;
+/// Forward step between window starts (window minus overlap).
+pub const CHUNK_STEP_SAMPLES: usize = CHUNK_WINDOW_SAMPLES - CHUNK_OVERLAP_SAMPLES;
+/// Frames decoded per read on the resampling path — keeps the source
+/// buffer small while staying efficient on flash storage.
+const DECODE_BLOCK_FRAMES: usize = 8_192;
+
+fn io(message: impl Into<String>) -> InferenceError {
+    InferenceError::Io(message.into())
 }
 
 /// Reads a WAV file from disk and decodes it to 16 kHz mono f32.
@@ -121,6 +146,388 @@ pub fn resample(samples: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
     out
 }
 
+/// Speech-energy threshold for the whisper initial prompt: below this
+/// RMS the samples are silence/background noise and whisper's prompt
+/// conditioning only risks hallucinated words (OCR seed dropped).
+pub const SPEECH_RMS_THRESHOLD: f64 = 0.005;
+/// Peak guard paired with the RMS check: a single stray spike can lift
+/// RMS above threshold without any sustained speech, so require at least
+/// this peak amplitude too.
+pub const SPEECH_PEAK_THRESHOLD: f32 = 0.01;
+
+/// True when the samples carry audible speech energy (RMS at or above
+/// [`SPEECH_RMS_THRESHOLD`] plus a [`SPEECH_PEAK_THRESHOLD`] peak guard).
+/// Silent/low-noise audio returns false so callers drop the initial
+/// prompt instead of seeding whisper.cpp with OCR vocabulary it would
+/// hallucinate into silence, and Meeting Mode's chunk loop skips silent
+/// windows instead of spending a decode on them (ADR-0111 Phase 1).
+pub fn audio_has_speech_energy(samples: &[f32]) -> bool {
+    if samples.is_empty() {
+        return false;
+    }
+    let sum_sq: f64 = samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+    let rms = (sum_sq / samples.len() as f64).sqrt();
+    let peak = samples.iter().fold(0.0f32, |peak, &s| peak.max(s.abs()));
+    rms >= SPEECH_RMS_THRESHOLD && peak >= SPEECH_PEAK_THRESHOLD
+}
+
+/// Decoded WAV geometry, read from the header without loading audio.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WavInfo {
+    pub channels: u16,
+    pub sample_rate: u32,
+    pub bits_per_sample: u16,
+    /// WAVEFORMATEX format tag (1 = PCM, 3 = float32).
+    pub audio_format: u16,
+    /// Bytes per frame (all channels together).
+    pub frame_bytes: usize,
+    /// Byte offset of the `data` chunk payload.
+    pub data_offset: u64,
+    /// Effective payload bytes: the declared size clamped to the file
+    /// end, or the whole remainder when the writer never patched the
+    /// size field (a common streaming-recorder bug — ADR-0111).
+    pub data_bytes: u64,
+    /// Decodable frames in the payload.
+    pub frame_count: u64,
+    /// Payload duration in milliseconds.
+    pub duration_ms: u64,
+}
+
+/// Reads only the WAV header and reports the payload duration. Cheap
+/// enough to gate Meeting Mode's long-audio decision before any decode.
+pub fn inspect_wav_duration_ms(path: &str) -> Result<u64, InferenceError> {
+    Ok(read_wav_info(path)?.duration_ms)
+}
+
+/// Parses the RIFF header of `path` into a [`WavInfo`], never loading
+/// audio bytes. Errors for a non-WAV file, a missing `fmt `/`data`
+/// chunk, an unsupported encoding, or an empty payload.
+pub fn read_wav_info(path: &str) -> Result<WavInfo, InferenceError> {
+    let mut file = File::open(path).map_err(|err| io(format!("opening WAV file failed: {err}")))?;
+    let file_len = file
+        .metadata()
+        .map(|meta| meta.len())
+        .map_err(|err| io(format!("reading WAV file size failed: {err}")))?;
+    let mut head = [0u8; 12];
+    read_exact_into(&mut file, &mut head)?;
+    if &head[0..4] != b"RIFF" || &head[8..12] != b"WAVE" {
+        return Err(io("not a WAV file"));
+    }
+    let mut channels: u16 = 0;
+    let mut sample_rate: u32 = 0;
+    let mut audio_format: u16 = 0;
+    let mut bits_per_sample: u16 = 0;
+    let mut data: Option<(u64, u64)> = None;
+
+    let mut offset = 12u64;
+    while offset + 8 <= file_len {
+        let mut chunk_head = [0u8; 8];
+        read_exact_into(&mut file, &mut chunk_head)?;
+        let size =
+            u32::from_le_bytes([chunk_head[4], chunk_head[5], chunk_head[6], chunk_head[7]]) as u64;
+        let body_start = offset + 8;
+        match &chunk_head[0..4] {
+            b"fmt " => {
+                if size < 16 {
+                    return Err(io("truncated WAV fmt chunk"));
+                }
+                let mut fmt = [0u8; 16];
+                read_exact_into(&mut file, &mut fmt)?;
+                audio_format = u16::from_le_bytes([fmt[0], fmt[1]]);
+                channels = u16::from_le_bytes([fmt[2], fmt[3]]);
+                sample_rate = u32::from_le_bytes([fmt[4], fmt[5], fmt[6], fmt[7]]);
+                bits_per_sample = u16::from_le_bytes([fmt[14], fmt[15]]);
+            }
+            b"data" => data = Some((body_start, size)),
+            _ => {}
+        }
+        // Chunks are word-aligned (padded to even sizes).
+        offset = body_start + size + (size % 2);
+        if chunk_head[0..4] == *b"data" {
+            break;
+        }
+    }
+
+    let (data_offset, declared) = data.ok_or_else(|| io("WAV file has no data chunk"))?;
+    if channels == 0 || sample_rate == 0 {
+        return Err(io("WAV file has no fmt chunk"));
+    }
+    let frame_bytes = match (audio_format, bits_per_sample) {
+        (1, 16) => 2,
+        (3, 32) => 4,
+        (1, 8) => 1,
+        _ => {
+            return Err(InferenceError::Unavailable(format!(
+                "unsupported WAV encoding (format {audio_format}, {bits_per_sample}-bit)"
+            )));
+        }
+    };
+    let remainder = file_len.saturating_sub(data_offset);
+    // A declared size of 0 (unpatched streaming writer) or one that runs
+    // past the end of the file both fall back to the bytes actually there.
+    let data_bytes = if declared == 0 || declared > remainder {
+        remainder
+    } else {
+        declared
+    };
+    let frame_count = data_bytes / u64::try_from(frame_bytes * usize::from(channels)).unwrap_or(1);
+    if frame_count == 0 {
+        return Err(io("WAV file has no audio frames"));
+    }
+    let duration_ms = frame_count.saturating_mul(1000) / u64::from(sample_rate);
+    Ok(WavInfo {
+        channels,
+        sample_rate,
+        bits_per_sample,
+        audio_format,
+        frame_bytes,
+        data_offset,
+        data_bytes,
+        frame_count,
+        duration_ms,
+    })
+}
+
+/// Reads exactly `buf.len()` bytes, mapping a short read (truncated file)
+/// to an I/O error instead of silently decoding partial audio.
+fn read_exact_into(file: &mut File, buf: &mut [u8]) -> Result<(), InferenceError> {
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        match file.read(&mut buf[filled..]) {
+            Ok(0) => return Err(io("truncated WAV file")),
+            Ok(n) => filled += n,
+            Err(err) => return Err(io(format!("reading WAV file failed: {err}"))),
+        }
+    }
+    Ok(())
+}
+
+/// Streaming WAV decoder for Meeting Mode (ADR-0111 Phase 1): hands out
+/// [`CHUNK_WINDOW_SAMPLES`] (30 s) of 16 kHz mono f32 per call, advancing
+/// [`CHUNK_STEP_SAMPLES`] (28 s) so consecutive windows overlap by
+/// [`CHUNK_OVERLAP_SAMPLES`] (2 s). Nothing but one window is ever in
+/// memory (~1.9 MB of samples plus one decode block), so a one-hour
+/// recording costs the same RAM as a 30 s clip.
+pub struct WavChunkReader {
+    file: BufReader<File>,
+    info: WavInfo,
+    /// 16 kHz sample index where the next window starts.
+    next_start: u64,
+    done: bool,
+    /// True when the source needs no resampling (16 kHz mono PCM16).
+    fast_path: bool,
+    scratch: Vec<u8>,
+}
+
+impl WavChunkReader {
+    /// Opens `path` and parses its header. Fails for a non-WAV file, an
+    /// unsupported encoding, or a file with no audio frames.
+    pub fn open(path: &str) -> Result<Self, InferenceError> {
+        let info = read_wav_info(path)?;
+        let mut file = BufReader::with_capacity(
+            64 * 1024,
+            File::open(path).map_err(|err| io(format!("opening WAV file failed: {err}")))?,
+        );
+        file.seek(SeekFrom::Start(info.data_offset))
+            .map_err(|err| io(format!("seeking WAV payload failed: {err}")))?;
+        let fast_path = info.audio_format == 1
+            && info.bits_per_sample == 16
+            && info.channels == 1
+            && info.sample_rate == TARGET_RATE;
+        Ok(Self {
+            file,
+            info,
+            next_start: 0,
+            done: false,
+            fast_path,
+            scratch: Vec::new(),
+        })
+    }
+
+    /// Decoded geometry of the open file.
+    pub fn info(&self) -> &WavInfo {
+        &self.info
+    }
+
+    /// Next `(chunk_start_ms, samples)` window, or `None` once every
+    /// frame has been handed out. `chunk_start_ms` is the position of the
+    /// window's *first new* sample in the recording timeline, so callers
+    /// can stamp transcript blocks with absolute meeting time.
+    pub fn next_chunk(&mut self) -> Result<Option<(u64, Vec<f32>)>, InferenceError> {
+        if self.done {
+            return Ok(None);
+        }
+        // Total 16 kHz samples in the payload (integer-exact for the
+        // recorder's own 16 kHz contract; a ratio for other rates).
+        let total_samples = u64::try_from(
+            (self.info.frame_count as u128).saturating_mul(u128::from(TARGET_RATE))
+                / u128::from(self.info.sample_rate),
+        )
+        .unwrap_or(u64::MAX);
+        // Stop once the window start is past the end of the audio.
+        if self.next_start >= total_samples {
+            self.done = true;
+            return Ok(None);
+        }
+        let start_ms = self.next_start.saturating_mul(1000) / u64::from(TARGET_RATE);
+        let ratio = self.info.sample_rate as f32 / TARGET_RATE as f32;
+        let start_frame = ((self.next_start as f32) * ratio).floor() as u64;
+        let payload_offset = self
+            .info
+            .data_offset
+            .saturating_add(start_frame.saturating_mul(
+                u64::try_from(self.info.frame_bytes * usize::from(self.info.channels)).unwrap_or(1),
+            ));
+        self.file
+            .seek(SeekFrom::Start(payload_offset))
+            .map_err(|err| io(format!("seeking WAV chunk failed: {err}")))?;
+        let mut out: Vec<f32> = Vec::with_capacity(CHUNK_WINDOW_SAMPLES);
+        if self.fast_path {
+            self.read_fast_path(start_frame, &mut out)?;
+        } else {
+            self.read_resampled(start_frame, &mut out)?;
+        }
+        self.next_start = self
+            .next_start
+            .saturating_add(u64::try_from(CHUNK_STEP_SAMPLES).unwrap_or(0));
+        if out.is_empty() {
+            self.done = true;
+            return Ok(None);
+        }
+        Ok(Some((start_ms, out)))
+    }
+
+    /// 16 kHz mono PCM16 straight decode (the recorder's own contract).
+    /// Reads are clamped to the payload frames remaining after
+    /// `start_frame`, so a trailing metadata chunk appended after `data`
+    /// is never decoded as audio.
+    fn read_fast_path(
+        &mut self,
+        start_frame: u64,
+        out: &mut Vec<f32>,
+    ) -> Result<(), InferenceError> {
+        let remaining = self.info.frame_count.saturating_sub(start_frame);
+        let want: usize = (CHUNK_WINDOW_SAMPLES as u64)
+            .min(remaining)
+            .try_into()
+            .unwrap_or(0);
+        let bytes = want.saturating_mul(2);
+        self.scratch.clear();
+        self.scratch.resize(bytes, 0);
+        let mut filled = 0usize;
+        while filled < self.scratch.len() {
+            match self.file.read(&mut self.scratch[filled..]) {
+                Ok(0) => break,
+                Ok(n) => filled += n,
+                Err(err) => return Err(io(format!("reading WAV chunk failed: {err}"))),
+            }
+        }
+        let frames = filled / 2;
+        out.reserve(frames);
+        for frame in 0..frames {
+            let at = frame * 2;
+            let raw = i16::from_le_bytes([self.scratch[at], self.scratch[at + 1]]);
+            out.push(f32::from(raw) / 32768.0);
+        }
+        Ok(())
+    }
+
+    /// Downmix + linear resample of one window, block by block, so only a
+    /// decode block plus the output window are ever resident. `start_frame`
+    /// is the payload frame index this window begins at.
+    fn read_resampled(
+        &mut self,
+        start_frame: u64,
+        out: &mut Vec<f32>,
+    ) -> Result<(), InferenceError> {
+        let ratio = self.info.sample_rate as f32 / TARGET_RATE as f32;
+        let frame_bytes = self.info.frame_bytes;
+        let channels = usize::from(self.info.channels);
+        let stride = frame_bytes * channels;
+        // Mono frames decoded but not yet consumed by the output cursor.
+        let mut pending: Vec<f32> = Vec::new();
+        // Fractional index into `pending` of the next output sample.
+        let mut cursor: f32 = 0.0;
+        // Payload frames already decoded for this window.
+        let mut frames_read: u64 = 0;
+        while out.len() < CHUNK_WINDOW_SAMPLES {
+            // Ensure two source frames are available for interpolation.
+            while (cursor as usize) + 1 >= pending.len() {
+                let remaining = self
+                    .info
+                    .frame_count
+                    .saturating_sub(start_frame)
+                    .saturating_sub(frames_read);
+                let want = DECODE_BLOCK_FRAMES.min(remaining as usize);
+                if want == 0 {
+                    break;
+                }
+                let bytes = want.saturating_mul(stride);
+                self.scratch.clear();
+                self.scratch.resize(bytes, 0);
+                let mut filled = 0usize;
+                while filled < self.scratch.len() {
+                    match self.file.read(&mut self.scratch[filled..]) {
+                        Ok(0) => break,
+                        Ok(n) => filled += n,
+                        Err(err) => {
+                            return Err(io(format!("reading WAV chunk failed: {err}")));
+                        }
+                    }
+                }
+                let got = filled / stride;
+                if got == 0 {
+                    break;
+                }
+                frames_read += got as u64;
+                let base = pending.len();
+                pending.reserve(base + got);
+                for frame in 0..got {
+                    let frame_at = frame * stride;
+                    let mut sum = 0.0f32;
+                    for channel in 0..channels {
+                        let at = frame_at + channel * frame_bytes;
+                        let value = match (self.info.audio_format, self.info.bits_per_sample) {
+                            (1, 16) => {
+                                let raw =
+                                    i16::from_le_bytes([self.scratch[at], self.scratch[at + 1]]);
+                                f32::from(raw) / 32768.0
+                            }
+                            (3, 32) => f32::from_le_bytes([
+                                self.scratch[at],
+                                self.scratch[at + 1],
+                                self.scratch[at + 2],
+                                self.scratch[at + 3],
+                            ]),
+                            // 8-bit PCM is unsigned: 128 is silence, so
+                            // subtract it first or low amplitudes clamp
+                            // to zero instead of going negative.
+                            _ => (f32::from(self.scratch[at]) - 128.0) / 128.0,
+                        };
+                        sum += value;
+                    }
+                    pending.push(sum / channels as f32);
+                }
+            }
+            let index = cursor as usize;
+            if index + 1 >= pending.len() {
+                break;
+            }
+            let frac = cursor - index as f32;
+            let a = pending[index];
+            let b = pending[index + 1];
+            out.push(a + (b - a) * frac);
+            cursor += ratio;
+            // Compact consumed frames so `pending` stays bounded.
+            if index > DECODE_BLOCK_FRAMES {
+                pending.drain(0..index);
+                cursor -= index as f32;
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +596,205 @@ mod tests {
             decode_wav_to_16k_mono(&bytes),
             Err(InferenceError::Unavailable(_))
         ));
+    }
+
+    /// Writes `bytes` to a unique temp file and returns its path.
+    fn write_temp_wav(tag: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!("essencia_wav_{tag}_{nanos}.wav"));
+        std::fs::write(&path, bytes).expect("write temp wav");
+        path
+    }
+
+    /// PCM16 test signal at `rate`: a sine with real amplitude so
+    /// [`audio_has_speech_energy`] accepts the decoded window.
+    fn pcm16_samples(rate: u32, frames: usize) -> Vec<i16> {
+        (0..frames)
+            .map(|i| {
+                let phase = (i as f64) * std::f64::consts::PI * 2.0 * 220.0 / f64::from(rate);
+                (phase.sin() * 8000.0) as i16
+            })
+            .collect()
+    }
+
+    #[test]
+    fn speech_energy_gate_matches_thresholds() {
+        assert!(!audio_has_speech_energy(&[]), "empty audio has no energy");
+        assert!(
+            !audio_has_speech_energy(&vec![0.0f32; 16_000]),
+            "all-zero silence must be rejected"
+        );
+        let low_noise: Vec<f32> = (0..16_000).map(|i| ((i % 7) as f32 - 3.0) * 1e-4).collect();
+        assert!(
+            !audio_has_speech_energy(&low_noise),
+            "low-noise background must be rejected"
+        );
+        let speech: Vec<f32> = (0..16_000)
+            .map(|i| ((i as f32) * 0.05).sin() * 0.25)
+            .collect();
+        assert!(
+            audio_has_speech_energy(&speech),
+            "speech amplitude must pass"
+        );
+    }
+
+    #[test]
+    fn inspect_wav_duration_reports_payload_length() {
+        let frames = 48_000usize; // 3 s at 16 kHz
+        let samples = pcm16_samples(16_000, frames);
+        let mut bytes = wav_header(1, 1, 16_000, 16, samples.len() * 2);
+        for sample in &samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        let path = write_temp_wav("duration", &bytes);
+        assert_eq!(
+            inspect_wav_duration_ms(path.to_str().unwrap()).unwrap(),
+            3_000
+        );
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn chunk_reader_fast_path_windows_and_overlap() {
+        // 90 s at 16 kHz mono PCM16: three windows (0 s, 28 s, 56 s) with
+        // the last one truncated to the payload end.
+        let frames = 90 * 16_000usize;
+        let samples = pcm16_samples(16_000, frames);
+        let mut bytes = wav_header(1, 1, 16_000, 16, samples.len() * 2);
+        for sample in &samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        let path = write_temp_wav("fastpath", &bytes);
+        let mut reader = WavChunkReader::open(path.to_str().unwrap()).expect("open chunk reader");
+        let mut starts = Vec::new();
+        let mut total = 0usize;
+        while let Some((start_ms, chunk)) = reader.next_chunk().expect("next chunk") {
+            starts.push(start_ms);
+            assert!(chunk.len() <= CHUNK_WINDOW_SAMPLES);
+            total += chunk.len();
+        }
+        // Windows start every 28 s: 0/28/56/84 s, the last cut at 90 s.
+        assert_eq!(starts, vec![0, 28_000, 56_000, 84_000]);
+        // 30 + 30 + 30 + 6 s of samples; the three 2 s overlaps are decoded
+        // twice (90 + 3*2 = 96 s), which is what makes edge sentences whole.
+        assert_eq!(total, 96 * 16_000);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn chunk_reader_resamples_stereo_other_rate() {
+        // 20 s of 48 kHz stereo PCM16 -> 20 s of 16 kHz mono in one window.
+        let rate = 48_000u32;
+        let frames = 20 * rate as usize;
+        let mut bytes = wav_header(1, 2, rate, 16, frames * 2 * 2);
+        for i in 0..frames {
+            let value = ((i as f64) * 0.01).sin() * 8000.0;
+            let left = (value) as i16;
+            let right = (value * 0.5) as i16;
+            bytes.extend_from_slice(&left.to_le_bytes());
+            bytes.extend_from_slice(&right.to_le_bytes());
+        }
+        let path = write_temp_wav("stereo", &bytes);
+        let mut reader = WavChunkReader::open(path.to_str().unwrap()).expect("open chunk reader");
+        assert_eq!(reader.info().sample_rate, rate);
+        let (start_ms, chunk) = reader.next_chunk().expect("first chunk").expect("samples");
+        assert_eq!(start_ms, 0);
+        // 20 s of 48 kHz stereo downmixes to 20 s of 16 kHz mono: shorter
+        // than one window, so the whole payload arrives in the first chunk.
+        assert_eq!(chunk.len(), 20 * 16_000);
+        assert!(
+            chunk.iter().any(|sample| sample.abs() > 0.1),
+            "downmixed stereo must carry signal"
+        );
+        assert!(reader.next_chunk().expect("second chunk").is_none());
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn chunk_reader_recovers_unpatched_zero_data_size() {
+        // Streaming recorders often leave the `data` size at 0; the reader
+        // must fall back to the bytes actually present.
+        let frames = 5 * 16_000usize;
+        let samples = pcm16_samples(16_000, frames);
+        let mut bytes = wav_header(1, 1, 16_000, 16, 0);
+        for sample in &samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        let path = write_temp_wav("unpatched", &bytes);
+        let info = read_wav_info(path.to_str().unwrap()).expect("info");
+        assert_eq!(info.data_bytes, u64::try_from(frames * 2).unwrap());
+        assert_eq!(info.duration_ms, 5_000);
+        let (start_ms, chunk) = WavChunkReader::open(path.to_str().unwrap())
+            .expect("open")
+            .next_chunk()
+            .expect("next")
+            .expect("samples");
+        assert_eq!(start_ms, 0);
+        assert_eq!(chunk.len(), frames);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn chunk_reader_rejects_missing_and_non_wav() {
+        assert!(WavChunkReader::open("/nonexistent/essencia.wav").is_err());
+        let path = write_temp_wav("bad", b"not a wav file at all......");
+        assert!(WavChunkReader::open(path.to_str().unwrap()).is_err());
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn chunk_reader_never_decodes_trailing_metadata_chunk() {
+        // 4 frames of PCM16 with a correct declared size, then a LIST
+        // chunk appended after `data` (some writers do this): the
+        // remaining-frame clamp keeps the metadata bytes out of the
+        // decode instead of swallowing them as audio.
+        let samples = [0i16, 16384, -16384, 8192];
+        let mut bytes = wav_header(1, 1, 16_000, 16, samples.len() * 2);
+        for sample in samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        bytes.extend_from_slice(b"LIST");
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+        bytes.extend_from_slice(b"junkjunk");
+        let path = write_temp_wav("metadata-clamp", &bytes);
+        let mut reader = WavChunkReader::open(path.to_str().unwrap()).expect("open");
+        assert_eq!(reader.info().frame_count, 4);
+        let (_, chunk) = reader.next_chunk().expect("next").expect("samples");
+        assert_eq!(chunk.len(), 4, "metadata bytes must never decode");
+        assert!((chunk[1] - 0.5).abs() < 1e-6);
+        assert!(reader.next_chunk().expect("second").is_none());
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn chunk_reader_decodes_pcm8_signed() {
+        // 8-bit PCM is unsigned: 128 is silence, so every byte below it
+        // is a negative amplitude and must decode below zero — the old
+        // saturating-subtract decode clamped them to silence instead.
+        // (Six frames: the window decoder interpolates pairs, so the
+        // final frame alone never emits — five samples come out.)
+        let raw = [0u8, 64, 128, 192, 255, 255];
+        let mut bytes = wav_header(1, 1, 16_000, 8, raw.len());
+        bytes.extend_from_slice(&raw);
+        let path = write_temp_wav("pcm8", &bytes);
+        let (_, chunk) = WavChunkReader::open(path.to_str().unwrap())
+            .expect("open")
+            .next_chunk()
+            .expect("next")
+            .expect("samples");
+        assert_eq!(chunk.len(), raw.len() - 1);
+        assert!(
+            (chunk[0] + 1.0).abs() < 1e-6,
+            "byte 0 is full-scale negative"
+        );
+        assert!((chunk[1] + 0.5).abs() < 1e-6);
+        assert!(chunk[1] < 0.0, "below-128 bytes must be negative");
+        assert!(chunk[2].abs() < 1e-6, "byte 128 is silence");
+        assert!(chunk[3] > 0.0);
+        assert!(chunk[4] > 0.0);
+        std::fs::remove_file(&path).ok();
     }
 }

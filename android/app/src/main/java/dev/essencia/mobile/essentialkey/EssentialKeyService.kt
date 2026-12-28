@@ -23,6 +23,8 @@ import dev.essencia.mobile.capture.AutoProcessQueue
 import dev.essencia.mobile.capture.CaptureComposerActivity
 import dev.essencia.mobile.capture.ComposerContent
 import dev.essencia.mobile.capture.GesturePrewarm
+import dev.essencia.mobile.capture.MeetingRecorderController
+import dev.essencia.mobile.capture.MeetingRecorderService
 import dev.essencia.mobile.capture.OverlayComposeHost
 import dev.essencia.mobile.capture.PushToTalk
 import dev.essencia.mobile.capture.PushToTalkSource
@@ -109,6 +111,7 @@ class EssentialKeyService : AccessibilityService() {
             CaptureAccessibles.ACTION_SCREENSHOT_TEXT -> GestureAction.SCREENSHOT_TEXT
             CaptureAccessibles.ACTION_SCREENSHOT_VOICE -> GestureAction.SCREENSHOT_VOICE
             CaptureAccessibles.ACTION_OPEN_APP -> GestureAction.OPEN_APP
+            CaptureAccessibles.ACTION_MEETING -> GestureAction.MEETING
             CaptureAccessibles.ACTION_CAMERA -> GestureAction.CAMERA
             CaptureAccessibles.ACTION_FLASHLIGHT -> GestureAction.FLASHLIGHT
             CaptureAccessibles.ACTION_SOUND_MODE -> GestureAction.SOUND_MODE
@@ -325,6 +328,9 @@ class EssentialKeyService : AccessibilityService() {
             )
             // Open Essencia only — no capture, no pre-warm.
             GestureAction.OPEN_APP -> openMode(EssenciaActivity.MODE_NOTE)
+            // Meeting Mode (ADR-0111 fast entry): a live session takes a
+            // highlight marker, otherwise the gesture starts one.
+            GestureAction.MEETING -> meetingGesture()
             // Unrelated system actions (2026-12-14): no capture.
             GestureAction.CAMERA -> openCamera()
             GestureAction.FLASHLIGHT -> toggleFlashlight()
@@ -381,6 +387,33 @@ class EssentialKeyService : AccessibilityService() {
             putExtra(EssenciaActivity.EXTRA_MODE, mode)
         }
         startActivity(intent)
+    }
+
+    /**
+     * Meeting gesture (ADR-0111 fast entry): a live session takes one
+     * highlight marker with a confirmation click; with no session the
+     * gesture opens the app and starts a fresh recording. The activity
+     * consumes the autostart extra once, so a relaunch never double-starts.
+     */
+    private fun meetingGesture() {
+        if (MeetingRecorderService.isSessionActive()) {
+            MeetingRecorderController.addMarker(
+                this,
+                MeetingRecorderService.MEETING_MARKER_LABEL,
+                haptic = true,
+            )
+            return
+        }
+        startActivity(
+            android.content.Intent(this, EssenciaActivity::class.java).apply {
+                addFlags(
+                    android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                        android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                )
+                putExtra(EssenciaActivity.EXTRA_MODE, EssenciaActivity.MODE_MEETING)
+                putExtra(EssenciaActivity.EXTRA_MEETING_AUTOSTART, true)
+            },
+        )
     }
 
     /** Opens the system camera app (unrelated gesture action). */
@@ -653,6 +686,18 @@ class EssentialKeyService : AccessibilityService() {
                     onFinish = finish,
                     onRegisterCancel = registerCancel,
                     onWindowAlpha = onWindowAlpha,
+                    // Meeting Mode handoff (Slice 6, ADR-0111 fast
+                    // entry, Android 14+ safe): the overlay never calls
+                    // startForegroundService from the background — the
+                    // seed WAV path rides the launch intent and the
+                    // opened app seeds the service from the foreground.
+                    onMeetingHandoff = { seedWavPath ->
+                        MeetingRecorderController.launchMeetingHandoff(
+                            this@EssentialKeyService,
+                            seedWavPath,
+                        )
+                        finish()
+                    },
                 )
             }
             if (shown) {

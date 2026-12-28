@@ -105,17 +105,61 @@ internal fun ScaffoldRecordChrome(processor: CaptureProcessor) {
     }
 }
 
+/** Orphaned meeting draft recovery (ADR-0111 Phase 1 Slice B): a
+ *  killed recording process left the draft on disk; the floating
+ *  banner offers Save (header repair + sidecar markers + core save +
+ *  cleanup) or Discard (delete draft + sidecar). */
+@Composable
+internal fun ScaffoldMeetingDraftBanner(
+    draftCount: Int,
+    onSave: () -> Unit,
+    onDiscard: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    EssenciaBanner(
+        message = if (draftCount > 1) {
+            "$draftCount unsaved meeting recordings are on this phone."
+        } else {
+            "An unsaved meeting recording is on this phone."
+        },
+        tone = EssenciaBannerTone.Warning,
+        onDismiss = onDismiss,
+        action = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+            ) {
+                AdwButton(
+                    label = "Save",
+                    modifier = Modifier.weight(1.5f),
+                    variant = EssenciaButtonVariant.Primary,
+                    onClick = onSave,
+                )
+                AdwButton(
+                    label = "Discard",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = onDiscard,
+                )
+            }
+        },
+    )
+}
+
 /** Floating bottom overlay (2026-12-15): clipboard card +
  *  global toast stacked just above the dock — every banner/
  *  toast in the app floats here, never inline in content.
  *  [isSearchTab] lifts the stack above the Search tab's
  *  floating SearchModeSwitcher (2026-12-24 handout) via a
  *  graphicsLayer translation so tween frames never recompose
- *  or relayout the scaffold or banners. */
+ *  or relayout the scaffold or banners. [meetingDraftBanner]
+ *  floats the orphaned-meeting-draft recovery card (ADR-0111
+ *  Phase 1 Slice B) above the clipboard card when set. */
 @Composable
 internal fun ScaffoldFloatingBanners(
     processor: CaptureProcessor,
     isSearchTab: Boolean = false,
+    meetingDraftBanner: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = EssenciaTheme.colors
@@ -138,6 +182,9 @@ internal fun ScaffoldFloatingBanners(
             ),
         verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
     ) {
+        // Orphaned meeting draft recovery (ADR-0111 Phase 1 Slice B):
+        // first in the stack, above the clipboard card.
+        meetingDraftBanner?.invoke()
         // Clipboard suggestion (ADR-0089): the foreground probe
         // found copied content on opening Essencia. Scaffold-level
         // (like the recording chrome), so it offers capture on

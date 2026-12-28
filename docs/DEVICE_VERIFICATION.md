@@ -352,6 +352,7 @@ next `tools/list`.
 
 | Date | Build | Device | Rows passed | Notes |
 | --- | --- | --- | --- | --- |
+| 2026-12-28 | Working tree on top of `810de7a` (Meeting Mode Phase 1; debug APK built 13:25) | Nothing Phone 3a (A059, Android 17, `00143154F000085`) | Slice D.3 smoke: install/launch, foreground service + notification + wake-lock scoping, pause/resume, markers, 60 s lock, Save + draft cleanup, progress, mid-run Stop, reprocess, marker seek pass. Phone↔desktop iroh sync blocked (desktop peer unreachable). | Details in the subsection below. Evidence: `/tmp/opencode/d3-smoke/`. |
 | 2026-12-26 | `ea46d41` + Fix A/B (v0.7.0 pre-release: Desktop `WorkspaceSnapshot` v1 import + unwrapped backup error toast; debug APK `arm64-v8a`) | Nothing Phone 3a (A059, Android 17, `00143154F000085`) | Gate B `adb-smoke` C0-C2 + C4-C6 pass (C3 skip), Gate B2 pass, Local API/MCP E2E pass, Backup cross-platform pass, Peer Sync E2E pass | Final `adb-smoke`: C2 `0` FATAL/ANR, C4 `6/67` janky (`8%`, 50th `11 ms`, 90th `16 ms`, 95th `18 ms`, 99th `20 ms`, `0` missed vsync), C5 `453869 KB` PSS, C6 `0` secrets. Initial cold run 1 hit `21/73` (`28%`); warm run passed at `8/61` (`13%`). Found and fixed two bugs live: Desktop backup import rejection and raw `text=` toast prefix. Original vault restored and `dev.essencia.mobile` left untouched. |
 | 2026-12-24 | `e1f8fee` (v0.6.4 release gate: Gate A + `--ste100-strict` + Gate C debug verify & R8 `assembleRelease` + Gate B `adb-smoke` on `dev.essencia.mobile.debug`) | Nothing Phone 3a (A059, Android 17, `00143154F000085`) | Gate A 10/10 (`cargo-test-workspace` passed on re-run; `ste100` 0 findings), Gate C debug verify + R8 `assembleRelease` + ProGuard 3/3, Gate B `adb-smoke` C0–C2 + C4–C6 pass (C3 skipped) | Initial `release-gate-e1f8fee.md` hit transient `cargo-test-workspace` exit 101 (clean re-run exit 0) and warm-process C4 (`33/49` = `67%`) / C5 (`1823291 KB`); cold `am force-stop` re-run passed C4 (`12/75` = `16% <= 20%`), C5 (`1520609 KB <= 1572864 KB`), C2 (`0` FATAL/ANR), C6 (`0` secrets). Ask Vault empty-state IME gap (`100 px`) and Settings hardware Back (`Appearance`, `Local Models`) verified live. `dev.essencia.mobile` left untouched. Evidence: `/tmp/essencia-release-gate/release-gate-e1f8fee.md`. |
 | 2026-12-23 | `e019c04` (v0.6.3 release gate: Gate A 10/10 + `--ste100-strict` + R8 `assembleRelease` + Gate B `adb-smoke` warm re-run + Gate B2 on-device matrix, all on `dev.essencia.mobile.debug`) | Nothing Phone 3a (A059, Android 17, `00143154F000085`) | Gate A 10/10 (`ste100` 0 findings), Gate C R8 `assembleRelease` + ProGuard 3/3, Gate B `adb-smoke` C0–C2 + C4–C6 pass, Gate B2 matrix 16 pass / 5 skip | Run 1 cold-install C4 failed at `24/75` (`32%`); the warm re-run passed at `8/62` (`12%`). `TOTAL PSS 160794 KB`. `0` app FATAL/ANR/secret lines. `dev.essencia.mobile` (`v0.6.1`) left untouched. Evidence: `/tmp/opencode/v063-b2/`. |
@@ -364,6 +365,65 @@ next `tools/list`.
 | 2026-12-20 | `3c0a481` / `a5e1d68`+`b0748d2` (device-bench harness, release-native arm64 `.so` in `assembleDebug`) | Nothing Phone 3a (A059, Android 17) | llama.cpp suite 7/7 + LiteRT-LM suite 6/6 + honest missing-bundle negative | Headless `adb` sweeps (`tools/device_bench/runs/`). llama.cpp: `miss`/`ram`/`disk` prefix tiers all proven (cold 13008 ms prefill → warm RAM 2265 ms in one pid; post-force-stop disk restore 585 ms), `stage2_attempts` honest 0/1/2, pid 11429→14147 changed only on the runner's own `am force-stop`; earlier `reddit_dark_warm` disk hit diagnosed as OS LMKD pressure, not an in-app bug (`20261220-205040/DIAGNOSIS.md`). LiteRT-LM (Gemma 4 E2B `.litertlm`): warm reuse 54.7 s → 37.6 s, cold-reload 23.4 s, `stage1_gate` populated, LiteRT `timings` null/`"n/a"`, missing bundle → honest `ok=false` error (`20261220-202000/`). Settings > Local Models visual check deferred — screen locked during the runs. |
 | 2026-12-15 | `987c382` (dogfood `android-debug-2026-12-15-widget-dark-glyph-size`) | Nothing phone (A059, Android 17) | Homescreen widgets & shortcuts — all rows | Maintainer-verified on device across the ADR-0097 saga (`f469623`→`987c382`): theme flips, launch-task hygiene (trampoline affinity + `CLEAR_TASK` morph), adaptive dark shortcut icons at final glyph size. |
 | 2026-12-15 | `0.1.10`/`0.1.11` releases (10110/10111) + spike dev builds | Nothing phone (A059, Android 17) | Capture gestures (hold-to-talk, hold-off, text-never-arms, per-gesture presets, single-press freeing), meter (5x retest pending on 0.1.11 — user verdict good), capture page org, clipboard text/image/toggle, viewer pinch, voice player, orbit feel, crop drag, deep search, For You source, inspector parity, collections local, engine config, pack box, existence re-check, manage imported, create preset, rename/delete preset, reminders opt-in/T-30 fire/never-notifies, themes (Extra Dark, Light+system-dark), composer bars | Maintainer finger/ear pass. Notes: T-30 fired exactly at due−30 (task due 19:05, fired 18:35) after a power-hold reboot incident earlier (Android ~10s power-hold forced reboot → ADR-0102 tap-to-talk). Sensitive-clip sub-check unexercised (no password-manager clip handy). Deep paging/library-scroll deferred (needs >50 active captures; workspace ~9). Migration n/a on current installs. Vault merge still pending (post-reinstall re-pair). Delete-referenced-custom + picker-kind probe + manage redesign + entry-bar transparency: fixes built after 0.1.11, retest on next tag. No due-time editing exists in mobile UI (recorded gap). |
+
+### Meeting Mode Phase 1 — Slice D.3 on-device smoke test (2026-12-28)
+
+Live ADB run on `dev.essencia.mobile.debug` (uid `10430`, pid `22724`, serial `00143154F000085`). Device clock window `14:33`–`14:47`. Evidence: `/tmp/opencode/d3-smoke/` (UI dumps, `dumpsys-power-final.txt`, `dumpsys-services-final.txt`, `dumpsys-notification-final.txt`, `full-logcat.txt`, screenshots).
+
+| Sub-check | Verdict | Evidence |
+| --- | --- | --- |
+| Install + clean launch | pass | `adb install -r` Success; `0` FATAL EXCEPTION lines in `full-logcat.txt`; focus `EssenciaActivity`. |
+| Meeting sheet start | pass | Library → Meeting → Start recording → state `Recording`, timer counts; `dumpsys activity services`: `isForeground=true foregroundId=73 types=0x00000080` (MICROPHONE); `dumpsys notification`: record id `73`, channel `meeting_recording` ("Meeting recording", `ONGOING_EVENT|FOREGROUND_SERVICE`, 3 actions). |
+| Wake-lock scoping | pass | `essencia::meeting-recording` PARTIAL_WAKE_LOCK held while recording (uid `10430`, pid `22724`). History: ACQ `14:34:18.708` (start), REL `14:34:47.762` (pause), ACQ `14:35:07.148` (resume); second session ACQ `14:44:19.118`, REL `14:44:50.858` (save). Final `dumpsys power`: `0` active essencia locks. |
+| Pause / resume | pass | Pause: UI `Paused` + `Resume`, timer frozen `00:28`, app lock released. Resume: UI `Recording`, timer `00:34`, lock re-acquired `14:35:07`. |
+| Markers | pass | Two added: `[00:41]`, `[00:44]`. A third `[07:44]` came from the manual unlock tap (stray gesture), not from the test flow. |
+| ~60 s screen lock | pass | `KEYCODE_SLEEP` at `14:35:33`; at t+8 s and t+60 s the lock is held (`ACQ=-1m31s975ms`) and the FGS stays `isForeground=true`; `0` FATAL. Screen stayed locked (secure lock; ADB cannot dismiss); the owner unlocked by hand; recording continued (`08:17`). |
+| Save + draft cleanup | pass | Save opens the inspector: `Meeting note`, player `00:00 / 08:27`, marker rows `[00:41]`/`[00:44]`/`[07:44]`, body carries the `[MM:SS]` lines, tag chip `meeting`. `run-as … ls files/meeting_drafts/` empty (draft + sidecar removed). |
+| Processing progress | pass | Live stage line `Transcribing 17/19`; completion retitles to `Meeting notes summary` with an honest brief summary, transcript `[07:28] [Music]`, added tags `music`/`briefing`; `meeting` tag survives. |
+| Mid-run Stop | pass | Second 25 s recording: Save → `Transcribing 0/1` + `Stop processing` → tap → capture stays `Meeting note`, no transcript/summary (no fake completion), `meeting` tag kept, `Process` shown (status not `completed`). |
+| Reprocess | pass | Process → `Transcribing 0/1` → `Assembling summary 0/1` → completes: `Meeting notes`, transcript `[Music] [BLANK_AUDIO]`, honest summary. |
+| Marker seek | pass | Tap `[00:41]` row in the player → time label `00:41 / 08:27`. |
+| Teardown after save | pass | Final `dumpsys activity services`: `0` MeetingRecorderService records; notification record removed (channel stays registered); `0` active wake locks. |
+| Phone↔desktop iroh sync | blocked | Peer list shows `Essencia desktop` (`1 paired`, fingerprint `55223d20…`). `Sync now` ran SyncService `14:46:15`→`14:46:35` (~20 s) with the `essencia-sync` multicast lock; no peer contact. SELinux denied `nlmsg_readpriv`/sysfs `net` reads for discovery; the desktop app is not running on the host. End-to-end sync (audio blob, tags, markers, transcript, 0009 FTS) unverified. No visible sync status line on the Sync page or For You after the attempt (observation, not a verified bug). |
+
+### Meeting Mode fast entry points — on-device smoke, second pass (2026-12-28)
+
+Slices 1–7b landed in the working tree. Automated unit tests, debug
+builds, and the Paparazzi golden gate pass. This second pass ran live
+on `dev.essencia.mobile.debug` (serial `00143154F000085`, debug APK
+built 16:31). The desktop app ran from the local debug build.
+
+| Surface / check | Verdict | Evidence |
+| --- | --- | --- |
+| Install + launch | pass | `adb install -r` Success. `topResumedActivity` = EssenciaActivity. 0 `FATAL`/`AndroidRuntime` logcat lines. |
+| F2 persistent last-sync outcome | pass | Settings > Sync shows `Failed · peer unreachable · 2026-12-28 16:51` from the auto sync before desktop start. After manual **Sync now** it shows `Synced · 2026-12-28 16:55`. Prefs `essencia_sync_outcome.xml` persist `last_sync_succeeded=true`. Shots: `shot_sync_f2_failed.png`, `shot_sync_f2_synced.png`. |
+| Phone → Desktop meeting sync (#13) | pass | Desktop holds both D.3 meeting captures with markers, transcript, summary, and the `meeting` tag. `captures_fts MATCH 'meeting'` returns both on desktop and on the phone 0009 index. User confirmed the LAN auth errors (F1) came from a manual unpair and re-pair during the run. Sync succeeded after the re-pair. Detail below. |
+| Library `Meeting` filter + floating Record | pass | Pill `Meeting 2` filters to the two meeting captures. Floating **Record** opens the Meeting sheet. Shots: `shot_library_meeting_filter.png`, `shot_record_sheet.png`. |
+| Launcher `meeting` shortcut (trampoline path) | partial | `SHORTCUT_MEETING` intent autostarts one session: service `MEETING_START` + FGS notification id 73. Launcher long-press UI not exercised. |
+| Service marker + Stop-and-save | pass | Sheet **Add marker** writes `[00:36] Marker` plus a haptic. **Save** produces capture `01a2bd9e` with tag `meeting`. Drafts empty, 0 service records after teardown. |
+| Voice Composer seeded handoff | partial | **Meeting Mode** chip fires `MEETING_START_SEEDED`. Saved blob holds 38.1 s. Composer temp files consumed. Drafts clean after Save. Speech content untested: the take was silence. |
+| Essential Key `meeting` gesture | pass | Mapping `essential_triple=meeting` saved and shown as **Start meeting**. User confirmed the physical Essential Key triple press successfully initiated Meeting Mode (F3). |
+| Quick Settings Meeting tile | pending | Tile declared with `BIND_QUICK_SETTINGS_TILE`. Add/tap and lock-screen `unlockAndRun` not exercised. |
+| Morphing 2x2 Meeting widget | pending | `MeetingWidgetProvider` registered in the `appwidget` dump. Homescreen placement + Light/Dark morph not exercised. The 2026-12-21 note was wrong: the service exists as `appwidget`. |
+
+Evidence files live in `/tmp/opencode/smoke/` (screenshots, UI dumps,
+DB pulls).
+
+**Sync #13 detail (merged, 2026-12-28).** The desktop log shows repeated
+`authentication failed` on incoming LAN connections from 16:53:46, plus
+four aborted handshakes at 16:55:00. The user manually unpaired and
+re-paired the devices during the run (F1 confirmation), and that manual
+re-pair caused the LAN auth errors. No code fix was needed. After the
+re-pair, sync succeeded: both D.3 meeting captures landed on the desktop
+with their markers, transcripts, summaries, the `meeting` tag, and audio
+blobs, and `captures_fts MATCH 'meeting'` returns both on desktop and on
+the phone. The earlier note that the blobs never left the phone described
+the state before the re-pair and is superseded by this one.
+
+**Essential Key detail.** The original mapping was triple = flashlight.
+This pass set triple = meeting per the test plan. The hardware press
+works now (F3 user confirmation). Restore the flashlight mapping when
+ready.
 
 ### Gate B2 feature matrix - v0.7.0 pre-release (`ea46d41` + Fix A/B, 2026-12-26)
 

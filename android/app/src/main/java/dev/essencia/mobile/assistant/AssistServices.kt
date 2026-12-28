@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.ComposeView
 import dev.essencia.mobile.EssenciaActivity
 import dev.essencia.mobile.capture.CaptureComposerActivity
 import dev.essencia.mobile.capture.ComposerContent
+import dev.essencia.mobile.capture.MeetingRecorderController
 import dev.essencia.mobile.capture.OverlayRootLayout
 import dev.essencia.mobile.capture.OverlayViewTreeOwner
 import dev.essencia.mobile.capture.PushToTalkSource
@@ -121,6 +122,16 @@ class EssenciaAssistSession(
                         onFinish = { finish() },
                         onRegisterCancel = { cancelHandler = it },
                         onWindowAlpha = { /* Window alpha managed by VoiceInteractionSession */ },
+                        // Meeting Mode handoff (Slice 6, ADR-0111 fast
+                        // entry, Android 14+ safe): the session never
+                        // calls startForegroundService from the
+                        // background — the seed WAV path rides the
+                        // assistant activity launch and the opened app
+                        // seeds the service from the foreground.
+                        onMeetingHandoff = { seedWavPath ->
+                            launchMeetingHandoff(seedWavPath)
+                            finish()
+                        },
                     )
                 }
             }
@@ -289,6 +300,20 @@ class EssenciaAssistSession(
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             putExtra(EssenciaActivity.EXTRA_MODE, mode)
         }
+        try {
+            startAssistantActivity(intent)
+        } catch (e: Exception) {
+            context.startActivity(intent)
+        }
+    }
+
+    /** Meeting handoff (ADR-0111 fast entry, Android 14+ safe): launches
+      *  the assistant activity carrying the composer's seed WAV path;
+      *  the opened app seeds the service from the foreground. Falls back
+      *  to a plain startActivity when the assistant launch is rejected
+      *  (the same fallback as [openMode]). */
+    private fun launchMeetingHandoff(seedWavPath: String?) {
+        val intent = MeetingRecorderController.meetingHandoffIntent(context, seedWavPath)
         try {
             startAssistantActivity(intent)
         } catch (e: Exception) {

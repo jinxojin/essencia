@@ -12,6 +12,7 @@ class ShortcutTrampolineTest {
         assertEquals(ShortcutTarget.TEXT, shortcutTargetForAction(ACTION_TEXT_CAPTURE))
         assertEquals(ShortcutTarget.VOICE, shortcutTargetForAction(ACTION_VOICE_CAPTURE))
         assertEquals(ShortcutTarget.SYNC, shortcutTargetForAction(ACTION_SYNC_NOW))
+        assertEquals(ShortcutTarget.MEETING, shortcutTargetForAction(ACTION_MEETING_CAPTURE))
     }
 
     @Test

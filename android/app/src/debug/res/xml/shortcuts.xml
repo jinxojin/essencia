@@ -35,4 +35,15 @@
             android:targetClass="dev.essencia.mobile.widget.ShortcutTrampolineActivity"
             android:targetPackage="dev.essencia.mobile.debug" />
     </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_meeting"
+        android:shortcutId="meeting"
+        android:shortcutLongLabel="@string/shortcut_meeting_long"
+        android:shortcutShortLabel="@string/shortcut_meeting_short">
+        <intent
+            android:action="dev.essencia.mobile.action.SHORTCUT_MEETING"
+            android:targetClass="dev.essencia.mobile.widget.ShortcutTrampolineActivity"
+            android:targetPackage="dev.essencia.mobile.debug" />
+    </shortcut>
 </shortcuts>

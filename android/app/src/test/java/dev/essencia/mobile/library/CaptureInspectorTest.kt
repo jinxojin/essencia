@@ -1,5 +1,7 @@
 package dev.essencia.mobile.library
 
+import dev.essencia.mobile.home.ProcessingStage
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,5 +40,41 @@ class CaptureInspectorTest {
         // Preserved blob missing (deleted elsewhere) -> nothing to
         // restore, so no pill even while flagged.
         assertFalse(inspectorShowsRestorePill(aiDiscarded = true, blobFile = null))
+    }
+
+    @Test
+    fun stageLineRendersLabelAndCounter() {
+        assertEquals(
+            "Transcribing 3/12",
+            inspectorStageLine(ProcessingStage("c1", "transcribe", 3, 12)),
+        )
+        assertEquals(
+            "Summarizing sections 1/4",
+            inspectorStageLine(ProcessingStage("c1", "map", 1, 4)),
+        )
+        assertEquals(
+            "Assembling summary 1/1",
+            inspectorStageLine(ProcessingStage("c1", "reduce", 1, 1)),
+        )
+        // A missing counter degrades to the bare label.
+        assertEquals(
+            "Assembling summary",
+            inspectorStageLine(ProcessingStage("c1", "reduce", 0, 0)),
+        )
+    }
+
+    @Test
+    fun markerRowsNeedMeetingTagBodyAndPlayableAudio() {
+        val body = "[01:05] Ship Phase 1"
+        // Meeting tag + parsed markers + audio -> rows shown.
+        assertTrue(
+            inspectorShowsMarkers(listOf("meeting", "work"), body, hasPlayableAudio = true),
+        )
+        // No meeting tag -> never rows, whatever the body holds.
+        assertFalse(inspectorShowsMarkers(listOf("work"), body, hasPlayableAudio = true))
+        // No playable audio -> no player to jump, no rows.
+        assertFalse(inspectorShowsMarkers(listOf("meeting"), body, hasPlayableAudio = false))
+        // Meeting tag but no parsed marker lines -> no rows.
+        assertFalse(inspectorShowsMarkers(listOf("meeting"), "plain prose", hasPlayableAudio = true))
     }
 }

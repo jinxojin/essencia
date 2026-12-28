@@ -20,6 +20,8 @@ fn input(text: &str) -> CapturePipelineInput {
         extra_instructions: String::new(),
         temperature: EXTRACTION_TEMPERATURE,
         enable_reasoning: false,
+        is_meeting: false,
+        context_window_tokens: 0,
     }
 }
 
@@ -1078,4 +1080,243 @@ fn blank_audio_voice_image_discarded_lockscreen_skips_stage_two() {
     assert!(out.ai_discarded_image);
     assert_eq!(out.transcript.as_deref(), Some("[BLANK_AUDIO]"));
     assert_eq!(out.title, VOICE_NO_SPEECH_LABEL);
+}
+
+/// Observer that records every progress report and can flip cancelled,
+/// so Meeting Mode tests assert both the stage order and the cancel gate.
+struct RecordingObserver {
+    progress: Vec<(&'static str, u64, u64)>,
+    cancel_after: Option<usize>,
+    checks: std::cell::Cell<usize>,
+}
+
+impl RecordingObserver {
+    fn new() -> Self {
+        Self {
+            progress: Vec::new(),
+            cancel_after: None,
+            checks: std::cell::Cell::new(0),
+        }
+    }
+
+    fn cancelling(mut self, after: usize) -> Self {
+        self.cancel_after = Some(after);
+        self
+    }
+}
+
+impl PipelineObserver for RecordingObserver {
+    fn on_progress(&mut self, stage: &'static str, completed: u64, total: u64) {
+        self.progress.push((stage, completed, total));
+    }
+
+    fn is_cancelled(&self) -> bool {
+        let count = self.checks.get() + 1;
+        self.checks.set(count);
+        self.cancel_after.is_some_and(|after| count > after)
+    }
+}
+
+fn meeting_input(text: &str) -> CapturePipelineInput {
+    let mut inp = input(text);
+    inp.is_meeting = true;
+    inp.audio_path = Some("/tmp/meeting.wav".into());
+    inp
+}
+
+fn long_transcript(words: usize) -> String {
+    (0..words)
+        .map(|index| format!("word{index}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+const MAP_REPLY: &str =
+    r#"{"summary":"Scoped Phase 1.","decisions":["Ship Friday"],"open_items":[],"tasks":[]}"#;
+const REDUCE_REPLY: &str = r#"{"title":"Phase 1 planning","overview":"Scoped the first phase.","key_decisions":["Ship Friday"],"highlights":["Budget approved"],"open_items":["Ask legal"],"tags":["Planning"],"tasks":[{"title":"Kaiya: ship Phase 1","due_text":"Friday"}]}"#;
+
+#[test]
+fn meeting_mode_runs_map_then_reduce_and_keeps_markers() {
+    // One Map reply per chunk (the pipeline splits on the engine's default
+    // budget), then exactly one Reduce.
+    let chunk_count = split_transcript_chunks(&long_transcript(1400), 4500).len();
+    assert!(chunk_count > 1, "test needs a multi-chunk transcript");
+    let mut replies: Vec<Result<String, InferenceError>> =
+        (0..chunk_count).map(|_| Ok(MAP_REPLY.to_owned())).collect();
+    replies.push(Ok(REDUCE_REPLY.to_owned()));
+    let mut backend = FakeBackend::new(replies);
+    backend.transcript = Some(long_transcript(1400));
+    let mut observer = RecordingObserver::new();
+    let out = process_capture_with_hooks(
+        &meeting_input("[00:12] kickoff\n[01:02] decision"),
+        &mut backend,
+        fixed_now(),
+        &mut observer,
+    );
+    // Map ran per chunk, then one Reduce.
+    let map_calls = backend
+        .system_prompts
+        .iter()
+        .filter(|prompt| prompt.starts_with(crate::prompt::MEETING_MAP_PROMPT))
+        .count();
+    assert!(map_calls >= 1, "long transcript must run the Map stage");
+    assert_eq!(
+        backend.system_prompts.last().map(String::as_str),
+        Some(crate::prompt::MEETING_REDUCE_PROMPT)
+    );
+    // Body keeps the user's markers only; the transcript is never pasted over it.
+    assert_eq!(out.body, "[00:12] kickoff\n[01:02] decision");
+    assert!(out.transcript.is_some());
+    assert_eq!(out.tags.first().map(String::as_str), Some("meeting"));
+    assert_eq!(out.title, "Phase 1 planning");
+    assert_eq!(out.extracted_tasks.len(), 1);
+    assert_eq!(out.extracted_tasks[0].title, "Kaiya: ship Phase 1");
+    // Progress reports transcribe, map per chunk, then reduce.
+    assert!(
+        observer
+            .progress
+            .iter()
+            .any(|(stage, _, _)| *stage == "transcribe")
+    );
+    assert!(
+        observer
+            .progress
+            .iter()
+            .any(|(stage, _, _)| *stage == "map")
+    );
+    assert_eq!(
+        observer.progress.last().map(|(stage, _, _)| *stage),
+        Some("reduce")
+    );
+    // Per-stage generation caps: Map 384, Reduce 768 (ADR-0111).
+    assert!(
+        backend.max_token_caps.iter().all(|cap| {
+            *cap == Some(MEETING_MAP_MAX_TOKENS) || *cap == Some(MEETING_REDUCE_MAX_TOKENS)
+        }),
+        "every Meeting call must carry its per-stage cap"
+    );
+}
+
+#[test]
+fn meeting_mode_single_chunk_short_circuits_to_reduce() {
+    let mut backend = FakeBackend::new(vec![Ok(
+        r#"{"title":"Standup","overview":"Short sync.","key_decisions":[],"highlights":[],"open_items":[],"tags":[],"tasks":[]}"#
+            .to_owned(),
+    )]);
+    backend.transcript = Some("quick standup, nothing blocked".to_owned());
+    let mut observer = RecordingObserver::new();
+    let out =
+        process_capture_with_hooks(&meeting_input(""), &mut backend, fixed_now(), &mut observer);
+    // One extract call only: straight to Reduce, no Map pass.
+    assert_eq!(backend.system_prompts.len(), 1);
+    assert_eq!(
+        backend.system_prompts[0],
+        crate::prompt::MEETING_REDUCE_PROMPT
+    );
+    assert_eq!(out.body, "");
+    assert_eq!(out.tags, vec!["meeting".to_owned()]);
+}
+
+#[test]
+fn long_transcript_without_the_flag_still_uses_meeting_mode() {
+    let mut backend = FakeBackend::new(vec![Ok(
+        r#"{"title":"Long review","overview":"Long.","key_decisions":[],"highlights":[],"open_items":[],"tags":[],"tasks":[]}"#
+            .to_owned(),
+    )]);
+    backend.transcript = Some(long_transcript(1400));
+    let mut inp = input("");
+    inp.audio_path = Some("/tmp/meeting.wav".into());
+    let mut observer = RecordingObserver::new();
+    let out = process_capture_with_hooks(&inp, &mut backend, fixed_now(), &mut observer);
+    assert_eq!(out.tags.first().map(String::as_str), Some("meeting"));
+    assert!(out.transcript.is_some());
+}
+
+#[test]
+fn cancelled_meeting_run_falls_back_and_keeps_transcript() {
+    let mut backend = FakeBackend::new(vec![Ok(
+        r#"{"title":"x","overview":"y","key_decisions":[],"highlights":[],"open_items":[],"tags":[],"tasks":[]}"#
+            .to_owned(),
+    )]);
+    backend.transcript = Some(long_transcript(1400));
+    let transcript = backend.transcript.clone().unwrap();
+    let mut observer = RecordingObserver::new().cancelling(0);
+    let out = process_capture_with_hooks(
+        &meeting_input("[00:12] kickoff"),
+        &mut backend,
+        fixed_now(),
+        &mut observer,
+    );
+    // Cancelled before any stage: honest fallback, nothing fabricated.
+    assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+    assert_eq!(out.tags, vec!["meeting".to_owned()]);
+    assert_eq!(out.body, "[00:12] kickoff");
+    assert_eq!(out.transcript.as_deref(), Some(transcript.as_str()));
+}
+
+#[test]
+fn reduce_parse_failure_retries_once_with_grammar() {
+    // Reduce is the one call whose parse failure sinks the run, so an
+    // unparseable first reply earns exactly one grammar-enforced retry.
+    let mut backend = FakeBackend::new(vec![
+        Ok("not json at all".to_owned()),
+        Ok(REDUCE_REPLY.to_owned()),
+    ]);
+    backend.transcript = Some("quick standup, nothing blocked".to_owned());
+    let mut observer = RecordingObserver::new();
+    let out =
+        process_capture_with_hooks(&meeting_input(""), &mut backend, fixed_now(), &mut observer);
+    assert_eq!(out.title, "Phase 1 planning");
+    let reduce_calls = backend
+        .system_prompts
+        .iter()
+        .filter(|prompt| prompt.starts_with(crate::prompt::MEETING_REDUCE_PROMPT))
+        .count();
+    assert_eq!(reduce_calls, 2, "one retry, never a ladder");
+    assert!(
+        backend.grammar_flags.iter().all(|flag| *flag),
+        "both attempts stay grammar-enforced"
+    );
+    assert!(
+        backend
+            .max_token_caps
+            .iter()
+            .all(|cap| *cap == Some(MEETING_REDUCE_MAX_TOKENS))
+    );
+    // The invariant tag leads; the model's own tag follows.
+    assert_eq!(out.tags, vec!["meeting".to_owned(), "planning".to_owned()]);
+    assert_eq!(out.body, "");
+}
+
+#[test]
+fn meeting_fallback_titles_from_transcript_when_no_markers() {
+    // A cancelled meeting with no markers must not fall back to the
+    // empty-utterance voice label while a real transcript exists: the
+    // title derives from the first transcript sentence instead.
+    let mut backend = FakeBackend::new(vec![]);
+    backend.transcript = Some(
+        "Kaiya owns the rollout plan for the beta channel. Legal review is pending.".to_owned(),
+    );
+    let mut observer = RecordingObserver::new().cancelling(0);
+    let out =
+        process_capture_with_hooks(&meeting_input(""), &mut backend, fixed_now(), &mut observer);
+    assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+    assert_eq!(
+        out.title,
+        "Kaiya owns the rollout plan for the beta channel"
+    );
+    assert_eq!(out.body, "");
+    assert_eq!(out.tags, vec!["meeting".to_owned()]);
+    assert!(out.transcript.is_some());
+}
+
+#[test]
+fn plain_process_capture_never_reports_progress() {
+    let mut backend = FakeBackend::new(vec![Ok(GOOD_JSON.to_owned())]);
+    backend.transcript = Some("call mom".to_owned());
+    let mut inp = input("");
+    inp.audio_path = Some("/tmp/voice.wav".into());
+    let out = process_capture(&inp, &mut backend, fixed_now());
+    assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    assert!(!out.tags.contains(&"meeting".to_owned()));
 }

@@ -122,9 +122,11 @@ SHORTCUT_ICONS = {
     "ic_shortcut_text": RES / "drawable/ic_keyboard.xml",
     "ic_shortcut_voice": RES / "drawable/ic_microphone.xml",
     "ic_shortcut_sync": RES / "drawable/ic_sync.xml",
+    "ic_shortcut_meeting": RES / "drawable/ic_microphone.xml",
 }
 PREVIEW_TILES = {
     "ic_widget_preview_next": RES / "drawable/ic_foryou.xml",
+    "ic_widget_preview_meeting": RES / "drawable/ic_microphone.xml",
 }
 
 for name, glyph in SHORTCUT_ICONS.items():

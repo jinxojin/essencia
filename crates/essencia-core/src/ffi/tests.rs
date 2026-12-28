@@ -377,6 +377,76 @@ fn handle_saves_voice_note_with_desktop_duration_format() {
 }
 
 #[test]
+fn handle_saves_meeting_note_atomically_with_invariant_tag() {
+    let (handle, _device_id, _) = handle();
+    // A real (if fake) recording file so the blob ingest runs.
+    let dir = std::env::temp_dir().join(format!("essencia-meeting-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let audio = dir.join("meeting.wav");
+    let bytes = b"RIFFmeeting-payload-bytes".to_vec();
+    std::fs::write(&audio, &bytes).unwrap();
+    let blobs = dir.join("blobs");
+    let saved = handle
+        .save_meeting_note(
+            "Phase 1 review".into(),
+            "[00:12] kickoff\n[01:02] decision".into(),
+            audio.to_string_lossy().into_owned(),
+            90_000,
+            blobs.to_string_lossy().into_owned(),
+        )
+        .unwrap();
+    assert_eq!(saved.kind, "voice");
+    // Body markers survive verbatim; the transcript is NOT in the body.
+    assert_eq!(saved.body, "[00:12] kickoff\n[01:02] decision");
+    assert_eq!(saved.tags, vec!["meeting".to_string()]);
+    assert_eq!(saved.audio_duration.as_deref(), Some("01:30"));
+    assert_eq!(saved.ai_status, "idle");
+    // Streaming ingest: content address matches the buffered hash and the
+    // blob file exists under it.
+    let hash = crate::crypto::content_hash(&bytes);
+    assert_eq!(saved.audio_asset.as_deref(), Some(hash.as_str()));
+    assert!(blobs.join(&hash).is_file());
+    // Empty blob dir keeps the capture local-only; missing/unreadable
+    // audio fails the save honestly (nothing half-saved).
+    let local = handle
+        .save_meeting_note(
+            "Local".into(),
+            String::new(),
+            audio.to_string_lossy().into_owned(),
+            1000,
+            String::new(),
+        )
+        .unwrap();
+    assert!(local.audio_asset.is_none());
+    // Workspace-wide meeting count (ADR-0111 §3): the two successful
+    // saves count; the failed saves below add nothing.
+    assert_eq!(handle.meeting_capture_count().unwrap(), 2);
+    assert!(
+        handle
+            .save_meeting_note(
+                "Bad".into(),
+                String::new(),
+                String::new(),
+                1000,
+                blobs.to_string_lossy().into_owned()
+            )
+            .is_err()
+    );
+    assert!(
+        handle
+            .save_meeting_note(
+                "Missing".into(),
+                String::new(),
+                "/nonexistent/essencia-meeting.wav".into(),
+                1000,
+                blobs.to_string_lossy().into_owned()
+            )
+            .is_err()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn handle_trash_restore_and_purge_round_trip() {
     let (handle, _device_id, _) = handle();
     let saved = handle

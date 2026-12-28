@@ -74,6 +74,27 @@ examples. Mobile *extra instructions* append locally and stay unsynced
 blocks stripped, markdown fences stripped, first `{`…last `}` span, and
 narrator prefixes stripped.
 
+## Meeting Mode Map-Reduce (ADR-0111 Phase 1)
+
+A capture tagged `meeting`, or any transcript over 2400 characters, skips
+the single Stage 2 pass: the transcript splits into context-sized chunks
+(`map_chunk_char_budget` — 4500 characters at 4096 tokens, capped at
+12000), each chunk is condensed by `MEETING_MAP_PROMPT`
+(`MEETING_MAP_JSON_SCHEMA` grammar), and the notes merge through
+`MEETING_REDUCE_PROMPT` (`MEETING_REDUCE_JSON_SCHEMA`). A single chunk
+short-circuits straight to Reduce. Audio over 45 s transcribes in 30 s
+windows (2 s overlap) through the additive
+`essencia_whisper_transcribe_chunked` C symbol with cancel/progress
+callbacks; silent windows are skipped, and the previous window's tail
+seeds the next decode. Hard invariants: the user's `[MM:SS]` body markers
+are never overwritten (the transcript travels in its own field), the
+`meeting` tag always survives tag normalization, and a cancelled or failed
+run keeps the full transcript plus markers via the deterministic fallback.
+Map/Reduce calls carry no retry ladder — one failed chunk degrades to a raw
+excerpt instead of doubling decode cost. Cancellation is cooperative: the
+observer is checked before every chunk and LLM call, and Stop lands between
+units, never mid-write.
+
 ## Deterministic fallback (no model needed)
 
 Title from the first non-blank line with reminder prefixes stripped

@@ -208,7 +208,15 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   content; duration/playback live in the inspector, ADR-0024); the
   meta stamp sits at the right of the title row — capture time
   (`HH:mm`) within 24h, else date (`d MMM`), ADR-0023. Tap a card →
-  inspector sheet.
+  inspector sheet. The `Meeting` pill sits inline in the filter row
+  (after the kind pills, before Collections/Trash; mutually exclusive
+  with All/kind/Collections/Trash) and filters the invariant `meeting`
+  tag; its badge carries the workspace-wide `meetingNoteCount` and
+  `meetingsComplete` stops pagination on the store count, never loaded
+  pages. A floating Secondary button (BottomCenter, `xxxl + lg` bottom
+  inset) reads **Open meeting** while a session runs, **Record** when
+  idle — both open the sheet (ADR-0111 Slice 5; the home stays
+  capture-free per ADR-0017).
 - **Search & Ask Vault.** Floating `Search | Ask Vault` segmented capsule
   above the dock; no in-content search field — the dock's search-input mode
   holds the one shared query field (ADR-0016; scaffold-owned, live filtering
@@ -246,7 +254,12 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   sizes in tabular mono). Trash and Pairing stay scaffold-level
   sub-screens opened from the Storage / Sync detail pages; Models is
   embedded inline in the Local Models detail page (ADR-0029). The Sync
-  detail page carries a "Vault key backup" group (ADR-0110 §6.3):
+  detail page's Paired devices group keeps a persistent last-sync
+  readout (Slice 7a/F2): concise summary ("Synced", "Failed · …") in
+  error color while failed, plain after a success, plus a monospace
+  tabular `yyyy-MM-dd HH:mm` stamp; `SyncStateHolder.recordOutcome`
+  feeds manual and silent auto sessions and persists across restarts.
+  The Sync detail page also carries a "Vault key backup" group (ADR-0110 §6.3):
   Export recovery key (passphrase + confirm sheet, live core entropy
   meter, one Execute, SAF `.essencia-key` write), Restore recovery key
   (passphrase sheet, then direct adopt on an empty vault or the
@@ -305,7 +318,13 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   reveals them, system restores them on finish; composer layout
   ignores live bar insets entirely (fixed sm top, IME-only
   bottom) so the hide animation can't resize the fit rect
-  mid-shrink — ADR-0058/0059)
+  mid-shrink — ADR-0058/0059). Voice mode carries a compact
+  **Meeting Mode** pill directly above the dock (idle composer only):
+  tap disarms hold-to-talk, seeds the in-flight recording into
+  `MeetingRecorderService` via `ACTION_START_SEEDED` with zero lost
+  words (the `handedOff` latch protects the seed from dispose/late
+  starts), deletes the temp screenshot, and opens the app's meeting
+  sheet with autostart off (ADR-0111 Slice 6)
   where the captured screen shrinks in (Animatable spring
   from full-coverage scale to its inset fit; the dock glides up
   only once the shrink passes its midpoint, not at t=0, and the
@@ -440,6 +459,29 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   badge is retired — `EssenciaAiBadge` remains for DOWNLOADING/
   EXPORTING only) and the Process button label.
   Don't invent a second detail anatomy.
+- **Meeting recording (ADR-0111 Phase 1 Slice B).** `MeetingRecorderSheet`
+  (bottom sheet from the Library `Meeting` pill or the recording
+  notification): title + mono timer row, live state line (Signal Red
+  dot ONLY while actively recording — never while paused), level meter,
+  Pause/Resume + Add marker (`Secondary` pair), the marker list (tap a
+  row → inline relabel, IME Done commits), Save as the sheet's single
+  `Execute`, Discard `Ghost` behind a confirm sheet whose destructive
+  button arms after a 5-second count. Closing the sheet never stops a
+  live session (foreground service + notification actions keep it);
+  a killed process leaves the draft for the floating orphaned-draft
+  recovery banner (Save repairs the WAV header + sidecar markers,
+  Discard deletes both). The inspector adds tappable `[MM:SS]` marker
+  rows (48dp, TalkBack "Jump to MM:SS") that seek the voice player and
+  a polled stage line (Transcribing/Summarizing/Assembling + counter).
+  Wake locks stay scoped to the active recording only (§1 battery law).
+  Fast entries (ADR-0111 addendum): QS `MeetingTileService` mirrors
+  active/paused state and autostarts once; the 2x2 Meeting widget keeps
+  the Signal Red dot recording-only, a live Chronometer while recording
+  and a frozen `MM:SS Paused` readout while paused, plural-aware marker
+  count, and Highlight/Pause/Stop pills (Stop saves and deletes the
+  draft); every widget color is a resource (ADR-0097). The Essential
+  Key `meeting` gesture drops a highlight marker when a session runs,
+  else launches with the one-shot `EXTRA_MEETING_AUTOSTART`.
 
 ## §3 Anti-patterns (scan every screen; zero hits to ship)
 

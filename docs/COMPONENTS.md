@@ -293,8 +293,89 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   `voice_memo_player` in the inspector, below SUMMARY (ADR-0026):
   grey (`textMuted`) play/pause icon button (`ic_play`/`ic_pause`,
   48dp) flush at the left corner + mono `MM:SS / MM:SS` readout at
-  the right corner, full-width seek bar in desktop geometry
+  the right corner (`H:MM:SS` rollover at one hour — meeting
+  recordings run long), full-width seek bar in desktop geometry
   (yellow passed rail + round yellow handle, ink outline; tap/drag
-  seeks, EOF pauses at the end). No duration/status cue line
-  (ADR-0025). Rendered only when a file resolves locally
+  seeks, EOF pauses at the end). External seek arrives as
+  `seekRequest: Pair<Long, Int>?` — a nonce pair, so a re-tap of the
+  same meeting marker re-seeks (ADR-0111). No duration/status cue
+  line (ADR-0025). Rendered only when a file resolves locally
   (`audio_path`, else the `audio_asset` blob).
+- **Last-sync readout (Slice 7a, F2)** — the Paired devices group on
+  Settings > Sync keeps one persistent last-sync outcome
+  (`SyncStateHolder.recordOutcome`: timestamp + success + concise
+  summary such as "Synced" / "Failed · peer unreachable"). Manual and
+  silent auto-sync sessions record it; the row renders the summary
+  (error color while failed, plain after a success) with a monospace
+  tabular `yyyy-MM-dd HH:mm` stamp. The record persists across process
+  restarts (SharedPreferences); the live listener fires on the main
+  thread only.
+
+## 5. Meeting Mode (`capture/`, ADR-0111 Phase 1 Slice B)
+
+- **`MeetingRecorderSheet` (`capture/MeetingRecorderSheet.kt`)** —
+  bottom sheet for a meeting recording: live `MM:SS`/`H:MM:SS` timer +
+  level meter, Pause/Resume, Add marker, marker list (tap a row to
+  relabel it, IME Done commits), Save as the sheet's single Execute.
+  Discard is a Ghost confirm whose destructive button arms after a
+  5-second count. Recording state lives in `MeetingRecorderService`
+  (user-started foreground mic service, `exported=false`, partial wake
+  lock only while actively recording); the sheet polls elapsed,
+  paused, markers, and AI stage progress.
+- **`StreamingWavWriter` (`capture/StreamingWavWriter.kt`)** —
+  crash-safe WAV writer behind the service: streams PCM to disk with a
+  5 s header-size flush, so a killed process leaves a recoverable draft
+  plus a sidecar; never holds the whole recording in RAM.
+- **`MeetingMarkers` (`capture/MeetingMarkers.kt`)** — pure marker
+  functions shared by the sheet and inspector: `formatMeetingTimestamp`
+  (`MM:SS`, `H:MM:SS` at one hour), `formatMarkerLine`,
+  `formatMarkersBody`, `parseTimestampMarkers`. The marker lines are
+  the user's body block the transcript never overwrites (ADR-0111
+  invariant 1).
+- **`ScaffoldMeetingDraftBanner` (`ScaffoldBanners.kt`)** — floating
+  recovery card for an orphaned meeting draft a killed recording left
+  on disk: **Save** saves each orphaned draft as a capture, **Discard**
+  deletes draft + sidecar.
+- **Fast entry points (ADR-0111 addendum).** Four surfaces start a
+  session without opening the Library: `capture/MeetingTileService.kt`
+  (Quick Settings tile — mirrors active/paused state, tap opens the
+  sheet and autostarts only when no session runs),
+  `widget/MeetingWidget.kt` (2x2 homescreen widget — idle Start
+  pill; live Signal Red dot + Chronometer + marker count + Highlight /
+  Pause / Stop pills while active; every color is a resource, ADR-0097;
+  Stop drives `ACTION_STOP_AND_SAVE`), the Essential Key `meeting`
+  gesture (`CaptureAccessibles.ACTION_MEETING` — highlight marker when
+  a session runs, else launch with `EXTRA_MEETING_AUTOSTART`), and the
+  long-press `meeting` app shortcut (trampoline-routed). The service
+  owns `ACTION_STOP_AND_SAVE` (cold-open core, `saveMeetingNote`,
+  draft + sidecar cleanup, auto-process enqueue) and `ACTION_START_SEEDED`
+  (`StreamingWavWriter.startSeeded`); `EXTRA_HAPTIC` confirms marker
+  taps with one guarded click. `EXTRA_MEETING_AUTOSTART` is consumed
+  once in `EssenciaActivity` so a relaunch never double-starts.
+- **Library Meeting filter (ADR-0111 Slice 5).** The `Meeting` pill is
+  inline in the top filter row (after the kind pills, before
+  Collections/Trash; mutually exclusive with All/kind/Collections/
+  Trash) and matches `note.tags` containing `meeting` case-insensitively
+  (`isMeetingNote`). The badge count is the workspace-wide
+  `processor.meetingNoteCount` (core `meeting_capture_count`, no
+  migration), and `meetingsComplete` stops pagination once the loaded
+  pages match it — never loaded-page counts alone. The empty state reads
+  "No meetings yet" / "Tap Record below to start one."; a floating
+  Secondary `AdwButton` at BottomCenter (bottom inset `xxxl + lg`)
+  reads **Open meeting** while a session is live, **Record** when idle,
+  and both open `MeetingRecorderSheet` (the sheet owns the single
+  Execute budget).
+- **Composer Meeting Mode handoff (ADR-0111 Slice 6).** Voice mode shows
+  a compact **Meeting Mode** pill directly above the dock (only while
+  the composer is idle). Tap: disarm hold-to-talk, latch `handedOff`
+  (VoiceComposer dispose and late starts honor it, so the seed is never
+  deleted mid-copy), stop the recorder under `NonCancellable` IO, seed
+  the finalized WAV via `ACTION_START_SEEDED` +
+  `EXTRA_SEED_WAV_PATH` (zero lost words; a dispatch failure deletes
+  the seed so no unsubmitted WAV survives), delete the temp screenshot
+  when present, then open `EssenciaActivity` with `MODE_MEETING`
+  (autostart off — the service session is already live) and finish.
+- **Inspector marker jump rows (`library/CaptureInspector.kt`)** —
+  tappable `[MM:SS]` rows render only for a `meeting`-tagged capture
+  with parsed marker lines and locally playable audio (`inspectorShowsMarkers`);
+  a tap seeks the voice player through the `seekRequest` nonce.

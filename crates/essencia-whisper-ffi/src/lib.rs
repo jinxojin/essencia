@@ -17,11 +17,29 @@
 //! - `essencia_whisper_transcribe_with_prompt(model_path, wav_path,
 //!   threads, initial_prompt)` — same contract with an optional
 //!   NUL-terminated OCR-seeded prompt (nullable; vision-first hand-off).
+//! - `essencia_whisper_transcribe_chunked(model_path, wav_path, threads,
+//!   initial_prompt, cancel_cb, progress_cb, user_data)` — Meeting Mode
+//!   (ADR-0111 Phase 1): decodes in 30 s windows with a 2 s overlap,
+//!   skipping silent windows; `cancel_cb` returning true stops the run
+//!   (null result, never an error string), `progress_cb` reports windows
+//!   finished. Additive: bridges without it keep the legacy symbols.
 //! - `essencia_whisper_free_string(ptr)` frees a returned string.
 
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+
+/// Meeting Mode cancel hook: called before every decode window with the
+/// caller's `user_data`; returning true stops the run (the call then
+/// returns null, exactly like any other failure — the bridge knows it
+/// asked for the stop and reports cancellation itself).
+pub type CancelFn = Option<unsafe extern "C" fn(user_data: *mut std::ffi::c_void) -> bool>;
+
+/// Meeting Mode progress hook: called after every decoded window (silent
+/// windows included — they cost a window too) with `(user_data, completed,
+/// total)`. `total` is the estimated window count from the WAV header.
+pub type ProgressFn =
+    Option<unsafe extern "C" fn(user_data: *mut std::ffi::c_void, completed: u64, total: u64)>;
 
 /// ABI version of this facade (bump on signature changes).
 #[unsafe(no_mangle)]
@@ -94,6 +112,64 @@ fn transcribe_impl(
             &wav,
             threads,
             initial_prompt.as_deref(),
+        )
+        .ok()?;
+        CString::new(text).ok()
+    });
+    match catch_unwind(run) {
+        Ok(Some(text)) => text.into_raw(),
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// Meeting Mode (ADR-0111 Phase 1) chunked transcription: decodes the WAV
+/// in 30 s windows (2 s overlap), skips silent windows, checks `cancel_cb`
+/// before every window, and reports `(completed, total)` windows through
+/// `progress_cb`. Same return contract as the legacy symbols: an owned C
+/// string the caller frees with `essencia_whisper_free_string`, or null on
+/// failure *or* cancellation (the caller asked for the stop, so it reports
+/// cancellation itself). Additive symbol: bridges without it keep working
+/// through the legacy entries. Never panics across the boundary.
+///
+/// # Safety
+/// `model_path`, `wav_path`, and `initial_prompt` must be null or point to
+/// NUL-terminated C strings valid for the duration of the call. `cancel_cb`
+/// and `progress_cb` (when not null) must be plain C function pointers safe
+/// to call on this thread; `user_data` must outlive the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn essencia_whisper_transcribe_chunked(
+    model_path: *const c_char,
+    wav_path: *const c_char,
+    threads: u32,
+    initial_prompt: *const c_char,
+    cancel_cb: CancelFn,
+    progress_cb: ProgressFn,
+    user_data: *mut std::ffi::c_void,
+) -> *mut c_char {
+    let run = AssertUnwindSafe(|| {
+        let model = c_str_to_string(model_path)?;
+        let wav = c_str_to_string(wav_path)?;
+        if model.is_empty() || wav.is_empty() {
+            return None;
+        }
+        let text = essencia_inference::native_whisper::transcribe_wav_chunked(
+            &model,
+            &wav,
+            threads,
+            c_str_to_string(initial_prompt).as_deref(),
+            // SAFETY: `cancel_cb`/`user_data` are valid for the call per
+            // the contract above; the closure only borrows them here.
+            &|| match cancel_cb {
+                Some(cb) => unsafe { cb(user_data) },
+                None => false,
+            },
+            // SAFETY: same contract for `progress_cb`.
+            Some(&mut |completed: u64, total: u64| {
+                if let Some(cb) = progress_cb {
+                    // SAFETY: plain C callback, valid for the call.
+                    unsafe { cb(user_data, completed, total) };
+                }
+            }),
         )
         .ok()?;
         CString::new(text).ok()
@@ -179,6 +255,32 @@ mod tests {
                 empty.as_ptr(),
                 4,
                 empty.as_ptr(),
+            )
+        };
+        assert!(result.is_null(), "empty paths must fail cleanly");
+        // Chunked Meeting Mode entry: null paths fail cleanly, and a null
+        // cancel/progress pair behaves like the legacy symbols.
+        let result = unsafe {
+            essencia_whisper_transcribe_chunked(
+                std::ptr::null(),
+                std::ptr::null(),
+                4,
+                std::ptr::null(),
+                None,
+                None,
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(result.is_null());
+        let result = unsafe {
+            essencia_whisper_transcribe_chunked(
+                empty.as_ptr(),
+                empty.as_ptr(),
+                4,
+                empty.as_ptr(),
+                None,
+                None,
+                std::ptr::null_mut(),
             )
         };
         assert!(result.is_null(), "empty paths must fail cleanly");

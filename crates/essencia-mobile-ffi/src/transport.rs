@@ -629,6 +629,29 @@ fn guard_engine_call<T>(work: impl FnOnce() -> Result<T, CoreError>) -> Result<T
     })?
 }
 
+/// Shell-side pipeline observer (ADR-0111 Phase 1): writes stage progress
+/// into the process-scoped slot the shell polls, and reads the run's cancel
+/// token so Stop lands between chunks. Counts and stage labels only.
+struct ShellObserver<'a> {
+    capture_id: String,
+    cancelled: &'a dyn Fn() -> bool,
+}
+
+impl essencia_inference::PipelineObserver for ShellObserver<'_> {
+    fn on_progress(&mut self, stage: &'static str, completed: u64, total: u64) {
+        crate::inference::set_processing_progress(crate::inference::ProcessingProgressFfi {
+            capture_id: self.capture_id.clone(),
+            stage: stage.to_owned(),
+            completed,
+            total,
+        });
+    }
+
+    fn is_cancelled(&self) -> bool {
+        (self.cancelled)()
+    }
+}
+
 impl TransportHandle {
     /// Shared body of `process_and_apply_capture`: takes the resolved
     /// backend so unit tests can inject a fake vision gate without
@@ -674,6 +697,14 @@ impl TransportHandle {
                 })
             });
 
+        // Meeting Mode (ADR-0111 Phase 1): the `meeting` tag routes the
+        // transcript through Map-Reduce; the context window sizes the
+        // Map chunks. Progress is polled from the slot the observer fills;
+        // the guard clears it even when this run fails or panics.
+        let is_meeting = capture
+            .tags
+            .iter()
+            .any(|tag| tag.eq_ignore_ascii_case(essencia_inference::MEETING_TAG));
         let input = essencia_inference::CapturePipelineInput {
             capture_id: entity.to_string(),
             text: capture.body.clone(),
@@ -682,11 +713,19 @@ impl TransportHandle {
             extra_instructions: engine_config.extra_instructions.clone(),
             temperature: engine_config.temperature,
             enable_reasoning: engine_config.enable_reasoning,
+            is_meeting,
+            context_window_tokens: engine_config.n_ctx,
         };
-        let out = essencia_inference::process_capture(
+        let _progress_guard = crate::inference::ProcessingProgressGuard;
+        let mut observer = ShellObserver {
+            capture_id: entity.to_string(),
+            cancelled,
+        };
+        let out = essencia_inference::process_capture_with_hooks(
             &input,
             &mut *backend,
             essencia_inference::datetime::now_local(),
+            &mut observer,
         );
 
         // Non-destructive auto-discard (2026-12-18): the pipeline only
@@ -725,6 +764,18 @@ impl TransportHandle {
                 updated.body = out.body.clone();
                 if !out.tags.is_empty() {
                     updated.tags = out.tags.clone();
+                }
+                // Meeting Mode invariant (ADR-0111 §3): the `meeting` tag
+                // always survives, even if a future tag path drops it.
+                if is_meeting
+                    && !updated
+                        .tags
+                        .iter()
+                        .any(|tag| tag.eq_ignore_ascii_case(essencia_inference::MEETING_TAG))
+                {
+                    updated
+                        .tags
+                        .insert(0, essencia_inference::MEETING_TAG.to_owned());
                 }
                 if discard_image {
                     updated.image_asset = None;

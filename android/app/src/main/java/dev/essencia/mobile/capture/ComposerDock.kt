@@ -200,6 +200,12 @@ internal fun VoiceComposer(
     // state; a latched "switchingToText" stayed true on re-entry and
     // left the composer stuck with every button disabled.
     isActiveSlot: () -> Boolean,
+    // Meeting-mode handoff in flight (ADR-0111 fast entry): the parent
+    // owns the flag so this slot never deletes the recorded WAV out
+    // from under MeetingRecorderService (zero lost words) and a late
+    // background start landing after the handoff undoes itself instead
+    // of recording live over the meeting session.
+    handedOff: () -> Boolean = { false },
     onSave: (File, Long, (Boolean) -> Unit) -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -236,6 +242,9 @@ internal fun VoiceComposer(
     // dismisses — the pre-ADR-0065 failure behavior, unchanged).
     fun submitRecording() {
         if (submitted || saving) return
+        // A meeting handoff owns the WAV now (Slice 6): the send button
+        // can never submit the seed a second time as a normal capture.
+        if (handedOff()) return
         val file = recordingFile ?: return
         if (!recording) return
         submitted = true
@@ -296,9 +305,12 @@ internal fun VoiceComposer(
     // Background-start landing (see startRecording): if the composer
     // already disposed or left the active slot, this start won the race
     // against the stop — undo it (stop + delete) and reset local meter
-    // state instead of recording live over the next mode.
+    // state instead of recording live over the next mode. A meeting
+    // handoff in flight ([handedOff]) lands here too: the seed was
+    // already handed to MeetingRecorderService, so a late start must
+    // undo itself, never record a second live stream over it.
     fun handleStarted(file: File) {
-        if (disposed.get() || !isActiveSlot()) {
+        if (disposed.get() || !isActiveSlot() || handedOff()) {
             recording = false
             recordingFile = null
             elapsedMs = 0L
@@ -331,6 +343,10 @@ internal fun VoiceComposer(
     // recording or fail silently. The discard also resets the meter
     // readouts so the next recording starts from a clean state.
     fun discardRecordingForModeSwitch() {
+        // A meeting handoff owns the WAV now (Slice 6): the mode switch
+        // must never delete the seed the service is about to copy, nor
+        // re-arm the mic over the meeting session.
+        if (handedOff()) return
         val discardFile = recordingFile
         val wasSaved = saveSucceeded
         recordingFile = null
@@ -408,7 +424,10 @@ internal fun VoiceComposer(
         onDispose {
             disposed.set(true)
             val discardFile = recordingFile
-            val wasSaved = saveSucceeded
+            // A meeting handoff consumed the WAV as its seed: the
+            // service deletes it once the copy lands (zero lost
+            // words), so dispose must never delete it first.
+            val wasSaved = saveSucceeded || handedOff()
             Thread {
                 runCatching { recorder.stop() }
                 deleteUnsubmittedRecording(discardFile, wasSaved)
@@ -490,7 +509,7 @@ internal fun VoiceComposer(
             // entries submit through the same path on key-lift
             // (ADR-0065) — the button stays as the fallback.
             ComposerSendButton(
-                enabled = recording && !saving && isActiveSlot(),
+                enabled = recording && !saving && isActiveSlot() && !handedOff(),
                 // Arrow snaps to the checkmark the moment the save is
                 // committed (2026-12-24 micro-interactions handout).
                 submitted = submitted || saving,

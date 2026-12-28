@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,6 +61,10 @@ import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaTextField
+import dev.essencia.mobile.capture.MeetingMarker
+import dev.essencia.mobile.capture.formatMeetingTimestamp
+import dev.essencia.mobile.capture.parseTimestampMarkers
+import dev.essencia.mobile.home.ProcessingStage
 import dev.essencia.mobile.home.taskDueLabel
 import dev.essencia.mobile.home.taskIsOverdue
 import dev.essencia.mobile.theme.EssenciaIcons
@@ -115,6 +120,37 @@ internal fun inspectorNeedsProcess(aiStatus: String, processing: Boolean): Boole
  */
 internal fun inspectorShowsRestorePill(aiDiscarded: Boolean, blobFile: File?): Boolean =
     aiDiscarded && blobFile != null
+
+/**
+ * Marker-row visibility (ADR-0111 Phase 1): tappable `[MM:SS]` rows
+ * render only for a meeting capture (the invariant `meeting` tag) whose
+ * body carries parsed marker lines AND whose audio is locally playable
+ * (a marker with no player to jump it would be a dead affordance).
+ */
+internal fun inspectorShowsMarkers(
+    tags: List<String>,
+    body: String,
+    hasPlayableAudio: Boolean,
+): Boolean =
+    hasPlayableAudio &&
+        tags.contains("meeting") &&
+        parseTimestampMarkers(body).isNotEmpty()
+
+/**
+ * Stage line for the inspector (ADR-0111 Phase 1): the stage label and
+ * window counter rendered while a long map/reduce run is in flight.
+ * Counts and stage labels only — never transcript content. A missing
+ * counter (total 0) degrades to the bare label.
+ */
+internal fun inspectorStageLine(stage: ProcessingStage): String {
+    val base = when (stage.stage) {
+        "transcribe" -> "Transcribing"
+        "map" -> "Summarizing sections"
+        "reduce" -> "Assembling summary"
+        else -> stage.stage.replaceFirstChar { it.uppercase() }
+    }
+    return if (stage.total > 0) "$base ${stage.completed}/${stage.total}" else base
+}
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CaptureInspectorSheet(
@@ -123,6 +159,9 @@ fun CaptureInspectorSheet(
     processEnabled: Boolean,
     imageFile: File?,
     audioFile: File?,
+    // Live processing stage (ADR-0111 Phase 1): polled by the scaffold
+    // while this capture runs; null between runs hides the row.
+    processingStage: ProcessingStage? = null,
     // Non-destructive auto-discard (2026-12-18): the preserved blob
     // of an AI-hidden screenshot (null = nothing hidden/available)
     // and the one-tap restore action (null disables the pill, e.g.
@@ -202,6 +241,20 @@ fun CaptureInspectorSheet(
     var showShare by remember(note.id) { mutableStateOf(false) }
     // Linked task whose due-date/time editor sheet is open (null = closed).
     var dueEditTask by remember(note.id) { mutableStateOf<TaskFfi?>(null) }
+    // Meeting marker seek (ADR-0111 Phase 1): tapping a `[MM:SS]` row
+    // seeks the voice player; the nonce changes on every tap so a
+    // re-tap of the same marker re-seeks.
+    var seekRequest by remember(note.id) { mutableStateOf<Pair<Long, Int>?>(null) }
+    var seekNonce by remember(note.id) { mutableIntStateOf(0) }
+    // Marker rows only for meeting captures whose body carries parsed
+    // `[MM:SS] label` lines (the invariant marker block, §5 ADR-0111).
+    val meetingMarkers = remember(note.id, note.body) {
+        if (inspectorShowsMarkers(note.tags, note.body, audioFile != null)) {
+            parseTimestampMarkers(note.body)
+        } else {
+            emptyList()
+        }
+    }
 
     EssenciaModalSheet(onDismiss = onClose) {
         // No inner padding: EssenciaModalSheet already insets content
@@ -285,7 +338,25 @@ fun CaptureInspectorSheet(
                 VoiceMemoPlayer(
                     file = audioFile,
                     fallbackDurationLabel = note.audioDuration,
+                    seekRequest = seekRequest,
                 )
+            }
+            // Meeting highlight markers (ADR-0111 Phase 1): tappable
+            // `[MM:SS] label` rows that jump the player to the timestamp.
+            if (meetingMarkers.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                AdwBoxedList {
+                    meetingMarkers.forEachIndexed { index, marker ->
+                        if (index > 0) EssenciaDivider()
+                        MeetingMarkerRow(
+                            marker = marker,
+                            onJump = {
+                                seekNonce++
+                                seekRequest = marker.timestampMs to seekNonce
+                            },
+                        )
+                    }
+                }
             }
             val transcript = note.transcript?.takeIf { it.isNotBlank() }
             // Notes + transcript, not transcript-only (2026-12-23
@@ -676,6 +747,19 @@ fun CaptureInspectorSheet(
             if (!editing && !trashed &&
                 inspectorNeedsProcess(note.aiStatus, processing || queued)
             ) {
+                // Live stage row (ADR-0111 Phase 1): stage label + window
+                // counter while this capture runs; hidden between runs.
+                val stage = processingStage
+                if (processing && stage != null) {
+                    Text(
+                        text = inspectorStageLine(stage),
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.caption,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                }
                 val stop = stopProcessing
                 AdwButton(
                     label = when {
@@ -902,6 +986,55 @@ fun CaptureInspectorSheet(
         }
         if (showImageViewer) {
             CaptureImageViewer(imageFile) { showImageViewer = false }
+        }
+    }
+}
+
+/**
+ * One meeting highlight-marker row (ADR-0111 Phase 1): a tappable
+ * `[MM:SS] label` line that jumps the voice player to the timestamp.
+ * 48dp minimum height, TalkBack reads "Jump to MM:SS" (plus the label
+ * when present); the mono timestamp keeps the tnum grid.
+ */
+@Composable
+private fun MeetingMarkerRow(
+    marker: MeetingMarker,
+    onJump: () -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    val stamp = formatMeetingTimestamp(marker.timestampMs)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .semantics {
+                contentDescription = if (marker.label.isBlank()) {
+                    "Jump to $stamp"
+                } else {
+                    "Jump to $stamp, ${marker.label}"
+                }
+            }
+            .clickable { onJump() }
+            .padding(horizontal = ADW_ROW_PAD_H, vertical = ADW_ROW_PAD_V),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+    ) {
+        Text(
+            text = "[$stamp]",
+            color = colors.textPrimary,
+            fontSize = EssenciaTypeSizes.body,
+            fontFamily = FontFamily.Monospace,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
+        if (marker.label.isNotBlank()) {
+            Text(
+                text = marker.label,
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.body,
+                modifier = Modifier.weight(1f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

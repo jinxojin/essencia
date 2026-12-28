@@ -27,11 +27,19 @@ use crate::extraction::{
     ExtractedTaskCandidate, InferenceError, LlmExtraction, NO_SPEECH_TITLE, ScreenType, VisionGate,
     parse_llm_json, parse_vision_gate_json, salvage_truncated_vision_gate,
 };
+use crate::meeting::{
+    MEETING_SINGLE_PASS_CHARS, MEETING_TAG, MeetingMapNotes, MeetingReduceNotes,
+    assemble_meeting_highlights, assemble_meeting_summary, chunk_excerpt_fallback,
+    dedupe_task_candidates, map_chunk_char_budget, meeting_tags, merge_map_notes,
+    parse_meeting_map_notes, parse_meeting_reduce_notes, split_transcript_chunks,
+    user_body_markers,
+};
 pub use crate::postprocess::{collapse_repeated_list_tasks, normalize_extraction_tags};
 use crate::postprocess::{sanitize_due_text, strip_narrator_prefix};
 use crate::prompt::{
-    EXTRACTION_TEMPERATURE, ExtractionRequest, VISION_GATE_PROMPT, VISION_GATE_USER_PROMPT,
-    attempt_ladder, system_prompt_with_extra_instructions,
+    EXTRACTION_TEMPERATURE, ExtractionRequest, MEETING_MAP_PROMPT, MEETING_REDUCE_PROMPT,
+    VISION_GATE_PROMPT, VISION_GATE_USER_PROMPT, attempt_ladder,
+    system_prompt_with_extra_instructions,
 };
 
 /// AI status label set while a capture is being processed.
@@ -197,6 +205,49 @@ pub struct CapturePipelineInput {
     /// Whether the native prompt leaves the thinking block open
     /// (ADR-0098 reasoning toggle; always false for Lite).
     pub enable_reasoning: bool,
+    /// Meeting Mode (ADR-0111 Phase 1): the capture is a long recording,
+    /// so the transcript goes through Map-Reduce instead of one Stage 2
+    /// pass. Set by the shell from the `meeting` tag.
+    pub is_meeting: bool,
+    /// Engine context window in tokens, used to size Map chunks
+    /// (`0` = engine default, treated as the smallest supported window).
+    pub context_window_tokens: u32,
+}
+
+/// Live progress of one pipeline run, polled by the shell while a long
+/// Meeting Mode map/reduce is decoding (ADR-0111 Phase 1). Counts and
+/// stage labels only — never transcripts or user content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PipelineProgress {
+    /// `transcribe` / `map` / `reduce`.
+    pub stage: &'static str,
+    /// Units finished so far.
+    pub completed: u64,
+    /// Total units for the stage.
+    pub total: u64,
+}
+
+/// Cancellation and progress viewpoint handed to [`process_capture_with_hooks`].
+/// The shell implements it over its cancel token and progress slot; the
+/// pipeline checks [`PipelineObserver::is_cancelled`] before every chunk
+/// and LLM call so Stop lands between units, never mid-write.
+pub trait PipelineObserver {
+    /// Report stage progress.
+    fn on_progress(&mut self, stage: &'static str, completed: u64, total: u64);
+    /// `true` once the user stopped this run.
+    fn is_cancelled(&self) -> bool;
+}
+
+/// No-op observer: never cancels, records nothing. Used by the plain
+/// [`process_capture`] wrapper so existing callers keep their behaviour.
+#[derive(Debug, Default)]
+pub struct NoopObserver;
+
+impl PipelineObserver for NoopObserver {
+    fn on_progress(&mut self, _stage: &'static str, _completed: u64, _total: u64) {}
+    fn is_cancelled(&self) -> bool {
+        false
+    }
 }
 
 /// A task extracted by the pipeline, due resolved against the clock.
@@ -254,6 +305,20 @@ pub trait InferenceBackend {
         wav_path: &str,
         initial_prompt: Option<&str>,
     ) -> Result<String, InferenceError>;
+
+    /// Transcribe with cancellation and progress hooks (ADR-0111 Phase 1).
+    /// Backends that stream audio in windows check [`PipelineObserver::is_cancelled`]
+    /// between windows and report progress; the default simply forwards to
+    /// [`Self::transcribe`], so every existing backend stays valid unchanged.
+    fn transcribe_with_hooks(
+        &mut self,
+        wav_path: &str,
+        initial_prompt: Option<&str>,
+        observer: &mut dyn PipelineObserver,
+    ) -> Result<String, InferenceError> {
+        let _ = observer;
+        self.transcribe(wav_path, initial_prompt)
+    }
 }
 
 /// Honest placeholder for when no native engine is compiled or no
@@ -345,10 +410,28 @@ fn whisper_ocr_hint(ocr_text: &str) -> Option<String> {
 /// transcribe → pre-LLM non-speech gate (no image) → user-intent override
 /// → Stage 2 Prompt v8b text pass → deterministic post-processing),
 /// mirroring desktop `LocalAiProcessor`.
+///
+/// Thin wrapper over [`process_capture_with_hooks`] with a no-op observer:
+/// no cancellation checks, no progress reporting.
 pub fn process_capture(
     input: &CapturePipelineInput,
     backend: &mut dyn InferenceBackend,
     now: NaiveDateTime,
+) -> CapturePipelineOutput {
+    let mut observer = NoopObserver;
+    process_capture_with_hooks(input, backend, now, &mut observer)
+}
+
+/// [`process_capture`] plus cooperative cancellation and progress
+/// reporting (ADR-0111 Phase 1). The observer is consulted before every
+/// chunk and LLM call, and Meeting Mode Map-Reduce runs whenever
+/// [`CapturePipelineInput::is_meeting`] is set or the transcript outgrows
+/// [`MEETING_SINGLE_PASS_CHARS`].
+pub fn process_capture_with_hooks(
+    input: &CapturePipelineInput,
+    backend: &mut dyn InferenceBackend,
+    now: NaiveDateTime,
+    observer: &mut dyn PipelineObserver,
 ) -> CapturePipelineOutput {
     let mode = CaptureMode::from_input(
         !input.text.trim().is_empty(),
@@ -401,13 +484,36 @@ pub fn process_capture(
         ocr_seeded_whisper: input.audio_path.is_some() && whisper_hint.is_some(),
         stage2_attempts: 0,
     });
+    observer.on_progress("transcribe", 0, 1);
     let transcript = input
         .audio_path
         .as_deref()
-        .and_then(|path| backend.transcribe(path, whisper_hint.as_deref()).ok())
+        .and_then(|path| {
+            backend
+                .transcribe_with_hooks(path, whisper_hint.as_deref(), observer)
+                .ok()
+        })
         .map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty());
+    observer.on_progress("transcribe", 1, 1);
     let utterance = utterance_text(&input.text, transcript.as_deref());
+
+    // Meeting Mode (ADR-0111 Phase 1): a long recording cannot fit one
+    // Stage 2 prompt, so Map-Reduce it. The user's body markers stay
+    // untouched and the full transcript travels in its own field.
+    let meeting = input.is_meeting
+        || transcript
+            .as_deref()
+            .is_some_and(|text| text.chars().count() > MEETING_SINGLE_PASS_CHARS);
+    if meeting {
+        if let Some(out) = run_meeting_map_reduce(input, backend, transcript.clone(), observer, now)
+        {
+            return out;
+        }
+        // Cancelled or every stage failed: keep the honest deterministic
+        // result rather than dropping the transcript or the markers.
+        return meeting_fallback(input, transcript, now);
+    }
     // Stage 2 utterance sanitization: with an image attached, a bracket-only
     // audio transcript ("[BLANK_AUDIO]") carries no spoken words, so hand
     // Stage 2 an empty utterance — for the discarded-image empty-utterance
@@ -508,6 +614,268 @@ pub fn process_capture(
             }
             out
         }
+    }
+}
+
+/// Per-stage generation caps for Meeting Mode (ADR-0111): Map notes are
+/// compact per-chunk summaries and Reduce merges them into one record —
+/// neither needs the full Stage 2 budget, and a tight cap keeps one
+/// verbose reply from stalling a run that has many calls.
+const MEETING_MAP_MAX_TOKENS: u32 = 384;
+const MEETING_REDUCE_MAX_TOKENS: u32 = 768;
+
+/// One Meeting Mode extraction call (Map or Reduce): a single grammar-
+/// enforced attempt with no retry ladder — a meeting has many chunks, so a
+/// failed chunk degrades to an excerpt instead of doubling cost.
+/// `max_tokens_cap` is the per-stage generation ceiling (applied as
+/// `min(configured max_tokens, cap)`).
+fn run_meeting_stage(
+    backend: &mut dyn InferenceBackend,
+    system_prompt: &str,
+    user_text: &str,
+    temperature: f32,
+    enable_reasoning: bool,
+    max_tokens_cap: Option<u32>,
+) -> Result<String, InferenceError> {
+    backend.extract(&ExtractionRequest {
+        system_prompt: system_prompt.to_owned(),
+        user_text: user_text.to_owned(),
+        image_path: None,
+        extended: false,
+        temperature,
+        enable_reasoning,
+        // Grammar on: a meeting runs many of these and a malformed JSON
+        // reply costs a whole chunk's worth of decode.
+        enforce_grammar: true,
+        max_tokens_cap,
+    })
+}
+
+/// Meeting Mode Map-Reduce (ADR-0111 Phase 1). Returns `None` when the run
+/// was cancelled or no stage produced usable output, so the caller can fall
+/// back honestly instead of dropping the transcript.
+fn run_meeting_map_reduce(
+    input: &CapturePipelineInput,
+    backend: &mut dyn InferenceBackend,
+    transcript: Option<String>,
+    observer: &mut dyn PipelineObserver,
+    now: NaiveDateTime,
+) -> Option<CapturePipelineOutput> {
+    let transcript = transcript?;
+    if observer.is_cancelled() {
+        return None;
+    }
+    let temperature = if input.temperature.is_finite() {
+        input.temperature.clamp(0.0, 1.0)
+    } else {
+        EXTRACTION_TEMPERATURE
+    };
+    let budget = map_chunk_char_budget(input.context_window_tokens);
+    let chunks = split_transcript_chunks(&transcript, budget);
+    if chunks.is_empty() {
+        return None;
+    }
+    let markers = user_body_markers(&input.text);
+
+    // Map: one condensed note per chunk. A single chunk short-circuits
+    // straight to Reduce — summarizing a chunk that already fits is waste.
+    let mut notes: Vec<MeetingMapNotes> = Vec::new();
+    if chunks.len() > 1 {
+        for (index, chunk) in chunks.iter().enumerate() {
+            if observer.is_cancelled() {
+                return None;
+            }
+            observer.on_progress(
+                "map",
+                u64::try_from(index).unwrap_or(0),
+                chunks.len() as u64,
+            );
+            let reply = run_meeting_stage(
+                backend,
+                MEETING_MAP_PROMPT,
+                chunk,
+                temperature,
+                input.enable_reasoning,
+                Some(MEETING_MAP_MAX_TOKENS),
+            );
+            notes.push(match reply {
+                Ok(raw) => {
+                    parse_meeting_map_notes(&raw).unwrap_or_else(|_| chunk_excerpt_fallback(chunk))
+                }
+                // An unreadable chunk keeps its own text as the note.
+                Err(_) => chunk_excerpt_fallback(chunk),
+            });
+        }
+    }
+    observer.on_progress("map", chunks.len() as u64, chunks.len() as u64);
+
+    // Reduce: merge the notes (or the single chunk itself) into one record.
+    if observer.is_cancelled() {
+        return None;
+    }
+    observer.on_progress("reduce", 0, 1);
+    let merged = merge_map_notes(&notes);
+    let reduce_source = if chunks.len() == 1 {
+        chunks[0].clone()
+    } else {
+        merged.overview.clone()
+    };
+    let user_text = meeting_reduce_user_text(&markers, &reduce_source, &merged);
+    let raw = run_meeting_stage(
+        backend,
+        MEETING_REDUCE_PROMPT,
+        &user_text,
+        temperature,
+        input.enable_reasoning,
+        Some(MEETING_REDUCE_MAX_TOKENS),
+    )
+    .ok()?;
+    // Reduce is the one call whose parse failure sinks the whole run (Map
+    // chunks degrade to excerpts individually), so it earns exactly one
+    // grammar-enforced retry before the honest fallback.
+    let mut reduce = parse_meeting_reduce_notes(&raw);
+    if reduce.is_err() && !observer.is_cancelled() {
+        reduce = run_meeting_stage(
+            backend,
+            MEETING_REDUCE_PROMPT,
+            &user_text,
+            temperature,
+            input.enable_reasoning,
+            Some(MEETING_REDUCE_MAX_TOKENS),
+        )
+        .and_then(|raw| parse_meeting_reduce_notes(&raw));
+    }
+    let reduce = reduce.ok()?;
+    observer.on_progress("reduce", 1, 1);
+
+    let title = if reduce.title.trim().is_empty() {
+        fallback_title(&transcript)
+    } else {
+        strip_narrator_prefix(reduce.title.trim())
+    };
+    let highlights = assemble_meeting_highlights(&markers, &reduce.highlights);
+    let summary = assemble_meeting_summary(
+        &reduce.overview,
+        &reduce.key_decisions,
+        &reduce.open_items,
+        &highlights,
+    );
+    let summary = if summary.trim().is_empty() {
+        title.clone()
+    } else {
+        ensure_trailing_period(&summary)
+    };
+    let tasks = tasks_from_candidates(&dedupe_task_candidates(&reduce.tasks), now);
+    Some(CapturePipelineOutput {
+        capture_id: input.capture_id.clone(),
+        title,
+        summary,
+        // Markers only: the transcript never overwrites the user's body.
+        body: input.text.trim().to_owned(),
+        transcript: Some(transcript),
+        image_path: input.image_path.clone(),
+        ai_status: AI_STATUS_COMPLETED.to_owned(),
+        ai_discarded_image: false,
+        tags: meeting_tags(&reduce.tags),
+        extracted_tasks: tasks,
+        mode: CaptureMode::VoiceOnly,
+    })
+}
+
+/// Reduce prompt body: the user's own markers first (they outrank anything
+/// the model extracted), then the chunk notes to merge.
+fn meeting_reduce_user_text(
+    markers: &[String],
+    source: &str,
+    merged: &MeetingReduceNotes,
+) -> String {
+    let mut out = String::new();
+    if !markers.is_empty() {
+        out.push_str("User markers:\n");
+        for marker in markers {
+            out.push_str("- ");
+            out.push_str(marker);
+            out.push('\n');
+        }
+    }
+    out.push_str("Notes:\n");
+    if merged.key_decisions.is_empty() && merged.open_items.is_empty() && merged.tasks.is_empty() {
+        // Single-chunk short-circuit: hand the raw transcript over.
+        out.push_str(source.trim());
+    } else {
+        if !source.trim().is_empty() {
+            out.push_str(source.trim());
+            out.push('\n');
+        }
+        if !merged.key_decisions.is_empty() {
+            out.push_str("Decisions: ");
+            out.push_str(&merged.key_decisions.join("; "));
+            out.push('\n');
+        }
+        if !merged.open_items.is_empty() {
+            out.push_str("Open items: ");
+            out.push_str(&merged.open_items.join("; "));
+            out.push('\n');
+        }
+        if !merged.tasks.is_empty() {
+            let titles: Vec<&str> = merged
+                .tasks
+                .iter()
+                .map(|task| task.title.as_str())
+                .collect();
+            out.push_str("Tasks: ");
+            out.push_str(&titles.join("; "));
+        }
+    }
+    out
+}
+
+/// Honest Meeting Mode result when Map-Reduce was cancelled or produced
+/// nothing usable: the full transcript and the user's markers are kept, and
+/// the `meeting` tag is applied. Never fabricated model output. The title
+/// derives from the user's first marker when present, else the first
+/// transcript sentence — a transcript-backed fallback is never titled the
+/// empty-utterance voice label.
+fn meeting_fallback(
+    input: &CapturePipelineInput,
+    transcript: Option<String>,
+    now: NaiveDateTime,
+) -> CapturePipelineOutput {
+    let markers = user_body_markers(&input.text);
+    let utterance = markers.first().map_or_else(
+        || {
+            transcript
+                .as_deref()
+                .map(first_transcript_sentence)
+                .unwrap_or_default()
+        },
+        String::clone,
+    );
+    let mut out = fallback_output(input, &utterance, transcript, now, CaptureMode::VoiceOnly);
+    // Markers only: the fallback never pastes the transcript over the
+    // user's body either — it travels in `transcript`.
+    out.body = input.text.trim().to_owned();
+    out.tags = vec![MEETING_TAG.to_owned()];
+    out
+}
+
+/// First sentence of a transcript (up to the first terminator), so the
+/// fallback title stays a short label. Non-empty input stays non-empty:
+/// a transcript with no terminator contributes its whole trimmed text.
+fn first_transcript_sentence(transcript: &str) -> String {
+    let text = transcript.trim();
+    if text.is_empty() {
+        return String::new();
+    }
+    let sentence = match text.find(['.', '!', '?', '\n']) {
+        Some(end) if end > 0 => &text[..end],
+        _ => text,
+    };
+    let sentence = sentence.trim();
+    if sentence.is_empty() {
+        text.to_owned()
+    } else {
+        sentence.to_owned()
     }
 }
 
@@ -928,7 +1296,7 @@ pub fn ensure_trailing_period(text: &str) -> String {
 /// True when a task title is pure capture bookkeeping ("Save this …",
 /// "Keep this …", "Bookmark this …", "Check this out") with no separate
 /// action clause, so it should not become an extracted task.
-fn is_capture_meta_task(title: &str) -> bool {
+pub(crate) fn is_capture_meta_task(title: &str) -> bool {
     let lower = title.trim().to_lowercase();
     let meta = [
         "save this ",

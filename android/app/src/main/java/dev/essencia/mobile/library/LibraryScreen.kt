@@ -60,6 +60,7 @@ import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.components.rememberScrollCollapseState
+import dev.essencia.mobile.capture.MeetingRecorderService
 import dev.essencia.mobile.home.CaptureProcessor
 import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -107,6 +108,9 @@ fun LibraryScreen(
     // supplies the core-rendered Markdown (the IO hop lives in the
     // sheet's preview producer, mirroring the capture share sheet).
     onShareCollectionMarkdown: (CollectionFfi) -> String? = { null },
+    // Meeting entry (ADR-0111 Phase 1 Slice B): the secondary in-app
+    // recording surface — opens the scaffold's MeetingRecorderSheet.
+    onOpenMeeting: () -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -119,6 +123,13 @@ fun LibraryScreen(
     // Trash pill (2026-12-14): shows trashed captures in the same
     // grid; restore/delete-forever stays in Settings > Storage > Trash.
     var showTrash by remember { mutableStateOf(false) }
+    // Meeting filter (ADR-0111 Slice 5): an inline pill in the top
+    // filter row, mutually exclusive with All/kind/Collections/Trash.
+    // Matches the invariant `meeting` tag (ADR-0111 §3) case-
+    // insensitively; the workspace-wide count (processor
+    // meetingNoteCount) drives the pill badge and the pagination
+    // stop, never loaded-page counts.
+    var showMeetings by remember { mutableStateOf(false) }
     // Collections sub-tab (2026-12-14): the second pill row lives
     // on the Collections pill (top row, between the kind pills and
     // Trash) instead of always showing under the kind row. With no
@@ -179,9 +190,10 @@ fun LibraryScreen(
     // Memoized derived state (2026-12-23 smoothness handout): the
     // filter, the pill rows, and the pill totals are pure functions
     // of these inputs, so a scroll frame never re-runs them.
-    val filtered = remember(sourceNotes, filter, collectionId, smartMembers) {
+    val filtered = remember(sourceNotes, filter, collectionId, smartMembers, showMeetings) {
         sourceNotes.filter { note ->
-            (filter == null || note.kind == filter) &&
+            (!showMeetings || isMeetingNote(note)) &&
+                (filter == null || note.kind == filter) &&
                 (collectionId == null ||
                     note.collectionIds.contains(collectionId) ||
                     smartMembers[collectionId]?.contains(note.id) == true)
@@ -199,6 +211,14 @@ fun LibraryScreen(
         expectedCount = collectionId?.let { collectionCounts[it] },
         loadedMatches = filtered.size,
     )
+    // Meeting-filter browse completeness (ADR-0111 Slice 5): the
+    // loaded pages hold every meeting capture once the workspace-wide
+    // tag count is known and matched — paging stops there and never
+    // relies solely on loaded pages. An unknown count (first load not
+    // landed) stays incomplete.
+    val meetingsCompleteNow = showMeetings &&
+        meetingsComplete(processor.meetingNoteCount, filtered.size)
+    val browseComplete = membersComplete || meetingsCompleteNow
 
     // Infinite scroll (ADR-0076): fetch the next page when the
     // last visible card nears the end of the loaded filtered list.
@@ -209,13 +229,13 @@ fun LibraryScreen(
     // effect and snapshotFlow re-emits its current value immediately.
     val gridState = rememberLazyStaggeredGridState()
     LaunchedEffect(
-        gridState, filtered.size, notes.size, showTrash, membersComplete,
-        processor.hasMoreNotes, processor.loadingMoreNotes,
+        gridState, filtered.size, notes.size, showTrash, showMeetings,
+        browseComplete, processor.hasMoreNotes, processor.loadingMoreNotes,
     ) {
         snapshotFlow {
             gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
         }.collect { last ->
-            if (shouldLoadMoreOnVisible(last, filtered.size, showTrash, membersComplete) &&
+            if (shouldLoadMoreOnVisible(last, filtered.size, showTrash, browseComplete) &&
                 processor.hasMoreNotes && !processor.loadingMoreNotes
             ) {
                 processor.loadMoreNotes()
@@ -266,13 +286,28 @@ fun LibraryScreen(
     // A filter matching nothing loaded yet may still match older
     // pages: keep loading until it matches or the workspace ends.
     LaunchedEffect(
-        filter, collectionId, showTrash, notes.size, membersComplete,
-        processor.hasMoreNotes, processor.loadingMoreNotes,
+        filter, collectionId, showTrash, showMeetings, notes.size,
+        browseComplete, processor.hasMoreNotes, processor.loadingMoreNotes,
     ) {
-        if (!showTrash && !membersComplete && filtered.isEmpty() &&
+        if (!showTrash && !browseComplete && filtered.isEmpty() &&
             processor.hasMoreNotes && !processor.loadingMoreNotes
         ) {
             processor.loadMoreNotes()
+        }
+    }
+    // Meeting session readout for the floating Record/Open button
+    // (ADR-0111 Slice 5): a bounded 1 s tick ONLY while the Meeting
+    // filter view is open — the effect dies with the view, mirroring
+    // MeetingRecorderSheet's open-scoped tick; nothing polls idle.
+    var meetingSessionActive by remember {
+        mutableStateOf(MeetingRecorderService.isSessionActive())
+    }
+    LaunchedEffect(showMeetings) {
+        if (!showMeetings) return@LaunchedEffect
+        while (true) {
+            delay(1_000)
+            val active = MeetingRecorderService.isSessionActive()
+            if (active != meetingSessionActive) meetingSessionActive = active
         }
     }
 
@@ -288,11 +323,13 @@ fun LibraryScreen(
                 EssenciaPill(
                     label = "All",
                     count = totalKindCount,
-                    selected = filter == null && !showTrash && !showCollections,
+                    selected = filter == null && !showTrash && !showCollections &&
+                        !showMeetings,
                     onClick = {
                         filter = null
                         showTrash = false
                         showCollections = false
+                        showMeetings = false
                         collectionId = null
                     },
                     compact = true,
@@ -306,11 +343,32 @@ fun LibraryScreen(
                             filter = kind
                             showTrash = false
                             showCollections = false
+                            showMeetings = false
                             collectionId = null
                         },
                         compact = true,
                     )
                 }
+                // Meeting filter (ADR-0111 Slice 5): inline in the top
+                // row between the kind pills and Collections; the
+                // workspace-wide tag count rides the badge, and the
+                // floating Record/Open button below starts or reopens
+                // the session.
+                EssenciaPill(
+                    label = "Meeting",
+                    count = processor.meetingNoteCount,
+                    selected = showMeetings,
+                    onClick = {
+                        showMeetings = !showMeetings
+                        if (showMeetings) {
+                            filter = null
+                            showTrash = false
+                            showCollections = false
+                            collectionId = null
+                        }
+                    },
+                    compact = true,
+                )
                 EssenciaPill(
                     label = "Collections",
                     count = collections.size,
@@ -323,6 +381,7 @@ fun LibraryScreen(
                             !showCollections -> {
                                 showCollections = true
                                 showTrash = false
+                                showMeetings = false
                                 filter = null
                                 collectionId = null
                             }
@@ -342,6 +401,7 @@ fun LibraryScreen(
                             filter = null
                             collectionId = null
                             showCollections = false
+                            showMeetings = false
                         }
                     },
                     compact = true,
@@ -560,16 +620,19 @@ fun LibraryScreen(
             EssenciaEmptyState(
                 title = when {
                     showTrash -> "Trash is empty"
+                    showMeetings -> "No meetings yet"
                     collectionId != null -> "Nothing in this collection"
                     filter == null -> "No captures yet"
                     else -> "No captures of this kind"
                 },
                 // Per-kind guidance (desktop parity): smart members
                 // arrive via the rule, manual members via the
-                // capture inspector's collection pills.
+                // capture inspector's collection pills. The meeting
+                // view points at its floating Record button.
                 body = when {
                     showTrash -> "Trashed notes are kept for 30 days in " +
                         "Settings → Storage → Trash."
+                    showMeetings -> "Tap Record below to start one."
                     pickedCollection?.kind == "smart" ->
                         "Captures matching the rule appear here automatically."
                     collectionId != null ->
@@ -578,7 +641,7 @@ fun LibraryScreen(
                 },
                 mascot = if (showTrash) PicaMascotPose.Trash else PicaMascotPose.Library,
             )
-            if (!showTrash && !membersComplete &&
+            if (!showTrash && !browseComplete &&
                 processor.hasMoreNotes && notes.isNotEmpty()
             ) {
                 AdwButton(
@@ -595,9 +658,16 @@ fun LibraryScreen(
                 state = gridState,
                 columns = StaggeredGridCells.Fixed(2),
                 modifier = Modifier.weight(1f),
-                // Bottom clearance for the floating dock overlay (ADR-0015).
+                // Bottom clearance for the floating dock overlay (ADR-0015)
+                // plus the floating meeting Record/Open button in the
+                // Meeting filter view (ADR-0111 Slice 5): xxxl + lg is
+                // the button's own bottom inset, xxl clears its height.
                 contentPadding = PaddingValues(
-                    bottom = EssenciaSpacing.xxxl + EssenciaSpacing.xl,
+                    bottom = if (showMeetings) {
+                        EssenciaSpacing.xxxl + EssenciaSpacing.lg + EssenciaSpacing.xxl
+                    } else {
+                        EssenciaSpacing.xxxl + EssenciaSpacing.xl
+                    },
                 ),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
                 verticalItemSpacing = EssenciaSpacing.sm,
@@ -671,6 +741,25 @@ fun LibraryScreen(
                 )
             }
         }
+        // Floating meeting entry (ADR-0111 Slice 5): shown while the
+        // Meeting filter view is open — "Open meeting" when a session
+        // is live (the sheet reopens onto it), "Record" when idle (the
+        // sheet starts one). Both land on onOpenMeeting; the sheet
+        // owns the Start/Save/Discard chrome, so the single Execute
+        // budget lives there, never here. Bottom inset clears the
+        // dock (xxxl) plus an lg gap, mirroring New/Share.
+        if (showMeetings) {
+            AdwButton(
+                label = if (meetingSessionActive) "Open meeting" else "Record",
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        bottom = EssenciaSpacing.xxxl + EssenciaSpacing.lg,
+                    ),
+                variant = EssenciaButtonVariant.Secondary,
+                onClick = onOpenMeeting,
+            )
+        }
     }
 
     // Collections management sheets (ADR-0079): create/delete/rename
@@ -708,6 +797,26 @@ internal fun collectionMembersComplete(
 ): Boolean = collectionId != null &&
     expectedCount != null &&
     loadedMatches >= expectedCount
+
+/**
+ * Meeting-filter membership (ADR-0111 §3): true when [note] carries
+ * the invariant `meeting` tag, case-insensitive so the display filter
+ * matches the store's normalized (lowercased) tags either way. Pure —
+ * unit-tested.
+ */
+internal fun isMeetingNote(note: CaptureFfi): Boolean =
+    note.tags.any { it.equals("meeting", ignoreCase = true) }
+
+/**
+ * Meeting-filter browse completeness (ADR-0111 Slice 5): the loaded
+ * pages hold every meeting capture once the workspace-wide tag count
+ * is known and matched — paging stops there instead of draining the
+ * workspace. An unknown count (first load not landed) stays incomplete
+ * so the filter never settles on the first loaded page only. Pure —
+ * unit-tested.
+ */
+internal fun meetingsComplete(expectedCount: Int?, loadedMatches: Int): Boolean =
+    expectedCount != null && loadedMatches >= expectedCount
 
 /**
  * Infinite-scroll trigger over the filtered grid (2026-12-21 stall

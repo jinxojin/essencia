@@ -41,6 +41,30 @@ class EssenciaActivity : ComponentActivity() {
 
         /** Sync now with the first paired peer (app shortcut, ADR-0097). */
         const val MODE_SYNC = "sync"
+
+        /** Meeting recording surface (ADR-0111 Phase 1 Slice B):
+          *  the recording notification reopens the scaffold sheet. */
+        const val MODE_MEETING = "meeting"
+
+        /**
+         * Start the meeting session as soon as the workspace opens
+         * (ADR-0111 fast entry: Essential Key, QS tile, widget). The
+         * scaffold consumes it once and clears the extra from the
+         * intent, so a rotation or a reopen never double-starts.
+         */
+        const val EXTRA_MEETING_AUTOSTART = "dev.essencia.mobile.extra.MEETING_AUTOSTART"
+
+        /**
+         * Seed WAV path for the meeting handoff (ADR-0111 fast entry,
+         * Android 14+ safe): the composer records the take, stops it,
+         * and hands the path here instead of starting the foreground
+         * service from a background overlay. The scaffold passes it to
+         * the meeting sheet, which seeds the service from the
+         * foreground once the mic grant exists. Consumed once, like
+         * [EXTRA_MEETING_AUTOSTART].
+         */
+        const val EXTRA_MEETING_SEED_WAV_PATH =
+            "dev.essencia.mobile.extra.MEETING_SEED_WAV_PATH"
     }
 
     /** Pending share-sheet text (ACTION_SEND), consumed by the scaffold
@@ -53,6 +77,23 @@ class EssenciaActivity : ComponentActivity() {
 
     /** Pending shared image URIs (ACTION_SEND / SEND_MULTIPLE, image types). */
     private val pendingImageUris = mutableStateOf<List<Uri>>(emptyList())
+
+    /**
+     * Pending meeting autostart (ADR-0111 fast entry): true when a
+     * gesture, tile, or widget asked for a fresh session. The scaffold
+     * consumes it once, so rotation and a bare relaunch never start a
+     * second session.
+     */
+    private val meetingAutostartState = mutableStateOf(false)
+
+    /**
+     * Pending meeting seed WAV path (ADR-0111 fast entry, Android 14+
+     * safe): null unless a composer handoff carried a recorded take.
+     * The scaffold consumes it once with [meetingAutostartState] and
+     * hands it to the meeting sheet, which seeds the service from the
+     * foreground.
+     */
+    private val meetingSeedWavState = mutableStateOf<String?>(null)
 
     /** Theme preference (Settings > Appearance): system/light/dark + extra dark. */
     private val themeModeState = mutableStateOf("system")
@@ -101,6 +142,8 @@ class EssenciaActivity : ComponentActivity() {
         sharedTextState.value = extractSharedText(intent)
         captureModeState.value = extractMode(intent)
         pendingImageUris.value = extractImageUris(intent)
+        meetingAutostartState.value = extractMeetingAutostart(intent)
+        meetingSeedWavState.value = extractMeetingSeedWavPath(intent)
         // Cold-launch capture payload (ADR-0108 phase 4): computed once
         // from the launch intent and passed to the scaffold's onboarding
         // gate — the payload states above are consumed by the capture
@@ -163,6 +206,8 @@ class EssenciaActivity : ComponentActivity() {
                         sharedTextState,
                         captureModeState,
                         pendingImageUris,
+                        meetingAutostartState,
+                        meetingSeedWavState,
                         launchCapturePayload = coldLaunchPayload,
                         themeMode = themeModeState.value,
                         extraDark = extraDarkState.value,
@@ -228,11 +273,41 @@ class EssenciaActivity : ComponentActivity() {
         val hasPayload = intent.action == Intent.ACTION_SEND ||
             intent.action == Intent.ACTION_SEND_MULTIPLE ||
             intent.action == Intent.ACTION_ASSIST ||
-            intent.hasExtra(EXTRA_MODE)
+            intent.hasExtra(EXTRA_MODE) ||
+            intent.hasExtra(EXTRA_MEETING_AUTOSTART) ||
+            intent.hasExtra(EXTRA_MEETING_SEED_WAV_PATH)
         if (!hasPayload) return
         sharedTextState.value = extractSharedText(intent)
         captureModeState.value = extractMode(intent)
         pendingImageUris.value = extractImageUris(intent)
+        meetingAutostartState.value = extractMeetingAutostart(intent)
+        meetingSeedWavState.value = extractMeetingSeedWavPath(intent)
+    }
+
+    /**
+     * Meeting autostart request, consumed once (ADR-0111 fast entry).
+     * Reading the extra also strips it from the live intent, so a
+     * configuration change or a bare relaunch of the same intent never
+     * re-arms a session the scaffold already started.
+     */
+    private fun extractMeetingAutostart(intent: Intent?): Boolean {
+        if (intent == null || !intent.hasExtra(EXTRA_MEETING_AUTOSTART)) return false
+        val requested = intent.getBooleanExtra(EXTRA_MEETING_AUTOSTART, false)
+        intent.removeExtra(EXTRA_MEETING_AUTOSTART)
+        return requested
+    }
+
+    /**
+     * Meeting seed WAV path, consumed once (ADR-0111 fast entry,
+     * Android 14+ safe). Reading the extra also strips it from the live
+     * intent, so a configuration change or a bare relaunch of the same
+     * intent never seeds a second session from a stale path.
+     */
+    private fun extractMeetingSeedWavPath(intent: Intent?): String? {
+        if (intent == null || !intent.hasExtra(EXTRA_MEETING_SEED_WAV_PATH)) return null
+        val path = intent.getStringExtra(EXTRA_MEETING_SEED_WAV_PATH)
+        intent.removeExtra(EXTRA_MEETING_SEED_WAV_PATH)
+        return path
     }
 
     private fun extractSharedText(intent: Intent?): String? {

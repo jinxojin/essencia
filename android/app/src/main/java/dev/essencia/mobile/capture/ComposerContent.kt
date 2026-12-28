@@ -70,6 +70,7 @@ import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaMotion
+import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.theme.EssenciaIcons
@@ -78,9 +79,12 @@ import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import dev.essencia.mobile.theme.UiIcon
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -170,6 +174,15 @@ internal fun ComposerContent(
     onFinish: () -> Unit,
     onRegisterCancel: ((() -> Unit)?) -> Unit,
     onWindowAlpha: (Float) -> Unit,
+    // Meeting Mode handoff (ADR-0111 fast entry, Slice 6 + Android 14+
+    // safe rework): fires on the main thread after the recorded WAV was
+    // finalized — [seedWavPath] is its absolute path, null when the
+    // recording never wrote a file. The host launches the app with the
+    // path (EXTRA_MEETING_SEED_WAV_PATH); the opened activity seeds the
+    // service from the foreground, because a background overlay may not
+    // call startForegroundService itself. Default no-op keeps hosts
+    // compiling; they still get the opened meeting surface.
+    onMeetingHandoff: (seedWavPath: String?) -> Unit = {},
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -185,6 +198,15 @@ internal fun ComposerContent(
     // text -> voice -> text round trip keeps it.
     var composerMode by remember { mutableStateOf(initialMode) }
     var text by remember { mutableStateOf("") }
+    // Meeting Mode handoff (Slice 6, ADR-0111 fast entry): set once the
+    // live voice recording was seeded into MeetingRecorderService.
+    // VoiceComposer's dispose and any late background start both honor
+    // it, so the seed is never deleted while the service copies it
+    // (zero lost words).
+    var meetingHandoffStarted by remember { mutableStateOf(false) }
+    // The voice slot's recorder — captured through the wrapped
+    // onRecorderReady so the handoff can stop and seed it.
+    val voiceRecorderRef = remember { mutableStateOf<VoiceRecorder?>(null) }
 
     // No-screenshot entry (widget/shortcut, ADR-0097): the dock
     // floats over whatever is behind the translucent window —
@@ -348,6 +370,46 @@ internal fun ComposerContent(
             if (pushToTalkSessionId != 0L) {
                 PushToTalk.disarm(pushToTalkSessionId)
             }
+        }
+    }
+    // Meeting Mode handoff (Slice 6, ADR-0111 fast entry + Android 14+
+    // safe rework): finalize the live voice recording with zero lost
+    // words — disarm any held key, finalize the WAV off the main
+    // thread, drop the temp screenshot, then hand the seed's path to
+    // the host. The host launches the app with the path and the opened
+    // activity seeds the service from the foreground (a background
+    // overlay may not call startForegroundService itself). The latch
+    // lands first, so VoiceComposer's dispose and any late start both
+    // treat the WAV as consumed and never delete it mid-copy.
+    fun startMeetingHandoff() {
+        if (busy || exiting || cancelling || meetingHandoffStarted) return
+        meetingHandoffStarted = true
+        // Disarm (ADR-0065): a held key must never submit a recording
+        // the handoff already owns.
+        if (pushToTalkSessionId != 0L) {
+            PushToTalk.disarm(pushToTalkSessionId)
+        }
+        val recorder = voiceRecorderRef.value
+        // Capture the WAV path BEFORE stop() clears the field; stop()
+        // patches the header, so the seed is final when the service
+        // reads it.
+        val seedFile = recorder?.currentFile()
+        val snapshotImageFile = imageFile
+        // Process-scoped (composerSendScope): the activity finishes
+        // right after the handoff, so a composition scope would cancel
+        // mid-stop.
+        composerSendScope.launch {
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { recorder?.stop() }
+            }
+            // The screenshot is not part of the meeting capture — never
+            // leave it behind (the activity's onDestroy deletes its own
+            // tempImagePath copy again; idempotent).
+            if (hasImage) runCatching { snapshotImageFile?.delete() }
+            // A null seed (the recording never wrote a file: start still
+            // in flight, nothing recorded yet) falls back to a plain
+            // start inside the sheet's autostart.
+            withContext(Dispatchers.Main) { onMeetingHandoff(seedFile?.absolutePath) }
         }
     }
     SideEffect {
@@ -532,172 +594,303 @@ internal fun ComposerContent(
         // the wrapper only, and freeze at the exit-start value when
         // exiting flips true so the IME hide cannot slide the dock
         // mid-exit. Everything else rides the wrapper's modifier.
-        DockInsetColumn(
-            exiting = exiting,
-            respectNavigationBarInset = respectNavigationBarInset,
+        // Meeting Mode pill (Slice 6, ADR-0111 fast entry): a compact
+        // chip directly above the voice dock — shown while the voice
+        // slot is live. It stays rendered through cancelling/exiting and
+        // rides the dock's draw-phase motion (2026-12-28 polish): the
+        // chip glides out with the dock instead of popping when the
+        // flags flip. The wrapper Column stacks the pill above the dock
+        // in BOTH hosts: the dock keeps its own IME/nav clearance inside
+        // DockInsetColumn and the pill reads no insets itself
+        // (composition-phase inset reads stay out of this scope,
+        // ADR-0059).
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                // dockAnim.value read HERE (draw phase, ADR-0056):
-                // reading it in composition recomposed the whole
-                // dock — text field included — on every frame of
-                // the glide, which is what made entry lag.
-                .graphicsLayer {
-                    val dockProgress = dockAnim.value
-                    translationY =
-                        (1f - dockProgress) * EssenciaSpacing.xxl.toPx()
-                    // Dock exit (layer 1, ADR-0051 amendment,
-                    // 2026-12-21): glides right + fades in the first
-                    // 200ms of the send-exit window.
-                    translationX = exitDockAnim.value * viewportWPx
-                    alpha = dockProgress * (1f - exitDockAnim.value)
-                }
-                // Floating dock margins (ADR-0046), mirroring the
-                // search dock: detached from the screen edges by
-                // token margins — md sides, sm below the sheet
-                // (on top of the IME/nav clearance above).
-                .padding(
-                    start = EssenciaSpacing.md,
-                    end = EssenciaSpacing.md,
-                    bottom = EssenciaSpacing.sm,
-                )
-                // Yellow stadium bar (ADR-0094 rework after the
-                // official Essential Space composer): the whole
-                // bar is the one Execute surface, ink on yellow
-                // throughout — no hairline needed on the fill.
-                .clip(CircleShape)
-                .background(colors.essentialYellow, CircleShape)
-                // The sheet consumes its own taps so touches on
-                // non-button parts (labels, field) never leak to
-                // the app behind the window.
-                .clickable(
-                    interactionSource = sheetSource,
-                    indication = null,
-                ) { }
-                // Inner padding (ADR-0047): xs vertically like the
-                // search dock's row, so dock height = 56dp row +
-                // 4 + 4 = 64dp — the search input dock's height.
-                // Horizontal stays md (the stadium ends leave
-                // little room at the corners).
-                .padding(
-                    start = EssenciaSpacing.md,
-                    end = EssenciaSpacing.md,
-                    top = EssenciaSpacing.xs,
-                    bottom = EssenciaSpacing.xs,
-                ),
+                .fillMaxWidth(),
         ) {
-            val currentLoadError = loadError
-            if (currentLoadError != null) {
-                Text(
-                    currentLoadError,
-                    color = colors.essentialYellowInk,
-                    fontSize = EssenciaTypeSizes.body,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
-                EssenciaButton(
-                    label = "Close",
-                    variant = EssenciaButtonVariant.Secondary,
-                    modifier = Modifier.fillMaxWidth(),
-                    // Same reverse-entry exit as Back (ADR-0055);
-                    // with no bitmap loaded the fallback timeout
-                    // finishes after the dock leg.
-                    onClick = { if (!cancelling) cancelling = true },
-                )
-                return@DockInsetColumn
-            }
-
-            // Text <-> Voice cross-glide (2026-12-24 micro-interactions
-            // handout): a fast directional 16dp glide inside the locked
-            // 56dp row — both modes are exact 56dp rows (ADR-0047), so
-            // SizeTransform(clip = false) keeps the dock height locked.
-            // The outgoing VoiceComposer stays composed ~160ms while it
-            // slides out; its buttons read [isActiveSlot] (the parent's
-            // live mode), so they disarm the instant the mode flips to
-            // text and re-arm when AnimatedContent re-enters the slot
-            // (2026-12-24 audit) — a rapid tap can never submit a
-            // discarded recording, and a re-entry never sticks.
-            AnimatedContent(
-                targetState = composerMode == CaptureComposerActivity.MODE_VOICE,
-                transitionSpec = {
-                    val slidePx = with(density) { 16.dp.toPx() }.toInt()
-                    val enter: androidx.compose.animation.EnterTransition
-                    val exit: androidx.compose.animation.ExitTransition
-                    if (targetState) {
-                        // Text -> Voice: incoming from +16dp, outgoing to -16dp.
-                        enter = fadeIn(
-                            tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
-                        ) + slideInHorizontally(
-                            animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
-                        ) { slidePx }
-                        exit = fadeOut(tween(110)) + slideOutHorizontally(
-                            animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
-                        ) { -slidePx }
-                    } else {
-                        // Voice -> Text: reversed.
-                        enter = fadeIn(
-                            tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
-                        ) + slideInHorizontally(
-                            animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
-                        ) { -slidePx }
-                        exit = fadeOut(tween(110)) + slideOutHorizontally(
-                            animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
-                        ) { slidePx }
-                    }
-                    (enter togetherWith exit).using(SizeTransform(clip = false))
-                },
-                label = "composerModeSwap",
-            ) { isVoice ->
-                if (isVoice) {
-                VoiceComposer(
-                    hasImage = hasImage,
-                    // Hold-to-talk (ADR-0065) arms ONLY a voice
-                    // entry: a text entry switched to voice in-sheet
-                    // (mic toggle) always submits by tap-send, even
-                    // if an armed session id somehow rode along.
-                    pushToTalkSessionId =
-                        if (initialMode == CaptureComposerActivity.MODE_VOICE) {
-                            pushToTalkSessionId
-                        } else {
-                            0L
-                        },
-                    onRecorderReady = onRecorderReady,
-                    // Send success exits via the slide-right
-                    // animation (ADR-0051), busy guards the dock.
-                    onFinish = {
-                        if (!cancelling) {
-                            busy = true
-                            exiting = true
+            if (composerMode == CaptureComposerActivity.MODE_VOICE &&
+                !meetingHandoffStarted
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        // Pill entry/exit (2026-12-28 polish): the same
+                        // draw-phase spec as the dock wrapper below —
+                        // glide up on entry, slide right + fade on the
+                        // send exit, glide back down on cancel. The
+                        // dockAnim/exitDockAnim reads stay in the draw
+                        // phase only (ADR-0056): a composition read
+                        // recomposes this subtree every frame.
+                        .graphicsLayer {
+                            val pillDockProgress = dockAnim.value
+                            translationY =
+                                (1f - pillDockProgress) * EssenciaSpacing.xxl.toPx()
+                            translationX = exitDockAnim.value * viewportWPx
+                            alpha = pillDockProgress * (1f - exitDockAnim.value)
                         }
+                        .padding(
+                            start = EssenciaSpacing.md,
+                            bottom = EssenciaSpacing.sm,
+                        ),
+                ) {
+                    EssenciaPill(
+                        label = "Meeting Mode",
+                        selected = false,
+                        compact = true,
+                        onClick = { startMeetingHandoff() },
+                    )
+                }
+            }
+            DockInsetColumn(
+                exiting = exiting,
+                respectNavigationBarInset = respectNavigationBarInset,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // dockAnim.value read HERE (draw phase, ADR-0056):
+                    // reading it in composition recomposed the whole
+                    // dock — text field included — on every frame of
+                    // the glide, which is what made entry lag.
+                    .graphicsLayer {
+                        val dockProgress = dockAnim.value
+                        translationY =
+                            (1f - dockProgress) * EssenciaSpacing.xxl.toPx()
+                        // Dock exit (layer 1, ADR-0051 amendment,
+                        // 2026-12-21): glides right + fades in the first
+                        // 200ms of the send-exit window.
+                        translationX = exitDockAnim.value * viewportWPx
+                        alpha = dockProgress * (1f - exitDockAnim.value)
+                    }
+                    // Floating dock margins (ADR-0046), mirroring the
+                    // search dock: detached from the screen edges by
+                    // token margins — md sides, sm below the sheet
+                    // (on top of the IME/nav clearance above).
+                    .padding(
+                        start = EssenciaSpacing.md,
+                        end = EssenciaSpacing.md,
+                        bottom = EssenciaSpacing.sm,
+                    )
+                    // Yellow stadium bar (ADR-0094 rework after the
+                    // official Essential Space composer): the whole
+                    // bar is the one Execute surface, ink on yellow
+                    // throughout — no hairline needed on the fill.
+                    .clip(CircleShape)
+                    .background(colors.essentialYellow, CircleShape)
+                    // The sheet consumes its own taps so touches on
+                    // non-button parts (labels, field) never leak to
+                    // the app behind the window.
+                    .clickable(
+                        interactionSource = sheetSource,
+                        indication = null,
+                    ) { }
+                    // Inner padding (ADR-0047): xs vertically like the
+                    // search dock's row, so dock height = 56dp row +
+                    // 4 + 4 = 64dp — the search input dock's height.
+                    // Horizontal stays md (the stadium ends leave
+                    // little room at the corners).
+                    .padding(
+                        start = EssenciaSpacing.md,
+                        end = EssenciaSpacing.md,
+                        top = EssenciaSpacing.xs,
+                        bottom = EssenciaSpacing.xs,
+                    ),
+            ) {
+                val currentLoadError = loadError
+                if (currentLoadError != null) {
+                    Text(
+                        currentLoadError,
+                        color = colors.essentialYellowInk,
+                        fontSize = EssenciaTypeSizes.body,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                    EssenciaButton(
+                        label = "Close",
+                        variant = EssenciaButtonVariant.Secondary,
+                        modifier = Modifier.fillMaxWidth(),
+                        // Same reverse-entry exit as Back (ADR-0055);
+                        // with no bitmap loaded the fallback timeout
+                        // finishes after the dock leg.
+                        onClick = { if (!cancelling) cancelling = true },
+                    )
+                    return@DockInsetColumn
+                }
+
+                // Text <-> Voice cross-glide (2026-12-24 micro-interactions
+                // handout): a fast directional 16dp glide inside the locked
+                // 56dp row — both modes are exact 56dp rows (ADR-0047), so
+                // SizeTransform(clip = false) keeps the dock height locked.
+                // The outgoing VoiceComposer stays composed ~160ms while it
+                // slides out; its buttons read [isActiveSlot] (the parent's
+                // live mode), so they disarm the instant the mode flips to
+                // text and re-arm when AnimatedContent re-enters the slot
+                // (2026-12-24 audit) — a rapid tap can never submit a
+                // discarded recording, and a re-entry never sticks.
+                AnimatedContent(
+                    targetState = composerMode == CaptureComposerActivity.MODE_VOICE,
+                    transitionSpec = {
+                        val slidePx = with(density) { 16.dp.toPx() }.toInt()
+                        val enter: androidx.compose.animation.EnterTransition
+                        val exit: androidx.compose.animation.ExitTransition
+                        if (targetState) {
+                            // Text -> Voice: incoming from +16dp, outgoing to -16dp.
+                            enter = fadeIn(
+                                tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                            ) + slideInHorizontally(
+                                animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                            ) { slidePx }
+                            exit = fadeOut(tween(110)) + slideOutHorizontally(
+                                animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                            ) { -slidePx }
+                        } else {
+                            // Voice -> Text: reversed.
+                            enter = fadeIn(
+                                tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                            ) + slideInHorizontally(
+                                animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                            ) { -slidePx }
+                            exit = fadeOut(tween(110)) + slideOutHorizontally(
+                                animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+                            ) { slidePx }
+                        }
+                        (enter togetherWith exit).using(SizeTransform(clip = false))
                     },
-                    onSwitchToText = { composerMode = CaptureComposerActivity.MODE_TEXT },
-                    // Live mode read (2026-12-24 audit): the slot's
-                    // buttons follow the parent mode, never a latch.
-                    isActiveSlot = { composerMode == CaptureComposerActivity.MODE_VOICE },
-                    onSave = { file, durationMs, done ->
+                    label = "composerModeSwap",
+                ) { isVoice ->
+                    if (isVoice) {
+                    VoiceComposer(
+                        hasImage = hasImage,
+                        // Hold-to-talk (ADR-0065) arms ONLY a voice
+                        // entry: a text entry switched to voice in-sheet
+                        // (mic toggle) always submits by tap-send, even
+                        // if an armed session id somehow rode along.
+                        pushToTalkSessionId =
+                            if (initialMode == CaptureComposerActivity.MODE_VOICE) {
+                                pushToTalkSessionId
+                            } else {
+                                0L
+                            },
+                        onRecorderReady = {
+                            // Capture for the Meeting Mode handoff
+                            // (Slice 6) alongside the host's own ref.
+                            voiceRecorderRef.value = it
+                            onRecorderReady(it)
+                        },
+                        // The handoff latch (Slice 6): dispose and late
+                        // starts honor it, so the seeded WAV is never
+                        // deleted while the service copies it.
+                        handedOff = { meetingHandoffStarted },
+                        // Send success exits via the slide-right
+                        // animation (ADR-0051), busy guards the dock.
+                        onFinish = {
+                            if (!cancelling) {
+                                busy = true
+                                exiting = true
+                            }
+                        },
+                        onSwitchToText = { composerMode = CaptureComposerActivity.MODE_TEXT },
+                        // Live mode read (2026-12-24 audit): the slot's
+                        // buttons follow the parent mode, never a latch.
+                        isActiveSlot = { composerMode == CaptureComposerActivity.MODE_VOICE },
+                        onSave = { file, durationMs, done ->
+                            // Frame-1 exit (ADR-0051 amendment,
+                            // 2026-12-21): done(true) flips the dock's
+                            // saveSucceeded synchronously BEFORE
+                            // onFinish() sets exiting, so the finalized
+                            // WAV is never deleted by onDispose and the
+                            // dock glides out on the very next frame —
+                            // the JPEG/SQLite save never gates the exit
+                            // choreography. Snapshot the composer state
+                            // the save needs: the window closes at
+                            // [exitWindowMs] while the save still runs.
+                            busy = true
+                            done(true)
+                            val appContext = context.applicationContext
+                            val snapshotImageFile = imageFile
+                            val snapshotCrop = crop
+                            // Process-scoped save (composerSendScope):
+                            // rememberCoroutineScope would cancel on
+                            // dispose — the activity finishes at
+                            // exit-end, possibly mid-JPEG/SQLite.
+                            composerSendScope.launch {
+                                val doneId = submitVoiceCapture(
+                                    appContext, file, durationMs,
+                                    snapshotImageFile, inMemoryBitmap,
+                                    snapshotCrop, hasImage, sourceTitle,
+                                )
+                                if (doneId != null) {
+                                    enqueueAutoProcessIfEnabled(
+                                        isEnabled = { AutoProcessQueue.isEnabled(appContext) },
+                                        enqueue = { AutoProcessQueue.enqueue(appContext, doneId) },
+                                    )
+                                    AutoSync.schedule(appContext)
+                                } else {
+                                    // Honest failure feedback (ADR-0051
+                                    // amendment, 2026-12-21): the save
+                                    // failed and the composer is already
+                                    // exited — post to the main thread
+                                    // (this scope is IO) so the toast
+                                    // reaches the user over the app behind.
+                                    Handler(Looper.getMainLooper()).post {
+                                        AppToasts.notify(
+                                            appContext,
+                                            "Capture could not be saved.",
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                    )
+                } else {
+                    // Message-composer row (ADR-0042): mode toggle on
+                    // the left, the field filling the middle, the
+                    // yellow send icon on the right. No header, no
+                    // Cancel — tap outside or Back dismisses.
+                    // IME Send/Done and the send icon land in one
+                    // path (ADR-0051 amendment, 2026-12-21).
+                    val focusRequester = remember { FocusRequester() }
+                    LaunchedEffect(noImageEntry, composerMode) {
+                        // No-image text entries open with the keyboard
+                        // up (widget quick capture, ADR-0097): nothing
+                        // else in the window is focusable.
+                        if (
+                            noImageEntry &&
+                            composerMode == CaptureComposerActivity.MODE_TEXT
+                        ) {
+                            focusRequester.requestFocus()
+                        }
+                    }
+                    fun submitTextDraft() {
+                        if (busy || exiting || cancelling) return
+                        if (!hasImage && text.isBlank()) {
+                            // No-screenshot entry with nothing
+                            // typed (widget, ADR-0097): there
+                            // is no screenshot to save either,
+                            // so send just dismisses — no
+                            // checkmark flash (2026-12-24 audit).
+                            emptyDismiss = true
+                            exiting = true
+                            return
+                        }
                         // Frame-1 exit (ADR-0051 amendment,
-                        // 2026-12-21): done(true) flips the dock's
-                        // saveSucceeded synchronously BEFORE
-                        // onFinish() sets exiting, so the finalized
-                        // WAV is never deleted by onDispose and the
-                        // dock glides out on the very next frame —
-                        // the JPEG/SQLite save never gates the exit
-                        // choreography. Snapshot the composer state
-                        // the save needs: the window closes at
+                        // 2026-12-21): the dock slides out on the very
+                        // next frame — the save never gates the exit
+                        // choreography. Snapshot the composer state the
+                        // save needs: the window closes at
                         // [exitWindowMs] while the save still runs.
                         busy = true
-                        done(true)
+                        exiting = true
                         val appContext = context.applicationContext
                         val snapshotImageFile = imageFile
                         val snapshotCrop = crop
+                        val snapshotText = text
                         // Process-scoped save (composerSendScope):
-                        // rememberCoroutineScope would cancel on
-                        // dispose — the activity finishes at
-                        // exit-end, possibly mid-JPEG/SQLite.
+                        // rememberCoroutineScope would cancel on dispose
+                        // — the activity finishes at exit-end, possibly
+                        // mid-JPEG/SQLite.
                         composerSendScope.launch {
-                            val doneId = submitVoiceCapture(
-                                appContext, file, durationMs,
-                                snapshotImageFile, inMemoryBitmap,
-                                snapshotCrop, hasImage, sourceTitle,
+                            val doneId = submitTextCapture(
+                                appContext, snapshotImageFile, inMemoryBitmap,
+                                snapshotCrop, hasImage, snapshotText, sourceTitle,
                             )
                             if (doneId != null) {
                                 enqueueAutoProcessIfEnabled(
@@ -708,10 +901,9 @@ internal fun ComposerContent(
                             } else {
                                 // Honest failure feedback (ADR-0051
                                 // amendment, 2026-12-21): the save
-                                // failed and the composer is already
-                                // exited — post to the main thread
-                                // (this scope is IO) so the toast
-                                // reaches the user over the app behind.
+                                // failed — post to the main thread (this
+                                // scope is IO) so the pill/Toast reaches
+                                // the user over the app behind.
                                 Handler(Looper.getMainLooper()).post {
                                     AppToasts.notify(
                                         appContext,
@@ -720,165 +912,92 @@ internal fun ComposerContent(
                                 }
                             }
                         }
-                    },
-                )
-            } else {
-                // Message-composer row (ADR-0042): mode toggle on
-                // the left, the field filling the middle, the
-                // yellow send icon on the right. No header, no
-                // Cancel — tap outside or Back dismisses.
-                // IME Send/Done and the send icon land in one
-                // path (ADR-0051 amendment, 2026-12-21).
-                val focusRequester = remember { FocusRequester() }
-                LaunchedEffect(noImageEntry, composerMode) {
-                    // No-image text entries open with the keyboard
-                    // up (widget quick capture, ADR-0097): nothing
-                    // else in the window is focusable.
-                    if (
-                        noImageEntry &&
-                        composerMode == CaptureComposerActivity.MODE_TEXT
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        focusRequester.requestFocus()
-                    }
-                }
-                fun submitTextDraft() {
-                    if (busy || exiting || cancelling) return
-                    if (!hasImage && text.isBlank()) {
-                        // No-screenshot entry with nothing
-                        // typed (widget, ADR-0097): there
-                        // is no screenshot to save either,
-                        // so send just dismisses — no
-                        // checkmark flash (2026-12-24 audit).
-                        emptyDismiss = true
-                        exiting = true
-                        return
-                    }
-                    // Frame-1 exit (ADR-0051 amendment,
-                    // 2026-12-21): the dock slides out on the very
-                    // next frame — the save never gates the exit
-                    // choreography. Snapshot the composer state the
-                    // save needs: the window closes at
-                    // [exitWindowMs] while the save still runs.
-                    busy = true
-                    exiting = true
-                    val appContext = context.applicationContext
-                    val snapshotImageFile = imageFile
-                    val snapshotCrop = crop
-                    val snapshotText = text
-                    // Process-scoped save (composerSendScope):
-                    // rememberCoroutineScope would cancel on dispose
-                    // — the activity finishes at exit-end, possibly
-                    // mid-JPEG/SQLite.
-                    composerSendScope.launch {
-                        val doneId = submitTextCapture(
-                            appContext, snapshotImageFile, inMemoryBitmap,
-                            snapshotCrop, hasImage, snapshotText, sourceTitle,
+                        ComposerModeToggle(
+                            icon = UiIcon.Microphone,
+                            description = "Voice input",
+                            enabled = !busy && !cancelling && !exiting,
+                            tint = colors.essentialYellowInk,
+                            onClick = { composerMode = CaptureComposerActivity.MODE_VOICE },
                         )
-                        if (doneId != null) {
-                            enqueueAutoProcessIfEnabled(
-                                isEnabled = { AutoProcessQueue.isEnabled(appContext) },
-                                enqueue = { AutoProcessQueue.enqueue(appContext, doneId) },
-                            )
-                            AutoSync.schedule(appContext)
-                        } else {
-                            // Honest failure feedback (ADR-0051
-                            // amendment, 2026-12-21): the save
-                            // failed — post to the main thread (this
-                            // scope is IO) so the pill/Toast reaches
-                            // the user over the app behind.
-                            Handler(Looper.getMainLooper()).post {
-                                AppToasts.notify(
-                                    appContext,
-                                    "Capture could not be saved.",
-                                )
-                            }
-                        }
+                        Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                        EssenciaTextField(
+                            value = text,
+                            // Input ignored while a save is in flight or
+                            // the exit/cancel choreography runs (ADR-0051
+                            // amendment, 2026-12-21) — but the field
+                            // itself stays ENABLED: disabling it mid-save
+                            // collapsed the IME and jumped the dock, so it
+                            // keeps focus through the exit.
+                            onValueChange = {
+                                if (!busy && !exiting && !cancelling) text = it
+                            },
+                            placeholder = composerTextPlaceholder(hasImage),
+                            // Blend into the bar (ADR-0062/0063,
+                            // recoloured ADR-0094): same fill AND
+                            // border as the dock's yellow in every
+                            // state — no highlight box while
+                            // typing/focused, never the blue focus
+                            // ring — with ink text/cursor/placeholder
+                            // so it reads in every palette.
+                            containerColor = colors.essentialYellow,
+                            focusedBorderColor = colors.essentialYellow,
+                            unfocusedBorderColor = colors.essentialYellow,
+                            textColor = colors.essentialYellowInk,
+                            placeholderColor = colors.essentialYellowInk,
+                            keyboardOptions = KeyboardOptions(
+                                imeAction = ImeAction.Send,
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onSend = { submitTextDraft() },
+                                onDone = { submitTextDraft() },
+                            ),
+                            // Single line (ADR-0042): the narrower field
+                            // would otherwise wrap the placeholder to
+                            // two lines when empty, growing the sheet
+                            // vs. its typed/voice heights.
+                            singleLine = true,
+                            // Capped at 56.dp like the search field
+                            // (ADR-0047): uncapped, the placeholder's
+                            // line height measures ~60dp, making the
+                            // text dock taller than voice/search.
+                            // focusRequester: no-image text entries
+                            // auto-open with the keyboard (ADR-0051
+                            // amendment, 2026-12-21) — the M3 field
+                            // takes the requester via its modifier.
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(max = 56.dp)
+                                .focusRequester(focusRequester),
+                        )
+                        Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                        ComposerSendButton(
+                            // Empty text is submittable (ADR-0052): a
+                            // blank send saves the (possibly cropped)
+                            // screenshot capture with no text attached.
+                            enabled = !busy && !cancelling && !exiting,
+                            // Arrow snaps to the checkmark concurrently
+                            // during the first 130ms of the 200ms dock
+                            // exit (2026-12-24 micro-interactions handout)
+                            // — submitTextDraft flips exiting/busy
+                            // synchronously for the icon tap and IME
+                            // Send/Done alike; zero added exit delay.
+                            // An empty no-image dismiss saved nothing, so
+                            // it never shows the checkmark (2026-12-24 audit).
+                            submitted = exiting && !emptyDismiss,
+                            onClick = { submitTextDraft() },
+                        )
                     }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ComposerModeToggle(
-                        icon = UiIcon.Microphone,
-                        description = "Voice input",
-                        enabled = !busy && !cancelling && !exiting,
-                        tint = colors.essentialYellowInk,
-                        onClick = { composerMode = CaptureComposerActivity.MODE_VOICE },
-                    )
-                    Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                    EssenciaTextField(
-                        value = text,
-                        // Input ignored while a save is in flight or
-                        // the exit/cancel choreography runs (ADR-0051
-                        // amendment, 2026-12-21) — but the field
-                        // itself stays ENABLED: disabling it mid-save
-                        // collapsed the IME and jumped the dock, so it
-                        // keeps focus through the exit.
-                        onValueChange = {
-                            if (!busy && !exiting && !cancelling) text = it
-                        },
-                        placeholder = composerTextPlaceholder(hasImage),
-                        // Blend into the bar (ADR-0062/0063,
-                        // recoloured ADR-0094): same fill AND
-                        // border as the dock's yellow in every
-                        // state — no highlight box while
-                        // typing/focused, never the blue focus
-                        // ring — with ink text/cursor/placeholder
-                        // so it reads in every palette.
-                        containerColor = colors.essentialYellow,
-                        focusedBorderColor = colors.essentialYellow,
-                        unfocusedBorderColor = colors.essentialYellow,
-                        textColor = colors.essentialYellowInk,
-                        placeholderColor = colors.essentialYellowInk,
-                        keyboardOptions = KeyboardOptions(
-                            imeAction = ImeAction.Send,
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onSend = { submitTextDraft() },
-                            onDone = { submitTextDraft() },
-                        ),
-                        // Single line (ADR-0042): the narrower field
-                        // would otherwise wrap the placeholder to
-                        // two lines when empty, growing the sheet
-                        // vs. its typed/voice heights.
-                        singleLine = true,
-                        // Capped at 56.dp like the search field
-                        // (ADR-0047): uncapped, the placeholder's
-                        // line height measures ~60dp, making the
-                        // text dock taller than voice/search.
-                        // focusRequester: no-image text entries
-                        // auto-open with the keyboard (ADR-0051
-                        // amendment, 2026-12-21) — the M3 field
-                        // takes the requester via its modifier.
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(max = 56.dp)
-                            .focusRequester(focusRequester),
-                    )
-                    Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                    ComposerSendButton(
-                        // Empty text is submittable (ADR-0052): a
-                        // blank send saves the (possibly cropped)
-                        // screenshot capture with no text attached.
-                        enabled = !busy && !cancelling && !exiting,
-                        // Arrow snaps to the checkmark concurrently
-                        // during the first 130ms of the 200ms dock
-                        // exit (2026-12-24 micro-interactions handout)
-                        // — submitTextDraft flips exiting/busy
-                        // synchronously for the icon tap and IME
-                        // Send/Done alike; zero added exit delay.
-                        // An empty no-image dismiss saved nothing, so
-                        // it never shows the checkmark (2026-12-24 audit).
-                        submitted = exiting && !emptyDismiss,
-                        onClick = { submitTextDraft() },
-                    )
-                }
-                // No equaliser (ADR-0047): both modes are a single
-                // centred 56dp row (field height in text mode;
-                // explicit row height in voice mode), so the
-                // dock is 64dp in both and every element sits on
-                // the dock's vertical centre.
+                    // No equaliser (ADR-0047): both modes are a single
+                    // centred 56dp row (field height in text mode;
+                    // explicit row height in voice mode), so the
+                    // dock is 64dp in both and every element sits on
+                    // the dock's vertical centre.
+                    }
                 }
             }
         }

@@ -26,6 +26,13 @@ enum class GestureAction {
     /** Open Essencia (no capture). */
     OPEN_APP,
 
+    /**
+     * Meeting Mode (ADR-0111 fast entry): start a meeting session, or
+     * drop a highlight marker when one already runs. The service decides
+     * which, so one gesture covers both halves.
+     */
+    MEETING,
+
     /** Open the system camera app (no capture by Essencia). */
     CAMERA,
 

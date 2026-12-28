@@ -203,6 +203,15 @@ class CaptureComposerActivity : ComponentActivity() {
                     onFinish = { finishNoAnimation() },
                     onRegisterCancel = { cancelRequest = it },
                     onWindowAlpha = { setWindowAlpha(it) },
+                    // Meeting Mode handoff (Slice 6, ADR-0111 fast
+                    // entry, Android 14+ safe): the seed WAV path rides
+                    // the launch intent; the opened app seeds the
+                    // service from the foreground (autostart on — the
+                    // composer no longer starts the session itself).
+                    onMeetingHandoff = { seedWavPath ->
+                        MeetingRecorderController.launchMeetingHandoff(this, seedWavPath)
+                        finishNoAnimation()
+                    },
                 )
             }
         }

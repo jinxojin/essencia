@@ -74,29 +74,10 @@ pub fn unload_whisper_model() {
     *guard = None;
 }
 
-/// Speech-energy threshold for the whisper initial prompt: below this
-/// RMS the samples are silence/background noise and whisper's prompt
-/// conditioning only risks hallucinated words (OCR seed dropped).
-const SPEECH_RMS_THRESHOLD: f64 = 0.005;
-/// Peak guard paired with the RMS check: a single stray spike can lift
-/// RMS above threshold without any sustained speech, so require at least
-/// this peak amplitude too.
-const SPEECH_PEAK_THRESHOLD: f32 = 0.01;
-
-/// True when the samples carry audible speech energy (RMS at or above
-/// [`SPEECH_RMS_THRESHOLD`] plus a [`SPEECH_PEAK_THRESHOLD`] peak guard).
-/// Silent/low-noise audio returns false so callers drop the initial
-/// prompt instead of seeding whisper.cpp with OCR vocabulary it would
-/// hallucinate into silence.
-pub fn audio_has_speech_energy(samples: &[f32]) -> bool {
-    if samples.is_empty() {
-        return false;
-    }
-    let sum_sq: f64 = samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
-    let rms = (sum_sq / samples.len() as f64).sqrt();
-    let peak = samples.iter().fold(0.0f32, |peak, &s| peak.max(s.abs()));
-    rms >= SPEECH_RMS_THRESHOLD && peak >= SPEECH_PEAK_THRESHOLD
-}
+// The speech-energy gate lives in the pure `wav` module (Meeting Mode's
+// chunk loop skips silent windows without the native feature); re-exported
+// here so the whisper path and its callers keep one spelling.
+pub use crate::wav::{SPEECH_PEAK_THRESHOLD, SPEECH_RMS_THRESHOLD, audio_has_speech_energy};
 
 /// Transcribes 16 kHz mono f32 samples with the model at `model_path`.
 /// Returns the joined segment text (may be empty for silence — callers
@@ -163,6 +144,101 @@ pub fn transcribe_wav_file(
 ) -> Result<String, InferenceError> {
     let samples = crate::wav::read_wav_16k_mono(wav_path)?;
     transcribe_samples(model_path, &samples, threads, initial_prompt)
+}
+
+/// Last characters of a chunk kept as the next chunk's whisper hint, so
+/// vocabulary carries across the 2 s window overlap without dragging the
+/// whole previous transcript into every decode.
+const CHUNK_HINT_TAIL_CHARS: usize = 80;
+
+/// Meeting Mode (ADR-0111 Phase 1): transcribes a long recording one
+/// [`crate::wav::WavChunkReader`] window at a time, so only one 30 s window
+/// of samples is ever resident. Checks `is_cancelled` before every window
+/// (Stop lands between windows, never mid-decode), skips windows with no
+/// speech energy, and stamps the joined transcript with absolute meeting
+/// time via [`crate::meeting::format_chunked_transcript`]. Each window is
+/// decoded with `no_context` on (no rolling history) and, after the first
+/// non-empty window, seeded with the tail of the previous window's text so
+/// the seam vocabulary survives. `on_window` (optional) reports
+/// `(windows_finished, total_windows)` after every window — silent windows
+/// included, they cost a window too.
+pub fn transcribe_wav_chunked(
+    model_path: &str,
+    wav_path: &str,
+    threads: u32,
+    initial_prompt: Option<&str>,
+    is_cancelled: &dyn Fn() -> bool,
+    mut on_window: Option<&mut dyn FnMut(u64, u64)>,
+) -> Result<String, InferenceError> {
+    if !Path::new(model_path).is_file() {
+        return Err(unavailable(format!(
+            "speech model file not found: {model_path}"
+        )));
+    }
+    let mut reader = crate::wav::WavChunkReader::open(wav_path)?;
+    // Total window count from the header: 16 kHz samples per step, rounded
+    // up (a partial tail window still costs a decode).
+    let info = reader.info();
+    let total_samples_16k = u64::try_from(
+        (info.frame_count as u128).saturating_mul(u128::from(crate::wav::TARGET_RATE))
+            / u128::from(info.sample_rate),
+    )
+    .unwrap_or(u64::MAX);
+    let total_windows = total_samples_16k.saturating_add(crate::wav::CHUNK_STEP_SAMPLES as u64 - 1)
+        / crate::wav::CHUNK_STEP_SAMPLES as u64;
+    let mut blocks: Vec<crate::meeting::TranscriptBlock> = Vec::new();
+    // Tail of the previous non-empty window: whisper's continuity hint.
+    let mut previous_tail = String::new();
+    // True when the previous window was silent (or decoded empty), so the
+    // next block must re-stamp its absolute position even inside the
+    // 60 s window.
+    let mut prev_skipped = false;
+    let mut windows_done: u64 = 0;
+    loop {
+        if is_cancelled() {
+            return Err(InferenceError::Cancelled(
+                "transcription cancelled".to_owned(),
+            ));
+        }
+        let Some((start_ms, samples)) = reader.next_chunk()? else {
+            break;
+        };
+        windows_done = windows_done.saturating_add(1);
+        if let Some(report) = on_window.as_mut() {
+            report(windows_done, total_windows);
+        }
+        if !audio_has_speech_energy(&samples) {
+            prev_skipped = true;
+            continue;
+        }
+        let hint = if previous_tail.is_empty() {
+            initial_prompt
+        } else {
+            Some(previous_tail.as_str())
+        };
+        let text = transcribe_samples(model_path, &samples, threads, hint)?;
+        let text = text.trim();
+        if text.is_empty() {
+            prev_skipped = true;
+            continue;
+        }
+        blocks.push(crate::meeting::TranscriptBlock {
+            start_ms,
+            text: text.to_owned(),
+            after_silence: prev_skipped,
+        });
+        prev_skipped = false;
+        let tail: String = text
+            .chars()
+            .rev()
+            .take(CHUNK_HINT_TAIL_CHARS)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
+        previous_tail = tail;
+    }
+    Ok(crate::meeting::format_chunked_transcript(&blocks))
 }
 
 #[cfg(test)]

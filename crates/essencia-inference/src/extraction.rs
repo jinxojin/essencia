@@ -29,6 +29,11 @@ pub enum InferenceError {
     /// Per-call wall-clock decode budget exceeded.
     #[error("inference timed out: {0}")]
     Timeout(String),
+    /// The user stopped this run (Capture Inspector Stop). Long runs check
+    /// for it between chunks/LLM calls and abort instead of burning the
+    /// rest of the budget on work nobody asked for (ADR-0111 Phase 1).
+    #[error("inference cancelled: {0}")]
+    Cancelled(String),
 }
 
 /// Built-in title/summary for a bracket-only non-speech capture
@@ -547,7 +552,7 @@ fn salvage_consume_literal(
     true
 }
 
-fn extract_json_object(raw: &str) -> Option<&str> {
+pub(crate) fn extract_json_object(raw: &str) -> Option<&str> {
     let mut text = raw.trim();
     if let Some(stripped) = strip_think_block(text) {
         text = stripped;

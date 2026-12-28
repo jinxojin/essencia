@@ -42,6 +42,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import dev.essencia.mobile.capture.MeetingRecorderController
+import dev.essencia.mobile.capture.MeetingRecorderService
+import dev.essencia.mobile.capture.MeetingRecorderSheet
+import dev.essencia.mobile.capture.StreamingWavWriter
 import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AdwHeaderBar
 import dev.essencia.mobile.components.AppToasts
@@ -119,6 +123,14 @@ internal fun EssenciaScaffoldScreen(
     sharedTextState: MutableState<String?>,
     captureModeState: MutableState<String?>,
     pendingImageUrisState: MutableState<List<Uri>>,
+    /** Meeting autostart (ADR-0111 fast entry): the scaffold consumes it
+      *  once the workspace is open, so a gesture/tile/widget tap starts
+      *  the session and never re-arms on rotation. */
+    meetingAutostartState: MutableState<Boolean>,
+    /** Meeting seed WAV path (ADR-0111 fast entry, Android 14+ safe):
+      *  consumed once with [meetingAutostartState] and handed to the
+      *  meeting sheet, which seeds the service from the foreground. */
+    meetingSeedWavState: MutableState<String?>,
     /** Cold-launch capture payload flag (ADR-0108 phase 4), computed once
       *  by EssenciaActivity from the launch intent — the onboarding gate must
       *  never be fooled by the scaffold's later consumption of the
@@ -241,6 +253,23 @@ internal fun EssenciaScaffoldScreen(
             Manifest.permission.POST_NOTIFICATIONS,
         ) != PackageManager.PERMISSION_GRANTED
 
+    // Meeting mode (ADR-0111 Phase 1 Slice B): the recording sheet's
+    // visibility (declared before the processor so its
+    // onMeetingRequest lambda can capture it) + the orphaned-draft
+    // recovery scan below.
+    var showMeetingSheet by remember { mutableStateOf(false) }
+    // One-shot autostart flag for the sheet (ADR-0111 fast entry): set
+    // when a gesture/tile/widget asked for a fresh session, cleared once
+    // the sheet consumes it so a reopen never starts a second session.
+    var meetingAutoStart by remember { mutableStateOf(false) }
+    // One-shot seed WAV path for that autostart (ADR-0111 fast entry,
+    // Android 14+ safe): the composer hands its recorded take to the
+    // launched activity, and the sheet seeds the service from it once
+    // the mic grant exists. Cleared with the autostart flag; a live
+    // session deletes it instead (nothing left to seed).
+    var meetingAutoStartSeed by remember { mutableStateOf<String?>(null) }
+    var orphanDrafts by remember { mutableStateOf<List<File>>(emptyList()) }
+
     // Scaffold-owned processing (ADR-0010/0011): survives tab switches.
     val processor = rememberCaptureProcessor(
         handle = handle,
@@ -267,6 +296,9 @@ internal fun EssenciaScaffoldScreen(
                 startSyncWithPairedPeers()
             }
         },
+        // Meeting entry (ADR-0111 Phase 1 Slice B): the recording
+        // notification's content intent reopens the scaffold sheet.
+        onMeetingRequest = { showMeetingSheet = true },
     )
 
     // Scaffold data plumbing (Pass 3): the Local API mutation reloads,
@@ -275,6 +307,52 @@ internal fun EssenciaScaffoldScreen(
     // hooks and the UI composition.
     val inspectorState = remember(session, processor) {
         InspectorState(scope, context, session, processor)
+    }
+
+    // Meeting autostart (ADR-0111 fast entry): a gesture, tile, or widget
+    // tap asks for a fresh session. Consume the flag once the workspace
+    // is open, and never while a session already runs — the sheet then
+    // just reopens onto the live recording. Before the workspace opens
+    // the request stays armed, so the first open still honours it. The
+    // seed WAV path rides along (ADR-0111 fast entry, Android 14+ safe):
+    // the sheet seeds the service from it in the foreground.
+    LaunchedEffect(handle, meetingAutostartState.value) {
+        if (!meetingAutostartState.value) return@LaunchedEffect
+        if (handle == null) return@LaunchedEffect
+        meetingAutostartState.value = false
+        val seedPath = meetingSeedWavState.value
+        meetingSeedWavState.value = null
+        if (MeetingRecorderService.isSessionActive()) {
+            // The live session owns the mic: the handed seed is
+            // orphaned, so delete it (the sheet reopens onto the
+            // live recording).
+            if (!seedPath.isNullOrBlank()) {
+                withContext(Dispatchers.IO) {
+                    runCatching { File(seedPath).delete() }
+                }
+            }
+        } else {
+            meetingAutoStart = true
+            meetingAutoStartSeed = seedPath
+        }
+        showMeetingSheet = true
+    }
+
+    // Orphaned meeting draft recovery (ADR-0111 Phase 1 Slice B): a
+    // killed recording process leaves drafts under filesDir/
+    // meeting_drafts; the scan runs once per workspace open (IO hop,
+    // live session excluded by the service) and the floating banner
+    // offers Save (header repair + sidecar markers) or Discard.
+    LaunchedEffect(handle) {
+        orphanDrafts = if (handle != null) {
+            withContext(Dispatchers.IO) {
+                StreamingWavWriter.findOrphanedDrafts(
+                    StreamingWavWriter.draftsDir(context.filesDir),
+                )
+            }
+        } else {
+            emptyList()
+        }
     }
 
     // Vault-key recovery/rotation (ADR-0110 §6.3): scaffold-owned
@@ -401,6 +479,9 @@ internal fun EssenciaScaffoldScreen(
     // at the inspector). Collected here so the sheet's Stop button and
     // the revealed actions flip the moment Stop is tapped.
     val inspectorQueuedIds by processor.queuedIds.collectAsState()
+    // Live processing stage for the inspector (ADR-0111 Phase 1):
+    // collected here so the sheet's stage row flips with the poll.
+    val inspectorProcessingStage by processor.processingStage.collectAsState()
 
     // Ask-mode submit (ADR-0109 §5): carries the dock field into the
     // session and clears it for the follow-up question. Never clears
@@ -920,6 +1001,8 @@ internal fun EssenciaScaffoldScreen(
                                 }.getOrNull()
                             }
                         },
+                        // Meeting entry (ADR-0111 Phase 1 Slice B).
+                        onOpenMeeting = { showMeetingSheet = true },
                     )
                 }
                 EssenciaDestination.Search -> {
@@ -1087,6 +1170,12 @@ internal fun EssenciaScaffoldScreen(
                 // engine run starts.
                 queued = inspectorQueuedIds.contains(inspectorNote.id),
                 stopProcessing = { processor.cancelProcessing(inspectorNote.id) },
+                // Live stage row (ADR-0111 Phase 1): only this
+                // capture's run renders; other captures' progress
+                // never leaks into the sheet.
+                processingStage = inspectorProcessingStage?.takeIf {
+                    it.captureId == inspectorNote.id
+                },
                 processEnabled = transport != null &&
                     processor.processingNoteId == null &&
                     // A generating Ask turn holds the engine
@@ -1223,6 +1312,27 @@ internal fun EssenciaScaffoldScreen(
         }
         }
         }
+        // Meeting recording sheet (ADR-0111 Phase 1 Slice B): Save
+        // hands the saved id here and opens the inspector; Discard
+        // deletes draft + sidecar through the service.
+        if (showMeetingSheet) {
+            MeetingRecorderSheet(
+                scope = scope,
+                handle = handle,
+                processor = processor,
+                autoStart = meetingAutoStart,
+                autoStartSeedPath = meetingAutoStartSeed,
+                onAutoStartConsumed = {
+                    meetingAutoStart = false
+                    meetingAutoStartSeed = null
+                },
+                onDismiss = { showMeetingSheet = false },
+                onSaved = { savedId ->
+                    showMeetingSheet = false
+                    inspectorId = savedId
+                },
+            )
+        }
         // Floating dock stack (2026-12-24 switcher handout): the
         // Search | Ask Vault switcher floats above the dock on the
         // Search tab. Both sit in one bottom-aligned Column, so the
@@ -1296,6 +1406,38 @@ internal fun EssenciaScaffoldScreen(
         ScaffoldFloatingBanners(
             processor = processor,
             isSearchTab = destination == EssenciaDestination.Search,
+            // Orphaned meeting drafts (ADR-0111 Phase 1 Slice B):
+            // Save repairs + saves every draft and opens the last
+            // saved capture; Discard deletes them all.
+            meetingDraftBanner = if (orphanDrafts.isNotEmpty()) {
+                {
+                    ScaffoldMeetingDraftBanner(
+                        draftCount = orphanDrafts.size,
+                        onSave = {
+                            orphanDrafts.forEach { draft ->
+                                MeetingRecorderController.saveOrphanDraft(
+                                    scope = scope,
+                                    context = context,
+                                    handle = handle,
+                                    processor = processor,
+                                    draft = draft,
+                                    onSaved = { savedId -> inspectorId = savedId },
+                                )
+                            }
+                            orphanDrafts = emptyList()
+                        },
+                        onDiscard = {
+                            orphanDrafts.forEach { draft ->
+                                MeetingRecorderController.discardOrphanDraft(draft)
+                            }
+                            orphanDrafts = emptyList()
+                        },
+                        onDismiss = { orphanDrafts = emptyList() },
+                    )
+                }
+            } else {
+                null
+            },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .then(

@@ -42,6 +42,13 @@ object CaptureAccessibles {
     const val ACTION_ASSISTANT = "assistant"
     const val ACTION_NONE = "none"
 
+    /**
+     * Meeting Mode (ADR-0111 fast entry): start a meeting session, or
+     * drop a highlight marker when one already runs. Defaults never
+     * change — the user opts in per gesture.
+     */
+    const val ACTION_MEETING = "meeting"
+
     // Unrelated system actions (2026-12-14): no capture is made —
     // the gesture just runs the system function. Sound mode cycles
     // normal → vibrate → silent as ONE action; Do-not-disturb is a
@@ -64,7 +71,7 @@ object CaptureAccessibles {
      */
     fun normalizeAction(raw: String?, fallback: String): String = when (raw) {
         ACTION_SCREENSHOT_TEXT, ACTION_SCREENSHOT_VOICE, ACTION_OPEN_APP,
-        ACTION_ASSISTANT, ACTION_NONE,
+        ACTION_ASSISTANT, ACTION_NONE, ACTION_MEETING,
         ACTION_CAMERA, ACTION_FLASHLIGHT,
         ACTION_SOUND_MODE, ACTION_DND,
         ACTION_OPEN_CUSTOM_APP,
