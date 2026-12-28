@@ -188,24 +188,16 @@ fun MeetingRecorderSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
-            // One header row (2026-12-28 on-device handout): the timer,
-            // the live status, and the level-meter boxes share a single
-            // row — no "Meeting" title, no gray telemetry card. Signal
-            // Red dot stays reserved for live recording (design §0.2);
-            // it never lights while paused.
+            // One header row (2026-12-28 on-device handout): the live
+            // status, the level-meter boxes, and — right-most — the
+            // timer share a single row; no sheet title, no gray
+            // telemetry card. Signal Red dot stays reserved for live
+            // recording (design §0.2); it never lights while paused.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    text = formatMeetingTimestamp(elapsedMs),
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.md,
-                    fontFamily = FontFamily.Monospace,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
-                Spacer(modifier = Modifier.weight(1f))
                 if (active && !paused) {
                     Box(
                         modifier = Modifier
@@ -230,6 +222,14 @@ fun MeetingRecorderSheet(
                 )
                 RecordingLevelMeter(
                     level = if (active && !paused) MeetingRecorderService.inputLevel() else 0f,
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = formatMeetingTimestamp(elapsedMs),
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.md,
+                    fontFamily = FontFamily.Monospace,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
             if (startError != null) {

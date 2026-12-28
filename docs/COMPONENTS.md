@@ -308,12 +308,13 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   silent auto-sync sessions record it; the summary is sanitized
   (`sanitizeSyncSummary` strips raw `text=` transport wrappers and
   collapses whitespace) so the row never clips a debug prefix. The row
-  integrates into the group's boxed rhythm (`AdwRowContainer`): a
-  "Last sync" label (body), the calm status summary (secondary text,
-  ellipsis — failure never uses bright error text), and the monospace
-  tabular `yyyy-MM-dd HH:mm` stamp at the trailing edge. A clipped
-  summary shows the flat Adw chevron (`EssenciaChevronToggle`) that
-  expands the full message (2026-12-28 on-device handout). The record
+  integrates into the group's boxed rhythm (`AdwRowContainer`): the
+  calm status summary (secondary text, ellipsis — failure never uses
+  bright error text) and the monospace tabular `yyyy-MM-dd HH:mm` stamp
+  at the trailing edge, with no "Last sync" label — the status word and
+  the stamp already say what and when (2026-12-28 on-device handout). A
+  clipped summary shows the flat Adw chevron (`EssenciaChevronToggle`)
+  that expands the full message. The record
   persists across process restarts (SharedPreferences); the live
   listener fires on the main thread only.
 
@@ -321,13 +322,13 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 
 - **`MeetingRecorderSheet` (`capture/MeetingRecorderSheet.kt`)** —
   bottom sheet for a meeting recording: one header row carrying the
-  live `MM:SS`/`H:MM:SS` timer, the recording/paused status, and the
-  inline level-meter boxes (2026-12-28 on-device handout — no sheet
-  title, no gray telemetry card), Pause/Resume, Add marker, marker
-  list (tap a row to relabel it, IME Done commits), Save as the
-  sheet's single Execute. Discard is a Ghost confirm whose destructive
-  button arms after a 3-second count. Recording state lives in
-  `MeetingRecorderService`
+  recording/paused status, the inline level-meter boxes, and the
+  right-aligned live `MM:SS`/`H:MM:SS` timer (2026-12-28 on-device
+  handout — no sheet title, no gray telemetry card), Pause/Resume, Add
+  marker, marker list (tap a row to relabel it, IME Done commits), Save
+  as the sheet's single Execute. Discard is a Ghost confirm whose
+  destructive button arms after a 3-second count. Recording state lives
+  in `MeetingRecorderService`
   (user-started foreground mic service, `exported=false`, partial wake
   lock only while actively recording); the sheet polls elapsed,
   paused, markers, and AI stage progress.

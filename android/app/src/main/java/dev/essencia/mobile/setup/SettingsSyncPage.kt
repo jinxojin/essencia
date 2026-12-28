@@ -451,6 +451,9 @@ private fun LastSyncOutcomeRow(outcome: SyncStateHolder.LastSyncOutcome) {
     // Truncation recovery (2026-12-28 on-device handout): a long
     // failure summary clips unreadably ("Failed · No addre…") — detect
     // the clip and offer the Adw chevron that expands the full message.
+    // No "Last sync" label (2026-12-28 on-device handout): the status
+    // word plus the stamp already say what and when — the label only
+    // squeezed the summary.
     var truncated by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     AdwRowContainer {
@@ -458,13 +461,6 @@ private fun LastSyncOutcomeRow(outcome: SyncStateHolder.LastSyncOutcome) {
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "Last sync",
-                color = colors.textPrimary,
-                fontSize = EssenciaTypeSizes.body,
-                maxLines = 1,
-            )
-            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
             SelectionContainer(modifier = Modifier.weight(1f)) {
                 Text(
                     text = outcome.summary,
