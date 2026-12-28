@@ -119,6 +119,24 @@ internal fun formatMultiPeerSyncNotification(outcome: MultiPeerSyncOutcome): Str
 }
 
 /**
+ * Concise last-sync summary for the Settings > Sync readout (Slice
+ * 7a): one short phrase without per-peer detail — "Synced", a cancel
+ * note, or "Failed · <reason>" with the peer-unreachable fallback.
+ * Pure — unit-tested.
+ */
+internal fun formatLastSyncSummary(outcome: MultiPeerSyncOutcome): String = when {
+    outcome.cancelled -> "Sync cancelled"
+    outcome.attemptedPeers == 0 -> "Failed · no paired device"
+    outcome.succeededPeers == 0 -> {
+        val reason = outcome.lastError
+            ?.let { sanitizeSyncSummary(it) }
+            ?.takeIf { it.isNotBlank() }
+        "Failed · ${reason ?: "peer unreachable"}"
+    }
+    else -> "Synced"
+}
+
+/**
  * User-visible foreground sync session (ADR-0006 §6, PRINCIPLES §7):
  * owns the notification + Cancel action and the Wi-Fi multicast lock
  * mDNS discovery needs, then drives one blocking
@@ -211,6 +229,11 @@ class SyncService : Service() {
                 try {
                     val resolved = resolveCoreTransport()
                     if (resolved == null) {
+                        SyncStateHolder.recordOutcome(
+                            this,
+                            succeeded = false,
+                            summary = "Failed · workspace unavailable",
+                        )
                         finishWith("Sync failed: workspace or paired device unavailable", startId)
                         return@submit
                     }
@@ -228,6 +251,11 @@ class SyncService : Service() {
                     }
                     if (targetPeers.isEmpty()) {
                         closeOwnedColdHandles()
+                        SyncStateHolder.recordOutcome(
+                            this,
+                            succeeded = false,
+                            summary = "Failed · no paired device",
+                        )
                         finishWith("Sync failed: no paired device yet", startId)
                         return@submit
                     }
@@ -308,6 +336,16 @@ class SyncService : Service() {
                         )
                         refreshAfterInboundSync(applicationContext)
                     }
+                    // F2 readout (Slice 7a): record the session outcome
+                    // (a cancel counts as not succeeded; the summary
+                    // names it). A later success replaces the record and
+                    // clears the error emphasis in Settings > Sync.
+                    SyncStateHolder.recordOutcome(
+                        this,
+                        succeeded = !multiOutcome.cancelled &&
+                            multiOutcome.succeededPeers > 0,
+                        summary = formatLastSyncSummary(multiOutcome),
+                    )
                     finishWith(finalText, startId)
                 } finally {
                     sessionActive.set(false)

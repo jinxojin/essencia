@@ -46,4 +46,33 @@ class LastSyncSummaryTest {
             formatLastSyncSummary(outcome(succeeded = 0, lastError = "connection refused")),
         )
     }
+
+    @Test
+    fun sanitizerStripsTransportWrappersAndWhitespace() {
+        // Raw `text=` wrappers (UniFFI/transport display forms) come
+        // off so the honest reason never clips mid-key.
+        assertEquals("connection refused", sanitizeSyncSummary("text=connection refused"))
+        assertEquals("connection refused", sanitizeSyncSummary("text=\"connection refused\""))
+        assertEquals("connection refused", sanitizeSyncSummary("  text= connection refused "))
+        assertEquals("connection refused", sanitizeSyncSummary("text=text=connection refused"))
+        // Excess whitespace collapses; plain summaries pass through.
+        assertEquals("peer unreachable now", sanitizeSyncSummary("peer \n unreachable\t now"))
+        assertEquals("Synced", sanitizeSyncSummary("Synced"))
+        // A wrapper-only summary sanitizes to blank — callers substitute
+        // their own fallback phrase (formatLastSyncSummary does).
+        assertEquals("", sanitizeSyncSummary("text="))
+    }
+
+    @Test
+    fun failureSummarySanitizesTheLastError() {
+        assertEquals(
+            "Failed · connection refused",
+            formatLastSyncSummary(outcome(succeeded = 0, lastError = "text=connection refused")),
+        )
+        // A wrapper-only error falls back to the peer-unreachable phrase.
+        assertEquals(
+            "Failed · peer unreachable",
+            formatLastSyncSummary(outcome(succeeded = 0, lastError = "text=")),
+        )
+    }
 }

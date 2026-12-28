@@ -48,6 +48,7 @@ import dev.essencia.mobile.components.ADW_ROW_PAD_H
 import dev.essencia.mobile.components.ADW_ROW_PAD_V
 import dev.essencia.mobile.components.AdwBoxedList
 import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButtonVariant
@@ -239,9 +240,16 @@ fun MeetingRecorderSheet(
                 )
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            RecordingLevelMeter(
-                level = if (active && !paused) MeetingRecorderService.inputLevel() else 0f,
-            )
+            // Telemetry card (2026-12-28 handout): the level meter rides
+            // the Settings boxed-group language (surface fill + hairline)
+            // instead of floating loose under the status line.
+            AdwBoxedList {
+                AdwRowContainer {
+                    RecordingLevelMeter(
+                        level = if (active && !paused) MeetingRecorderService.inputLevel() else 0f,
+                    )
+                }
+            }
             if (startError != null) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 EssenciaBanner(
@@ -346,7 +354,9 @@ fun MeetingRecorderSheet(
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                    // Compact uniform control row (2026-12-28 handout):
+                    // sm gap keeps Pause/Add marker tight under the card.
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
                 ) {
                     AdwButton(
                         label = if (paused) "Resume" else "Pause",

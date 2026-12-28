@@ -154,10 +154,11 @@ read there, never restate from memory).
   `handedOff` latch protects the seed), temp-screenshot cleanup, then
   `MODE_MEETING` with autostart off. Slice 7a (F2): `SyncStateHolder`
   records the persistent last-sync outcome (manual + silent auto) and
-  Settings > Sync renders it in the Paired devices group (error
-  emphasis cleared by a later success). No new crates, deps,
-  migrations, or wire changes; desktop unchanged (its Meeting overlay
-  and sync readout stay the desktop form).
+  Settings > Sync renders it in the Paired devices group as one
+  integrated boxed row (sanitized summary, monospace stamp; failure
+  stays calm secondary text, cleared by a later success). No new
+  crates, deps, migrations, or wire changes; desktop unchanged (its
+  Meeting overlay and sync readout stay the desktop form).
 
 - **2026-12-28**: Meeting Mode fast entry points landed on mobile
   (ADR-0111 addendum, Slices 1–4): `MeetingRecorderService` gained

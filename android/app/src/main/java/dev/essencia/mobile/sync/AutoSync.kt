@@ -486,6 +486,8 @@ object AutoSync {
             var totalApplied = 0L
             var totalBlobsReceived = 0L
             var retryNeeded = false
+            var attemptedPeers = 0
+            var failedPeers = 0
             try {
                 // Re-check foreground right before each dial: the
                 // app may have backgrounded between the debounce
@@ -495,6 +497,7 @@ object AutoSync {
                 // lock either way.
                 for (peerId in peerIds) {
                     if (!resumedCounter.isForeground) break
+                    attemptedPeers += 1
                     try {
                         // Wanted hashes are recomputed post-batch by the
                         // transport from the live workspace + SyncPrefs.
@@ -505,6 +508,7 @@ object AutoSync {
                         totalApplied += outcome.applied
                         totalBlobsReceived += outcome.blobsReceived
                     } catch (e: Exception) {
+                        failedPeers += 1
                         // Silent by design — except when a manual session is
                         // already running: retry once the debounce expires
                         // instead of dropping the write's sync entirely.
@@ -513,6 +517,17 @@ object AutoSync {
                             break
                         }
                     }
+                }
+                // F2 readout (Slice 7a): the silent auto-sync records its
+                // outcome like the manual session. A pending retry records
+                // nothing — the retry run records for both; a run that
+                // never reached a peer (backgrounded first) records nothing.
+                if (!retryNeeded && attemptedPeers > 0) {
+                    SyncStateHolder.recordOutcome(
+                        context,
+                        succeeded = failedPeers == 0,
+                        summary = if (failedPeers == 0) "Synced" else "Failed · peer unreachable",
+                    )
                 }
                 if (syncHasInboundChanges(totalApplied, totalBlobsReceived)) {
                     // Refresh UI on the main thread, never on the

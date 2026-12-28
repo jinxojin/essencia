@@ -20,7 +20,7 @@ class MeetingNotificationSpecTest {
             markerCount = 0,
             nowWallMs = 1_000_000L,
         )
-        assertEquals("Starting recording…", spec.contentText)
+        assertEquals("Starting…", spec.contentText)
         assertFalse(spec.usesChronometer)
         assertFalse(spec.showWhen)
         assertFalse(spec.isPaused)
@@ -41,27 +41,29 @@ class MeetingNotificationSpecTest {
         assertTrue(spec.showWhen)
         assertFalse(spec.isPaused)
         assertEquals(995_000L, spec.whenMs)
-        assertEquals("Recording", spec.contentText)
+        // 2026-12-28 bundle: no duplicate "Recording" body — the
+        // chronometer alone carries the active state.
+        assertEquals("", spec.contentText)
     }
 
     @Test
     fun markerCountsFormatCleanly() {
         assertEquals(
-            "Recording",
+            "",
             meetingNotificationSpec(
                 starting = false, paused = false, elapsedMs = 0L,
                 markerCount = 0, nowWallMs = 1_000_000L,
             ).contentText,
         )
         assertEquals(
-            "Recording · 1 marker",
+            "1 marker",
             meetingNotificationSpec(
                 starting = false, paused = false, elapsedMs = 0L,
                 markerCount = 1, nowWallMs = 1_000_000L,
             ).contentText,
         )
         assertEquals(
-            "Recording · 3 markers",
+            "3 markers",
             meetingNotificationSpec(
                 starting = false, paused = false, elapsedMs = 0L,
                 markerCount = 3, nowWallMs = 1_000_000L,

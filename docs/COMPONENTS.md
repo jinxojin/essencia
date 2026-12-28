@@ -305,11 +305,15 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   Settings > Sync keeps one persistent last-sync outcome
   (`SyncStateHolder.recordOutcome`: timestamp + success + concise
   summary such as "Synced" / "Failed · peer unreachable"). Manual and
-  silent auto-sync sessions record it; the row renders the summary
-  (error color while failed, plain after a success) with a monospace
-  tabular `yyyy-MM-dd HH:mm` stamp. The record persists across process
-  restarts (SharedPreferences); the live listener fires on the main
-  thread only.
+  silent auto-sync sessions record it; the summary is sanitized
+  (`sanitizeSyncSummary` strips raw `text=` transport wrappers and
+  collapses whitespace) so the row never clips a debug prefix. The row
+  integrates into the group's boxed rhythm (`AdwRowContainer`): a
+  "Last sync" label (body), the calm status summary (secondary text,
+  ellipsis — failure never uses bright error text), and the monospace
+  tabular `yyyy-MM-dd HH:mm` stamp at the trailing edge. The record
+  persists across process restarts (SharedPreferences); the live
+  listener fires on the main thread only.
 
 ## 5. Meeting Mode (`capture/`, ADR-0111 Phase 1 Slice B)
 

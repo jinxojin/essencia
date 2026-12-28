@@ -60,7 +60,9 @@ internal fun meetingNotificationSpec(
 ): MeetingNotificationSpec {
     if (starting) {
         return MeetingNotificationSpec(
-            contentText = "Starting recording…",
+            // 2026-12-28 bundle: the shade copy trims to the moment —
+            // the chronometer carries the state, no duplicate wording.
+            contentText = "Starting…",
             usesChronometer = false,
             showWhen = false,
             whenMs = nowWallMs,
@@ -81,8 +83,16 @@ internal fun meetingNotificationSpec(
             isPaused = true,
         )
     } else {
+        // Active recording (2026-12-28 bundle): the native chronometer
+        // carries the state — no duplicate "Recording" body line. The
+        // body shows only the marker tally when markers exist.
+        val activeText = when (markerCount) {
+            0 -> ""
+            1 -> "1 marker"
+            else -> "$markerCount markers"
+        }
         MeetingNotificationSpec(
-            contentText = "Recording$markerSuffix",
+            contentText = activeText,
             usesChronometer = true,
             showWhen = true,
             // NotificationCompat.Builder.setWhen takes WALL-CLOCK epoch ms

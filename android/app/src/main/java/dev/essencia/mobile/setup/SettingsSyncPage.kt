@@ -6,16 +6,24 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.AdwActionRow
 import dev.essencia.mobile.components.AdwButton
@@ -31,11 +39,17 @@ import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.sync.BackgroundSyncScheduler
+import dev.essencia.mobile.sync.SyncStateHolder
 import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
+import dev.essencia.mobile.theme.EssenciaTypeSizes
 import dev.essencia.mobile.theme.UiIcon
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -85,6 +99,17 @@ internal fun SettingsSyncPage(
     // failed-sync-event list for Settings > Sync.
     var syncPrefsError by remember { mutableStateOf<String?>(null) }
     var syncFailures by remember { mutableStateOf<List<SyncFailureFfi>>(emptyList()) }
+    // F2 readout (Slice 7a): the persistent last-sync outcome — loaded
+    // once on open (the small prefs file is already warm, same pattern
+    // as the background-sync toggle below) and refreshed live while the
+    // page stays composed.
+    var lastSyncOutcome by remember {
+        mutableStateOf(runCatching { SyncStateHolder.lastOutcome(context) }.getOrNull())
+    }
+    DisposableEffect(Unit) {
+        SyncStateHolder.setOutcomeListener { lastSyncOutcome = it }
+        onDispose { SyncStateHolder.setOutcomeListener(null) }
+    }
 
     // Opt-in periodic background Wi-Fi sync (default OFF): persisted
     // locally (device choice, not synced) and re-scheduled on every
@@ -212,6 +237,10 @@ internal fun SettingsSyncPage(
                     onClick = onOpenPairing,
                 )
             }
+            lastSyncOutcome?.let { outcome ->
+                EssenciaDivider()
+                LastSyncOutcomeRow(outcome)
+            }
         } else {
             localPeers.forEachIndexed { index, peer ->
                 if (index > 0) EssenciaDivider()
@@ -227,6 +256,12 @@ internal fun SettingsSyncPage(
                         )
                     },
                 )
+            }
+            // F2 readout (Slice 7a): the last sync outcome sits inside
+            // the Paired devices group, above the Sync now row.
+            lastSyncOutcome?.let { outcome ->
+                EssenciaDivider()
+                LastSyncOutcomeRow(outcome)
             }
             EssenciaDivider()
             AdwRowContainer {
@@ -399,3 +434,57 @@ internal fun SettingsSyncPage(
         }
     }
 }
+
+/**
+ * F2 readout row (Slice 7a, Adwaita polish 2026-12-28): a calm status
+ * row inside the Paired devices boxed group — "Last sync" label, the
+ * concise sanitized summary, and the monospace tabular timestamp.
+ * Wrapped in [AdwRowContainer] so padding matches the Sync now / Pair
+ * device rows. Failure stays restrained: the concise "Failed ·"
+ * summary in the palette's secondary text, never bright error text;
+ * a later successful sync replaces the record and the row reads plain.
+ */
+@Composable
+private fun LastSyncOutcomeRow(outcome: SyncStateHolder.LastSyncOutcome) {
+    val colors = EssenciaTheme.colors
+    AdwRowContainer {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Last sync",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                maxLines = 1,
+            )
+            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+            SelectionContainer(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = outcome.summary,
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.body,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+            Text(
+                text = formatLastSyncStamp(outcome.timestampMs),
+                color = colors.textMuted,
+                fontSize = EssenciaTypeSizes.caption,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+private val lastSyncStampFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ENGLISH)
+
+private fun formatLastSyncStamp(timestampMs: Long): String =
+    lastSyncStampFormatter.format(
+        Instant.ofEpochMilli(timestampMs).atZone(ZoneId.systemDefault()),
+    )
