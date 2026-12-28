@@ -1210,6 +1210,10 @@ fun rememberCaptureProcessor(
     // notification/hotkey "meeting" mode opens the scaffold's
     // MeetingRecorderSheet; latest carried the same way.
     onMeetingRequest: () -> Unit = {},
+    // Local API settings deep-link (2026-12-28 handout): the
+    // "local_api" mode opens Settings > Local API; latest carried
+    // the same way.
+    onLocalApiRequest: () -> Unit = {},
 ): CaptureProcessor {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
@@ -1221,6 +1225,7 @@ fun rememberCaptureProcessor(
     val currentTransport by rememberUpdatedState(transport)
     val currentOnSyncRequest by rememberUpdatedState(onSyncRequest)
     val currentOnMeetingRequest by rememberUpdatedState(onMeetingRequest)
+    val currentOnLocalApiRequest by rememberUpdatedState(onLocalApiRequest)
     val processor = remember {
         CaptureProcessor(
             scope = scope,
@@ -1342,6 +1347,8 @@ fun rememberCaptureProcessor(
             currentOnSyncRequest()
         } else if (mode == EssenciaActivity.MODE_MEETING) {
             currentOnMeetingRequest()
+        } else if (mode == EssenciaActivity.MODE_LOCAL_API) {
+            currentOnLocalApiRequest()
         }
         // MODE_NOTE ("Open Essencia") and anything else: opening the
         // app is the whole action.

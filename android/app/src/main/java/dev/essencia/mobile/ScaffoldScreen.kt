@@ -299,6 +299,13 @@ internal fun EssenciaScaffoldScreen(
         // Meeting entry (ADR-0111 Phase 1 Slice B): the recording
         // notification's content intent reopens the scaffold sheet.
         onMeetingRequest = { showMeetingSheet = true },
+        // Local API notification deep-link (2026-12-28 handout): the
+        // ongoing LocalApiService notification opens Settings > Local
+        // API (MCP & local HTTP) instead of the default tab.
+        onLocalApiRequest = {
+            destination = EssenciaDestination.Settings
+            settingsPageName = SetupPage.LocalApi.name
+        },
     )
 
     // Scaffold data plumbing (Pass 3): the Local API mutation reloads,

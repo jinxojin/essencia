@@ -46,6 +46,11 @@ class EssenciaActivity : ComponentActivity() {
           *  the recording notification reopens the scaffold sheet. */
         const val MODE_MEETING = "meeting"
 
+        /** Local API settings deep-link (2026-12-28 handout): the
+          *  LocalApiService ongoing notification reopens the scaffold
+          *  at Settings > Local API instead of the default tab. */
+        const val MODE_LOCAL_API = "local_api"
+
         /**
          * Start the meeting session as soon as the workspace opens
          * (ADR-0111 fast entry: Essential Key, QS tile, widget). The

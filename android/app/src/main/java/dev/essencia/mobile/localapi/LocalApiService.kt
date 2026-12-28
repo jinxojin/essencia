@@ -399,17 +399,30 @@ class LocalApiService : Service() {
     }
 
     private fun buildNotification(text: String, ongoing: Boolean): android.app.Notification {
+        // Deep-link (2026-12-28 handout): the tap reopens the scaffold
+        // at Settings > Local API — NEW_TASK|CLEAR_TOP rides the
+        // singleTop host cleanly; request code 0 stays distinct from
+        // the Stop action's 1.
         val openIntent = PendingIntent.getActivity(
             this,
             0,
-            Intent(this, dev.essencia.mobile.EssenciaActivity::class.java),
+            Intent(this, dev.essencia.mobile.EssenciaActivity::class.java)
+                .putExtra(
+                    dev.essencia.mobile.EssenciaActivity.EXTRA_MODE,
+                    dev.essencia.mobile.EssenciaActivity.MODE_LOCAL_API,
+                )
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                ),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             // Branded API glyph (2026-12-22 capture): the platform
             // upload arrow read as a placeholder in the status bar.
             .setSmallIcon(EssenciaIcons.resource(EssenciaIcons.savedIconPack(this), UiIcon.Api))
-            .setContentTitle("Essencia local API")
+            // 2026-12-28 handout: the shade header already brands the
+            // app ("Essencia Dev") — the title drops the duplicate.
+            .setContentTitle("Local API")
             .setContentText(text)
             .setOngoing(ongoing)
             .setOnlyAlertOnce(true)
