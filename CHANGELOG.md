@@ -7,6 +7,9 @@ All notable changes to Essencia Mobile are documented here. Entries match the an
 ### Features
 - Meeting mode (ADR-0111 Phase 1) (`e2a8062`): foreground `MeetingRecorderService` with a 5-second header flush and a marker sidecar, morphing 2x2 Meeting widget (idle / recording / paused, icon-only Highlight / Pause / Stop pills with a Play-Pause toggle), Library meeting filter and player seek, Essential Key meeting gesture, long-press shortcut, one-shot autostart, Quick Settings tile, Voice Composer meeting mode, and a map-reduce meeting-notes pipeline (`MeetingRecorderService`, `MeetingWidget`, `LibraryScreen`, `meeting.rs`). Pre-commit cleanup: draft and sidecar delete after widget and notification Stop-and-save with an `AutoSync` trigger for headless stops, seed WAV delete on microphone denial, and Sync #13 doc reconciliation (`MeetingRecorderDraftCleanupTest`, `DEVICE_VERIFICATION.md`).
 
+### Bug Fixes
+- Anchored composer dock and live meeting chronometer (`c34b656`): the composer mode toggle and send button stay stationary outside `AnimatedContent` (`VoiceDockBridge` publishes the voice slot only while it is live), so Text ↔ Voice switching glides only the middle slot; the Meeting Mode pill centers above the dock and fades on mode switch; the meeting recording notification ticks via the native SystemUI chronometer with a wall-clock rebase and a pause freeze (`ComposerContent`, `ComposerDock`, `MeetingRecorderService`, `MeetingNotificationSpecTest`).
+
 ## [v0.7.1] — 2026-12-27
 
 ### Features
