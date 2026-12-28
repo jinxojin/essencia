@@ -334,8 +334,13 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   invariant 1).
 - **`ScaffoldMeetingDraftBanner` (`ScaffoldBanners.kt`)** — floating
   recovery card for an orphaned meeting draft a killed recording left
-  on disk: **Save** saves each orphaned draft as a capture, **Discard**
-  deletes draft + sidecar.
+  on disk, restyled to the `AdwBoxedList` card language (2026-12-28):
+  title + muted subtitle, a `UiIcon.Close` that defers the decision
+  without deleting audio, and two balanced bottom actions — **Save**
+  (Primary, wider; saves each orphaned draft as a capture) and
+  **Discard** (Ghost; deletes draft + sidecar). The card rides the
+  clipboard card's fade/slide entrance and exit with a
+  last-positive-count hold, so the content survives the slide-out.
 - **Fast entry points (ADR-0111 addendum).** Four surfaces start a
   session without opening the Library: `capture/MeetingTileService.kt`
   (Quick Settings tile — mirrors active/paused state, tap opens the

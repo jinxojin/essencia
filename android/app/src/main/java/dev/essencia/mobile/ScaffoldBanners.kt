@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.AdwBoxedList
 import dev.essencia.mobile.components.AdwButton
+import dev.essencia.mobile.components.AdwIconButton
 import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AppToastHost
 import dev.essencia.mobile.components.AppToasts
@@ -50,6 +51,8 @@ import dev.essencia.mobile.home.formatElapsed
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
+import androidx.compose.ui.text.font.FontWeight
 
 /** Scaffold errors/notices float as the global toast
  *  (2026-12-15, ADR-0068 semantics preserved): pinned until
@@ -106,9 +109,11 @@ internal fun ScaffoldRecordChrome(processor: CaptureProcessor) {
 }
 
 /** Orphaned meeting draft recovery (ADR-0111 Phase 1 Slice B): a
- *  killed recording process left the draft on disk; the floating
- *  banner offers Save (header repair + sidecar markers + core save +
- *  cleanup) or Discard (delete draft + sidecar). */
+ *  killed recording process left the draft on disk. Restyled to the
+ *  floating AdwBoxedList card language (2026-12-28 handout): title +
+ *  muted subtitle, a subtle × that defers the decision without
+ *  deleting audio, and exactly two balanced bottom actions — Save
+ *  (Primary, wider) and Discard (Ghost). */
 @Composable
 internal fun ScaffoldMeetingDraftBanner(
     draftCount: Int,
@@ -116,15 +121,34 @@ internal fun ScaffoldMeetingDraftBanner(
     onDiscard: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    EssenciaBanner(
-        message = if (draftCount > 1) {
-            "$draftCount unsaved meeting recordings are on this phone."
-        } else {
-            "An unsaved meeting recording is on this phone."
-        },
-        tone = EssenciaBannerTone.Warning,
-        onDismiss = onDismiss,
-        action = {
+    val colors = EssenciaTheme.colors
+    AdwBoxedList {
+        AdwRowContainer {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (draftCount > 1) {
+                            "$draftCount unsaved meetings"
+                        } else {
+                            "Unsaved meeting"
+                        },
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = "Recovered from an interrupted recording.",
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                    )
+                }
+                AdwIconButton(
+                    icon = UiIcon.Close,
+                    contentDescription = "Close",
+                    onClick = onDismiss,
+                )
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
@@ -142,8 +166,8 @@ internal fun ScaffoldMeetingDraftBanner(
                     onClick = onDiscard,
                 )
             }
-        },
-    )
+        }
+    }
 }
 
 /** Floating bottom overlay (2026-12-15): clipboard card +
@@ -152,14 +176,18 @@ internal fun ScaffoldMeetingDraftBanner(
  *  [isSearchTab] lifts the stack above the Search tab's
  *  floating SearchModeSwitcher (2026-12-24 handout) via a
  *  graphicsLayer translation so tween frames never recompose
- *  or relayout the scaffold or banners. [meetingDraftBanner]
- *  floats the orphaned-meeting-draft recovery card (ADR-0111
- *  Phase 1 Slice B) above the clipboard card when set. */
+ *  or relayout the scaffold or banners. Orphaned meeting drafts
+ *  (ADR-0111 Phase 1 Slice B) float above the clipboard card with
+ *  the same entrance/exit motion + last-positive-count hold (2026-12-28
+ *  handout). */
 @Composable
 internal fun ScaffoldFloatingBanners(
     processor: CaptureProcessor,
     isSearchTab: Boolean = false,
-    meetingDraftBanner: (@Composable () -> Unit)? = null,
+    orphanDraftCount: Int = 0,
+    onSaveOrphanDrafts: () -> Unit = {},
+    onDiscardOrphanDrafts: () -> Unit = {},
+    onDismissOrphanDrafts: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = EssenciaTheme.colors
@@ -183,8 +211,33 @@ internal fun ScaffoldFloatingBanners(
         verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
     ) {
         // Orphaned meeting draft recovery (ADR-0111 Phase 1 Slice B):
-        // first in the stack, above the clipboard card.
-        meetingDraftBanner?.invoke()
+        // first in the stack, above the clipboard card. Same
+        // entrance/exit + last-positive-count pattern as the clipboard
+        // card (2026-12-28 handout): the card keeps its content
+        // through the exit slide-out instead of popping. SideEffect
+        // (2026-12-24 audit contract): the hold lands after
+        // composition, never as a mid-composition state write.
+        val hasOrphanDrafts = orphanDraftCount > 0
+        var renderedOrphanCount by remember { mutableStateOf(orphanDraftCount) }
+        SideEffect {
+            if (hasOrphanDrafts) renderedOrphanCount = orphanDraftCount
+        }
+        AnimatedVisibility(
+            visible = hasOrphanDrafts,
+            enter = fadeIn(tween(EssenciaMotion.ENTER_MS, easing = EssenciaMotion.EaseOut)) +
+                slideInVertically(
+                    animationSpec = tween(EssenciaMotion.ENTER_MS, easing = EssenciaMotion.EaseOut),
+                ) { it / 2 },
+            exit = fadeOut(tween(EssenciaMotion.EXIT_MS)) +
+                slideOutVertically(animationSpec = tween(EssenciaMotion.EXIT_MS)) { it / 2 },
+        ) {
+            ScaffoldMeetingDraftBanner(
+                draftCount = renderedOrphanCount,
+                onSave = onSaveOrphanDrafts,
+                onDiscard = onDiscardOrphanDrafts,
+                onDismiss = onDismissOrphanDrafts,
+            )
+        }
         // Clipboard suggestion (ADR-0089): the foreground probe
         // found copied content on opening Essencia. Scaffold-level
         // (like the recording chrome), so it offers capture on

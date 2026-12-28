@@ -1408,36 +1408,28 @@ internal fun EssenciaScaffoldScreen(
             isSearchTab = destination == EssenciaDestination.Search,
             // Orphaned meeting drafts (ADR-0111 Phase 1 Slice B):
             // Save repairs + saves every draft and opens the last
-            // saved capture; Discard deletes them all.
-            meetingDraftBanner = if (orphanDrafts.isNotEmpty()) {
-                {
-                    ScaffoldMeetingDraftBanner(
-                        draftCount = orphanDrafts.size,
-                        onSave = {
-                            orphanDrafts.forEach { draft ->
-                                MeetingRecorderController.saveOrphanDraft(
-                                    scope = scope,
-                                    context = context,
-                                    handle = handle,
-                                    processor = processor,
-                                    draft = draft,
-                                    onSaved = { savedId -> inspectorId = savedId },
-                                )
-                            }
-                            orphanDrafts = emptyList()
-                        },
-                        onDiscard = {
-                            orphanDrafts.forEach { draft ->
-                                MeetingRecorderController.discardOrphanDraft(draft)
-                            }
-                            orphanDrafts = emptyList()
-                        },
-                        onDismiss = { orphanDrafts = emptyList() },
+            // saved capture; Discard deletes them all; × defers.
+            orphanDraftCount = orphanDrafts.size,
+            onSaveOrphanDrafts = {
+                orphanDrafts.forEach { draft ->
+                    MeetingRecorderController.saveOrphanDraft(
+                        scope = scope,
+                        context = context,
+                        handle = handle,
+                        processor = processor,
+                        draft = draft,
+                        onSaved = { savedId -> inspectorId = savedId },
                     )
                 }
-            } else {
-                null
+                orphanDrafts = emptyList()
             },
+            onDiscardOrphanDrafts = {
+                orphanDrafts.forEach { draft ->
+                    MeetingRecorderController.discardOrphanDraft(draft)
+                }
+                orphanDrafts = emptyList()
+            },
+            onDismissOrphanDrafts = { orphanDrafts = emptyList() },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .then(
