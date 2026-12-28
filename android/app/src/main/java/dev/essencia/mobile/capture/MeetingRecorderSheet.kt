@@ -67,8 +67,9 @@ import uniffi.essencia_core.CoreHandle
 
 /**
  * Meeting recording surface (ADR-0111 Phase 1 Slice B): the sheet over
- * the [MeetingRecorderService] session — live state line (Signal Red dot
- * only while actively recording), timer, level meter, Pause/Resume,
+ * the [MeetingRecorderService] session — live state line (Signal Red
+ * dot strictly while actively recording, muted dot while paused), timer,
+ * level meter, Pause/Resume,
  * Add marker, the marker list (tap a row to relabel it, IME Done
  * commits), and Save as the sheet's single Execute. Discard is Ghost
  * behind a confirm sheet whose destructive button arms after a
@@ -191,19 +192,23 @@ fun MeetingRecorderSheet(
             // One header row (2026-12-28 on-device handout): the live
             // status, the level-meter boxes, and — right-most — the
             // timer share a single row; no sheet title, no gray
-            // telemetry card. Signal Red dot stays reserved for live
-            // recording (design §0.2); it never lights while paused.
+            // telemetry card. Signal Red stays reserved for live
+            // recording (design §0.2); the paused dot is muted.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                if (active && !paused) {
+                if (active) {
+                    // Status dot (2026-12-28 on-device handout): stays
+                    // visible while paused, colored consistently with
+                    // the label — Signal Red only while actively
+                    // recording (design §0.2), muted when paused.
                     Box(
                         modifier = Modifier
                             .size(EssenciaSpacing.sm)
                             .clip(CircleShape)
-                            .background(colors.error),
+                            .background(if (paused) colors.textMuted else colors.error),
                     )
                 }
                 Text(
