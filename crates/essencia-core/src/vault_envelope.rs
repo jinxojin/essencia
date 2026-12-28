@@ -29,7 +29,10 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroize;
+// Callers hold key material in the same guarded buffer, so the module re-exports
+// the type instead of naming the crate.
+pub use zeroize::Zeroizing;
 
 use crate::crypto::{KEY_LEN, VaultKey};
 use crate::ids::DeviceId;
@@ -301,21 +304,25 @@ pub fn open_vault_recovery(
     // No associated data: the format/algorithm checks above and the Poly1305 tag
     // over the payload cover the file. Binding the AAD to nothing keeps the wire
     // identical to the ratified format (ADR-0110 §3.4).
-    let mut plaintext = cipher
-        .decrypt(
-            &XNonce::from(nonce),
-            Payload {
-                msg: &ciphertext,
-                aad: &[],
-            },
-        )
-        .map_err(|_| VaultEnvelopeError::Invalid)?;
-    let payload: RecoveryPayload =
+    // The decrypted buffer holds the vault key in cleartext, so it is wrapped in
+    // a guarded buffer that zeroes itself on every exit path — including the two
+    // error returns below.
+    let plaintext = Zeroizing::new(
+        cipher
+            .decrypt(
+                &XNonce::from(nonce),
+                Payload {
+                    msg: &ciphertext,
+                    aad: &[],
+                },
+            )
+            .map_err(|_| VaultEnvelopeError::Invalid)?,
+    );
+    let mut payload: RecoveryPayload =
         serde_json::from_slice(&plaintext).map_err(|_| VaultEnvelopeError::Invalid)?;
-    // The decrypted payload carries the key, so it does not outlive the parse.
-    plaintext.zeroize();
-    let vault_key =
-        VaultKey::from_base64(&payload.vault_key_b64).map_err(|_| VaultEnvelopeError::Invalid)?;
+    let vault_key_res = VaultKey::from_base64(&payload.vault_key_b64);
+    payload.vault_key_b64.zeroize();
+    let vault_key = vault_key_res.map_err(|_| VaultEnvelopeError::Invalid)?;
     let device_id = DeviceId::parse(payload.device_id).map_err(|_| VaultEnvelopeError::Invalid)?;
     Ok(RecoveredVault {
         vault_key,
@@ -337,19 +344,23 @@ fn seal_with(
 ) -> Result<String, VaultEnvelopeError> {
     let params = params_for(KDF_MEMORY_KIB, KDF_ITERATIONS, KDF_PARALLELISM)?;
     let key = derive_key(passphrase, salt, &params)?;
-    let payload = RecoveryPayload {
+    let mut payload = RecoveryPayload {
         vault_key_b64: vault_key.to_base64(),
         created_at: created_at.to_string(),
         device_id: device_id.to_string(),
     };
-    let plaintext = serde_json::to_vec(&payload).map_err(|_| VaultEnvelopeError::Serialize)?;
+    let plaintext_res = serde_json::to_vec(&payload);
+    // The payload owns a cleartext copy of the key, so it is zeroized as soon as
+    // the serialization is done and before the encrypt step can fail.
+    payload.vault_key_b64.zeroize();
+    let plaintext = Zeroizing::new(plaintext_res.map_err(|_| VaultEnvelopeError::Serialize)?);
     let cipher = XChaCha20Poly1305::new_from_slice(key.as_ref())
         .map_err(|_| VaultEnvelopeError::Serialize)?;
     let ciphertext = cipher
         .encrypt(
             &XNonce::from(*nonce),
             Payload {
-                msg: &plaintext,
+                msg: plaintext.as_slice(),
                 aad: &[],
             },
         )
@@ -561,6 +572,67 @@ mod tests {
         foreign.kdf.salt_b64 = URL_SAFE_NO_PAD.encode([0u8; 8]);
         assert_eq!(
             open_vault_recovery(&serde_json::to_string(&foreign).unwrap(), GOLDEN_PASSPHRASE).err(),
+            Some(VaultEnvelopeError::Invalid)
+        );
+    }
+
+    /// Seals `plaintext` bytes under the fixed constants, so a test can build a
+    /// valid envelope whose decrypted payload is not a recovery record. The KDF
+    /// cost is real, so these tests cost one Argon2id derivation each.
+    fn seal_raw_payload(plaintext: &[u8]) -> String {
+        let params = params_for(KDF_MEMORY_KIB, KDF_ITERATIONS, KDF_PARALLELISM).unwrap();
+        let key = derive_key(GOLDEN_PASSPHRASE, &golden_salt(), &params).unwrap();
+        let cipher = XChaCha20Poly1305::new_from_slice(key.as_ref()).unwrap();
+        let ciphertext = cipher
+            .encrypt(
+                &XNonce::from(golden_nonce()),
+                Payload {
+                    msg: plaintext,
+                    aad: &[],
+                },
+            )
+            .unwrap();
+        serde_json::to_string(&RecoveryEnvelope {
+            format: FORMAT.to_string(),
+            kdf: RecoveryKdf {
+                alg: KDF_ALG.to_string(),
+                memory_kib: KDF_MEMORY_KIB,
+                iterations: KDF_ITERATIONS,
+                parallelism: KDF_PARALLELISM,
+                salt_b64: URL_SAFE_NO_PAD.encode(golden_salt()),
+            },
+            cipher: RecoveryCipher {
+                alg: CIPHER_ALG.to_string(),
+                nonce_b64: URL_SAFE_NO_PAD.encode(golden_nonce()),
+            },
+            ciphertext_b64: URL_SAFE_NO_PAD.encode(ciphertext),
+        })
+        .unwrap()
+    }
+
+    /// A decrypt that succeeds but yields non-JSON bytes is one failure text,
+    /// the same as a wrong passphrase: import has no payload-shape oracle.
+    #[test]
+    fn malformed_decrypted_payload_json_returns_invalid_without_panic() {
+        let sealed = seal_raw_payload(b"{not valid json");
+        assert_eq!(
+            open_vault_recovery(&sealed, GOLDEN_PASSPHRASE).err(),
+            Some(VaultEnvelopeError::Invalid)
+        );
+    }
+
+    /// Well-formed payload JSON with an undecodable key is also one failure text,
+    /// and the key copy in the payload is zeroized on that path.
+    #[test]
+    fn decrypted_payload_with_bad_vault_key_returns_invalid() {
+        let payload = RecoveryPayload {
+            vault_key_b64: "!!!".to_string(),
+            created_at: GOLDEN_CREATED_AT.to_string(),
+            device_id: GOLDEN_DEVICE_ID.to_string(),
+        };
+        let sealed = seal_raw_payload(&serde_json::to_vec(&payload).unwrap());
+        assert_eq!(
+            open_vault_recovery(&sealed, GOLDEN_PASSPHRASE).err(),
             Some(VaultEnvelopeError::Invalid)
         );
     }

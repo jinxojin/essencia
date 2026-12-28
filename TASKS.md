@@ -33,11 +33,13 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   ADR-0110 (2026-12-28), Step 2b-1 shipped the core ESSAKEY1 codec
   (`essencia_core::vault_envelope`) + the narrow FFI export/import/entropy
   functions, and Step 2b-2 shipped the Settings > Sync export/restore/
-  rotate UI + onboarding restore entry (2026-12-28, §6.3). Still open:
-  the desktop mirror running the shared golden vector (ADR-0110 §6.4,
-  HANDOFF D12) — both repos run it before either ships recovery UI
-  (§5.6); MPL-2.0 `uniffi` license review (ADR-0100, closed 2026-12-15;
-  §10).
+  rotate UI + onboarding restore entry (2026-12-28, §6.3), closing
+  the recovery export/rotation UX item of ADR-0107 §6; the desktop
+  mirror ran the shared golden vector the same day
+  (`tests/vault_recovery_vectors.rs`, desktop Phase 6c — HANDOFF D12
+  closed, ADR-0110 §5.6/§6.4). Only D2 (capture relations
+  sync-vs-derive) stays open here, plus the MPL-2.0 `uniffi` license
+  review (ADR-0100, closed 2026-12-15; §10).
 - [x] Compose token generation from desktop `TOKENS.toml` — done
   (2026-12-21): `scripts/gen_tokens.py` (Python stdlib only; `--input` /
   `--output` / `--check` flags) generates `theme/GeneratedTokens.kt` from
@@ -59,7 +61,9 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [x] `SyncEngine`: stamp local edits, seal into the log, page outbound
   batches, apply peer batches (dedupe → conflict rule → write), header stamps
   win over payload stamps.
-- [x] Shared migrations `0001..0008` (copied, incl. `0008_sync_columns.sql`) + mobile-only `0009_local_search_index.sql` (ADR-0109, deferred on desktop).
+- [x] Shared migrations `0001..0009` (copied byte-for-byte, incl.
+  `0008_sync_columns.sql`; desktop adopted `0009_local_search_index.sql`
+  2026-12-28, so all nine are shared).
 - [x] `rusqlite` store with FTS5 search, tag rewrite, event paging, peer table.
 - [x] `ESSA1:` QR pairing payload + human fingerprint.
 - [x] UniFFI boundary; `cdylib` builds and Kotlin bindings generate (verified).
@@ -151,7 +155,13 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   driver segfault in fault-info, then shader-link rejects);
   OpenCL completes the bench but loses to CPU (cool baseline
   prefill 69 / decode 10 tok/s). CPU stays shipped; GPU features
-  remain opt-in plumbing. Follow-up: panic-proof bench FFI.
+  remain opt-in plumbing. Follow-up panic-proof bench FFI ✅ 2026-12-28:
+  `essencia_inference::panic_guard` names the panic payload,
+  `BackendBench.panic_reason` carries it per candidate,
+  `guard_inference_call` wraps the native engine entry points,
+  `[profile.release] panic = "unwind"` stays pinned, and every bench
+  candidate (the split-threading CPU row included) runs through
+  `guard_candidate` in `benchmark_text_model`.
   Parity study: `docs/AI_PROCESSING.md`. Slices in the ADR.
 - [x] Split decode/prefill threading ✅ 2026-12-20: engine check now
   calibrates decode vs. prefill/batch threads independently
@@ -180,7 +190,8 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
 - [x] Persistent identity: device secret + vault key AES-GCM-wrapped under
   Android Keystore key (`DeviceIdentityStore`), on-disk `essencia.db`;
   JVM-tested cipher round-trip/tamper/wrong-key. Lifecycle + v1 limits
-  documented in ADR-0107 (recovery export/rotation UX stays open).
+  documented in ADR-0107; recovery export/rotation UX closed by
+  ADR-0110 Step 2b (2026-12-28).
 - [x] Privacy hardening (scaffold): `allowBackup=false`,
   `fullBackupContent` + `dataExtractionRules` exclude everything, no
   analytics SDKs. (Re-verify once real DB/keys exist in M1 proper.)
@@ -417,18 +428,16 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   LAN gate itself passed 2026-12-13 (pairing + sync convergence,
   §M3/ADR-0003 §5); the desktop-AI-tag round trip specifically
   still wants an explicit confirmation run.
-- [ ] Desktop mirror of vault-conflict choice (ADR-0090): when
-  desktop pairs with a phone holding a different vault and both
-  sides have data, offer merge (core `rewrap_vault` now exists in
-  `essencia-core` — re-seal desktop log to the phone vault) or
-  erase-desktop/adopt-phone-vault. Mobile side shipped 2026-12-13
-  (merge into peer vault + erase-phone). Desktop coordination.
-  Pairing payload v2 (ADR-0091) also landed desktop-side
-  2026-12-13 in the desktop working tree (uncommitted, maintainer
-  permission): encoding is automatic via shared core; stale
-  `ESSA1:` test assertions/messages updated to `ESSA2:`, QR
-  render size 200px. Desktop test binaries still can't link on
-  this host (aws-lc env issue); `cargo check` + clippy green.
+- [x] Desktop mirror of vault-conflict choice (ADR-0090) ✅ desktop
+  shipped merge + erase-and-pair 2026-12-15 (`bb8a10b`): desktop pairs
+  with a phone holding a different vault and both sides have data, and
+  offers merge (core `rewrap_vault` re-seals the desktop log to the
+  phone vault) or erase-desktop/adopt-phone-vault. Mobile shipped the
+  same choice 2026-12-13 (merge into peer vault + erase-phone) and
+  reused it for the ADR-0110 restore flow 2026-12-28. Pairing payload
+  v2 (ADR-0091) is committed desktop-side (`ESSA2:` codes, legacy
+  `ESSA1:` still decodes); the earlier uncommitted-worktree and
+  `aws-lc` link note no longer applies — the desktop tree is clean.
 - [x] Design-sync register ✅ 2026-12-13 (ADR-0087):
   `docs/DESIGN_SYNC.md` classifies every area Same / Different
   form / Open gap / Deliberate divergence / Desktop- or

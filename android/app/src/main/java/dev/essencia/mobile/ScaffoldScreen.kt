@@ -287,7 +287,9 @@ internal fun EssenciaScaffoldScreen(
             adoptVault = { newVault, wipe ->
                 session.adoptVault(newVault, wipe, processor)
             },
-            persistVaultKey = { newVault -> session.persistVaultKey(newVault) },
+            // Suspending persist: the rotate and merge flows await the
+            // identity write so a failed write rolls the re-seal back.
+            persistVaultKey = { newVault -> session.persistVaultKeySync(newVault) },
         )
     }
 

@@ -334,6 +334,14 @@ fn handle() -> (Arc<CoreHandle>, String, String) {
 }
 
 #[test]
+fn handle_sealed_event_count_grows_with_the_log() {
+    let (handle, _device_id, _) = handle();
+    assert_eq!(handle.sealed_event_count().unwrap(), 0);
+    handle.save_note("a".into(), "b".into(), None).unwrap();
+    assert_eq!(handle.sealed_event_count().unwrap(), 1);
+}
+
+#[test]
 fn handle_saves_voice_note_with_desktop_duration_format() {
     let (handle, _device_id, _) = handle();
     let saved = handle

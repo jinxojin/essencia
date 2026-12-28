@@ -442,6 +442,22 @@ fn has_active_asset_gates_on_trash_and_tombstones() {
 }
 
 #[test]
+fn event_count_tracks_the_log() {
+    let mut db = db();
+    let vault = crate::crypto::VaultKey::generate();
+    let device = DeviceId::generate();
+    let capture = Capture::note("a", "b", stamp(&device));
+    let event = SyncEvent::capture_upsert(&vault, &capture).unwrap();
+
+    assert_eq!(db.event_count().unwrap(), 0);
+    db.append_event(&event).unwrap();
+    assert_eq!(db.event_count().unwrap(), 1);
+    // Re-appending the same event id is ignored, so the count stays put.
+    db.append_event(&event).unwrap();
+    assert_eq!(db.event_count().unwrap(), 1);
+}
+
+#[test]
 fn events_append_once_and_page_in_order() {
     let mut db = db();
     let vault = crate::crypto::VaultKey::generate();

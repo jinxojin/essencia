@@ -75,7 +75,7 @@ read there, never restate from memory).
 
 | Area | Desktop | Mobile | Rule |
 |---|---|---|---|
-| Domain records, schema, migrations | Owner (`0001`–`0008`, allocates numbers) | Byte copies (`0001`–`0008`) + mobile-only `0009_local_search_index.sql` (ADR-0109, deferred on desktop) | **Same** `0001`–`0008` (PRINCIPLES §4) |
+| Domain records, schema, migrations | Owner (`0001`–`0009`, allocates numbers) | Byte copies (`0001`–`0009`); desktop adopted `0009_local_search_index.sql` 2026-12-28 (`JOIN captures` FTS5 + `capture_embeddings`) | **Same** `0001`–`0009` (PRINCIPLES §4) |
 | HLC, dual stamps, tag/link group ownership | ADR-0005 | ADR-0005 | **Same** |
 | Sync protocol, pairing, sealing, tombstones | Peer sync (Phase A/B) | Peer sync | **Same** wire; UI placement differs |
 | Backup format (`backup.json` + Markdown files, core-rendered) | Export (records-only) | Export via SAF + **import merge** (mobile-only, ADR-0075) + optional **`media/<hash>` sidecar** (default on, ADR-0096) | **Same JSON schema**; converged — desktop adopted media sidecar + import-merge in Phase 6b (`8217833`) |
@@ -99,7 +99,7 @@ read there, never restate from memory).
 | Peer-sync UI | Settings peer-sync surface (D11); ESSA2 code + scannable QR, paste-to-pair (Phase 6b) | Settings > Sync + pairing; QR + copyable text + paste entry (ADR-0088) | **Converged** (2026-12-16): both directions of code transfer live; real phone↔desktop LAN pairing + sync convergence verified 2026-12-13 (108 captures / 37 tasks, TASKS §M3) |
 | Pairing payload format | ESSA2 compact binary via shared core (v1 decode retained, Phase 6b) | ESSA2 compact binary via shared core; v1 decode retained (ADR-0091) | **Same codec** (core-owned); converged — desktop ships ESSA2 encode + QR |
 | Vault adoption on conflict | Merge / two-step erase offer (ADR-0090, Phase 6b) | Merge (core `rewrap_vault` re-seals phone log to peer vault) or erase-phone choice (ADR-0090) | **Same** (converged 2026-12-16: desktop ships the mirror merge/erase offer) |
-| Vault-key recovery envelope (ESSAKEY1) | Not built yet — needs the shared vector run (HANDOFF D12) before either side ships (ADR-0110 §5 invariant 6) | **Core codec shipped 2026-12-28** (Step 2b-1: `essencia_core::vault_envelope` + the three FFI functions) + **Settings/onboarding UI shipped 2026-12-28** (Step 2b-2: `setup/VaultKeyBackup.kt` — Settings > Sync "Vault key backup" group (export passphrase sheet with live entropy meter + SAF `.essencia-key`, restore with ADR-0090 merge/erase choice, rotate with caveat + re-seal + paired-device removal) and the onboarding Step 3 restore entry) | **Same format + shared golden vectors** (ADR-0110 §3/§5.6) — **open gap**: desktop mirror + shared vector run pending (D12); release stays gated on it, tracked in `TASKS.md` |
+| Vault-key recovery envelope (ESSAKEY1) | Desktop Phase 6c 2026-12-28: `tests/vault_recovery_vectors.rs`, `src/services/peer_sync.rs`, `src/platform/file_picker.rs`, `src/ui/views/settings/peer_sync.rs` | **Core codec shipped 2026-12-28** (Step 2b-1: `essencia_core::vault_envelope` + the three FFI functions) + **Settings/onboarding UI shipped 2026-12-28** (Step 2b-2: `setup/VaultKeyBackup.kt` — Settings > Sync "Vault key backup" group (export passphrase sheet with live entropy meter + SAF `.essencia-key`, restore with ADR-0090 merge/erase choice, rotate with caveat + re-seal + paired-device removal) and the onboarding Step 3 restore entry) | **Converged** (2026-12-28): same format, both repos run the shared golden vector (ADR-0110 §3/§5.6/§6.4); HANDOFF D12 closed |
 | Settings IA | Drill-down tabs (Appearance/Local AI/Hotkeys/Storage/Peer Sync/About — 6 tabs) | Drill-down pages (Appearance/Local Models/Capture/Storage/Sync/Local API/About — 7 pages) | **Different form**; groups mirror jobs |
 | App self-update | None (package-manager updates) | Settings → About: manual check of public GitHub releases, checksum-verified PackageInstaller handoff (ADR-0092) | **Mobile-only platform feature**; repo made public 2026-12-14 to serve it; needs CI signing secrets for the production chain |
 | Homescreen widgets | — | 2×2 next-task (live vault read; tap morphs open/return from widget bounds via `CLEAR_TASK` fresh launch) + 2×2 Text/Voice quick-capture pill buttons via trampoline (own `taskAffinity` — full app never opens) into the standalone composer no-screenshot branch, bottom-glide only; long-press app shortcuts Text/Voice/Sync via the same trampoline (Sync runs in background via SyncService cold-open). Theming is resource-based and device-matched (dark card = mobile-only `widgetSurface #1B1B1B` token); shortcut icons: Light transparent black glyphs, Dark adaptive icons (`#1B1B1B` background fills the circle, white glyphs at Light proportions) (ADR-0097) | **Mobile-only platform feature** |
@@ -126,6 +126,24 @@ read there, never restate from memory).
   not edit desktop.
 
 ## Log
+
+- **2026-12-28**: Closed the last two cross-repo gaps in one pass.
+  Desktop adopted `0009_local_search_index.sql` 2026-12-28 (`a8e829e`),
+  so migrations `0001`–`0009` are shared byte copies again and the
+  mobile-only deferral in the register row is gone. Desktop shipped the
+  ADR-0110 mirror and ran the shared golden vector the same day
+  (`acd529f`: `tests/vault_recovery_vectors.rs`,
+  `src/services/peer_sync.rs`, `src/platform/file_picker.rs`,
+  `src/ui/views/settings/peer_sync.rs`), closing HANDOFF D12 and the
+  §5.6/§6.4 gate. Mobile Slice 2 hardened the same surface:
+  `vault_envelope` wraps decrypted and serialized plaintext in
+  `Zeroizing` and zeroizes `vault_key_b64` on every exit path,
+  `Database::event_count` + `CoreHandle::sealed_event_count` expose the
+  sealed-log size, and the Android restore/rotate flows now persist the
+  identity key before unpairing, roll the re-seal back when the persist
+  fails, and read every data category (captures, trash, tasks,
+  collections, space events, paired devices, sealed events) before
+  offering a direct adopt.
 
 - **2026-12-28**: Step 2b-2 landed the Android vault-key recovery/rotation
   UI (ADR-0110 §6.3): `setup/VaultKeyBackup.kt` (export passphrase sheet

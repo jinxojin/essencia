@@ -128,6 +128,25 @@ object VaultRecoveryLogic {
             RestorePlan.DirectAdopt
         }
 
+    /**
+     * Every local signal that means this vault holds something (ADR-0110
+     * §5.5). Trash rows, tasks, collections, space events, paired devices,
+     * and sealed sync events each count: adopting over any of them would
+     * silently strand that data under a key the user cannot reach. Callers
+     * read each list with a 1-row limit, so the check never loads content.
+     */
+    fun hasExistingVaultData(
+        hasActiveCaptures: Boolean,
+        hasTrashedCaptures: Boolean,
+        hasTasks: Boolean,
+        hasCollections: Boolean,
+        hasSpaceEvents: Boolean,
+        hasPairedDevices: Boolean,
+        sealedEventCount: Long,
+    ): Boolean =
+        hasActiveCaptures || hasTrashedCaptures || hasTasks || hasCollections ||
+            hasSpaceEvents || hasPairedDevices || sealedEventCount > 0L
+
     /** Rotation sheet states: the caveat is always shown before the
      *  destructive confirm (invariant 3); retry re-enters Running
      *  without re-reading the caveat (it stays on screen). */
@@ -164,6 +183,55 @@ object VaultRecoveryLogic {
                 else -> current
             }
         }
+
+    /** Counts from a finished rotation: re-sealed events and unpaired peers. */
+    data class RotationOutcome(val sealedEvents: Int, val unpairedDevices: Int)
+
+    /**
+     * A rotation step failed. [rolledBack] tells the caller how much of the
+     * log moved: `true` means the old key re-sealed it again, so captures stay
+     * readable; `false` after a re-seal means the log seals under a new key the
+     * identity store never took, and the user must not restart the app.
+     */
+    class RotationFailedException(
+        cause: Throwable,
+        val rolledBack: Boolean,
+    ) : Exception("vault key rotation failed", cause)
+
+    /**
+     * The one rotation sequence (ADR-0110 §6.3, invariant 3): generate, then
+     * re-seal, then persist, then unpair. Persist runs before unpairing, so a
+     * persist failure never strips the paired devices; a persist failure after
+     * the re-seal re-seals back to [oldKey] on a best-effort basis and never
+     * reports success. Cancellation always propagates.
+     */
+    suspend fun executeRotation(
+        oldKey: String?,
+        /** Suspending so the caller keeps key generation off the main thread. */
+        generateKey: suspend () -> String,
+        rewrap: suspend (String) -> Int,
+        persist: suspend (String) -> Unit,
+        unpairAll: suspend () -> Int,
+    ): RotationOutcome {
+        val newKey = generateKey()
+        val sealedEvents = try {
+            rewrap(newKey)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Nothing committed: the log still seals under the old key.
+            throw RotationFailedException(e, rolledBack = false)
+        }
+        try {
+            persist(newKey)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val rolledBack = oldKey != null && runCatching { rewrap(oldKey) }.isSuccess
+            throw RotationFailedException(e, rolledBack)
+        }
+        return RotationOutcome(sealedEvents, unpairAll())
+    }
 }
 
 /**
@@ -176,7 +244,9 @@ object VaultRecoveryLogic {
 class VaultKeyActions(
     val vaultKeyBase64: () -> String?,
     val adoptVault: (newVaultBase64: String, wipeLocalData: Boolean) -> Unit,
-    val persistVaultKey: (newVaultBase64: String) -> Unit,
+    /** Suspending on purpose: the rotate and merge flows await the identity
+     *  write so a failed persist rolls the re-seal back (ADR-0110 §6.3). */
+    val persistVaultKey: suspend (newVaultBase64: String) -> Unit,
 )
 
 /**
@@ -474,7 +544,18 @@ internal fun VaultKeyRestoreFlow(
             try {
                 val result = withContext(Dispatchers.IO) {
                     val imported = importVaultRecoveryEnvelope(text, submitted)
-                    val hasLocalData = core.listCaptures(1u).isNotEmpty()
+                    // Every data class counts (ADR-0110 §5.5): trash rows,
+                    // tasks, collections, space events, peers, and sealed
+                    // events all stop a silent adopt.
+                    val hasLocalData = VaultRecoveryLogic.hasExistingVaultData(
+                        hasActiveCaptures = core.listCaptures(1u).isNotEmpty(),
+                        hasTrashedCaptures = core.listTrashedCaptures(1u).isNotEmpty(),
+                        hasTasks = core.listTasks(1u).isNotEmpty(),
+                        hasCollections = core.listCollections(1u).isNotEmpty(),
+                        hasSpaceEvents = core.listSpaceEvents(1u).isNotEmpty(),
+                        hasPairedDevices = core.pairedDevices().isNotEmpty(),
+                        sealedEventCount = core.sealedEventCount().toLong(),
+                    )
                     imported to hasLocalData
                 }
                 if (generation != startedGeneration) return@launch
@@ -529,25 +610,46 @@ internal fun VaultKeyRestoreFlow(
 
     fun mergeAndAdopt() {
         val key = recovered?.vaultKeyBase64 ?: return
+        val oldKey = vaultActions.vaultKeyBase64()
         applying = true
         scope.launch {
             val startedGeneration = generation
+            var sealed = 0
             try {
-                val sealed = withContext(Dispatchers.IO) {
-                    core.rewrapVault(key).toInt()
+                // The re-seal and the identity write commit together: both run
+                // under NonCancellable with no early return between them, so a
+                // sheet close mid-flight cannot leave the log sealed under a
+                // key the identity store never took.
+                withContext(NonCancellable) {
+                    sealed = withContext(Dispatchers.IO) { core.rewrapVault(key).toInt() }
+                    vaultActions.persistVaultKey(key)
                 }
                 if (generation != startedGeneration) return@launch
-                vaultActions.persistVaultKey(key)
                 onNotice("Vault merged. $sealed events re-sealed.")
                 onRestored()
                 onClose()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // Best-effort: put the log back on the old key before telling
+                // the user anything, then name the outcome honestly. It runs
+                // under NonCancellable so a mid-flight sheet close cannot skip
+                // the rollback.
+                val rolledBack = oldKey != null &&
+                    runCatching {
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            core.rewrapVault(oldKey).toInt()
+                        }
+                    }.isSuccess
                 if (generation == startedGeneration) {
-                    importError = "Merge failed. " +
-                        WorkspaceBackup.formatError(e, "unknown error") +
-                        " Try again."
+                    importError = if (rolledBack) {
+                        "Merge failed. " + WorkspaceBackup.formatError(e, "unknown error") +
+                            " This phone is back on its old key. Try again."
+                    } else {
+                        "Merge failed. " + WorkspaceBackup.formatError(e, "unknown error") +
+                            " Events stay sealed under a key this phone did not save. " +
+                            "Do not restart the app."
+                    }
                 }
             } finally {
                 applying = false
@@ -697,32 +799,46 @@ internal fun VaultKeyRotateFlow(
     fun startRotation() {
         errorText = null
         scope.launch {
+            val oldKey = vaultActions.vaultKeyBase64()
+            // Set once the re-seal commits, so the failure copy can say
+            // honestly whether the captures still sit under the old key.
+            var resealed = false
             try {
                 // Committed operation: once confirmed, the re-seal, the
-                // device removal, and the persisted identity land
-                // together even if the sheet scope tears down mid-flight
-                // (NonCancellable). The persist itself runs on the main
-                // thread — it writes session Compose state.
+                // persisted identity, and the device removal land together
+                // even if the sheet scope tears down mid-flight.
                 val outcome = withContext(NonCancellable) {
-                    val sealed = withContext(Dispatchers.IO) {
-                        val newKey = generateVaultKey()
-                        val sealedCount = core.rewrapVault(newKey).toInt()
-                        var unpaired = 0
-                        for (peer in core.pairedDevices()) {
-                            if (runCatching {
-                                    core.removePairedDevice(peer.deviceId)
-                                }.getOrDefault(false)
-                            ) {
-                                unpaired++
+                    VaultRecoveryLogic.executeRotation(
+                        oldKey = oldKey,
+                        generateKey = {
+                            withContext(Dispatchers.IO) { generateVaultKey() }
+                        },
+                        rewrap = { newKey ->
+                            val sealed = withContext(Dispatchers.IO) {
+                                core.rewrapVault(newKey).toInt()
                             }
-                        }
-                        Triple(newKey, sealedCount, unpaired)
-                    }
-                    vaultActions.persistVaultKey(sealed.first)
-                    sealed.second to sealed.third
+                            resealed = true
+                            sealed
+                        },
+                        persist = { newVault -> vaultActions.persistVaultKey(newVault) },
+                        unpairAll = {
+                            withContext(Dispatchers.IO) {
+                                var unpaired = 0
+                                for (peer in core.pairedDevices()) {
+                                    if (runCatching {
+                                            core.removePairedDevice(peer.deviceId)
+                                        }.getOrDefault(false)
+                                    ) {
+                                        unpaired++
+                                    }
+                                }
+                                unpaired
+                            }
+                        },
+                    )
                 }
-                resultText = "${outcome.first} events re-sealed · " +
-                    "${outcome.second} devices unpaired"
+                resultText = "${outcome.sealedEvents} events re-sealed · " +
+                    "${outcome.unpairedDevices} devices unpaired"
                 step = VaultRecoveryLogic.rotateStep(
                     step,
                     VaultRecoveryLogic.RotateEvent.Succeeded,
@@ -731,9 +847,25 @@ internal fun VaultKeyRotateFlow(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                errorText = "Rotation failed. " +
-                    WorkspaceBackup.formatError(e, "unknown error") +
-                    " Your captures are safe. Try again."
+                // A pre-commit failure or a completed rollback leaves the
+                // captures on the old key. After a re-seal with no rollback the
+                // log seals under a key the identity store never took: say so.
+                // Anything else (key generation, the peer list) gets the plain
+                // failure copy, never a safety claim.
+                errorText = if (e is VaultRecoveryLogic.RotationFailedException) {
+                    val capturesSafe = e.rolledBack || !resealed
+                    if (capturesSafe) {
+                        "Rotation failed. " + WorkspaceBackup.formatError(e, "unknown error") +
+                            " Your captures are safe. Try again."
+                    } else {
+                        "Rotation failed. " + WorkspaceBackup.formatError(e, "unknown error") +
+                            " Events stay sealed under a key this phone did not save. " +
+                            "Do not restart the app. Rotate again."
+                    }
+                } else {
+                    "Rotation failed. " + WorkspaceBackup.formatError(e, "unknown error") +
+                        " Try again."
+                }
                 step = VaultRecoveryLogic.rotateStep(
                     step,
                     VaultRecoveryLogic.RotateEvent.Failed,

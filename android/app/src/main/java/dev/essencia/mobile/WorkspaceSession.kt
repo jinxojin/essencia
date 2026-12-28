@@ -254,16 +254,34 @@ internal class WorkspaceSession(
         }
     }
 
-    /** Persist a vault key adopted in place (same live handle). */
-    fun persistVaultKey(newVault: String) {
+    /**
+     * Persist a vault key adopted in place (same live handle) and await the
+     * on-disk write. Callers that must roll back a failed rotation (ADR-0110
+     * Step 2b) use this: the in-memory key moves only after the identity store
+     * accepts the new one, and every failure propagates. Blocking identity I/O
+     * stays off the main thread.
+     */
+    suspend fun persistVaultKeySync(newVault: String) {
+        withContext(Dispatchers.IO) {
+            val store = DeviceIdentityStore(context)
+            // A missing identity is unrecoverable for this write: never save a
+            // fresh identity over it, and never leave the caller guessing —
+            // the typed failure reaches both the awaiting flows and the
+            // fire-and-forget wrapper below.
+            val current = store.load()
+                ?: throw DeviceIdentityUnrecoverableException("identity missing")
+            store.save(current.copy(vaultKeyBase64 = newVault))
+        }
+        // Only after the identity store accepts the key, so a failed write
+        // leaves the session on the old vault (caller rolls back).
         vaultKeyBase64 = newVault
+    }
+
+    /** Fire-and-forget variant for callers with nothing to roll back. */
+    fun persistVaultKey(newVault: String) {
         scope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    val store = DeviceIdentityStore(context)
-                    val current = store.load() ?: return@withContext
-                    store.save(current.copy(vaultKeyBase64 = newVault))
-                }
+                persistVaultKeySync(newVault)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: DeviceIdentityUnrecoverableException) {

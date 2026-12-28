@@ -19,10 +19,11 @@ Loaded for Rust core, transport, FFI, and Android platform work in
 
 ## Hard rules
 
-1. **Schema is desktop-owned.** `migrations/0001..0008` are byte copies; re-copy
+1. **Schema is desktop-owned.** `migrations/0001..0009` are byte copies; re-copy
    from `../essencia-desktop/migrations/` instead of editing. `0008_sync_columns.sql`
    holds the shared sync schema (ADR-0001 & ADR-0005); `0009_local_search_index.sql`
-   is the mobile-only additive local search index (ADR-0109, deferred on desktop). `migrate()` respects
+   is the additive local search index (ADR-0109) — desktop adopted it
+   2026-12-28, so all nine are shared again. `migrate()` respects
    `_sqlx_migrations` max version as a read-only floor. Entity + `sync_events`
    writes always commit in one transaction (`*_logged` store methods).
 2. **Pure-core feature isolation.** `store` (`rusqlite`) and `ffi` (`uniffi`)
@@ -90,8 +91,9 @@ Loaded for Rust core, transport, FFI, and Android platform work in
 - `docs/DESIGN_SYNC.md` — living mobile↔desktop parity register
   (same / different-form / open-gap / divergence / platform-only);
   update its row in the same commit as any feature crossing platforms.
-- `docs/decisions/` — accepted ADRs (`0001`–`0109`, index:
-  `docs/decisions/README.md`; latest: `0109` local search index, `0108`
+- `docs/decisions/` — accepted ADRs (`0001`–`0110`, index:
+  `docs/decisions/README.md`; latest: `0110` vault-key recovery envelope
+  (ESSAKEY1), `0109` local search index, `0108`
   onboarding, `0105`/`0106` Local API + MCP scopes, `0104` LiteRT-LM,
   `0103` native overlay composer, `0102` power-button tap-to-talk,
   `0101` GPU spike, `0100` MPL-2.0 uniffi review).

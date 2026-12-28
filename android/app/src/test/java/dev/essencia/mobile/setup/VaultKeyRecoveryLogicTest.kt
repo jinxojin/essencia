@@ -4,13 +4,19 @@ import dev.essencia.mobile.setup.VaultRecoveryLogic.ExportGate
 import dev.essencia.mobile.setup.VaultRecoveryLogic.RestorePlan
 import dev.essencia.mobile.setup.VaultRecoveryLogic.RotateEvent
 import dev.essencia.mobile.setup.VaultRecoveryLogic.RotationStep
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * Pure vault-key recovery rules (ADR-0110 §5): the export passphrase
- * floor, the restore-adoption plan, and the rotation state machine.
+ * floor, the restore-adoption plan, the emptiness probe behind it, the
+ * rotation state machine, and the rotation sequence.
  * JVM-only — no Android runtime, no FFI, no disk. The core re-checks
  * the floor at seal time; these tests pin the sheet-side gates and the
  * rotation transitions the UI drives.
@@ -154,5 +160,154 @@ class VaultKeyRecoveryLogicTest {
         val caveat = RotationStep.Caveat
         assertSame(caveat, VaultRecoveryLogic.rotateStep(caveat, RotateEvent.Succeeded))
         assertSame(caveat, VaultRecoveryLogic.rotateStep(caveat, RotateEvent.Failed))
+    }
+
+    // --- Emptiness probe (§5.5): every category alone blocks a silent adopt. ---
+
+    private fun data(
+        captures: Boolean = false,
+        trashed: Boolean = false,
+        tasks: Boolean = false,
+        collections: Boolean = false,
+        spaceEvents: Boolean = false,
+        paired: Boolean = false,
+        sealedEvents: Long = 0L,
+    ): Boolean = VaultRecoveryLogic.hasExistingVaultData(
+        hasActiveCaptures = captures,
+        hasTrashedCaptures = trashed,
+        hasTasks = tasks,
+        hasCollections = collections,
+        hasSpaceEvents = spaceEvents,
+        hasPairedDevices = paired,
+        sealedEventCount = sealedEvents,
+    )
+
+    @Test
+    fun emptyVaultHasNoData() {
+        assertFalse(data())
+        assertSame(RestorePlan.DirectAdopt, VaultRecoveryLogic.restorePlan(data()))
+    }
+
+    @Test
+    fun eachIndividualSignalOffersMergeOrErase() {
+        val signals = listOf(
+            "captures" to { data(captures = true) },
+            "trashed captures" to { data(trashed = true) },
+            "tasks" to { data(tasks = true) },
+            "collections" to { data(collections = true) },
+            "space events" to { data(spaceEvents = true) },
+            "paired devices" to { data(paired = true) },
+            "sealed events" to { data(sealedEvents = 1L) },
+        )
+        for ((name, probe) in signals) {
+            assertTrue("$name alone means the vault holds data", probe())
+            assertSame(
+                "$name alone must offer the ADR-0090 choice",
+                RestorePlan.ChooseMergeOrErase,
+                VaultRecoveryLogic.restorePlan(probe()),
+            )
+        }
+    }
+
+    @Test
+    fun zeroSealedEventsAloneAreNotData() {
+        assertFalse(data(sealedEvents = 0L))
+    }
+
+    // --- Rotation sequence: generate -> rewrap -> persist -> unpair. ---
+
+    private class Rotation {
+        val calls = mutableListOf<String>()
+    }
+
+    /** Runs one rotation with injected failures; the outcome or the failure
+     *  is null, never both. */
+    private fun runRotation(
+        rotation: Rotation,
+        oldKey: String?,
+        failPersist: Boolean,
+        failRewrapKey: String?,
+    ): Pair<VaultRecoveryLogic.RotationOutcome?, VaultRecoveryLogic.RotationFailedException?> =
+        runBlocking {
+            try {
+                VaultRecoveryLogic.executeRotation(
+                    oldKey = oldKey,
+                    generateKey = {
+                        rotation.calls += "generate"
+                        "new"
+                    },
+                    rewrap = { key ->
+                        rotation.calls += "rewrap:$key"
+                        if (key == failRewrapKey) error("rewrap failed") else 3
+                    },
+                    persist = { key ->
+                        rotation.calls += "persist:$key"
+                        if (failPersist && key == "new") error("persist failed")
+                    },
+                    unpairAll = {
+                        rotation.calls += "unpair"
+                        2
+                    },
+                ) to null
+            } catch (e: VaultRecoveryLogic.RotationFailedException) {
+                null to e
+            }
+        }
+
+    @Test
+    fun happyPathRunsRewrapPersistThenUnpair() {
+        val rotation = Rotation()
+        val (outcome, failure) = runRotation(rotation, oldKey = "old", false, null)
+        assertEquals(
+            listOf("generate", "rewrap:new", "persist:new", "unpair"),
+            rotation.calls,
+        )
+        assertNull(failure)
+        assertNotNull(outcome)
+        assertEquals(3, outcome!!.sealedEvents)
+        assertEquals(2, outcome.unpairedDevices)
+    }
+
+    @Test
+    fun persistFailureReSealsTheOldKeyAndSkipsUnpair() {
+        val rotation = Rotation()
+        val (outcome, failure) = runRotation(rotation, oldKey = "old", true, null)
+        assertEquals(
+            listOf("generate", "rewrap:new", "persist:new", "rewrap:old"),
+            rotation.calls,
+        )
+        assertNull("No paired device leaves while the key is unpersisted", outcome)
+        assertNotNull(failure)
+        assertTrue("The rollback put the log back on the old key", failure!!.rolledBack)
+    }
+
+    @Test
+    fun persistFailureWithFailedRollbackReportsNoRollback() {
+        val rotation = Rotation()
+        val (outcome, failure) = runRotation(rotation, oldKey = "old", true, "old")
+        assertEquals(
+            listOf("generate", "rewrap:new", "persist:new", "rewrap:old"),
+            rotation.calls,
+        )
+        assertNull(outcome)
+        assertFalse(failure!!.rolledBack)
+    }
+
+    @Test
+    fun persistFailureWithoutAnOldKeyCannotRollBack() {
+        val rotation = Rotation()
+        val (outcome, failure) = runRotation(rotation, oldKey = null, true, null)
+        assertEquals(listOf("generate", "rewrap:new", "persist:new"), rotation.calls)
+        assertNull(outcome)
+        assertFalse("No old key means nothing to re-seal back to", failure!!.rolledBack)
+    }
+
+    @Test
+    fun rewrapFailureNeverPersistsOrUnpairs() {
+        val rotation = Rotation()
+        val (outcome, failure) = runRotation(rotation, oldKey = "old", false, "new")
+        assertEquals(listOf("generate", "rewrap:new"), rotation.calls)
+        assertNull(outcome)
+        assertFalse("Nothing committed, so nothing rolled back", failure!!.rolledBack)
     }
 }

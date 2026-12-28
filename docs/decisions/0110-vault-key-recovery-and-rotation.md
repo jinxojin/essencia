@@ -3,9 +3,10 @@
 Status: accepted (2026-12-28) — the maintainer signed off on the
 envelope format, the Argon2id KDF, and the single `argon2` 0.6
 dependency on 2026-12-28, so Step 2b (§6) executes. Step 2b-1 shipped
-the core codec and the narrow FFI functions (this commit); the Android
-UI in §6.3 and the shared desktop vector run in §6.4 stay open and
-tracked in `TASKS.md` / `docs/DESIGN_SYNC.md`.
+the core codec and the narrow FFI functions; §6.3 Android UI
+(Step 2b-2) and the §6.4 desktop mirror plus the shared golden vector
+(desktop Phase 6c) both landed 2026-12-28, closing HANDOFF D12 — the
+release gate on the shared vector run is cleared.
 
 Related: ADR-0107 (vault-key lifecycle — this ADR ratifies its §4
 proposal), ADR-0036/0075/0096 (backup export/import — the plaintext

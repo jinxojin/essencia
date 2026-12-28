@@ -1157,6 +1157,15 @@ impl Database {
             })?)
     }
 
+    /// Sealed events in the log (0 when empty). Callers use it to tell an empty
+    /// vault from one that only holds tombstones or paired devices.
+    pub fn event_count(&self) -> Result<u64, StoreError> {
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM sync_events", [], |row| row.get(0))?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
     /// Records a paired device (idempotent on device id).
     pub fn upsert_device(
         &mut self,

@@ -128,6 +128,13 @@ impl CoreHandle {
         Ok(u32::try_from(count).unwrap_or(u32::MAX))
     }
 
+    /// Sealed events in this vault's sync log (0 when empty). The recovery
+    /// flow reads it to tell an empty vault from one holding only tombstones,
+    /// tasks, or paired devices (ADR-0110 §6.3).
+    pub fn sealed_event_count(&self) -> Result<u64, CoreError> {
+        Ok(self.lock()?.db.event_count()?)
+    }
+
     /// Stamps, writes, and logs a capture. Returns the stamped record.
     pub fn save_capture(&self, capture: CaptureFfi) -> Result<CaptureFfi, CoreError> {
         let mut capture = capture.into_capture()?;
