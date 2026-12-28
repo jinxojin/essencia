@@ -84,6 +84,7 @@ import dev.essencia.mobile.search.SearchScreen
 import dev.essencia.mobile.setup.AppIconManager
 import dev.essencia.mobile.setup.SettingsScreen
 import dev.essencia.mobile.setup.SetupPage
+import dev.essencia.mobile.setup.VaultKeyActions
 import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.sync.SyncService
 import dev.essencia.mobile.theme.EssenciaIconPack
@@ -274,6 +275,20 @@ internal fun EssenciaScaffoldScreen(
     // hooks and the UI composition.
     val inspectorState = remember(session, processor) {
         InspectorState(scope, context, session, processor)
+    }
+
+    // Vault-key recovery/rotation (ADR-0110 §6.3): scaffold-owned
+    // operations shared by Settings > Sync and the onboarding restore
+    // entry. The lambdas read live session state at call time, so a
+    // rotation/restore never freezes a stale key or handle.
+    val vaultKeyActions = remember(session) {
+        VaultKeyActions(
+            vaultKeyBase64 = { session.vaultKeyBase64 },
+            adoptVault = { newVault, wipe ->
+                session.adoptVault(newVault, wipe, processor)
+            },
+            persistVaultKey = { newVault -> session.persistVaultKey(newVault) },
+        )
     }
 
     // Scaffold-owned Local Models controller (ADR-0108 phase 2): lives
@@ -725,6 +740,7 @@ internal fun EssenciaScaffoldScreen(
                 notesCount = notes.size,
                 onOpenPairing = { showPairing = true },
                 onDataChanged = onDataChanged,
+                vaultActions = vaultKeyActions,
             )
             return
         }
@@ -989,6 +1005,7 @@ internal fun EssenciaScaffoldScreen(
                         onOpenPairing = { showPairing = true },
                         onOpenTrash = { showTrash = true },
                         onDataChanged = onDataChanged,
+                        vaultActions = vaultKeyActions,
                         // Setup guide (ADR-0108 phase 4): reopen the
                         // tour in revisit mode from Settings > About —
                         // every step skippable, Back exits cleanly, the

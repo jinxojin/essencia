@@ -30,12 +30,14 @@ Each milestone gates on `cargo fmt --check`, `cargo check`,
   field landed (domain + store, desktop Phase B3 blob store);
   vault-key lifecycle: v1 storage + explicit revocation/recovery limits
   documented (ADR-0107, 2026-12-21; §6); v2 envelope ratified by
-  ADR-0110 (2026-12-28) and Step 2b-1 shipped the core ESSAKEY1 codec
+  ADR-0110 (2026-12-28), Step 2b-1 shipped the core ESSAKEY1 codec
   (`essencia_core::vault_envelope`) + the narrow FFI export/import/entropy
-  functions. Still open: the Settings → Sync export/restore/rotate UI
-  (ADR-0110 §6.3) and the desktop mirror running the shared golden
-  vector (ADR-0110 §6.4, HANDOFF D12); MPL-2.0 `uniffi` license review
-  (ADR-0100, closed 2026-12-15; §10).
+  functions, and Step 2b-2 shipped the Settings > Sync export/restore/
+  rotate UI + onboarding restore entry (2026-12-28, §6.3). Still open:
+  the desktop mirror running the shared golden vector (ADR-0110 §6.4,
+  HANDOFF D12) — both repos run it before either ships recovery UI
+  (§5.6); MPL-2.0 `uniffi` license review (ADR-0100, closed 2026-12-15;
+  §10).
 - [x] Compose token generation from desktop `TOKENS.toml` — done
   (2026-12-21): `scripts/gen_tokens.py` (Python stdlib only; `--input` /
   `--output` / `--check` flags) generates `theme/GeneratedTokens.kt` from

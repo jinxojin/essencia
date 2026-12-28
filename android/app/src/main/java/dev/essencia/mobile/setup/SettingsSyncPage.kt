@@ -54,11 +54,23 @@ internal fun SettingsSyncPage(
     onSyncNow: () -> Unit,
     onOpenPairing: () -> Unit,
     onDataChanged: () -> Unit = {},
+    // Vault-key recovery/rotation (ADR-0110 §6.3): scaffold-owned
+    // adopt/persist operations; null hides the Vault key backup group.
+    vaultActions: VaultKeyActions? = null,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
     val settingsScope = rememberCoroutineScope()
     val transportReady = transport != null
+
+    // Vault-key backup flows (ADR-0110 §6.3): one active sheet at a
+    // time; vaultBusy gates the group buttons while a flow works.
+    // localPeers mirrors the scaffold's paired list so the rotation's
+    // device removal shows immediately (the handle does not change,
+    // so the scaffold's own reload cannot fire).
+    var vaultSheet by remember { mutableStateOf<String?>(null) }
+    var vaultBusy by remember { mutableStateOf(false) }
+    var localPeers by remember(peers) { mutableStateOf(peers) }
 
     // Vault-synced media-sync toggles (default on): loaded from the
     // core singleton so both devices show the converged values.
@@ -178,13 +190,13 @@ internal fun SettingsSyncPage(
 
     AdwPreferencesGroup(
         title = "Paired devices",
-        headerTrailing = if (peers.isNotEmpty()) {
-            { AdwStatusChip("${peers.size} paired") }
+        headerTrailing = if (localPeers.isNotEmpty()) {
+            { AdwStatusChip("${localPeers.size} paired") }
         } else {
             null
         },
     ) {
-        if (peers.isEmpty()) {
+        if (localPeers.isEmpty()) {
             AdwStatusRow(
                 pose = PicaMascotPose.Sync,
                 title = "No paired devices",
@@ -201,7 +213,7 @@ internal fun SettingsSyncPage(
                 )
             }
         } else {
-            peers.forEachIndexed { index, peer ->
+            localPeers.forEachIndexed { index, peer ->
                 if (index > 0) EssenciaDivider()
                 AdwActionRow(
                     title = peer.label.ifBlank { "Paired device" },
@@ -226,7 +238,7 @@ internal fun SettingsSyncPage(
                         label = "Sync now",
                         modifier = Modifier.weight(1f),
                         variant = EssenciaButtonVariant.Primary,
-                        enabled = transportReady && peers.any { it.nodeId != null },
+                        enabled = transportReady && localPeers.any { it.nodeId != null },
                         onClick = onSyncNow,
                     )
                     AdwButton(
@@ -239,6 +251,75 @@ internal fun SettingsSyncPage(
                 }
             }
         }
+    }
+    if (core != null && vaultActions != null) {
+        Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
+        AdwPreferencesGroup(
+            title = "Vault key backup",
+            description = "Recover or rotate the vault key for this device.",
+        ) {
+            AdwRowContainer {
+                AdwButton(
+                    label = "Export recovery key",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Primary,
+                    enabled = !vaultBusy,
+                    onClick = { vaultSheet = "export" },
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                AdwButton(
+                    label = "Restore recovery key",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Secondary,
+                    enabled = !vaultBusy,
+                    onClick = { vaultSheet = "restore" },
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                AdwButton(
+                    label = "Rotate vault key",
+                    modifier = Modifier.fillMaxWidth(),
+                    variant = EssenciaButtonVariant.Secondary,
+                    enabled = !vaultBusy,
+                    onClick = { vaultSheet = "rotate" },
+                )
+            }
+        }
+        VaultKeyExportFlow(
+            vaultActions = vaultActions,
+            deviceId = deviceId,
+            active = vaultSheet == "export",
+            onClose = { vaultSheet = null },
+            onBusyChange = { vaultBusy = it },
+            onNotice = { AppToasts.notify(context, it) },
+            onError = { AppToasts.show(it) { } },
+        )
+        VaultKeyRestoreFlow(
+            core = core,
+            vaultActions = vaultActions,
+            active = vaultSheet == "restore",
+            onClose = { vaultSheet = null },
+            onBusyChange = { vaultBusy = it },
+            onNotice = { AppToasts.notify(context, it) },
+            onError = { AppToasts.show(it) { } },
+            onRestored = { onDataChanged() },
+        )
+        VaultKeyRotateFlow(
+            core = core,
+            vaultActions = vaultActions,
+            active = vaultSheet == "rotate",
+            onClose = { vaultSheet = null },
+            onBusyChange = { vaultBusy = it },
+            onRotated = {
+                // Rotation removed every paired device in place; the
+                // handle did not change, so reload the list here.
+                settingsScope.launch {
+                    localPeers = withContext(Dispatchers.IO) {
+                        runCatching { core.pairedDevices() }.getOrDefault(emptyList())
+                    }
+                }
+            },
+            onOfferExport = { vaultSheet = "export" },
+        )
     }
     Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
     AdwPreferencesGroup(title = "Sync options") {

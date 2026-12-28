@@ -258,6 +258,7 @@ mcp_servers:
 - **Portable exports:** Export a directory with Markdown notes, lossless `backup.json`, and optional `media/<hash>` files anytime.
 - **Trash protection:** Moved captures stay in Trash for 30 days so you can restore them before permanent deletion.
 - **Vault-key lifecycle (ADR-0107):** Android Keystore wraps your vault key on-device. Android backup and device transfer exclude it. Unpairing does not revoke a device key. Reinstalling requires pairing with another paired device to restore the vault key. Exports in `backup.json` contain captures only, not key backups.
+- **Vault-key recovery (ADR-0110):** Export a sealed `.essencia-key` recovery file behind a passphrase from Settings > Sync. Restore the file on a fresh install or from Settings > Sync. Rotation creates a new vault key. Paired devices must pair again. Essencia never logs or copies the passphrase, and the key never enters `backup.json`.
 
 Read [`SECURITY.md`](SECURITY.md) for the full threat model and reporting process.
 

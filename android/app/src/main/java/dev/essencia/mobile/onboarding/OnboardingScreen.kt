@@ -45,6 +45,7 @@ import dev.essencia.mobile.components.AppToastHost
 import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.models.ModelsController
+import dev.essencia.mobile.setup.VaultKeyActions
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -124,6 +125,10 @@ internal fun OnboardingScreen(
     notesCount: Int,
     onOpenPairing: () -> Unit,
     onDataChanged: () -> Unit,
+    /** Scaffold-owned vault-key operations (ADR-0110 §6.3): Step 3's
+     *  "Restore recovery key" adopts a restored vault key on this
+     *  fresh install; null hides the entry. */
+    vaultActions: VaultKeyActions? = null,
 ) {
     val context = LocalContext.current
     val models by modelsController.state.collectAsState()
@@ -257,6 +262,7 @@ internal fun OnboardingScreen(
                     onDataChanged = onDataChanged,
                     onContinue = { onStepChange(OnboardingStep.MCP) },
                     onCta = { syncCta.value = it },
+                    vaultActions = vaultActions,
                 )
                 OnboardingStep.MCP -> OnboardingMcpStep(
                     mcpStarted = mcpStarted,

@@ -245,7 +245,16 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   tightening). Live state only (paired devices, bench summary, byte
   sizes in tabular mono). Trash and Pairing stay scaffold-level
   sub-screens opened from the Storage / Sync detail pages; Models is
-  embedded inline in the Local Models detail page (ADR-0029). The Local Models
+  embedded inline in the Local Models detail page (ADR-0029). The Sync
+  detail page carries a "Vault key backup" group (ADR-0110 §6.3):
+  Export recovery key (passphrase + confirm sheet, live core entropy
+  meter, one Execute, SAF `.essencia-key` write), Restore recovery key
+  (passphrase sheet, then direct adopt on an empty vault or the
+  ADR-0090 merge/erase choice), and Rotate vault key (two-step
+  destructive confirmation carrying the invariant-3 caveat, then
+  re-seal + paired-device removal + a fresh-export offer). Onboarding
+  Step 3 carries the same restore entry for the fresh-install path.
+  The Local Models
   root glyph is a brain (`ic_brain`); Appearance theme pills are equal
   weighted thirds across the card. The Local Models card carries three
   switches: "Process captures automatically", "Warm engine on

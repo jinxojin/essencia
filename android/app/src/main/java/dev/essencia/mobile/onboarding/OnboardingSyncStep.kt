@@ -33,6 +33,8 @@ import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.setup.SettingsCardDescription
 import dev.essencia.mobile.setup.SettingsCardTitle
 import dev.essencia.mobile.setup.SettingsMonoPanel
+import dev.essencia.mobile.setup.VaultKeyActions
+import dev.essencia.mobile.setup.VaultKeyRestoreFlow
 import dev.essencia.mobile.setup.WorkspaceBackup
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -59,11 +61,13 @@ import uniffi.essencia_core.PairedDeviceFfi
  * existing SAF backup import as the equal-weight Secondary half of
  * the action row (2026-12-22 maintainer request — side-by-side Pair
  * + Import Backup, shorter labels; backup is a real path, not a
- * paired-only afterthought). The step's Continue action floats in the
- * shell's pinned bottom CTA (2026-12-22): published through [onCta]
- * whenever the step can advance — once paired, or on revisit with no
- * paired device (the shell Skip stays the first-launch path when
- * unpaired).
+ * paired-only afterthought). The "Restore recovery key" entry
+ * (ADR-0110 §5.5) adopts a restored vault key on this fresh install
+ * and advances the step the same way. The step's Continue action
+ * floats in the shell's pinned bottom CTA (2026-12-22): published
+ * through [onCta] whenever the step can advance — once paired, or on
+ * revisit with no paired device (the shell Skip stays the
+ * first-launch path when unpaired).
  */
 @Composable
 internal fun OnboardingSyncStep(
@@ -77,6 +81,10 @@ internal fun OnboardingSyncStep(
       *  moved to the shell's pinned bottom button; the advance gate stays
       *  here — paired, or revisit-without-pair). */
     onCta: (OnboardingCta?) -> Unit,
+    /** Scaffold-owned vault-key operations (ADR-0110 §6.3): the
+     *  "Restore recovery key" entry adopts a restored vault key on this
+     *  fresh install; null hides the entry. */
+    vaultActions: VaultKeyActions? = null,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -124,6 +132,13 @@ internal fun OnboardingSyncStep(
     // handout): the backup path is a real way through the step even
     // without a paired peer.
     var backupImported by remember { mutableStateOf(false) }
+    // Vault-key restore (ADR-0110 §5.5 fresh-install entry): a restored
+    // key adopts into this empty vault, then the step advances the same
+    // way a backup import does. One sheet at a time; vaultBusy gates
+    // the entry button while the flow works.
+    var vaultSheet by remember { mutableStateOf(false) }
+    var vaultBusy by remember { mutableStateOf(false) }
+    var vaultRestored by remember { mutableStateOf(false) }
     var startImport: (Uri) -> Unit = {}
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
@@ -227,14 +242,41 @@ internal fun OnboardingSyncStep(
             onClick = { importLauncher.launch(null) },
         )
     }
+    // Vault-key restore (ADR-0110 §5.5): the fresh-install recovery
+    // entry. Stacked full-width button, lg apart from the row above
+    // (root button-pair rule); Secondary — pairing stays the one
+    // Primary on this step.
+    if (vaultActions != null) {
+        Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+        AdwButton(
+            label = "Restore recovery key",
+            modifier = Modifier.fillMaxWidth(),
+            variant = EssenciaButtonVariant.Secondary,
+            enabled = !vaultBusy && !importing,
+            onClick = { vaultSheet = true },
+        )
+        VaultKeyRestoreFlow(
+            core = core,
+            vaultActions = vaultActions,
+            active = vaultSheet,
+            onClose = { vaultSheet = false },
+            onBusyChange = { vaultBusy = it },
+            onNotice = { AppToasts.notify(context, it) },
+            onError = { AppToasts.notify(context, it) },
+            onRestored = {
+                vaultRestored = true
+                onDataChanged()
+            },
+        )
+    }
     // Floating-CTA spec (2026-12-22, amended 2026-12-23 handout):
     // published whenever the step can advance — once paired, once a
-    // backup import succeeded, or on revisit with no paired device.
-    // First launch unpaired without an import keeps the shell's
-    // top-right Skip only.
-    LaunchedEffect(paired, backupImported, revisit) {
+    // backup import succeeded, once a recovery key was restored, or on
+    // revisit with no paired device. First launch unpaired without an
+    // import or restore keeps the shell's top-right Skip only.
+    LaunchedEffect(paired, backupImported, vaultRestored, revisit) {
         onCta(
-            if (paired || backupImported || revisit) {
+            if (paired || backupImported || vaultRestored || revisit) {
                 OnboardingCta(
                     label = "Continue",
                     enabled = true,
