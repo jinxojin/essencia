@@ -58,6 +58,8 @@ import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
 import dev.essencia.mobile.theme.UiIcon
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -252,6 +254,12 @@ internal fun VoiceComposer(
     // the middle content (timer + level meter, or the mic-denied copy);
     // the parent's anchored toggle/send read [bridge].
     bridge: VoiceDockBridge,
+    // Monotonic voice-entry generation (2026-12-28 handout): the parent
+    // bumps it on every Text -> Voice entry. A changing Int parameter
+    // guarantees Strong Skipping recomposes this slot on rapid re-entry,
+    // so SideEffect always republishes [bridge], and a late background
+    // start from an older generation can never attach over a newer one.
+    entryGen: Int = 0,
     onSave: (File, Long, (Boolean) -> Unit) -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -279,6 +287,13 @@ internal fun VoiceComposer(
     // them): that recording must undo itself instead of orphaning a
     // live recording over the next mode.
     val disposed = remember { AtomicBoolean(false) }
+    // Latest entry generation + the serialized discard job (2026-12-28
+    // handout): LaunchedEffect(entryGen) is the single owner of arming/
+    // re-arming the mic and joins the in-flight discard first, so a
+    // rapid Voice->Text->Voice toggle never races recorder.stop() or
+    // the file delete.
+    val latestEntryGen by rememberUpdatedState(entryGen)
+    val discardJob = remember { mutableStateOf<Job?>(null) }
 
     // Single submit path (ADR-0065): the yellow send button and
     // the hold-to-talk key-lift both land here — stop, finalize
@@ -354,13 +369,22 @@ internal fun VoiceComposer(
     // state instead of recording live over the next mode. A meeting
     // handoff in flight ([handedOff]) lands here too: the seed was
     // already handed to MeetingRecorderService, so a late start must
-    // undo itself, never record a second live stream over it.
-    fun handleStarted(file: File) {
-        if (disposed.get() || !isActiveSlot() || handedOff()) {
-            recording = false
-            recordingFile = null
-            elapsedMs = 0L
-            level = 0f
+    // undo itself, never record a second live stream over it. The
+    // [expectedGen] guard (2026-12-28 handout) also drops a start from
+    // an OLDER generation: a rapid re-entry bumped the generation, so
+    // the late file can never attach over the newer recording — it is
+    // discarded without touching the newer slot's meter state.
+    fun handleStarted(file: File, expectedGen: Int) {
+        if (
+            disposed.get() || !isActiveSlot() || handedOff() ||
+            expectedGen != latestEntryGen
+        ) {
+            if (expectedGen == latestEntryGen) {
+                recording = false
+                recordingFile = null
+                elapsedMs = 0L
+                level = 0f
+            }
             discardStartedRecording(recorder, file)
         } else {
             onRecordingStarted(file)
@@ -376,18 +400,13 @@ internal fun VoiceComposer(
     }
 
     // Leaving voice mode discards the recording (ADR-0042) — the stop
-    // must not wait for the exit slide's dispose (2026-12-24 audit):
-    // a rapid Voice->Text->Voice toggle re-enters this composer
-    // WITHOUT dispose, so the discard runs here and re-arms the mic
-    // only when the slot is live again. Stop, delete, and the
-    // conditional restart share one coroutine: no start/stop ordering
-    // race on re-entry. A real exit still lands the dispose-stop
-    // (idempotent) for anything this coroutine had not finished.
-    // The restart guard (2026-12-25 review fix): only a live,
-    // non-denied, non-disposed slot with the mic permission granted
-    // may re-arm — a denied or disposed composer would orphan the
-    // recording or fail silently. The discard also resets the meter
-    // readouts so the next recording starts from a clean state.
+    // must not wait for the exit slide's dispose (2026-12-24 audit).
+    // Discard-ONLY since the 2026-12-28 handout: the conditional
+    // restart moved OUT to LaunchedEffect(entryGen), the single owner
+    // of arming — a rapid toggle serializes here (previous?.join()) and
+    // the re-entry effect starts exactly once, so no double-start and
+    // no dropped recording. A real exit still lands the dispose-stop
+    // (idempotent) for anything this job had not finished.
     fun discardRecordingForModeSwitch() {
         // A meeting handoff owns the WAV now (Slice 6): the mode switch
         // must never delete the seed the service is about to copy, nor
@@ -399,15 +418,12 @@ internal fun VoiceComposer(
         recording = false
         elapsedMs = 0L
         level = 0f
-        scope.launch {
-            withContext(Dispatchers.IO) { runCatching { recorder.stop() } }
-            deleteUnsubmittedRecording(discardFile, wasSaved)
-            val micGranted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (isActiveSlot() && !denied && !disposed.get() && micGranted) {
-                startRecording(context, recorder, ::handleStarted, onFailed = ::handleStartFailed)
+        val previous = discardJob.value
+        discardJob.value = scope.launch {
+            previous?.join()
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching { recorder.stop() }
+                deleteUnsubmittedRecording(discardFile, wasSaved)
             }
         }
     }
@@ -421,7 +437,7 @@ internal fun VoiceComposer(
             startRecording(
                 context,
                 recorder,
-                ::handleStarted,
+                onStarted = { handleStarted(it, latestEntryGen) },
                 onFailed = ::handleStartFailed,
             )
         } else {
@@ -429,21 +445,35 @@ internal fun VoiceComposer(
         }
     }
 
-    LaunchedEffect(Unit) {
+    // Single owner of mic arming (2026-12-28 handout): every Text ->
+    // Voice entry bumps entryGen and restarts this effect (Strong
+    // Skipping recomposes the slot, so SideEffect republishes the
+    // bridge). Join the in-flight discard FIRST — a rapid toggle never
+    // races recorder.stop() / the file delete — then re-check the mic
+    // permission for THIS generation only.
+    LaunchedEffect(entryGen) {
+        discardJob.value?.join()
+        if (disposed.get() || !isActiveSlot() || handedOff()) return@LaunchedEffect
         val granted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
         when (resolveMicPermissionAction(granted, requestMicPermission != null)) {
-            MicPermissionAction.START_RECORDING ->
+            MicPermissionAction.START_RECORDING -> {
+                denied = false
                 startRecording(
                     context,
                     recorder,
-                    ::handleStarted,
+                    onStarted = { handleStarted(it, entryGen) },
                     onFailed = ::handleStartFailed,
                 )
-            MicPermissionAction.REQUEST_IN_PLACE ->
-                requestMicPermission?.invoke()
+            }
+            // Only re-prompt while not denied: a rapid re-toggle after
+            // an explicit denial in the same session must not spam the
+            // OS dialog.
+            MicPermissionAction.REQUEST_IN_PLACE -> {
+                if (!denied) requestMicPermission?.invoke()
+            }
             MicPermissionAction.DENY_WITHOUT_LAUNCHER ->
                 denied = true
         }
@@ -519,8 +549,15 @@ internal fun VoiceComposer(
         // segment level meter (ADR-0048/0053, desktop recording strip
         // order), ink-on-yellow per the ADR-0094 bar rework (official
         // waveform: solid ink bars, dotted tail). No hint label
-        // (ADR-0053): timer + meter + send say it all.
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // (ADR-0053): timer + meter + send say it all. Locked to the
+        // denied branch's exact 56dp row so the slot never shrinks
+        // mid-glide (vertical bounce fix, 2026-12-28 handout).
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
                 text = dev.essencia.mobile.home.formatElapsed(elapsedMs),
                 color = colors.essentialYellowInk,

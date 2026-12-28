@@ -49,6 +49,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -805,6 +806,12 @@ internal fun ComposerContent(
                     }
                 }
                 val voiceBridge = remember { VoiceDockBridge() }
+                // Monotonic voice-entry generation (2026-12-28 handout):
+                // bumped on every Text -> Voice entry so a rapid re-entry
+                // inside the 160ms transition window always recomposes
+                // VoiceComposer (republishing the bridge) and serializes
+                // after the in-flight discard.
+                var voiceEntryGen by remember { mutableIntStateOf(0) }
                 val isVoiceMode = composerMode == CaptureComposerActivity.MODE_VOICE
                 Row(
                     modifier = Modifier
@@ -828,6 +835,7 @@ internal fun ComposerContent(
                                 discard?.invoke()
                             } else {
                                 voiceBridge.resetForEntry()
+                                voiceEntryGen += 1
                                 composerMode = CaptureComposerActivity.MODE_VOICE
                             }
                         },
@@ -837,6 +845,10 @@ internal fun ComposerContent(
                         modifier = Modifier
                             .weight(1f)
                             .clipToBounds(),
+                        // Even at non-default font scales both middle
+                        // slots stay vertically centered with zero
+                        // vertical shift (2026-12-28 handout).
+                        contentAlignment = Alignment.CenterStart,
                         targetState = isVoiceMode,
                         transitionSpec = {
                             val slidePx = with(density) { 16.dp.toPx() }.toInt()
@@ -870,6 +882,7 @@ internal fun ComposerContent(
                         if (isVoice) {
                             VoiceComposer(
                                 bridge = voiceBridge,
+                                entryGen = voiceEntryGen,
                                 hasImage = hasImage,
                                 // Hold-to-talk (ADR-0065) arms ONLY a voice
                                 // entry: a text entry switched to voice in-sheet
