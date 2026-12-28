@@ -561,6 +561,13 @@ class MeetingRecorderService : Service() {
             startError = null
         }
 
+        /** Surface a start failure the sheet cannot raise itself (2026-
+         *  12-28 handout): a denied mic grant on the autostart path
+         *  reports why nothing started — the idle Start button is gone. */
+        internal fun noteStartError(message: String) {
+            startError = message
+        }
+
         /** Take the live writer for Save: ends the session state here;
          *  the caller owns the final flush, the core write, and the
          *  draft/sidecar cleanup. Null when no session is active. */

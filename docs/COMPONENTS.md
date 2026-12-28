@@ -330,7 +330,10 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   title, no gray telemetry card), Pause/Resume, Add marker, marker list
   (tap a row to relabel it, IME Done commits), Save as the sheet's
   single Execute. Discard is a Ghost confirm whose destructive button
-  arms after a 3-second count. Recording state lives in
+  arms after a 3-second count. Entries that ask for a fresh session
+  autostart it the moment the sheet opens (2026-12-28 on-device
+  handout — the idle "Start recording" state is retired; a denied mic
+  grant surfaces the startError banner). Recording state lives in
   `MeetingRecorderService`
   (user-started foreground mic service, `exported=false`, partial wake
   lock only while actively recording); the sheet polls elapsed,
@@ -382,10 +385,12 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   `processor.meetingNoteCount` (core `meeting_capture_count`, no
   migration), and `meetingsComplete` stops pagination once the loaded
   pages match it — never loaded-page counts alone. The empty state reads
-  "No meetings yet" / "Tap Record below to start one."; a floating
+  "No meetings yet" / "Tap Record a meeting below."; a floating
   Secondary `AdwButton` at BottomCenter (bottom inset `xxxl + lg`)
-  reads **Open meeting** while a session is live, **Record** when idle,
-  and both open `MeetingRecorderSheet` (the sheet owns the single
+  reads **Open meeting** while a session is live, **Record a meeting**
+  when idle, and both open `MeetingRecorderSheet` — the idle tap arms
+  the sheet's one-shot autostart so the session begins the moment the
+  sheet opens (2026-12-28 on-device handout; the sheet owns the single
   Execute budget).
 - **Composer Meeting Mode handoff (ADR-0111 Slice 6).** Voice mode shows
   a compact **Meeting Mode** pill directly above the dock (only while

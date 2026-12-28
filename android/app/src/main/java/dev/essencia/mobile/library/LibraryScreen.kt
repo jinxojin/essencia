@@ -295,10 +295,11 @@ fun LibraryScreen(
             processor.loadMoreNotes()
         }
     }
-    // Meeting session readout for the floating Record/Open button
-    // (ADR-0111 Slice 5): a bounded 1 s tick ONLY while the Meeting
-    // filter view is open — the effect dies with the view, mirroring
-    // MeetingRecorderSheet's open-scoped tick; nothing polls idle.
+    // Meeting session readout for the floating Record a meeting/Open
+    // meeting button (ADR-0111 Slice 5): a bounded 1 s tick ONLY while
+    // the Meeting filter view is open — the effect dies with the view,
+    // mirroring MeetingRecorderSheet's open-scoped tick; nothing polls
+    // idle.
     var meetingSessionActive by remember {
         mutableStateOf(MeetingRecorderService.isSessionActive())
     }
@@ -632,7 +633,7 @@ fun LibraryScreen(
                 body = when {
                     showTrash -> "Trashed notes are kept for 30 days in " +
                         "Settings → Storage → Trash."
-                    showMeetings -> "Tap Record below to start one."
+                    showMeetings -> "Tap Record a meeting below."
                     pickedCollection?.kind == "smart" ->
                         "Captures matching the rule appear here automatically."
                     collectionId != null ->
@@ -741,16 +742,18 @@ fun LibraryScreen(
                 )
             }
         }
-        // Floating meeting entry (ADR-0111 Slice 5): shown while the
-        // Meeting filter view is open — "Open meeting" when a session
-        // is live (the sheet reopens onto it), "Record" when idle (the
-        // sheet starts one). Both land on onOpenMeeting; the sheet
-        // owns the Start/Save/Discard chrome, so the single Execute
-        // budget lives there, never here. Bottom inset clears the
-        // dock (xxxl) plus an lg gap, mirroring New/Share.
+        // Floating meeting entry (ADR-0111 Slice 5, 2026-12-28
+        // on-device handout): shown while the Meeting filter view is
+        // open — "Open meeting" when a session is live (the sheet
+        // reopens onto it), "Record a meeting" when idle (the tap
+        // autostarts a session the moment the sheet opens). Both land
+        // on onOpenMeeting; the sheet owns the Save/Discard chrome, so
+        // the single Execute budget lives there, never here. Bottom
+        // inset clears the dock (xxxl) plus an lg gap, mirroring
+        // New/Share.
         if (showMeetings) {
             AdwButton(
-                label = if (meetingSessionActive) "Open meeting" else "Record",
+                label = if (meetingSessionActive) "Open meeting" else "Record a meeting",
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(

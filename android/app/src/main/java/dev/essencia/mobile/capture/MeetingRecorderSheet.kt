@@ -73,7 +73,10 @@ import uniffi.essencia_core.CoreHandle
  * Add marker, the marker list (tap a row to relabel it, IME Done
  * commits), and Save as the sheet's single Execute. Discard is Ghost
  * behind a confirm sheet whose destructive button arms after a
- * 3-second count.
+ * 3-second count. The entries that ask for a fresh session autostart
+ * it the moment the sheet opens (2026-12-28 on-device handout — the
+ * idle "Start recording" state is retired; a denied mic grant surfaces
+ * the startError banner).
  *
  * Closing the sheet never stops a live session: the foreground service
  * keeps recording with its notification actions, and the sheet reopens
@@ -85,10 +88,10 @@ fun MeetingRecorderSheet(
     scope: CoroutineScope,
     handle: CoreHandle?,
     processor: CaptureProcessor,
-    /** True when a gesture/tile/widget asked for a fresh session: the
-     *  sheet runs the same permission-gated start as the idle button,
-     *  once, then reports the consumption so the scaffold never
-     *  re-arms it (ADR-0111 fast entry). */
+    /** True when a gesture/tile/widget/Library-button tap asked for a
+     *  fresh session: the sheet runs the permission-gated start once,
+     *  then reports the consumption so the scaffold never re-arms it
+     *  (ADR-0111 fast entry). */
     autoStart: Boolean = false,
     /** Seed WAV path for the autostart (ADR-0111 fast entry, Android 14+
       *  safe): a composer handoff carries its recorded take here. The
@@ -146,23 +149,29 @@ fun MeetingRecorderSheet(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         hasMicPermission = granted
-        // The seed leaves state on every outcome (2026-12-28 handout):
-        // the grant completes the start the user already tapped; a
-        // denial deletes the composer seed WAV off-main so it never
-        // dangles in state or on disk for a later fresh recording.
         val seed = pendingSeedPath
         pendingSeedPath = null
         if (granted) {
             startSeededOrPlain(seed)
-        } else if (!seed.isNullOrBlank()) {
-            scope.launch(Dispatchers.IO) { runCatching { File(seed).delete() } }
+        } else {
+            // Denial degrades honestly (2026-12-28 handout): with the
+            // idle Start button gone, the banner states why nothing
+            // started; a composer seed is deleted off-main so it never
+            // dangles in state or on disk for a later fresh recording.
+            MeetingRecorderService.noteStartError(
+                "Microphone permission is required to record a meeting.",
+            )
+            if (!seed.isNullOrBlank()) {
+                scope.launch(Dispatchers.IO) { runCatching { File(seed).delete() } }
+            }
         }
     }
 
-    // Autostart (ADR-0111 fast entry): a gesture/tile/widget tap opens
-    // the sheet with this flag. Run the idle button's permission-gated
-    // start once, then report the consumption so a reopen never arms a
-    // second session. A live session is left untouched.
+    // Autostart (ADR-0111 fast entry): every meeting entry — gesture,
+    // tile, widget, and the Library's floating button — opens the sheet
+    // with this flag and runs the permission-gated start once, then
+    // reports the consumption so a reopen never arms a second session.
+    // A live session is left untouched.
     LaunchedEffect(autoStart) {
         if (!autoStart) return@LaunchedEffect
         onAutoStartConsumed()
@@ -259,24 +268,11 @@ fun MeetingRecorderSheet(
                 )
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            if (!active) {
-                // Idle state: the single Execute starts the session;
-                // without the mic grant the tap opens the grant flow
-                // and the grant completes the start.
-                AdwButton(
-                    label = "Start recording",
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Execute,
-                    enabled = !saving,
-                    onClick = {
-                        if (hasMicPermission) {
-                            MeetingRecorderController.start(context)
-                        } else {
-                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    },
-                )
-            } else {
+            // Live-session chrome only (2026-12-28 on-device handout):
+            // every entry autostarts the moment the sheet opens, so the
+            // idle "Start recording" Execute is gone — a denied mic grant
+            // surfaces the startError banner instead of a dead button.
+            if (active) {
                 if (markers.isNotEmpty()) {
                     AdwBoxedList {
                         markers.forEachIndexed { index, marker ->

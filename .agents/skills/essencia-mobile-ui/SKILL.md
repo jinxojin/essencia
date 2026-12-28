@@ -214,8 +214,10 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   tag; its badge carries the workspace-wide `meetingNoteCount` and
   `meetingsComplete` stops pagination on the store count, never loaded
   pages. A floating Secondary button (BottomCenter, `xxxl + lg` bottom
-  inset) reads **Open meeting** while a session runs, **Record** when
-  idle — both open the sheet (ADR-0111 Slice 5; the home stays
+  inset) reads **Open meeting** while a session runs, **Record a
+  meeting** when idle — both open the sheet, and the idle tap arms the
+  sheet's one-shot autostart so the session begins the moment the sheet
+  opens (ADR-0111 Slice 5 + 2026-12-28 handout; the home stays
   capture-free per ADR-0017).
 - **Search & Ask Vault.** Floating `Search | Ask Vault` segmented capsule
   above the dock; no in-content search field — the dock's search-input mode

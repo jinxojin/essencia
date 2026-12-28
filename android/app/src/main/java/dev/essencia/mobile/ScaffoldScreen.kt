@@ -1008,8 +1008,17 @@ internal fun EssenciaScaffoldScreen(
                                 }.getOrNull()
                             }
                         },
-                        // Meeting entry (ADR-0111 Phase 1 Slice B).
-                        onOpenMeeting = { showMeetingSheet = true },
+                        // Meeting entry (ADR-0111 Phase 1 Slice B,
+                        // 2026-12-28 on-device handout): the Library's
+                        // floating button starts the session instantly —
+                        // the sheet's one-shot autostart runs the
+                        // permission-gated start the moment it opens (a
+                        // live session is left untouched, so the
+                        // Open-meeting reopen never double-starts).
+                        onOpenMeeting = {
+                            meetingAutoStart = true
+                            showMeetingSheet = true
+                        },
                     )
                 }
                 EssenciaDestination.Search -> {
