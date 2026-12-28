@@ -370,21 +370,19 @@ internal fun VoiceComposer(
     // handoff in flight ([handedOff]) lands here too: the seed was
     // already handed to MeetingRecorderService, so a late start must
     // undo itself, never record a second live stream over it. The
-    // [expectedGen] guard (2026-12-28 handout) also drops a start from
-    // an OLDER generation: a rapid re-entry bumped the generation, so
-    // the late file can never attach over the newer recording — it is
-    // discarded without touching the newer slot's meter state.
+    // [expectedGen] guard (2026-12-28 nit-pick): a stale generation
+    // never touches the shared recorder at all — a newer entry may
+    // already own it — it only deletes the stale file off-main.
     fun handleStarted(file: File, expectedGen: Int) {
-        if (
-            disposed.get() || !isActiveSlot() || handedOff() ||
-            expectedGen != latestEntryGen
-        ) {
-            if (expectedGen == latestEntryGen) {
-                recording = false
-                recordingFile = null
-                elapsedMs = 0L
-                level = 0f
-            }
+        if (expectedGen != latestEntryGen) {
+            scope.launch(Dispatchers.IO) { runCatching { file.delete() } }
+            return
+        }
+        if (disposed.get() || !isActiveSlot() || handedOff()) {
+            recording = false
+            recordingFile = null
+            elapsedMs = 0L
+            level = 0f
             discardStartedRecording(recorder, file)
         } else {
             onRecordingStarted(file)
