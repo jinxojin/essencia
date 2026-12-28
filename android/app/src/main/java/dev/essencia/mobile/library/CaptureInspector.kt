@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,7 +62,7 @@ import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaTextField
-import dev.essencia.mobile.capture.MeetingMarker
+import dev.essencia.mobile.capture.bodyWithoutMarkerLines
 import dev.essencia.mobile.capture.formatMeetingTimestamp
 import dev.essencia.mobile.capture.parseTimestampMarkers
 import dev.essencia.mobile.home.ProcessingStage
@@ -341,16 +342,35 @@ fun CaptureInspectorSheet(
                     seekRequest = seekRequest,
                 )
             }
-            // Meeting highlight markers (ADR-0111 Phase 1): tappable
-            // `[MM:SS] label` rows that jump the player to the timestamp.
+            // Meeting highlight markers (ADR-0111 Phase 1, 2026-12-28
+            // on-device handout): one bold "Markers" label over a
+            // horizontally scrolling row of time-only pills — the boxed
+            // [MM:SS] label rows plus the body's plain marker lines were
+            // redundant mentions of the same takes. Tapping a pill jumps
+            // the player to the timestamp.
             if (meetingMarkers.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                AdwBoxedList {
-                    meetingMarkers.forEachIndexed { index, marker ->
-                        if (index > 0) EssenciaDivider()
-                        MeetingMarkerRow(
-                            marker = marker,
-                            onJump = {
+                Text(
+                    text = "Markers",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                ) {
+                    meetingMarkers.forEach { marker ->
+                        val stamp = formatMeetingTimestamp(marker.timestampMs)
+                        EssenciaPill(
+                            label = stamp,
+                            selected = false,
+                            compact = true,
+                            onSheet = true,
+                            onClick = {
                                 seekNonce++
                                 seekRequest = marker.timestampMs to seekNonce
                             },
@@ -399,9 +419,17 @@ fun CaptureInspectorSheet(
                         if (audioFile != null) 0.dp else EssenciaSpacing.sm,
                     ),
                 )
+                // Body marker lines stripped when the pill row shows
+                // them (display-level dedup; saved data keeps the
+                // invariant block — ADR-0111 invariant 1).
+                val bodyForRender = if (meetingMarkers.isNotEmpty()) {
+                    bodyWithoutMarkerLines(note.body)
+                } else {
+                    note.body
+                }
                 if (notesPlusTranscript) {
                     Text(
-                        text = note.body,
+                        text = bodyForRender,
                         color = colors.textSecondary,
                         fontSize = EssenciaTypeSizes.body,
                     )
@@ -420,7 +448,7 @@ fun CaptureInspectorSheet(
                     )
                 } else {
                     Text(
-                        text = note.body.ifBlank { transcript.orEmpty() },
+                        text = bodyForRender.ifBlank { transcript.orEmpty() },
                         color = colors.textSecondary,
                         fontSize = EssenciaTypeSizes.body,
                     )
@@ -986,55 +1014,6 @@ fun CaptureInspectorSheet(
         }
         if (showImageViewer) {
             CaptureImageViewer(imageFile) { showImageViewer = false }
-        }
-    }
-}
-
-/**
- * One meeting highlight-marker row (ADR-0111 Phase 1): a tappable
- * `[MM:SS] label` line that jumps the voice player to the timestamp.
- * 48dp minimum height, TalkBack reads "Jump to MM:SS" (plus the label
- * when present); the mono timestamp keeps the tnum grid.
- */
-@Composable
-private fun MeetingMarkerRow(
-    marker: MeetingMarker,
-    onJump: () -> Unit,
-) {
-    val colors = EssenciaTheme.colors
-    val stamp = formatMeetingTimestamp(marker.timestampMs)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .semantics {
-                contentDescription = if (marker.label.isBlank()) {
-                    "Jump to $stamp"
-                } else {
-                    "Jump to $stamp, ${marker.label}"
-                }
-            }
-            .clickable { onJump() }
-            .padding(horizontal = ADW_ROW_PAD_H, vertical = ADW_ROW_PAD_V),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-    ) {
-        Text(
-            text = "[$stamp]",
-            color = colors.textPrimary,
-            fontSize = EssenciaTypeSizes.body,
-            fontFamily = FontFamily.Monospace,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-        )
-        if (marker.label.isNotBlank()) {
-            Text(
-                text = marker.label,
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.body,
-                modifier = Modifier.weight(1f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }

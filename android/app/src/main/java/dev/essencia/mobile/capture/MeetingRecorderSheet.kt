@@ -189,53 +189,65 @@ fun MeetingRecorderSheet(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
         ) {
-            // One header row (2026-12-28 on-device handout): the live
-            // status, the level-meter boxes, and — right-most — the
-            // timer share a single row; no sheet title, no gray
-            // telemetry card. Signal Red stays reserved for live
-            // recording (design §0.2); the paused dot is muted.
+            // One header row (2026-12-28 on-device handout): the
+            // level-meter boxes sit dead-center — two equal weighted
+            // side blocks carry the status (leading) and the timer
+            // (trailing), so no state change can shift the meter. The
+            // dot stays visible while paused, colored consistently
+            // with the label (Signal Red only while actively recording,
+            // design §0.2; muted when paused).
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                if (active) {
-                    // Status dot (2026-12-28 on-device handout): stays
-                    // visible while paused, colored consistently with
-                    // the label — Signal Red only while actively
-                    // recording (design §0.2), muted when paused.
-                    Box(
-                        modifier = Modifier
-                            .size(EssenciaSpacing.sm)
-                            .clip(CircleShape)
-                            .background(if (paused) colors.textMuted else colors.error),
-                    )
+                Box(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterStart),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                    ) {
+                        if (active) {
+                            Box(
+                                modifier = Modifier
+                                    .size(EssenciaSpacing.sm)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (paused) colors.textMuted else colors.error,
+                                    ),
+                            )
+                        }
+                        Text(
+                            text = when {
+                                !active -> "Not recording"
+                                paused -> "Paused"
+                                else -> "Recording"
+                            },
+                            color = when {
+                                !active -> colors.textMuted
+                                paused -> colors.textMuted
+                                else -> colors.error
+                            },
+                            fontSize = EssenciaTypeSizes.small,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                Text(
-                    text = when {
-                        !active -> "Not recording"
-                        paused -> "Paused"
-                        else -> "Recording"
-                    },
-                    color = when {
-                        !active -> colors.textMuted
-                        paused -> colors.textMuted
-                        else -> colors.error
-                    },
-                    fontSize = EssenciaTypeSizes.small,
-                    fontWeight = FontWeight.SemiBold,
-                )
                 RecordingLevelMeter(
                     level = if (active && !paused) MeetingRecorderService.inputLevel() else 0f,
                 )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = formatMeetingTimestamp(elapsedMs),
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.md,
-                    fontFamily = FontFamily.Monospace,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
+                Box(modifier = Modifier.weight(1f)) {
+                    Row(modifier = Modifier.align(Alignment.CenterEnd)) {
+                        Text(
+                            text = formatMeetingTimestamp(elapsedMs),
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.md,
+                            fontFamily = FontFamily.Monospace,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                }
             }
             if (startError != null) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))

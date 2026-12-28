@@ -48,6 +48,18 @@ fun formatMarkersBody(markers: List<MeetingMarker>): String =
 private val MARKER_LINE_RE = Regex("""^\[(\d{1,2}:\d{2}(?::\d{2})?)\]\s*(.*)$""")
 
 /**
+ * Body text with the bracketed `[MM:SS] label` lines removed (2026-12-28
+ * on-device handout): the inspector shows those takes as tappable time
+ * pills, so the body render skips the redundant plain lines while the
+ * saved data keeps the invariant marker block (ADR-0111 invariant 1).
+ * Pure — unit-tested.
+ */
+fun bodyWithoutMarkerLines(body: String): String =
+    body.lineSequence()
+        .filterNot { MARKER_LINE_RE.matches(it.trim()) }
+        .joinToString("\n")
+
+/**
  * Parse `[MM:SS] label` / `[H:MM:SS] label` lines from note body text
  * (the marker sidecar and a saved meeting body share this format).
  * Lines that do not start with a bracketed timestamp are skipped; ids

@@ -322,13 +322,16 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 
 - **`MeetingRecorderSheet` (`capture/MeetingRecorderSheet.kt`)** —
   bottom sheet for a meeting recording: one header row carrying the
-  recording/paused status, the inline level-meter boxes, and the
-  right-aligned live `MM:SS`/`H:MM:SS` timer (2026-12-28 on-device
-  handout — no sheet title, no gray telemetry card), Pause/Resume, Add
-  marker, marker list (tap a row to relabel it, IME Done commits), Save
-  as the sheet's single Execute. Discard is a Ghost confirm whose
-  destructive button arms after a 3-second count. Recording state lives
-  in `MeetingRecorderService`
+  recording/paused status (the dot stays visible while paused, muted —
+  Signal Red only while actively recording), the dead-center inline
+  level-meter boxes (two equal weighted side blocks keep the meter from
+  shifting on state changes), and the right-aligned live
+  `MM:SS`/`H:MM:SS` timer (2026-12-28 on-device handout — no sheet
+  title, no gray telemetry card), Pause/Resume, Add marker, marker list
+  (tap a row to relabel it, IME Done commits), Save as the sheet's
+  single Execute. Discard is a Ghost confirm whose destructive button
+  arms after a 3-second count. Recording state lives in
+  `MeetingRecorderService`
   (user-started foreground mic service, `exported=false`, partial wake
   lock only while actively recording); the sheet polls elapsed,
   paused, markers, and AI stage progress.
@@ -339,7 +342,11 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 - **`MeetingMarkers` (`capture/MeetingMarkers.kt`)** — pure marker
   functions shared by the sheet and inspector: `formatMeetingTimestamp`
   (`MM:SS`, `H:MM:SS` at one hour), `formatMarkerLine`,
-  `formatMarkersBody`, `parseTimestampMarkers`. The marker lines are
+  `formatMarkersBody`, `parseTimestampMarkers`, and
+  `bodyWithoutMarkerLines` (the inspector's "Markers" pill row renders
+  time-only compact pills and strips the body's plain `[MM:SS] label`
+  lines at display time — the saved body keeps the invariant block,
+  2026-12-28 on-device handout). The marker lines are
   the user's body block the transcript never overwrites (ADR-0111
   invariant 1).
 - **`ScaffoldMeetingDraftBanner` (`ScaffoldBanners.kt`)** — floating

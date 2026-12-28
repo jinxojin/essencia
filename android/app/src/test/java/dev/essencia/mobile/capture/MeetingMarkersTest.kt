@@ -81,4 +81,32 @@ class MeetingMarkersTest {
         assertEquals(markers.map { it.timestampMs to it.label }, reparsed.map { it.timestampMs to it.label })
         assertTrue(reparsed.all { it.label.isNotBlank() })
     }
+
+    @Test
+    fun bodyRenderSkipsMarkerLines() {
+        // 2026-12-28 on-device handout: the inspector shows the takes
+        // as time pills, so the body render drops the plain marker
+        // lines while every other line survives untouched.
+        val body = """
+            Key decisions:
+            - None
+            [00:41] Marker
+            [01:02:03] Music
+            Open items:
+            - Review the draft
+        """.trimIndent()
+        assertEquals(
+            """
+                Key decisions:
+                - None
+                Open items:
+                - Review the draft
+            """.trimIndent(),
+            bodyWithoutMarkerLines(body),
+        )
+        // A body with no marker lines renders unchanged.
+        assertEquals("Plain note.", bodyWithoutMarkerLines("Plain note."))
+        // All-marker body renders empty (the pills carry everything).
+        assertEquals("", bodyWithoutMarkerLines("[00:41] Marker\n[00:44] Marker"))
+    }
 }
