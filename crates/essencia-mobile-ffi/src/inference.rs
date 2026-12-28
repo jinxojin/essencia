@@ -11,6 +11,29 @@ use std::sync::Arc;
 
 use crate::whisper_dlopen::{whisper_facade_transcribe, whisper_facade_warm};
 
+/// Runs one native inference call under `catch_unwind`: llama.cpp, ggml,
+/// and the whisper facade can panic instead of returning `Err` (ADR-0101
+/// recorded one aborting the app across the UniFFI boundary), and a panic
+/// crossing JNI kills the whole process — so it surfaces as an honest
+/// [`InferenceFfiError::Failure`] carrying the one-line panic reason.
+/// Same shape as the transport's `guard_engine_call`; the exported
+/// signatures (and therefore the UniFFI ABI) are untouched. Entry points
+/// that document "never fails" discard the result — containment is the
+/// whole point there.
+fn guard_inference_call<T>(
+    what: &str,
+    work: impl FnOnce() -> Result<T, InferenceFfiError>,
+) -> Result<T, InferenceFfiError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).map_err(|payload| {
+        InferenceFfiError::Failure {
+            text: format!(
+                "{what}: {}",
+                essencia_inference::panic_payload_message(payload)
+            ),
+        }
+    })?
+}
+
 /// Shared body of the ADR-0011 pre-warm: loads the text model (and
 /// the whisper model via the facade) into the process-global resident
 /// caches. Best-effort — empty or missing paths are no-ops and any
@@ -36,7 +59,12 @@ pub(crate) fn warm_engine_paths(text_model_path: &str, speech_model_path: &str) 
 /// are no-ops; never fails.
 #[uniffi::export]
 pub fn warm_engine_at_paths(text_model_path: String, speech_model_path: String) {
-    warm_engine_paths(&text_model_path, &speech_model_path);
+    // Best-effort by contract ("never fails"): a panic is contained here
+    // and ignored, exactly like a failed model load.
+    let _ = guard_inference_call("engine pre-warm panicked", || {
+        warm_engine_paths(&text_model_path, &speech_model_path);
+        Ok(())
+    });
 }
 
 /// Debug capture harness telemetry snapshot (read-only): the last
@@ -138,14 +166,17 @@ pub fn last_debug_run_telemetry() -> DebugRunTelemetryFfi {
 /// change — the native engine saves/restores snapshots under the hood.
 #[uniffi::export]
 pub fn set_prefix_cache_dir(path: String) {
-    #[cfg(feature = "native")]
-    essencia_inference::native_llama::set_prefix_cache_dir(if path.is_empty() {
-        None
-    } else {
-        Some(std::path::PathBuf::from(path))
+    let _ = guard_inference_call("prefix cache setting panicked", || {
+        #[cfg(feature = "native")]
+        essencia_inference::native_llama::set_prefix_cache_dir(if path.is_empty() {
+            None
+        } else {
+            Some(std::path::PathBuf::from(path))
+        });
+        #[cfg(not(feature = "native"))]
+        let _ = &path;
+        Ok(())
     });
-    #[cfg(not(feature = "native"))]
-    let _ = path;
 }
 
 /// Debug reset hook (DEBUG_CAPTURE `clear_cache` only): wipes the RAM
@@ -155,8 +186,11 @@ pub fn set_prefix_cache_dir(path: String) {
 /// snapshot for instant reload.
 #[uniffi::export]
 pub fn clear_prefix_cache() {
-    #[cfg(feature = "native")]
-    essencia_inference::native_llama::clear_prefix_cache();
+    let _ = guard_inference_call("prefix cache reset panicked", || {
+        #[cfg(feature = "native")]
+        essencia_inference::native_llama::clear_prefix_cache();
+        Ok(())
+    });
 }
 
 /// Cooperative cancel of the running capture-processing engine (the
@@ -339,13 +373,8 @@ pub fn embed_text(
     target_dims: u32,
     threads: u32,
 ) -> Result<Vec<f32>, InferenceFfiError> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    guard_inference_call("embedding engine panicked", || {
         run_embed(&model_path, profile, is_query, &text, target_dims, threads)
-    }))
-    .unwrap_or_else(|_| {
-        Err(InferenceFfiError::Failure {
-            text: "embedding engine panicked".to_string(),
-        })
     })
 }
 
@@ -390,8 +419,11 @@ fn run_embed(
 /// (ADR-0109 §4 handoff). No-op in pure builds; never fails.
 #[uniffi::export]
 pub fn unload_embedding_engine() {
-    #[cfg(feature = "native")]
-    essencia_inference::native_embed::unload_embedding_engine();
+    let _ = guard_inference_call("embedding engine unload panicked", || {
+        #[cfg(feature = "native")]
+        essencia_inference::native_embed::unload_embedding_engine();
+        Ok(())
+    });
 }
 
 /// One prior question/answer pair of the ephemeral Ask Vault session
@@ -533,13 +565,8 @@ pub fn stream_ask_llama(
     config: AskRuntimeConfigFfi,
     callback: Arc<dyn AskTokenCallback>,
 ) -> Result<String, InferenceFfiError> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    guard_inference_call("ask engine panicked", || {
         run_stream_ask(&model_path, &system_prompt, &user_prompt, config, &callback)
-    }))
-    .unwrap_or_else(|_| {
-        Err(InferenceFfiError::Failure {
-            text: "ask engine panicked".to_string(),
-        })
     })
 }
 
@@ -909,6 +936,31 @@ mod tests {
         assert!(result.is_err());
         let failure = result.err().unwrap();
         assert!(!failure.to_string().is_empty());
+    }
+
+    /// ADR-0101 robustness follow-up: a native panic escaping into JNI
+    /// aborts the whole process, so every inference entry point runs
+    /// under the guard. It must return the typed failure carrying the
+    /// panic reason, pass healthy results through untouched, and contain
+    /// panics for the best-effort (never-fails) entry points too.
+    #[test]
+    fn inference_guard_turns_panics_into_typed_failures() {
+        let panicked: Result<u32, InferenceFfiError> =
+            guard_inference_call("embedding engine panicked", || panic!("ggml shader assert"));
+        let text = match panicked {
+            Ok(value) => panic!("a panicking engine call must fail, got {value}"),
+            Err(error) => error.to_string(),
+        };
+        assert!(text.starts_with("embedding engine panicked"), "got {text}");
+        assert!(text.contains("ggml shader assert"), "got {text}");
+        let healthy: Result<u32, InferenceFfiError> =
+            guard_inference_call("embedding engine panicked", || Ok(7));
+        assert_eq!(healthy.unwrap(), 7);
+        let contained = guard_inference_call(
+            "engine pre-warm panicked",
+            || -> Result<(), InferenceFfiError> { panic!("warm boom") },
+        );
+        assert!(contained.is_err());
     }
 
     /// Slice-4 host proof: the bridge dlopens the whisper facade

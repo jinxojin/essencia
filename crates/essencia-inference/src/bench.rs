@@ -68,6 +68,10 @@ pub struct BackendBench {
     /// Vision correctness probe passed; `None` when not run (text-only
     /// pack or no projector installed).
     pub correct_vision: Option<bool>,
+    /// Why no measurement exists: a caught native-engine panic (ADR-0101)
+    /// reports its one-line reason here. Always `None` for a candidate
+    /// that ran, whatever its probe answered.
+    pub panic_reason: Option<String>,
 }
 
 /// The persisted winning configuration for one installed model.
@@ -170,6 +174,39 @@ pub fn choose_config(results: &[BackendBench], model_file: &str) -> Option<Bench
     })
 }
 
+/// Runs one calibration candidate under `catch_unwind`: llama.cpp/ggml
+/// can panic instead of returning `Err` (ADR-0101 recorded one aborting
+/// the app across the UniFFI boundary), so a panic degrades to an
+/// unmeasured candidate that carries the reason and leaves the caller
+/// free to run the remaining candidates. Selection is unaffected — an
+/// unmeasured candidate fails `load_ok`/`correct_text` like any other
+/// engine error.
+pub fn guard_candidate(
+    kind: BackendKind,
+    threads: u32,
+    threads_batch: u32,
+    gpu_layers: Option<i32>,
+    run: impl FnOnce() -> BackendBench,
+) -> BackendBench {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+        Ok(measured) => measured,
+        Err(payload) => BackendBench {
+            backend: kind,
+            threads,
+            threads_batch,
+            gpu_layers,
+            load_ok: false,
+            prefill_tok_s: 0.0,
+            decode_tok_s: 0.0,
+            time_to_first_token_ms: 0,
+            peak_rss_kib: None,
+            correct_text: false,
+            correct_vision: None,
+            panic_reason: Some(crate::panic_payload_message(payload)),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,6 +224,7 @@ mod tests {
             peak_rss_kib: Some(900_000),
             correct_text: true,
             correct_vision: None,
+            panic_reason: None,
         }
     }
 
@@ -341,5 +379,56 @@ mod tests {
             ..legacy
         };
         assert_eq!(split.effective_threads_batch(), 4);
+    }
+
+    #[test]
+    fn panicking_candidate_is_contained_and_stays_disqualified() {
+        // The Vulkan-spike failure mode (ADR-0101): ggml panics instead
+        // of returning Err. The guard must contain it, report the reason,
+        // and leave selection honest — nothing is fabricated.
+        let panicked = guard_candidate(BackendKind::Gpu, 4, 4, Some(999), || {
+            panic!("Failed to link shaders / Pipeline create failed")
+        });
+        assert!(!panicked.load_ok && !panicked.correct_text);
+        assert_eq!(
+            panicked.panic_reason.as_deref(),
+            Some("Failed to link shaders / Pipeline create failed")
+        );
+        assert_eq!(panicked.prefill_tok_s, 0.0);
+        // A measured candidate never carries a reason.
+        assert_eq!(bench(BackendKind::Cpu, 1.0, 1.0).panic_reason, None);
+        // Selection ignores the panicking candidate entirely.
+        let healthy = bench(BackendKind::Cpu, 200.0, 35.0);
+        let cfg = choose_config(&[panicked, healthy], "m.gguf").expect("healthy wins");
+        assert_eq!(cfg.backend, BackendKind::Cpu);
+    }
+
+    #[test]
+    fn panicking_candidates_never_stop_the_remaining_runs() {
+        // Each candidate is guarded independently, so the runner keeps
+        // going after one blows up and still picks the working backend.
+        let healthy = BackendBench {
+            threads: 2,
+            threads_batch: 2,
+            ..bench(BackendKind::Cpu, 90.0, 18.0)
+        };
+        let results = vec![
+            guard_candidate(BackendKind::Cpu, 1, 1, Some(0), || panic!("boom")),
+            guard_candidate(BackendKind::Cpu, 2, 2, Some(0), || healthy),
+        ];
+        assert_eq!(results.len(), 2);
+        assert!(results[0].panic_reason.as_deref() == Some("boom"));
+        assert!(results[1].load_ok && results[1].panic_reason.is_none());
+        let cfg = choose_config(&results, "m.gguf").expect("2t wins");
+        assert_eq!(cfg.threads, 2);
+    }
+
+    #[test]
+    fn non_text_panic_payload_reports_the_fallback_reason() {
+        let panicked = guard_candidate(BackendKind::Cpu, 4, 4, Some(0), || {
+            std::panic::panic_any(7u8)
+        });
+        assert!(!panicked.load_ok);
+        assert_eq!(panicked.panic_reason.as_deref(), Some("native panic"));
     }
 }

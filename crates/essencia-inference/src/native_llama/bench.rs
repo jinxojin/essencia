@@ -275,6 +275,7 @@ fn bench_candidate(
             correct_text,
             // Vision probe lands with the mtmd slice (slice 5).
             correct_vision: None,
+            panic_reason: None,
         },
         Err(_) => BackendBench {
             backend: kind,
@@ -288,6 +289,7 @@ fn bench_candidate(
             peak_rss_kib: None,
             correct_text: false,
             correct_vision: None,
+            panic_reason: None,
         },
     }
 }
@@ -300,6 +302,12 @@ fn bench_candidate(
 /// than prefill, so when the best decode and prefill thread counts
 /// differ, one `(best_decode, best_prefill)` candidate is appended —
 /// [`crate::bench::choose_config`] then picks whatever wins wall time.
+///
+/// Every candidate runs through [`crate::bench::guard_candidate`]: a
+/// native panic (ggml/llama.cpp can panic instead of returning `Err`,
+/// ADR-0101) is contained as one unmeasured candidate with its reason,
+/// and the remaining candidates still run — a GPU candidate must never
+/// be able to kill the app.
 pub fn benchmark_text_model(model_path: &str, thread_counts: &[u32]) -> Vec<BackendBench> {
     let mut candidates: Vec<(BackendKind, u32, u32, i32)> = thread_counts
         .iter()
@@ -319,7 +327,9 @@ pub fn benchmark_text_model(model_path: &str, thread_counts: &[u32]) -> Vec<Back
     let mut results: Vec<BackendBench> = candidates
         .into_iter()
         .map(|(kind, threads, threads_batch, gpu_layers)| {
-            bench_candidate(model_path, kind, threads, threads_batch, gpu_layers)
+            crate::bench::guard_candidate(kind, threads, threads_batch, Some(gpu_layers), || {
+                bench_candidate(model_path, kind, threads, threads_batch, gpu_layers)
+            })
         })
         .collect();
 
@@ -344,12 +354,20 @@ pub fn benchmark_text_model(model_path: &str, thread_counts: &[u32]) -> Vec<Back
     if let (Some(decode), Some(prefill)) = (best_decode, best_prefill)
         && decode.threads != prefill.threads
     {
-        results.push(bench_candidate(
-            model_path,
+        results.push(crate::bench::guard_candidate(
             BackendKind::Cpu,
             decode.threads,
             prefill.threads,
-            0,
+            Some(0),
+            || {
+                bench_candidate(
+                    model_path,
+                    BackendKind::Cpu,
+                    decode.threads,
+                    prefill.threads,
+                    0,
+                )
+            },
         ));
     }
     results

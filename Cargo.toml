@@ -36,3 +36,11 @@ uniffi = "0.33"
 uuid = { version = "1.29", features = ["v7", "serde"] }
 x25519-dalek = { version = "3.0", features = ["static_secrets"] }
 zeroize = { version = "1.9", features = ["derive"] }
+
+[profile.release]
+# Explicit `unwind` (Rust's default) pinned on purpose: llama.cpp/ggml can
+# panic instead of returning Err (ADR-0101 recorded one such panic aborting
+# the app across the UniFFI boundary), and every native inference entry point
+# depends on `catch_unwind` to turn it into an honest Err(...) / load_ok = false.
+# A future `panic = "abort"` here would silently disarm all of those guards.
+panic = "unwind"

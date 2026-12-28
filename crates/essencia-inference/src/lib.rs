@@ -25,6 +25,7 @@ pub mod native_embed;
 pub mod native_llama;
 #[cfg(feature = "native-whisper")]
 pub mod native_whisper;
+pub mod panic_guard;
 pub mod pipeline;
 mod postprocess;
 pub mod prompt;
@@ -45,6 +46,7 @@ pub use extraction::{
 };
 #[cfg(any(feature = "native-llama", feature = "native-whisper"))]
 pub use native_backend::{NativeBackend, clamp_max_tokens, clamp_n_ctx};
+pub use panic_guard::panic_payload_message;
 pub use pipeline::{
     AI_STATUS_COMPLETED, AI_STATUS_FALLBACK, AI_STATUS_IDLE, AI_STATUS_PROCESSING, CaptureMode,
     CapturePipelineInput, CapturePipelineOutput, ExtractedTaskSpec, InferenceBackend,

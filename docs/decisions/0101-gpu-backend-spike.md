@@ -105,6 +105,19 @@ beside full offload, at sane thread counts. Not device-retested
 after the instrumentation change; the CPU-default conclusion
 above stands until a cool-device, warm-cache run says otherwise.
 
+## Addendum (2026-12-28): the robustness follow-up landed
+
+Every native inference entry point now runs under
+`catch_unwind`: the bench records a contained panic as one candidate
+with `load_ok = false` plus its one-line reason (`BackendBench::
+panic_reason`, shown in the engine-check candidate list), and the
+bridge maps panics to honest typed errors (`InferenceFfiError` /
+`CoreError`) through `essencia_inference::panic_payload_message`.
+`[profile.release] panic = "unwind"` is pinned in the workspace
+manifest so the guards cannot be silently disarmed by an `abort`
+profile. Not re-run on a GPU device: the CPU-default conclusion above
+is unchanged.
+
 ## Rejected alternatives
 
 - **Ship Vulkan/OpenCL anyway behind the bench gate:** the

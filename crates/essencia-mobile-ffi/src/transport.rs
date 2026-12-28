@@ -503,23 +503,31 @@ impl TransportHandle {
     /// Pre-warms the resident engines (ADR-0011): loads the text model
     /// (and whisper model via the facade) into memory so the next
     /// process starts at prefill. Best-effort by design — failures here
-    /// surface honestly at process time, so this always returns Ok.
+    /// surface honestly at process time, so this returns Ok unless the
+    /// engine panicked (a panic would abort the process).
     /// Empty paths (no model selected / CPU gate) are no-ops.
     pub fn warm_processing_engine(
         &self,
         text_model_path: String,
         speech_model_path: String,
     ) -> Result<(), CoreError> {
-        warm_engine_paths(&text_model_path, &speech_model_path);
-        Ok(())
+        guard_engine_call(|| {
+            warm_engine_paths(&text_model_path, &speech_model_path);
+            Ok(())
+        })
     }
 
     /// Drops the resident engines, freeing their memory (ADR-0011):
     /// the text-model cache and the whisper facade's resident context.
+    /// Panic-contained like the best-effort entry points above: the
+    /// engines simply stay resident if the drop panics.
     pub fn unload_processing_engine(&self) {
-        #[cfg(feature = "native")]
-        essencia_inference::native_llama::unload_text_engine();
-        whisper_facade_unload();
+        let _ = guard_engine_call(|| {
+            #[cfg(feature = "native")]
+            essencia_inference::native_llama::unload_text_engine();
+            whisper_facade_unload();
+            Ok(())
+        });
     }
 
     /// Processes one capture on-device and applies the result
@@ -543,24 +551,29 @@ impl TransportHandle {
     /// fallback backend applies, honest `ai_status = "fallback"`,
     /// never fabricated model output. `text_threads = 0` means the
     /// default (4) or the calibrated winner the shell persisted.
-    /// Blocks the calling thread; call from IO.
+    /// Blocks the calling thread; call from IO. Panic-guarded at the JNI
+    /// boundary: a native engine panic surfaces as a `CoreError` (and the
+    /// half-applied run rolls back with its transaction) instead of
+    /// aborting the process.
     pub fn process_and_apply_capture(
         &self,
         request: ProcessCaptureRequestFfi,
     ) -> Result<ProcessOutcomeFfi, CoreError> {
-        let backend = make_backend(
-            &request.text_model_path,
-            request.text_threads,
-            request.text_threads_batch,
-            &request.speech_model_path,
-            &request.vision_projector_path,
-            request.engine_config.n_ctx,
-            request.engine_config.max_tokens,
-        );
-        // The shell flips this while the blocking call runs (inspector
-        // Stop); every write guard in `process_and_apply_inner` reads it.
-        let cancel = EngineCancel::snapshot();
-        self.process_and_apply_inner(request, backend, &|| cancel.cancelled())
+        guard_engine_call(|| {
+            let backend = make_backend(
+                &request.text_model_path,
+                request.text_threads,
+                request.text_threads_batch,
+                &request.speech_model_path,
+                &request.vision_projector_path,
+                request.engine_config.n_ctx,
+                request.engine_config.max_tokens,
+            );
+            // The shell flips this while the blocking call runs (inspector
+            // Stop); every write guard in `process_and_apply_inner` reads it.
+            let cancel = EngineCancel::snapshot();
+            self.process_and_apply_inner(request, backend, &|| cancel.cancelled())
+        })
     }
 
     /// Same pipeline run as `process_and_apply_capture`, with the text
@@ -573,19 +586,23 @@ impl TransportHandle {
     /// exclusion). The request's `text_model_path`/`vision_projector_path`
     /// are ignored by this backend; `speech_model_path` and
     /// `text_threads` still select the whisper model and its threads.
-    /// Blocks the calling thread; call from IO.
+    /// Blocks the calling thread; call from IO. Panic-guarded like
+    /// `process_and_apply_capture`: a panic from the linked engine, the
+    /// whisper facade, or the Kotlin driver becomes a `CoreError`.
     pub fn process_and_apply_capture_with_driver(
         &self,
         request: ProcessCaptureRequestFfi,
         driver: Arc<dyn crate::inference::ExternalLlmDriver>,
     ) -> Result<ProcessOutcomeFfi, CoreError> {
-        let backend = crate::inference::ExternalBackend::new(
-            driver,
-            request.speech_model_path.clone(),
-            driver_stt_threads(&request),
-        );
-        let cancel = EngineCancel::snapshot();
-        self.process_and_apply_inner(request, Box::new(backend), &|| cancel.cancelled())
+        guard_engine_call(|| {
+            let backend = crate::inference::ExternalBackend::new(
+                driver,
+                request.speech_model_path.clone(),
+                driver_stt_threads(&request),
+            );
+            let cancel = EngineCancel::snapshot();
+            self.process_and_apply_inner(request, Box::new(backend), &|| cancel.cancelled())
+        })
     }
 }
 
@@ -600,11 +617,16 @@ fn driver_stt_threads(request: &ProcessCaptureRequestFfi) -> u32 {
 
 /// Runs a blocking engine call with a panic guard: a panic escaping
 /// into JNI would abort the whole process, so it surfaces as a
-/// secret-free [`CoreError`] instead — the same style as
-/// `sync_peer`/`request_pairing`.
+/// secret-free [`CoreError`] carrying the one-line panic reason instead —
+/// the same style as `sync_peer`/`request_pairing` and the inference
+/// bridge's own guard.
 fn guard_engine_call<T>(work: impl FnOnce() -> Result<T, CoreError>) -> Result<T, CoreError> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
-        .map_err(|_| failure("engine operation panicked"))?
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).map_err(|payload| {
+        failure(&format!(
+            "engine operation panicked: {}",
+            essencia_inference::panic_payload_message(payload)
+        ))
+    })?
 }
 
 impl TransportHandle {
@@ -856,9 +878,16 @@ fn benchmark_text_model_inner(model_path: String) -> Result<BenchOutcomeFfi, Cor
                 } else {
                     format!("{}t", r.threads)
                 };
+                // A contained native panic (ADR-0101) names itself here,
+                // so a failed candidate is diagnosable instead of silent.
+                let panic_note = r
+                    .panic_reason
+                    .as_ref()
+                    .map(|reason| format!(" panic: {reason}"))
+                    .unwrap_or_default();
                 format!(
                     "{} {} L{}: prefill {:.0} tok/s decode {:.0} tok/s \
-                     ttft {} ms load_ok={} correct={}",
+                     ttft {} ms load_ok={} correct={}{}",
                     r.backend.as_str(),
                     thread_label,
                     r.gpu_layers
@@ -869,6 +898,7 @@ fn benchmark_text_model_inner(model_path: String) -> Result<BenchOutcomeFfi, Cor
                     r.time_to_first_token_ms,
                     r.load_ok,
                     r.correct_text,
+                    panic_note,
                 )
             })
             .collect::<Vec<_>>()

@@ -43,7 +43,11 @@ Loaded for Rust core, transport, FFI, and Android platform work in
 6. **FFI is plain data.** `src/ffi.rs` exports strings/bytes/records only; no
    `rusqlite` types, no panics on user input, every error becomes `CoreError`.
    After changing `src/ffi.rs`, regenerate bindings and rebuild Android `.so`
-   libraries cleanly.
+   libraries cleanly. Native-engine entry points (`essencia-mobile-ffi`
+   inference/transport calls, the calibration bench) run under `catch_unwind`
+   because llama.cpp/ggml can panic instead of returning `Err` (ADR-0101);
+   report the reason via `essencia_inference::panic_payload_message` and keep
+   the workspace `[profile.release] panic = "unwind"` — `abort` disarms them.
 7. **Capture never waits on AI or network.** The phone captures and enqueues
    instantly; desktop runs heavy AI. `essencia-inference`'s `datetime.rs`
    is a port of the desktop module with one recorded divergence: untimed
