@@ -1,0 +1,9 @@
+ Okay, is everyone on the call? Cool. So our distributed systems group report is due Friday at five pm, and we still need to run the fault-injection benchmarks and finish sections three and four. How are we looking?
+ I got the three-node cluster running in Docker last night, but killing the leader while traffic is running still flakes out about twenty percent of the time. I think my test harness isn't waiting long enough for the election timeout.
+ Wait, what timeout did you set? In class the professor said anything under three hundred milliseconds flakes on container bridges.
+ Oh, I left it at one hundred fifty milliseconds. Let me bump it to five hundred milliseconds and rerun the suite tonight.
+ Nice. Let's decide our benchmark matrix right now so we aren't re-running graphs Thursday night. We'll run three scenarios: clean baseline, single-follower pause, and leader crash, ten trials each, and drop the packet-loss scenario because we're out of time. Everyone okay dropping packet loss?
+ Yeah, better three solid graphs than four messy ones. I'll write the methodology and results sections once Liam drops the CSV files into the shared folder tomorrow afternoon.
+ And I'll format the LaTeX references, draw the architecture diagram, and proofread the whole PDF Thursday evening so we're not panicking Friday morning.
+ Wait, did anyone confirm whether we also need to submit a five-minute demo video or just the zip archive?
+ Not sure, the rubric was vague. I'll message the TA on Canvas today to check if a demo video is required. Let's sync again Thursday at seven pm to do a final pass before submitting Friday.

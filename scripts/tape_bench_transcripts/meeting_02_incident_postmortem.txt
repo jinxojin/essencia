@@ -1,0 +1,16 @@
+ Alright everyone, thanks for joining the postmortem for Tuesday's checkout latency spike. Quick agenda: timeline, root cause, what held up, and action items with owners before we close. Let's keep this blameless and stick to facts.
+ Starting with the timeline. At 14:12 UTC, p99 latency on the payment gateway jumped from 180 milliseconds to 4.2 seconds. Alerts paged primary on-call at 14:14. By 14:21 we saw connection pool exhaustion on the primary Postgres read replica. Did anyone see error rates climb on the mobile API before 14:12?
+ Yeah, I checked the edge logs this morning. Mobile retries started creeping up at 14:09, right after the promo banner went live on the homepage. The banner linked to a newly deployed bundle endpoint that was running an unindexed join across order items.
+ Wait, how did an unindexed query get past staging load tests? Did we skip the staging soak?
+ No, staging only had twelve thousand rows in order items, whereas production has forty-two million. So the planner picked a sequential scan in staging that finished in four milliseconds and nobody flagged it.
+ Okay, that's crystal clear. What actually mitigated the incident at 14:38? Was it the feature flag kill switch or the emergency index?
+ Both in sequence. Maya flipped the promo banner kill switch at 14:31, which cut traffic in half within two minutes. Then Tariq ran CREATE INDEX CONCURRENTLY on order_items_bundle_id, and latency returned to baseline at 14:38. Total customer impact was twenty-six minutes of slow checkouts and roughly three hundred timed-out carts.
+ Good catch on the kill switch working cleanly. Now let's lock in decisions so this cannot repeat. First decision: every new SQL migration that touches a table over one million rows requires an EXPLAIN ANALYZE output against an anonymized production-scale snapshot before merge. Any objections?
+ None from me. Who owns wiring the snapshot runner into CI?
+ I can take that. I'll have the CI EXPLAIN check running in warn-only mode by next Wednesday, and we can flip it to blocking the Monday after.
+ Great, Tariq owns the CI EXPLAIN check by next Wednesday. Second decision: we lower the checkout worker statement timeout from thirty seconds down to three seconds so a single bad query fails fast instead of starving the entire connection pool. Maya, can you ship that config change tomorrow?
+ Yes, I'll open the pull request tomorrow morning and roll it out to canary first.
+ Third item: mobile retry storm. When the endpoint slowed down, the Android client retried three times with no jitter, multiplying load by four. Should we add exponential backoff with jitter in the next mobile patch?
+ Definitely. Sam is out today, so I'll file the ticket and pair with him on Friday to land jittered backoff before next week's release cut.
+ One open question before we wrap: do we need to issue apology credits to the three hundred timed-out carts, or did most of them complete after 14:38? Let's have Elena pull the abandoned-cart conversion report by Thursday at noon so product can decide.
+ Quick recap of owners: Tariq ships the CI EXPLAIN check by next Wednesday, Maya lowers the statement timeout to three seconds tomorrow, I pair with Sam on Friday for mobile retry jitter, and Elena shares the cart conversion numbers by Thursday noon. Thanks everyone, meeting adjourned.

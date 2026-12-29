@@ -1,0 +1,8 @@
+ Thanks for making time today, Jordan. We've got about thirty minutes to walk through your systems background. To start, tell me about the hardest production memory or performance bug you've personally tracked down.
+ Sure. Last year our Rust telemetry collector started getting OOM-killed on edge gateways every eighteen hours. Heap snapshots looked flat at first because the Rust allocator wasn't holding the memory—it was an FFI wrapper around a C compression library where an error path skipped calling the C free function whenever a packet failed checksum validation.
+ How did you isolate it if Rust heap profiles looked flat?
+ I compared resident set size against jemalloc's active bytes. Once I saw a four-hundred-megabyte gap between OS RSS and allocator active memory, I knew it lived outside Rust's allocator. Running Valgrind and BPF malloc probes against a replay harness pointed straight to the C error branch within an hour.
+ Nice catch. Tell me about a time you pushed back on an architectural decision from a senior engineer or product lead.
+ Our team wanted to add a distributed cache in front of a local SQLite index to speed up search. I benchmarked the real bottleneck first and showed ninety percent of latency came from missing covering indexes and unbatched writes. Adding Redis would have introduced stale reads and ops overhead for zero gain. Once I shared the flamegraph, we fixed the indexes in half a day and dropped p95 latency from four hundred milliseconds to nine.
+ What kind of engineering environment do you do your best work in?
+ Small teams with high ownership, clear written specs, and real benchmarks over guesswork. I'm happiest when I can measure a change directly on target hardware.

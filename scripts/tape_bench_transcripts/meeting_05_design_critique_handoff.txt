@@ -1,0 +1,9 @@
+ Thanks for hopping into the design review. We're locking the mobile recorder sheet and inspector layout for the 0.9 beta today, so let's decide the remaining visual calls and freeze copy.
+ First up, the marker pill strip inside the recorder sheet. When someone taps mark six or seven times, the horizontal row clips off the right edge and people think their markers vanished. Should we switch it to a wrapping flow row?
+ Yes, definitely wrap to a second line and keep the add-marker plus pill pinned at the end of the flow so your thumb target stays predictable. Let's lock wrapping flow rows on both the recorder sheet and the inspector.
+ Agreed. Next, typography on the live elapsed timer. On Android, non-tabular digits jitter left and right every second. Did we confirm tabular numerals fix it?
+ Yeah, setting font feature tnum completely stops the horizontal jitter. Let's make tabular mono mandatory for every timer and duration badge across mobile and desktop.
+ What about the discard confirmation when someone hits back on a long recording? Right now a modal dialog pops up and covers the level meter, which feels jarring.
+ Let's replace the modal with an inline two-step confirm right in the footer: first tap swaps Discard into Cancel and Confirm Discard for takes over five seconds. Shorter accidental takes under five seconds discard immediately.
+ Love that. Let's freeze that interaction for 0.9. Devon, can you update the Compose previews and Paparazzi snapshots by tomorrow afternoon? And Priya, can you send the final microcopy strings for the empty states before Wednesday standup?
+ Will do. One open item: we still need to decide whether the light-mode tape deck uses warm grey or pure white for the reel rings—let's check it on a physical screen tomorrow before cutting beta.
