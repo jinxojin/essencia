@@ -838,6 +838,19 @@ class CaptureProcessor(
                 if (selection.gateBlocked && !cancelledLate) {
                     notice = "Fallback used: this device lacks the " +
                         "ARM features the engine needs."
+                } else if (!useLiteRt && !useCustomEndpoint && !cancelledLate &&
+                    outcome.aiStatus == "fallback") {
+                    // Stable llama.cpp fallback (a decode timeout or an
+                    // unusable reply lands here): say so honestly, because
+                    // the capture otherwise looks processed while it keeps
+                    // its raw text. No model at all is a different problem
+                    // from a model that ran and fell back.
+                    notice = if (selection.textModelPath.isEmpty()) {
+                        "No local text model selected — kept raw capture."
+                    } else {
+                        "Local processing fell back — kept transcript and notes. " +
+                            "Tap Process to retry."
+                    }
                 }
                 // Experimental engine honesty (2026-12-19): a driver
                 // error never throws into Kotlin — Rust maps it to
@@ -974,6 +987,8 @@ class CaptureProcessor(
         drainQueue()
     }
 
+    private var warmJob: Job? = null
+
     // Pre-warm (ADR-0011): resident engines load on engagement so the
     // next process starts at prefill; unloaded after 120 s idle or when
     // this tab leaves composition. Best-effort — failures surface at
@@ -988,19 +1003,33 @@ class CaptureProcessor(
             return
         }
         val currentTransport = getTransport() ?: return
-        scope.launch {
+        warmJob?.cancel()
+        warmJob = scope.launch {
             val selection = resolveSelection()
             if (selection.textModelPath.isEmpty() &&
                 selection.speechModelPath.isEmpty()
             ) {
                 return@launch
             }
+            if (!isActive) return@launch
+            val job = coroutineContext[Job]
             withContext(Dispatchers.IO) {
-                runCatching {
-                    currentTransport.warmProcessingEngine(
-                        selection.textModelPath,
-                        selection.speechModelPath,
-                    )
+                val future = unloadExecutor.submit {
+                    if (job?.isActive != false) {
+                        runCatching {
+                            currentTransport.warmProcessingEngine(
+                                selection.textModelPath,
+                                selection.speechModelPath,
+                            )
+                        }
+                    }
+                }
+                try {
+                    future.get()
+                } catch (_: CancellationException) {
+                    future.cancel(false)
+                    throw CancellationException()
+                } catch (_: Exception) {
                 }
             }
         }
@@ -1010,11 +1039,31 @@ class CaptureProcessor(
         // Idle/dispose teardown also releases the experimental engine
         // (same RAM rule as the whisper hand-off); it re-inits lazily
         // on the next experimental capture.
+        warmJob?.cancel()
+        warmJob = null
         closeLiteRtDriver()
         val currentTransport = getTransport() ?: return
         unloadExecutor.execute {
             runCatching { currentTransport.unloadProcessingEngine() }
         }
+    }
+
+    /** Blocking RAM handoff for off-main callers (e.g. embedding backfill on
+      *  Dispatchers.IO): cancels any pending cold-start warm, enqueues
+      *  LiteRT-LM release and llama.cpp unload on the single-threaded FIFO
+      *  [unloadExecutor], and waits until both finish so the competing engine
+      *  is actually freed before the embedder loads. */
+    fun unloadEngineBlocking() {
+        warmJob?.cancel()
+        warmJob = null
+        closeLiteRtDriver()
+        val currentTransport = getTransport()
+        val barrier = unloadExecutor.submit {
+            if (currentTransport != null) {
+                runCatching { currentTransport.unloadProcessingEngine() }
+            }
+        }
+        runCatching { barrier.get() }
     }
 
     // -- Ask Vault turn gate (ADR-0109 §4, review bug 4) ------------------

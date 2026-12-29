@@ -146,7 +146,10 @@ RULES:
 - Ignore filler, small talk, and transcription noise."#;
 
 /// JSON Schema for the Map stage output (shared by all four tape kinds).
-pub const MEETING_MAP_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["summary","key_points","open_items","tasks"],"properties":{"summary":{"type":"string"},"key_points":{"type":"array","items":{"type":"string"},"maxItems":6},"open_items":{"type":"array","items":{"type":"string"},"maxItems":6},"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string"},"due_text":{"type":["string","null"]}}},"maxItems":8}}}"#;
+/// No `maxItems`: every bound multiplies the GBNF alternatives the llama.cpp
+/// grammar builder expands, which is what made the tape grammar scan blow
+/// the CPU decode deadline. Array length stays a prompt instruction.
+pub const MEETING_MAP_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["summary","key_points","open_items","tasks"],"properties":{"summary":{"type":"string"},"key_points":{"type":"array","items":{"type":"string"}},"open_items":{"type":"array","items":{"type":"string"}},"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string"},"due_text":{"type":["string","null"]}}}}}}"#;
 
 /// Meeting Reduce stage (ADR-0111 Phase 1, Tape Mode slice 1 unified
 /// schema): merge the per-chunk Map notes into one record. The Rust
@@ -213,8 +216,9 @@ RULES:
 - When the input contains "Marked moments:", those timestamps mark moments the user found important: weight them in "overview" and "key_points" and never copy the raw "[MM:SS]" markers into any field."#;
 
 /// JSON Schema for the Reduce stage output (shared by all four tape
-/// kinds).
-pub const MEETING_REDUCE_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["title","overview","key_points","highlights","open_items","tags","tasks"],"properties":{"title":{"type":"string"},"overview":{"type":"string"},"key_points":{"type":"array","items":{"type":"string"},"maxItems":8},"highlights":{"type":"array","items":{"type":"string"},"maxItems":8},"open_items":{"type":"array","items":{"type":"string"},"maxItems":8},"tags":{"type":"array","items":{"type":"string"},"maxItems":4},"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string"},"due_text":{"type":["string","null"]}}},"maxItems":12}}}"#;
+/// kinds). No `maxItems` — same GBNF-expansion reason as the Map schema;
+/// array length stays a prompt instruction.
+pub const MEETING_REDUCE_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["title","overview","key_points","highlights","open_items","tags","tasks"],"properties":{"title":{"type":"string"},"overview":{"type":"string"},"key_points":{"type":"array","items":{"type":"string"}},"highlights":{"type":"array","items":{"type":"string"}},"open_items":{"type":"array","items":{"type":"string"}},"tags":{"type":"array","items":{"type":"string"}},"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string"},"due_text":{"type":["string","null"]}}}}}}"#;
 
 /// The Map stage prompt for one tape kind (Tape Mode slice 1). The four
 /// variants share the JSON contract and differ only in the transcript

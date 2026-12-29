@@ -655,32 +655,37 @@ const MEETING_MAP_MAX_TOKENS: u32 = 384;
 const MEETING_REDUCE_MAX_TOKENS: u32 = 768;
 
 /// One Meeting/Tape Mode extraction call (classify, Map, or Reduce): a
-/// single grammar-enforced attempt with no retry ladder — a meeting has
-/// many chunks, so a failed chunk degrades to an excerpt instead of
-/// doubling cost. `max_tokens_cap` is the per-stage generation ceiling
-/// (applied as `min(configured max_tokens, cap)`).
+/// single attempt with no automatic retry ladder — a meeting has many
+/// chunks, so a failed chunk degrades to an excerpt instead of doubling
+/// cost. The caller owns the ladder and matches Stage 2's shape: Attempt 1
+/// runs `enforce_grammar: false` (the 248k-vocabulary grammar scan costs
+/// more than a short reply on CPU decode, which is how a tape Reduce blew
+/// the decode deadline), and only an unparseable reply earns one
+/// grammar-enforced retry. `max_tokens_cap` is the per-stage generation
+/// ceiling (applied as `min(configured max_tokens, cap)`).
 fn run_meeting_stage(
     backend: &mut dyn InferenceBackend,
     system_prompt: &str,
     user_text: &str,
     temperature: f32,
-    enable_reasoning: bool,
+    enforce_grammar: bool,
     max_tokens_cap: Option<u32>,
 ) -> Result<String, InferenceError> {
     backend.extract(&ExtractionRequest {
         system_prompt: system_prompt.to_owned(),
         user_text: user_text.to_owned(),
         image_path: None,
-        // Extended on: the tape stages run grammar-enforced JSON
-        // (schema_for_request attaches the stage schema on extended +
-        // enforce_grammar + reasoning-off), so a malformed reply can
-        // never cost a whole chunk's worth of decode.
+        // Extended on: the tape stage grammar attaches via
+        // schema_for_request on extended + enforce_grammar +
+        // reasoning-off, so the retry gets the real JSON schema.
         extended: true,
         temperature,
-        enable_reasoning,
-        // Grammar on: a meeting runs many of these and a malformed JSON
-        // reply costs a whole chunk's worth of decode.
-        enforce_grammar: true,
+        // Reasoning forced off on every tape stage (see the note at the
+        // Reduce call): a Reasoning-mode toggle must never drop the stage
+        // grammar. Reasoning-off also keeps the backend's
+        // `stop_on_json_close` early stop active.
+        enable_reasoning: false,
+        enforce_grammar,
         max_tokens_cap,
     })
 }
@@ -691,14 +696,24 @@ struct TapeClassifyReply {
     kind: String,
 }
 
+/// Parse one classifier reply into a [`TapeKind`], or `None` when the text
+/// is not the expected JSON object (the retry trigger).
+fn tape_classify_kind(raw: &str) -> Option<TapeKind> {
+    crate::extraction::extract_json_object(raw)
+        .and_then(|json| serde_json::from_str::<TapeClassifyReply>(json).ok())
+        .map(|parsed| parse_tape_kind(&parsed.kind))
+}
+
 /// Tape Mode classifier (slice 1): one cheap call over the
 /// marker-agnostic transcript excerpt. Temperature 0.0, reasoning off,
-/// 24-token cap. Any backend/parse failure degrades honestly to
-/// [`TapeKind::General`] (fail-open) — a classifier hiccup never sinks a
-/// meeting run.
+/// 24-token cap. Attempt 1 skips the grammar scan (Stage 2's fast-path
+/// shape); only an unparseable reply earns one grammar-enforced retry, and
+/// any backend failure — a decode timeout above all — degrades honestly to
+/// [`TapeKind::General`] at once (fail-open). A classifier hiccup never
+/// sinks a meeting run, and never buys a second decode.
 fn run_tape_classify(backend: &mut dyn InferenceBackend, transcript: &str) -> TapeKind {
-    let reply = backend
-        .extract(&ExtractionRequest {
+    for enforce_grammar in [false, true] {
+        let raw = match backend.extract(&ExtractionRequest {
             system_prompt: TAPE_CLASSIFY_PROMPT.to_owned(),
             user_text: classifier_transcript_excerpt(transcript),
             image_path: None,
@@ -708,17 +723,21 @@ fn run_tape_classify(backend: &mut dyn InferenceBackend, transcript: &str) -> Ta
             extended: true,
             temperature: 0.0,
             enable_reasoning: false,
-            enforce_grammar: true,
+            enforce_grammar,
             max_tokens_cap: Some(MEETING_CLASSIFY_MAX_TOKENS),
-        })
-        .ok();
-    reply
-        .and_then(|raw| {
-            crate::extraction::extract_json_object(&raw)
-                .and_then(|json| serde_json::from_str::<TapeClassifyReply>(json).ok())
-        })
-        .map(|parsed| parse_tape_kind(&parsed.kind))
-        .unwrap_or_default()
+        }) {
+            // Backend failure (timeout, unavailable, rejected): fail open
+            // now — retrying a dead engine only doubles the wait.
+            Err(_) => return TapeKind::default(),
+            Ok(raw) => raw,
+        };
+        if let Some(kind) = tape_classify_kind(&raw) {
+            return kind;
+        }
+        // Unparseable reply: fall through to the one grammar-enforced
+        // retry, then fail open to General.
+    }
+    TapeKind::default()
 }
 
 /// Meeting/Tape Mode Map-Reduce (ADR-0111 Phase 1, Tape Mode slice 1).
@@ -784,24 +803,36 @@ fn run_meeting_map_reduce(
                 chunks.len() as u64,
             );
             let chunk_input = format_chunk_with_markers(chunk, &chunk_marker_headers[index]);
+            // Attempt 1 runs ungrammar'd (Stage 2's fast-path shape): the
+            // grammar scan is what pushed a tape Reduce past the decode
+            // deadline. Only an unparseable reply buys the grammar retry.
             let reply = run_meeting_stage(
                 backend,
                 &tape_map_prompt(kind),
                 &chunk_input,
                 temperature,
-                // Reasoning forced off on every tape stage (see the note at
-                // the Reduce call): a Reasoning-mode toggle must never drop
-                // the grammar that keeps one malformed chunk from costing a
-                // whole chunk's decode.
                 false,
                 Some(MEETING_MAP_MAX_TOKENS),
             );
             notes.push(match reply {
-                Ok(raw) => {
-                    parse_meeting_map_notes(&raw).unwrap_or_else(|_| chunk_excerpt_fallback(chunk))
-                }
-                // An unreadable chunk keeps its own text as the note.
+                // Backend error or timeout: the chunk keeps its own text.
                 Err(_) => chunk_excerpt_fallback(chunk),
+                Ok(raw) => match parse_meeting_map_notes(&raw) {
+                    Ok(notes) => notes,
+                    Err(_) if observer.is_cancelled() => chunk_excerpt_fallback(chunk),
+                    Err(_) => match run_meeting_stage(
+                        backend,
+                        &tape_map_prompt(kind),
+                        &chunk_input,
+                        temperature,
+                        true,
+                        Some(MEETING_MAP_MAX_TOKENS),
+                    ) {
+                        Ok(retry_raw) => parse_meeting_map_notes(&retry_raw)
+                            .unwrap_or_else(|_| chunk_excerpt_fallback(chunk)),
+                        Err(_) => chunk_excerpt_fallback(chunk),
+                    },
+                },
             });
         }
     }
@@ -829,30 +860,51 @@ fn run_meeting_map_reduce(
     // Reasoning-mode toggle here would silently drop the grammar and let one
     // malformed reply sink a Reduce (its parse failure sinks the whole run).
     // Matches Desktop `llm.rs`, which sets `enable_thinking = false` for tape.
-    let raw = run_meeting_stage(
+    //
+    // Attempt 1 runs ungrammar'd like every other tape stage: the Reduce
+    // grammar scan is what blew the CPU decode deadline on-device (a 90 s
+    // timeout with the reply never landing). A backend error returns at once
+    // — never burn a second deadline — and only an unparseable reply earns
+    // the one grammar-enforced retry. `reduce_attempts` is the honest
+    // Stage 2 count the debug harness reads.
+    let mut reduce_attempts = 1u32;
+    let raw = match run_meeting_stage(
         backend,
         &tape_reduce_prompt(kind),
         &user_text,
         temperature,
         false,
         Some(MEETING_REDUCE_MAX_TOKENS),
-    )
-    .ok()?;
+    ) {
+        Err(_) => {
+            // Backend failure (a decode timeout above all): the run falls
+            // back honestly, and the one call it made stays visible in the
+            // harness telemetry instead of reporting 0.
+            record_stage2_attempts(reduce_attempts);
+            return None;
+        }
+        Ok(raw) => raw,
+    };
     // Reduce is the one call whose parse failure sinks the whole run (Map
     // chunks degrade to excerpts individually), so it earns exactly one
     // grammar-enforced retry before the honest fallback.
     let mut reduce = parse_meeting_reduce_notes(&raw);
     if reduce.is_err() && !observer.is_cancelled() {
+        reduce_attempts = 2;
+        let retry_user_text = format!(
+            "{user_text}\n\nReturn ONLY a single valid JSON object matching the required keys."
+        );
         reduce = run_meeting_stage(
             backend,
             &tape_reduce_prompt(kind),
-            &user_text,
+            &retry_user_text,
             temperature,
-            false,
+            true,
             Some(MEETING_REDUCE_MAX_TOKENS),
         )
         .and_then(|raw| parse_meeting_reduce_notes(&raw));
     }
+    record_stage2_attempts(reduce_attempts);
     let reduce = reduce.ok()?;
     observer.on_progress("reduce", 1, 1);
 
@@ -975,11 +1027,33 @@ fn first_plain_body_line(body: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Strips leading inline `[MM:SS]` / `[H:MM:SS]` bracket timestamps from a
+/// string (digits and colons containing `:`) so fallback titles read as clean
+/// spoken text instead of `"[00:00] hello everyone"`.
+fn strip_leading_timestamps(text: &str) -> &str {
+    let mut rest = text.trim_start();
+    while let Some(after_open) = rest.strip_prefix('[') {
+        let Some(close) = after_open.find(']') else {
+            break;
+        };
+        let inside = &after_open[..close];
+        if !inside.is_empty()
+            && inside.contains(':')
+            && inside.bytes().all(|b| b.is_ascii_digit() || b == b':')
+        {
+            rest = after_open[close + 1..].trim_start();
+        } else {
+            break;
+        }
+    }
+    rest
+}
+
 /// First sentence of a transcript (up to the first terminator), so the
 /// fallback title stays a short label. Non-empty input stays non-empty:
 /// a transcript with no terminator contributes its whole trimmed text.
 fn first_transcript_sentence(transcript: &str) -> String {
-    let text = transcript.trim();
+    let text = strip_leading_timestamps(transcript.trim());
     if text.is_empty() {
         return String::new();
     }

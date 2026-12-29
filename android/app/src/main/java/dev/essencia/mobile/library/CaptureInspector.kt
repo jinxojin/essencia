@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -350,11 +349,12 @@ fun CaptureInspectorSheet(
                 )
             }
             // Meeting highlight markers (ADR-0111 Phase 1, 2026-12-28
-            // on-device handout): one bold "Markers" label over a
-            // horizontally scrolling row of time-only pills — the boxed
-            // [MM:SS] label rows plus the body's plain marker lines were
-            // redundant mentions of the same takes. Tapping a pill jumps
-            // the player to the timestamp.
+            // on-device handout): one bold "Markers" label over a wrapping
+            // row of time-only pills — the boxed [MM:SS] label rows plus the
+            // body's plain marker lines were redundant mentions of the same
+            // takes. A long take wraps to as many rows as it needs instead
+            // of hiding pills off-screen. Tapping a pill jumps the player to
+            // the timestamp.
             if (meetingMarkers.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 Text(
@@ -364,11 +364,9 @@ fun CaptureInspectorSheet(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
                 ) {
                     meetingMarkers.forEach { marker ->
                         val stamp = formatMeetingTimestamp(marker.timestampMs)

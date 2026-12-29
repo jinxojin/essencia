@@ -115,6 +115,31 @@ def resolve_fixture_file(kind, name, fixtures_dir):
     return None
 
 
+def parse_case_filter(values):
+    """Flatten repeatable ``--case`` flags (each may carry comma-separated
+    IDs) into an ordered, de-duplicated list of requested case IDs."""
+    requested = []
+    for value in values or []:
+        for piece in str(value).split(","):
+            case_id = piece.strip()
+            if case_id and case_id not in requested:
+                requested.append(case_id)
+    return requested
+
+
+def select_cases(cases, requested):
+    """(selected, unknown) for the requested IDs: ``selected`` keeps suite
+    order, and ``unknown`` lists the requested IDs the suite has no case
+    for (the runner fail-fasts on those before pushing anything)."""
+    if not requested:
+        return list(cases), []
+    wanted = set(requested)
+    selected = [case for case in cases if case.get("id") in wanted]
+    known = {case.get("id") for case in cases}
+    unknown = [case_id for case_id in requested if case_id not in known]
+    return selected, unknown
+
+
 def collect_fixture_files(cases, fixtures_dir):
     """(local paths, missing names) for every image/audio/transcript a
     case references, in first-reference order. Pushing only what the
@@ -640,6 +665,26 @@ def self_test():
         print(f"  self-test extra formatting: FAIL ({extra_mismatches}/{len(extra_cases)} mismatched)")
     else:
         print("  self-test extra formatting: pass (lists comma-join)")
+    # --case selection: a single ID, a comma-separated list, and an unknown
+    # ID (the runner fail-fasts and names the suite's case IDs). Selection
+    # keeps suite order, so a targeted re-run scores like a full sweep.
+    filter_cases = [
+        {"id": "tape_meeting", "transcript": "tape_meeting.txt"},
+        {"id": "tape_general", "transcript": "tape_general.txt"},
+        {"id": "tape_lecture", "transcript": "tape_lecture.txt"},
+    ]
+    single, unknown_single = select_cases(filter_cases, parse_case_filter(["tape_general"]))
+    multi, unknown_multi = select_cases(
+        filter_cases, parse_case_filter(["tape_lecture,tape_meeting"])
+    )
+    _, unknown_filter = select_cases(filter_cases, parse_case_filter(["nope"]))
+    if ([case["id"] for case in single] != ["tape_general"] or unknown_single
+            or [case["id"] for case in multi] != ["tape_meeting", "tape_lecture"]
+            or unknown_multi or unknown_filter != ["nope"]):
+        failures += 1
+        print(f"  self-test case filter: FAIL ({single}, {multi}, {unknown_filter})")
+    else:
+        print("  self-test case filter: pass (single, comma-separated, unknown)")
     print(scoreboard([
         {"id": "demo", "ok": True, "failures": [], "result": good},
     ]))
@@ -680,6 +725,9 @@ def main(argv=None):
                         help=f"per-case result wait in seconds (default {DEFAULT_TIMEOUT_S:.0f})")
     parser.add_argument("--out", default=None,
                         help="output directory (default runs/<timestamp>)")
+    parser.add_argument("--case", action="append", default=None, metavar="IDS",
+                        help="run only these case IDs (repeat the flag or pass "
+                             "comma-separated IDs, e.g. --case tape_meeting,tape_general)")
     parser.add_argument("--self-test", action="store_true",
                         help="run the offline assertion self-test and exit")
     args = parser.parse_args(argv)
@@ -692,9 +740,24 @@ def main(argv=None):
     if not fixtures_file.is_file():
         print(f"error: fixtures file not found: {fixtures_file}", file=sys.stderr)
         return 2
-    cases = json.loads(fixtures_file.read_text()).get("cases") or []
-    if not cases:
+    all_cases = json.loads(fixtures_file.read_text()).get("cases") or []
+    if not all_cases:
         print(f"error: no cases in {fixtures_file}", file=sys.stderr)
+        return 2
+
+    # --case selection: filter the suite before anything travels, so a
+    # targeted re-run pushes only its fixtures. An unknown ID is a
+    # fail-fast that names the suite's real case IDs.
+    requested = parse_case_filter(args.case)
+    cases, unknown = select_cases(all_cases, requested)
+    if unknown:
+        available = ", ".join(str(case.get("id")) for case in all_cases)
+        print(f"error: unknown case id(s): {', '.join(repr(name) for name in unknown)}",
+              file=sys.stderr)
+        print(f"error: {args.suite} suite cases: {available}", file=sys.stderr)
+        return 2
+    if not cases:
+        print("error: --case selection matched no case", file=sys.stderr)
         return 2
 
     # Selective push: only the files this suite references travel to the

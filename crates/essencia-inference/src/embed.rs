@@ -33,6 +33,40 @@ impl EmbeddingProfile {
     }
 }
 
+/// Upper cap for embedding context windows.
+pub const EMBED_N_CTX_CAP: u32 = 2048;
+
+/// Effective context/batch/ubatch limit for an embedding model: never
+/// exceed `EMBED_N_CTX_CAP` OR the model's trained context (`n_ctx_train`),
+/// guarding non-causal BERT/E5 models (512-token limit) against GGML
+/// `n_tokens <= n_ubatch` / positional-embedding `SIGABRT`s on long Tapes.
+pub fn effective_embed_ctx(model_n_ctx_train: u32) -> u32 {
+    let trained = if model_n_ctx_train == 0 {
+        EMBED_N_CTX_CAP
+    } else {
+        model_n_ctx_train
+    };
+    EMBED_N_CTX_CAP.min(trained).max(1)
+}
+
+/// Truncates tokenized embedding input to `max_tokens`. When truncation
+/// occurs and `max_tokens >= 2`, preserves the first `max_tokens - 1` tokens
+/// plus the original trailing token so BERT/E5 EOS/SEP termination stays intact.
+pub fn truncate_embed_tokens<T: Copy>(tokens: &mut Vec<T>, max_tokens: usize) {
+    if tokens.len() <= max_tokens {
+        return;
+    }
+    if max_tokens == 0 {
+        tokens.clear();
+    } else if max_tokens == 1 {
+        tokens.truncate(1);
+    } else {
+        let last = tokens[tokens.len() - 1];
+        tokens.truncate(max_tokens - 1);
+        tokens.push(last);
+    }
+}
+
 /// Applies the model-declared query/document prefix (ADR-0109 §2): every
 /// indexed passage and every query goes through the same formatter, so the
 /// two legs of hybrid search stay symmetric with training-time formatting.
@@ -98,5 +132,32 @@ mod tests {
         // All-zero / empty raw vectors normalize to themselves (no NaN).
         assert_eq!(finalize_embedding(&[0.0, 0.0], 2), vec![0.0, 0.0]);
         assert!(finalize_embedding(&[], 4).is_empty());
+    }
+
+    #[test]
+    fn effective_embed_ctx_clamps_to_trained_and_cap() {
+        assert_eq!(effective_embed_ctx(512), 512);
+        assert_eq!(effective_embed_ctx(2048), 2048);
+        assert_eq!(effective_embed_ctx(8192), 2048);
+        assert_eq!(effective_embed_ctx(0), 2048);
+    }
+
+    #[test]
+    fn truncate_embed_tokens_preserves_trailing_terminator() {
+        let mut short = vec![1, 2, 3];
+        truncate_embed_tokens(&mut short, 5);
+        assert_eq!(short, vec![1, 2, 3]);
+
+        let mut long = vec![1, 2, 3, 4, 5, 99];
+        truncate_embed_tokens(&mut long, 4);
+        assert_eq!(long, vec![1, 2, 3, 99]);
+
+        let mut single = vec![1, 2, 99];
+        truncate_embed_tokens(&mut single, 1);
+        assert_eq!(single, vec![1]);
+
+        let mut empty = vec![1, 2, 99];
+        truncate_embed_tokens(&mut empty, 0);
+        assert!(empty.is_empty());
     }
 }

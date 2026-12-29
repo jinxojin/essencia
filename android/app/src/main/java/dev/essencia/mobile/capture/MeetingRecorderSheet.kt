@@ -500,18 +500,23 @@ private fun TapeMarkerPill(stamp: String) {
         border = BorderStroke(1.dp, colors.dividerStrong),
         modifier = Modifier.heightIn(min = 32.dp),
     ) {
-        Text(
-            text = stamp,
-            color = colors.textPrimary,
-            fontSize = EssenciaTypeSizes.small,
-            fontFamily = FontFamily.Monospace,
-            style = TextStyle(fontFeatureSettings = "tnum"),
-            maxLines = 1,
-            modifier = Modifier.padding(
-                horizontal = EssenciaSpacing.sm,
-                vertical = EssenciaSpacing.xs,
-            ),
-        )
+        // Centered: the Surface grows to the 32 dp minimum while the label
+        // keeps its own height, so the stamp sits on the pill's midline
+        // instead of hugging its top edge.
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = stamp,
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.small,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                modifier = Modifier.padding(
+                    horizontal = EssenciaSpacing.sm,
+                    vertical = EssenciaSpacing.xs,
+                ),
+            )
+        }
     }
 }
 

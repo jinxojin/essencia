@@ -116,19 +116,30 @@ internal class LiteRtEngineDriver(
                     throw InferenceFfiException.Failure("capture processing cancelled")
                 }
                 val active = ensureReady()
-                val reply = active.generate(
-                    systemPrompt = systemPrompt,
-                    userText = userText,
-                    imagePath = imagePath,
-                    maxTokens = maxTokens.toInt().coerceAtLeast(1),
-                    temperature = temperature,
-                )
+                val reply = try {
+                    active.generate(
+                        systemPrompt = systemPrompt,
+                        userText = userText,
+                        imagePath = imagePath,
+                        maxTokens = maxTokens.toInt().coerceAtLeast(1),
+                        temperature = temperature,
+                    )
+                } catch (e: Throwable) {
+                    if (captureCancelled.get()) {
+                        throw InferenceFfiException.Failure("capture processing cancelled")
+                    }
+                    val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                    lastError = detail
+                    runCatching { Log.e(LITERT_LOG_TAG, "generate failed: $detail") }
+                    throw InferenceFfiException.Failure(detail)
+                }
                 // Late-output guard: a Stop that landed mid-generation
                 // discards the reply instead of returning it to the
                 // pipeline (the resident engine stays healthy either way).
                 if (captureCancelled.get()) {
                     throw InferenceFfiException.Failure("capture processing cancelled")
                 }
+                lastError = null
                 reply
             }.get()
         } catch (e: ExecutionException) {

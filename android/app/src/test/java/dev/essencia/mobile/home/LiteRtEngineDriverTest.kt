@@ -34,6 +34,7 @@ class LiteRtEngineDriverTest {
         override val supportsVision: Boolean = true,
         override val speculativeActive: Boolean = true,
         private val streamChunks: List<String> = listOf("Hello", " vault"),
+        private val onGenerate: (() -> String)? = null,
     ) : LiteRtEngineSession {
         override fun generate(
             systemPrompt: String,
@@ -43,7 +44,7 @@ class LiteRtEngineDriverTest {
             temperature: Float,
         ): String {
             events += "generate:$backendLabel:$maxTokens"
-            return "{\"title\":\"fake\"}"
+            return onGenerate?.invoke() ?: "{\"title\":\"fake\"}"
         }
 
         override fun generateTimed(
@@ -98,6 +99,7 @@ class LiteRtEngineDriverTest {
         val supportsVision: Boolean = true,
         val speculativeActive: Boolean = true,
         val streamChunks: List<String> = listOf("Hello", " vault"),
+        val onGenerate: (() -> String)? = null,
     ) : LiteRtSessionFactory {
         override fun create(
             modelPath: String,
@@ -115,6 +117,7 @@ class LiteRtEngineDriverTest {
                 supportsVision = supportsVision,
                 speculativeActive = speculativeActive,
                 streamChunks = streamChunks,
+                onGenerate = onGenerate,
             )
         }
     }
@@ -636,5 +639,55 @@ class LiteRtEngineDriverTest {
         } catch (e: InferenceFfiException.Failure) {
             assertTrue(e.message.contains("closed"))
         }
+    }
+
+    @Test
+    fun generateFailureRecordsLastErrorClearsOnSuccessAndIgnoresCancel() {
+        var shouldThrow = true
+        val events = mutableListOf<String>()
+        val drv = LiteRtEngineDriver(
+            modelFile = File("/models/litert/gemma-4-E2B-it.litertlm"),
+            cacheDir = File("/cache"),
+            sessionFactory = FakeFactory(
+                failLabels = emptySet(),
+                events = events,
+                onGenerate = {
+                    if (shouldThrow) throw IllegalStateException("native OOM")
+                    "{\"title\":\"ok\"}"
+                },
+            ),
+        )
+        // Runtime error populates lastError.
+        try {
+            drv.generate("SYS", "USER", null, 64u, 0.1f, false)
+            throw AssertionError("generate must propagate session error")
+        } catch (e: InferenceFfiException.Failure) {
+            assertTrue(e.message.contains("native OOM"))
+        }
+        assertEquals("native OOM", drv.lastError)
+
+        // Subsequent clean generation clears lastError.
+        shouldThrow = false
+        assertEquals("{\"title\":\"ok\"}", drv.generate("SYS", "USER", null, 64u, 0.1f, false))
+        assertEquals(null, drv.lastError)
+
+        // Cancelled failure never populates lastError.
+        shouldThrow = true
+        val cancelDrv = LiteRtEngineDriver(
+            modelFile = File("/models/litert/gemma-4-E2B-it.litertlm"),
+            cacheDir = File("/cache"),
+            sessionFactory = FakeFactory(
+                failLabels = emptySet(),
+                events = mutableListOf(),
+            ),
+        )
+        cancelDrv.requestCaptureCancel()
+        try {
+            cancelDrv.generate("SYS", "USER", null, 64u, 0.1f, false)
+            throw AssertionError("cancelled generate must fail")
+        } catch (e: InferenceFfiException.Failure) {
+            assertTrue(e.message.contains("cancelled"))
+        }
+        assertEquals(null, cancelDrv.lastError)
     }
 }

@@ -399,20 +399,108 @@ fn split_oversized(piece: &str, budget: usize) -> Vec<String> {
     parts
 }
 
+/// Deserializes a JSON string or `null` into an empty `String`.
+fn deserialize_null_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// Deserializes a JSON array of strings (dropping `null` items) or `null`
+/// into an empty `Vec<String>`.
+fn deserialize_null_string_vec<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let items: Option<Vec<Option<String>>> = Option::deserialize(deserializer)?;
+    Ok(items.unwrap_or_default().into_iter().flatten().collect())
+}
+
+/// Deserializes Tape Map/Reduce tasks tolerantly for grammar-less engines
+/// (LiteRT-LM / Gemma / Custom Endpoints): accepts `null` → empty, bare
+/// strings, or objects with extra unknown keys (`owner`, `assignee`,
+/// `priority`, …). When an `owner` string is present and not already
+/// prefixed onto `title`, formats `"{owner}: {title}"`.
+fn deserialize_tape_tasks<'de, D>(deserializer: D) -> Result<Vec<ExtractedTaskCandidate>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: Option<Vec<serde_json::Value>> = Option::deserialize(deserializer)?;
+    let Some(items) = raw else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            serde_json::Value::String(s) => {
+                let title = s.trim();
+                if !title.is_empty() {
+                    out.push(ExtractedTaskCandidate {
+                        title: title.to_owned(),
+                        due_text: None,
+                    });
+                }
+            }
+            serde_json::Value::Object(map) => {
+                let raw_title = ["title", "task", "action"]
+                    .iter()
+                    .find_map(|key| map.get(*key).and_then(|v| v.as_str()))
+                    .map(str::trim)
+                    .unwrap_or("");
+                if raw_title.is_empty() {
+                    continue;
+                }
+                let owner = map
+                    .get("owner")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let title = match owner {
+                    Some(owner) => {
+                        let prefix = format!("{owner}:");
+                        if raw_title
+                            .get(..prefix.len())
+                            .is_some_and(|head| head.eq_ignore_ascii_case(&prefix))
+                        {
+                            raw_title.to_owned()
+                        } else {
+                            format!("{owner}: {raw_title}")
+                        }
+                    }
+                    None => raw_title.to_owned(),
+                };
+                let due_text = ["due_text", "due"]
+                    .iter()
+                    .find_map(|key| map.get(*key).and_then(|v| v.as_str()))
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                out.push(ExtractedTaskCandidate { title, due_text });
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
 /// One Map stage result: the condensed notes for a single chunk.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct MeetingMapNotes {
     /// What this chunk covered.
+    #[serde(deserialize_with = "deserialize_null_string")]
     pub summary: String,
     /// Unified key points for this chunk (concrete choices in a meeting,
     /// key concepts in a lecture, …). `decisions` is accepted as a legacy
     /// alias so pre-slice replies still parse.
-    #[serde(alias = "decisions")]
+    #[serde(alias = "decisions", deserialize_with = "deserialize_null_string_vec")]
     pub key_points: Vec<String>,
     /// Unresolved questions, blockers, and follow-ups.
+    #[serde(deserialize_with = "deserialize_null_string_vec")]
     pub open_items: Vec<String>,
     /// Explicit personal actions named in this chunk.
+    #[serde(deserialize_with = "deserialize_tape_tasks")]
     pub tasks: Vec<ExtractedTaskCandidate>,
 }
 
@@ -433,20 +521,29 @@ pub fn parse_meeting_map_notes(raw: &str) -> Result<MeetingMapNotes, InferenceEr
 #[serde(default)]
 pub struct MeetingReduceNotes {
     /// Short name for the meeting.
+    #[serde(deserialize_with = "deserialize_null_string")]
     pub title: String,
     /// Whole-meeting overview prose.
+    #[serde(deserialize_with = "deserialize_null_string")]
     pub overview: String,
     /// Deduplicated unified key points. `key_decisions` is accepted as a
     /// legacy alias so pre-slice replies still parse.
-    #[serde(alias = "key_decisions")]
+    #[serde(
+        alias = "key_decisions",
+        deserialize_with = "deserialize_null_string_vec"
+    )]
     pub key_points: Vec<String>,
     /// Notable quotes, numbers, and outcomes.
+    #[serde(deserialize_with = "deserialize_null_string_vec")]
     pub highlights: Vec<String>,
     /// Unresolved questions, blockers, and follow-ups.
+    #[serde(deserialize_with = "deserialize_null_string_vec")]
     pub open_items: Vec<String>,
     /// Model topical tags (the `tape` tag is added by assembly).
+    #[serde(deserialize_with = "deserialize_null_string_vec")]
     pub tags: Vec<String>,
     /// Deduplicated personal actions.
+    #[serde(deserialize_with = "deserialize_tape_tasks")]
     pub tasks: Vec<ExtractedTaskCandidate>,
 }
 
@@ -1391,5 +1488,83 @@ mod tests {
         assert_eq!(merged.tasks.len(), 1);
         assert_eq!(merged.tasks[0].title, "Kaiya: ship Phase 1");
         assert_eq!(merged.tasks[0].due_text.as_deref(), Some("Friday"));
+    }
+
+    #[test]
+    fn reduce_notes_tolerate_nulls_extra_task_keys_and_string_tasks() {
+        let raw = r#"{
+            "title": "Clinic sync",
+            "overview": null,
+            "key_points": ["Move flu shots to Tuesday", null],
+            "highlights": null,
+            "open_items": null,
+            "tags": null,
+            "tasks": [
+                {"title": "Refer John Smith to counselor", "owner": "Counselor", "assignee": "counselor", "priority": "high", "due": "Friday"},
+                {"task": "Counselor: Follow up with clinic", "owner": "Counselor"},
+                "Put up flu posters",
+                {"action": "Order supplies", "due_text": "Monday"},
+                {"owner": "Nobody"},
+                42
+            ]
+        }"#;
+        let parsed = parse_meeting_reduce_notes(raw).expect("tolerant reduce parse");
+        assert_eq!(parsed.title, "Clinic sync");
+        assert_eq!(parsed.overview, "");
+        assert_eq!(parsed.key_points, vec!["Move flu shots to Tuesday"]);
+        assert!(parsed.highlights.is_empty());
+        assert!(parsed.open_items.is_empty());
+        assert!(parsed.tags.is_empty());
+        assert_eq!(
+            parsed.tasks,
+            vec![
+                ExtractedTaskCandidate {
+                    title: "Counselor: Refer John Smith to counselor".to_owned(),
+                    due_text: Some("Friday".to_owned()),
+                },
+                ExtractedTaskCandidate {
+                    title: "Counselor: Follow up with clinic".to_owned(),
+                    due_text: None,
+                },
+                ExtractedTaskCandidate {
+                    title: "Put up flu posters".to_owned(),
+                    due_text: None,
+                },
+                ExtractedTaskCandidate {
+                    title: "Order supplies".to_owned(),
+                    due_text: Some("Monday".to_owned()),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn map_notes_tolerate_nulls_extra_task_keys_and_string_tasks() {
+        let raw = r#"{
+            "summary": null,
+            "decisions": ["Ship Friday"],
+            "open_items": null,
+            "tasks": [
+                {"title": "Send slides", "owner": "Alex", "priority": "low"},
+                "Book room"
+            ]
+        }"#;
+        let parsed = parse_meeting_map_notes(raw).expect("tolerant map parse");
+        assert_eq!(parsed.summary, "");
+        assert_eq!(parsed.key_points, vec!["Ship Friday"]);
+        assert!(parsed.open_items.is_empty());
+        assert_eq!(
+            parsed.tasks,
+            vec![
+                ExtractedTaskCandidate {
+                    title: "Alex: Send slides".to_owned(),
+                    due_text: None,
+                },
+                ExtractedTaskCandidate {
+                    title: "Book room".to_owned(),
+                    due_text: None,
+                },
+            ]
+        );
     }
 }

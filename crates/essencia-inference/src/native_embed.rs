@@ -19,13 +19,12 @@ use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::model::params::LlamaModelParams;
 
-use crate::embed::{EmbeddingProfile, finalize_embedding, format_embedding_input};
+use crate::embed::{
+    EmbeddingProfile, effective_embed_ctx, finalize_embedding, format_embedding_input,
+    truncate_embed_tokens,
+};
 use crate::extraction::InferenceError;
 use crate::native_llama::{backend, unavailable};
-
-/// Context window for embedding inputs. Canonical capture text is truncated
-/// at the token level past this; retrieval embeddings do not need long tails.
-const EMBED_N_CTX: u32 = 2048;
 
 struct CachedEmbeddingModel {
     key: String,
@@ -89,22 +88,30 @@ pub fn embed_text(
 
     let input = format_embedding_input(profile, is_query, text);
     // `parse_special = false`: capture text must never inject special tokens.
-    let tokens = model.vocab().tokenize(input.as_bytes(), true, false);
+    let mut tokens = model.vocab().tokenize(input.as_bytes(), true, false);
     if tokens.is_empty() {
         return Err(InferenceError::Rejected(
             "embedding input tokenized to nothing".to_owned(),
         ));
     }
-    let tokens = &tokens[..tokens.len().min(EMBED_N_CTX as usize)];
 
+    let effective_ctx = effective_embed_ctx(model.n_ctx_train());
     let ctx_params = LlamaContextParams::default()
-        .with_n_ctx(NonZeroU32::new(EMBED_N_CTX))
+        .with_n_ctx(NonZeroU32::new(effective_ctx))
+        .with_n_batch(effective_ctx)
+        .with_n_ubatch(effective_ctx)
         .with_n_threads(threads.clamp(1, 16))
         .with_embeddings(true)
         .with_pooling_type(LlamaPoolingType::Mean);
     let mut ctx = model
         .new_context(backend, ctx_params)
         .map_err(|err| unavailable(format!("llama.cpp embedding context failed: {err}")))?;
+
+    let max_tokens = (ctx.n_ubatch() as usize)
+        .min(ctx.n_ctx() as usize)
+        .min(effective_ctx as usize)
+        .max(1);
+    truncate_embed_tokens(&mut tokens, max_tokens);
 
     let mut batch = LlamaBatch::new(tokens.len(), 1);
     for (pos, token) in tokens.iter().enumerate() {
@@ -167,5 +174,20 @@ mod tests {
         )
         .expect("second embedding run");
         assert_eq!(vec, again, "pooling must be deterministic");
+    }
+
+    #[test]
+    #[ignore = "requires a host GGUF embedding model via ESSENCIA_EMBED_GGUF"]
+    fn gguf_embedding_long_tape_input_never_aborts() {
+        let path = std::env::var("ESSENCIA_EMBED_GGUF").expect("set ESSENCIA_EMBED_GGUF");
+        let long_transcript =
+            "quarterly roadmap review discussing release dates audio chunking and testing notes. "
+                .repeat(140);
+        assert!(long_transcript.len() > 10_000);
+        let vec = embed_text(&path, EmbeddingProfile::E5, false, &long_transcript, 256, 4)
+            .expect("long embedding run must truncate safely instead of aborting");
+        assert_eq!(vec.len(), 256);
+        let norm: f32 = vec.iter().map(|v| v * v).sum::<f32>().sqrt();
+        assert!((norm - 1.0).abs() < 0.01, "not unit-normalized: {norm}");
     }
 }

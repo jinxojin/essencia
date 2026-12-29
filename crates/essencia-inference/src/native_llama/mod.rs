@@ -749,7 +749,20 @@ pub(crate) fn generate_measured_with_options(
     // last token would be pure waste.
     let mut next = LlamaBatch::new(1, 1);
     for step in 0..max_new {
-        check_decode_deadline(options.deadline)?;
+        // A deadline miss returns the honest partial numbers, not zeros:
+        // the harness needs to see the prefill/decode time this run
+        // actually burned before it fell back.
+        if let Err(err) = check_decode_deadline(options.deadline) {
+            record_text_run_telemetry(TextRunTelemetry {
+                prefill_ms,
+                decode_ms: decode_started.elapsed().as_millis() as u64,
+                prompt_tokens: prompt_tokens.len(),
+                generated_tokens: output.len(),
+                prefix_cache_hit,
+                prefix_cache_source,
+            });
+            return Err(err);
+        }
         if cancel.cancelled() {
             break;
         }
@@ -1189,5 +1202,25 @@ mod tests {
             check_decode_deadline(Some(Instant::now() - Duration::from_millis(1))),
             Err(InferenceError::Timeout(_))
         ));
+    }
+
+    /// Every tape stage schema converts to a GBNF grammar with the `root`
+    /// rule the sampler asks for: the grammar retry only helps when the
+    /// conversion itself succeeds (a failed build is a Rejected error the
+    /// ladder cannot recover from).
+    #[test]
+    fn tape_schemas_convert_to_llama_grammar() {
+        for schema in [
+            crate::prompt::TAPE_CLASSIFY_JSON_SCHEMA,
+            crate::prompt::MEETING_MAP_JSON_SCHEMA,
+            crate::prompt::MEETING_REDUCE_JSON_SCHEMA,
+        ] {
+            let grammar = llama_cpp_2::json_schema_to_grammar(schema)
+                .unwrap_or_else(|err| panic!("grammar build failed: {err}"));
+            assert!(
+                grammar.contains("root"),
+                "grammar has no root rule: {grammar}"
+            );
+        }
     }
 }

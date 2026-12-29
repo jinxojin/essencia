@@ -263,7 +263,7 @@ class EmbeddingIndexer(
                 if (inputs.isEmpty()) break
                 if (!didWork) {
                     idleJob?.cancel()
-                    releaseCompetingEngine()
+                    withContext(ioDispatcher) { releaseCompetingEngine() }
                     engineResident = true
                     didWork = true
                 }
@@ -330,6 +330,7 @@ class EmbeddingIndexer(
             val computed = runCatching {
                 idleJob?.cancel()
                 withContext(ioDispatcher) {
+                    releaseCompetingEngine()
                     backend.embedText(isQuery = true, text = trimmed)
                 }
             }.getOrNull() ?: return withContext(ioDispatcher) {

@@ -244,12 +244,14 @@ class EmbeddingIndexerTest {
             val indexer = testIndexer(scope, backend)
             val first = indexer.searchHybridOrFts("Hello", 100u)
             assertEquals(listOf("cap-hybrid"), first.map { it.id })
+            assertEquals(1, backend.releaseCalls)
             assertEquals(1, backend.embedCalls)
             assertEquals(1, backend.hybridCalls)
             assertEquals(listOf(0.25f, 0.75f), backend.lastHybridVector)
-            // Same query (any case/whitespace): cache hit, no re-embed.
+            // Same query (any case/whitespace): cache hit, no re-embed or re-release.
             val second = indexer.searchHybridOrFts("  hello ", 100u)
             assertEquals(listOf("cap-hybrid"), second.map { it.id })
+            assertEquals(1, backend.releaseCalls)
             assertEquals(1, backend.embedCalls)
             assertEquals(2, backend.hybridCalls)
             assertEquals(1, indexer.queryCache.size)

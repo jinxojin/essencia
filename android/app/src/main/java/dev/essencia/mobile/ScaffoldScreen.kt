@@ -562,9 +562,10 @@ internal fun EssenciaScaffoldScreen(
             // embedder is unloaded for its RAM handoff): backfill and
             // hybrid query embedding stay out of the way (ADR-0109 §4).
             isAskBusy = {
-                askVaultController.state.value.phase == AskVaultPhase.Generating
+                processor.askActive ||
+                    askVaultController.state.value.phase == AskVaultPhase.Generating
             },
-            releaseCompetingEngine = { processor.unloadEngine() },
+            releaseCompetingEngine = { processor.unloadEngineBlocking() },
             unloadEmbeddingEngine = { unloadEmbeddingEngine() },
             onIndexUpdated = { modelsController.refreshInstalledModels() },
             activeModelId = {

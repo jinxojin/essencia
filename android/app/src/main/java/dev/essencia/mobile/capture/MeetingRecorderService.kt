@@ -297,7 +297,7 @@ class MeetingRecorderService : Service() {
      *  banner then offers Save/Discard), release the lock, stop. */
     private fun stopSession() {
         val writer = takeSessionWriter()
-        releaseWakeLock()
+        synchronized(stateLock) { releaseWakeLock() }
         writer?.let { runCatching { it.stop() } }
         refreshSurfaces()
         stopSelf()
@@ -315,7 +315,7 @@ class MeetingRecorderService : Service() {
      */
     private fun stopAndSaveSession() {
         val writer = takeSessionWriter()
-        releaseWakeLock()
+        synchronized(stateLock) { releaseWakeLock() }
         refreshSurfaces()
         if (writer == null) {
             stopSelf()
@@ -343,7 +343,11 @@ class MeetingRecorderService : Service() {
                 startError = e.message ?: "could not save tape"
                 _sessionVersion.update { it + 1 }
             } finally {
-                stopSelf()
+                // A Tape session started while this save ran owns the
+                // service: never stop it out from under the new take.
+                if (!MeetingRecorderService.isSessionActive()) {
+                    stopSelf()
+                }
             }
         }
     }
@@ -389,7 +393,7 @@ class MeetingRecorderService : Service() {
 
     private fun discardSession() {
         val writer = takeSessionWriter()
-        releaseWakeLock()
+        synchronized(stateLock) { releaseWakeLock() }
         writer?.discard()
         refreshSurfaces()
         stopSelf()
@@ -408,7 +412,7 @@ class MeetingRecorderService : Service() {
     }
 
     override fun onDestroy() {
-        releaseWakeLock()
+        synchronized(stateLock) { releaseWakeLock() }
         val writer = takeSessionWriter()
         // Service death never deletes a draft: stop it and leave it
         // recoverable through the orphaned-draft banner.
@@ -650,10 +654,12 @@ class MeetingRecorderService : Service() {
         }
 
         /** Controller-side session end after Save: releases the wake
-         *  lock and stops the service instance (no-op when none lives). */
+         *  lock and stops the service instance (no-op when none lives).
+         *  The release runs under [stateLock], so it serializes with the
+         *  service's own acquire and release paths. */
         internal fun finishServiceSession() {
             serviceInstance?.get()?.let {
-                it.releaseWakeLock()
+                synchronized(stateLock) { it.releaseWakeLock() }
                 it.stopSelf()
             }
         }
@@ -831,8 +837,12 @@ object MeetingRecorderController {
             } finally {
                 // The service lifecycle ends on every path — a failed
                 // save keeps the draft WAV + sidecar on disk for the
-                // orphaned-draft banner, so nothing leaks here.
-                runCatching { MeetingRecorderService.finishServiceSession() }
+                // orphaned-draft banner, so nothing leaks here. A Tape
+                // session started while this save ran keeps its own
+                // service and wake lock alive.
+                if (!MeetingRecorderService.isSessionActive()) {
+                    runCatching { MeetingRecorderService.finishServiceSession() }
+                }
                 runCatching { MeetingSurfaceRefresher.refreshAll(context) }
                 // Every path releases the caller's busy latch.
                 onDone()

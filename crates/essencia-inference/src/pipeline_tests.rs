@@ -1322,8 +1322,18 @@ fn reduce_parse_failure_retries_once_with_grammar() {
         .count();
     assert_eq!(reduce_calls, 2, "one retry, never a ladder");
     assert!(
-        backend.grammar_flags.iter().all(|flag| *flag),
-        "all attempts stay grammar-enforced"
+        backend
+            .user_texts
+            .last()
+            .is_some_and(|t| t.contains("Return ONLY a single valid JSON object")),
+        "retry should nudge greedy engines with a formatting instruction"
+    );
+    // Fast path first (the grammar scan is what blew the CPU decode
+    // deadline), grammar on the retry only.
+    assert_eq!(
+        backend.grammar_flags,
+        [false, false, true],
+        "fast attempt then one grammar-enforced retry"
     );
     assert_eq!(
         backend.max_token_caps,
@@ -1336,6 +1346,20 @@ fn reduce_parse_failure_retries_once_with_grammar() {
     // The canonical tag leads; the model's own tag follows.
     assert_eq!(out.tags, vec!["tape".to_owned(), "planning".to_owned()]);
     assert_eq!(out.body, "");
+}
+
+#[test]
+fn meeting_fallback_strips_leading_timestamp_from_title() {
+    let mut backend = FakeBackend::new(vec![
+        Ok(CLASSIFY_MEETING_REPLY.to_owned()),
+        Ok("not json at all".to_owned()),
+        Ok("still not json".to_owned()),
+    ]);
+    backend.transcript = Some("[00:00] hello everyone. Second sentence.".to_owned());
+    let mut observer = RecordingObserver::new();
+    let out =
+        process_capture_with_hooks(&meeting_input(""), &mut backend, fixed_now(), &mut observer);
+    assert_eq!(out.title, "Hello everyone");
 }
 
 #[test]
@@ -1484,14 +1508,24 @@ fn tape_classifier_runs_before_map_on_marker_stripped_text() {
     );
 }
 
+/// Does the process-global snapshot describe this run (tape runs carry no
+/// image, so `screen_type` stays `None`)? Other tests write the same field,
+/// so callers reset before the run, hold [`lock_stage2_test`], and re-arm.
+fn tape_attempts_snapshot_matches(expected: u32) -> bool {
+    last_pipeline_telemetry().is_some_and(|telemetry| {
+        telemetry.stage2_attempts == expected && telemetry.screen_type.is_none()
+    })
+}
+
 #[test]
-fn tape_stages_force_reasoning_off_so_the_grammar_stays_attached() {
-    // `schema_for_request` attaches the JSON grammar only on
-    // `enforce_grammar + extended + reasoning-off`, so a user's Reasoning-mode
-    // toggle must never leak into a tape run: every request (Classify, Map,
-    // Reduce, and the grammar-enforced Reduce retry) runs thinking-off with
-    // the stage schema attached. Matches Desktop `llm.rs`
-    // (`chat_template_kwargs.enable_thinking = false`).
+fn tape_stages_run_the_fast_path_and_force_reasoning_off() {
+    // Happy path: every tape stage (Classify, Map, Reduce) sends the Stage 2
+    // fast-path shape — extended on, reasoning forced off, and the
+    // 248k-vocabulary grammar scan OFF (that scan is what blew the CPU
+    // decode deadline on-device). Reasoning stays off regardless of the
+    // user's toggle, so the retry grammar can still attach. Matches Desktop
+    // `llm.rs` (`chat_template_kwargs.enable_thinking = false`).
+    let _stage2_guard = lock_stage2_test();
     let transcript = format!(
         "[00:00] {} [01:15] {} [02:30] {}",
         long_transcript(500),
@@ -1500,37 +1534,127 @@ fn tape_stages_force_reasoning_off_so_the_grammar_stays_attached() {
     );
     let chunk_count = split_transcript_chunks(&transcript, 4500).len();
     assert!(chunk_count > 1, "test needs a multi-chunk transcript");
-    let mut replies: Vec<Result<String, InferenceError>> =
-        vec![Ok(CLASSIFY_MEETING_REPLY.to_owned())];
-    replies.extend((0..chunk_count).map(|_| Ok(MAP_REPLY.to_owned())));
-    // Unparseable Reduce first, so the one grammar-enforced retry is recorded.
-    replies.push(Ok("reduce {{{ not json".to_owned()));
-    replies.push(Ok(REDUCE_REPLY.to_owned()));
-    let mut backend = FakeBackend::new(replies);
-    backend.transcript = Some(transcript);
-    let mut inp = meeting_input("[00:12] kickoff\n[01:02] decision");
-    inp.enable_reasoning = true;
+    let replies = || {
+        let mut scripted: Vec<Result<String, InferenceError>> =
+            vec![Ok(CLASSIFY_MEETING_REPLY.to_owned())];
+        scripted.extend((0..chunk_count).map(|_| Ok(MAP_REPLY.to_owned())));
+        scripted.push(Ok(REDUCE_REPLY.to_owned()));
+        scripted
+    };
+    let mut attempts_seen = false;
+    for _ in 0..64 {
+        reset_pipeline_telemetry();
+        let mut backend = FakeBackend::new(replies());
+        backend.transcript = Some(transcript.clone());
+        let mut inp = meeting_input("[00:12] kickoff\n[01:02] decision");
+        inp.enable_reasoning = true;
+        let mut observer = RecordingObserver::new();
+        let out = process_capture_with_hooks(&inp, &mut backend, fixed_now(), &mut observer);
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+        // Classify (1) + Map (one per chunk) + Reduce (1).
+        assert_eq!(
+            backend.reasoning_flags.len(),
+            chunk_count + 2,
+            "expected classify + map + reduce, no retry on a clean reply"
+        );
+        assert!(
+            backend.reasoning_flags.iter().all(|&flag| !flag),
+            "tape stage leaked reasoning: {:?}",
+            backend.reasoning_flags
+        );
+        assert!(
+            backend.grammar_flags.iter().all(|&flag| !flag),
+            "tape fast path ran the grammar scan: {:?}",
+            backend.grammar_flags
+        );
+        assert!(
+            backend.attempts.iter().all(|&(extended, _)| extended),
+            "tape stage ran a non-extended attempt"
+        );
+        if tape_attempts_snapshot_matches(1) {
+            attempts_seen = true;
+            break;
+        }
+    }
+    assert!(
+        attempts_seen,
+        "stage2_attempts snapshot never reflected this tape run"
+    );
+}
+
+#[test]
+fn tape_reduce_parse_failure_earns_one_grammar_retry() {
+    // An unparseable Reduce reply (never a backend error) buys exactly one
+    // grammar-enforced retry, and the run reports both attempts.
+    let _stage2_guard = lock_stage2_test();
+    let replies = || {
+        vec![
+            Ok(CLASSIFY_MEETING_REPLY.to_owned()),
+            Ok("reduce {{{ not json".to_owned()),
+            Ok(REDUCE_REPLY.to_owned()),
+        ]
+    };
+    let mut attempts_seen = false;
+    for _ in 0..64 {
+        reset_pipeline_telemetry();
+        let mut backend = FakeBackend::new(replies());
+        backend.transcript = Some("quick planning call, nothing blocked".to_owned());
+        let mut observer = RecordingObserver::new();
+        let out = process_capture_with_hooks(
+            &meeting_input(""),
+            &mut backend,
+            fixed_now(),
+            &mut observer,
+        );
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+        // Classify (fast) + Reduce attempt 1 (fast) + Reduce attempt 2 (grammar).
+        assert_eq!(backend.grammar_flags, [false, false, true]);
+        assert!(
+            backend.reasoning_flags.iter().all(|&flag| !flag),
+            "tape retry leaked reasoning"
+        );
+        if tape_attempts_snapshot_matches(2) {
+            attempts_seen = true;
+            break;
+        }
+    }
+    assert!(
+        attempts_seen,
+        "stage2_attempts snapshot never reflected the retry"
+    );
+}
+
+#[test]
+fn tape_backend_timeout_never_buys_a_retry() {
+    // A decode timeout on Attempt 1 fails the classifier open to General at
+    // once: no second call, no second deadline.
+    let mut backend = FakeBackend::new(vec![
+        Err(InferenceError::Timeout("decode deadline".to_owned())),
+        Ok(MAP_REPLY.to_owned()),
+        Ok(REDUCE_REPLY.to_owned()),
+    ]);
+    backend.transcript = Some("quick planning call, nothing blocked".to_owned());
     let mut observer = RecordingObserver::new();
-    let out = process_capture_with_hooks(&inp, &mut backend, fixed_now(), &mut observer);
+    let out =
+        process_capture_with_hooks(&meeting_input(""), &mut backend, fixed_now(), &mut observer);
     assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
-    // Classify (1) + Map (one per chunk) + Reduce attempt (2).
+    let classify_calls = backend
+        .system_prompts
+        .iter()
+        .filter(|prompt| prompt.as_str() == crate::prompt::TAPE_CLASSIFY_PROMPT)
+        .count();
     assert_eq!(
-        backend.reasoning_flags.len(),
-        chunk_count + 3,
-        "expected classify + map + reduce + reduce retry"
+        classify_calls, 1,
+        "classifier retried after a backend timeout"
     );
+    // Fail-open kind: the General Reduce variant, and the fast-path shape.
     assert!(
-        backend.reasoning_flags.iter().all(|&flag| !flag),
-        "tape stage leaked reasoning: {:?}",
-        backend.reasoning_flags
+        backend.grammar_flags.iter().all(|&flag| !flag),
+        "tape stage ran the grammar scan after a timeout"
     );
-    assert!(
-        backend.grammar_flags.iter().all(|&flag| flag),
-        "tape stage lost its grammar"
-    );
-    assert!(
-        backend.attempts.iter().all(|&(extended, _)| extended),
-        "tape stage ran a non-extended attempt"
+    assert_eq!(
+        backend.system_prompts.last().map(String::as_str),
+        Some(crate::prompt::tape_reduce_prompt(TapeKind::General).as_str())
     );
 }
 
@@ -1567,10 +1691,12 @@ fn tape_lecture_routing_uses_key_concepts_heading() {
 
 #[test]
 fn tape_classifier_failure_degrades_to_general() {
-    // An unparseable classifier reply fails open to General: the run
-    // completes with the General prompt variants.
+    // An unparseable classifier reply earns the one grammar-enforced retry,
+    // then still fails open to General: the run completes with the General
+    // prompt variants.
     let mut backend = FakeBackend::new(vec![
         Ok("not json at all".to_owned()),
+        Ok("still not json".to_owned()),
         Ok(
             r#"{"title":"Mixed recording","overview":"Mixed.","key_points":["Mixed topics covered"],"highlights":[],"open_items":[],"tags":[],"tasks":[]}"#
                 .to_owned(),
@@ -1581,6 +1707,12 @@ fn tape_classifier_failure_degrades_to_general() {
     let out =
         process_capture_with_hooks(&meeting_input(""), &mut backend, fixed_now(), &mut observer);
     assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    let classify_calls = backend
+        .system_prompts
+        .iter()
+        .filter(|prompt| prompt.as_str() == crate::prompt::TAPE_CLASSIFY_PROMPT)
+        .count();
+    assert_eq!(classify_calls, 2, "classifier fast path + grammar retry");
     assert_eq!(
         backend.system_prompts.last().map(String::as_str),
         Some(crate::prompt::tape_reduce_prompt(TapeKind::General).as_str())

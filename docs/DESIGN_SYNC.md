@@ -127,18 +127,22 @@ read there, never restate from memory).
 
 ## Log
 
-- **2026-12-29**: Tape Mode AI parity — thinking is off on every mobile
-  tape stage. `crates/essencia-inference/src/pipeline.rs` passes
-  `enable_reasoning: false` to Tape Classify, Map, Reduce, and the Reduce
-  retry, and keeps `extended: true` + `enforce_grammar: true`, so
-  `schema_for_request` always attaches the stage JSON grammar. The
-  user's Reasoning-mode toggle no longer changes a tape run. Desktop
-  `src/integrations/ai/llm.rs` already forces `enable_thinking: false` on
-  the tape classifier (`tape_classify_payload`); its Map and Reduce calls
-  (`complete_structured_json`) still pass `config.enable_thinking`, and
-  the mobile grammar gate drops the schema whenever reasoning is on — the
-  same reason mobile now forces it off. **Open gap (desktop):** force
-  thinking off on desktop Map/Reduce as well.
+- **2026-12-29**: Tape Mode AI parity — thinking is off on every tape
+  stage on **both** platforms. Mobile
+  `crates/essencia-inference/src/pipeline.rs` passes
+  `enable_reasoning: false` and `extended: true` to Tape Classify, Map,
+  Reduce, and their retries. Attempt 1 runs fast-path
+  (`enforce_grammar: false`) to avoid the 248k-vocab GBNF scan blowing
+  the CPU decode deadline; only a parse failure triggers one retry with
+  `enforce_grammar: true` using the lean `maxItems`-free stage schema.
+  The user's Reasoning-mode toggle no longer changes a tape run. Desktop
+  `src/integrations/ai/llm.rs` matches: `tape_classify_payload` pins
+  `enable_thinking: false`, and `complete_structured_json` takes an
+  explicit `enable_thinking` argument that its Map, Reduce, and Reduce
+  retry callers pass as `false` (`src/services/ai.rs`). Both keep the
+  schema/grammar available on the same stages, which the mobile gate
+  needs (`schema_for_request` drops it whenever reasoning is on).
+  **Converged:** no open thinking gap left on tape stages.
 
 - **2026-12-28**: Tape Mode slices 1 and 3 landed on mobile (ADR-0111 §9).
   Slice 1 — one classifier call (`TAPE_CLASSIFY_PROMPT`, temperature 0.0,

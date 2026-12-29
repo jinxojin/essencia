@@ -106,6 +106,7 @@ pipeline. Everything here is strictly tooling: the receiver lives in
 python3 tools/device_bench/run_fixtures.py            # default pkg dev.essencia.mobile.debug
 python3 tools/device_bench/run_fixtures.py --suite litert  # LiteRT-LM suite (fixtures_litert.json)
 python3 tools/device_bench/run_fixtures.py --suite tape --model gemma4-e2b-experimental
+python3 tools/device_bench/run_fixtures.py --case tape_meeting,tape_general  # subset, suite order
 python3 tools/device_bench/run_fixtures.py --self-test  # offline assertion check, no device
 python3 tools/device_bench/run_fixtures.py --help
 ```
