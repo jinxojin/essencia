@@ -127,6 +127,45 @@ read there, never restate from memory).
 
 ## Log
 
+- **2026-12-29**: Tape Prompt v2 and deterministic guards A/B/C landed on
+  both mobile (`crates/essencia-inference/src/{prompt.rs,meeting.rs,pipeline.rs}`)
+  and desktop (`src/integrations/ai/llm.rs`, `src/services/{ai_meeting.rs,ai.rs}`).
+  All nine Tape prompt constants (`TAPE_CLASSIFY_PROMPT`, four Map, four
+  Reduce) are byte-identical across both repos to tighten classifier
+  boundaries, cut false tasks, curb truncation, and keep explicit closing
+  or personal actions. Zero-token Guards A/B/C mirror verbatim across Rust
+  and `scripts/tape-bench.py`: Guard A drops `Marked moments:` bullets and
+  scrubs stray inline `[MM:SS]`/`[H:MM:SS]` stamps; Guard B adds `>= 80%`
+  content-token near-duplicate suppression across sections, `8`/`5`/`5`
+  section caps, and leaked overview field-label trimming; Guard C
+  (`sanitize_tape_tasks`) strips `"due:"` prefixes, drops prose/marker/
+  recording-timestamp/hallucinated-year `due_text` values, and caps tasks
+  at `8`. `scripts/tape-bench.py` also stopped double-counting
+  `heading-missing` inside `classify-miss` and added the `has_temporal_cue`
+  filter. **Converged:** zero new crates, deps, migrations, or UniFFI
+  exports.
+
+- **2026-12-29**: Tape Mode real-recording fixes (Slices 1-3). Mobile
+  hardened the LiteRT-LM seam: `AndroidLiteRtSession.generate()` now throws
+  `IllegalStateException` on empty/blank replies with `finishReason` logged,
+  and logs `max_tokens` truncation. `MEETING_REDUCE_MAX_TOKENS` bumped from
+  768 to 1024. `PipelineTelemetry` gained secret-free tape metadata
+  (`tape_kind`, `classify_failed_open`, `reduce_error`). Tolerant JSON
+  parsing added: `deserialize_null_string` accepts null/string/array joined
+  with spaces; `deserialize_null_string_vec` accepts null/bare string/array
+  with object items (text/point/item/summary/title keys); `strip_trailing_commas`
+  removes commas before `}`/`]` outside quotes. Whisper seam stitching upgraded:
+  `STITCH_MAX_WORDS` raised from 6 to 14, fuzzy match added (skip_tail 1..=2,
+  `STITCH_MIN_WORDS_FUZZY` = 4). `MEETING_TIMESTAMP_INTERVAL_MS` lowered from
+  60_000 to 50_000. Classifier prompt updated to exact parity wording
+  (`TAPE_CLASSIFY_PROMPT`); concrete example removed from `MEETING_MAP_PROMPT`.
+  `assemble_meeting_summary` now deduplicates bullets across sections
+  (key_points → open_items → highlights) with normalized matching, omits
+  empty section headers, and separates overview from first section with
+  `\n\n`. **Parity rules:** TAPE_CLASSIFY_PROMPT, MEETING_MAP_PROMPT example
+  removal, STITCH_MAX_WORDS=14 + fuzzy tail tolerance, 50_000 ms stamp
+  interval, tolerant JSON parsing, cross-section dedup, `\n\n` overview gap.
+
 - **2026-12-29**: Tape Mode AI parity — thinking is off on every tape
   stage on **both** platforms. Mobile
   `crates/essencia-inference/src/pipeline.rs` passes
