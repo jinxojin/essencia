@@ -1911,3 +1911,67 @@ fn stored_transcript_skips_whisper_even_with_audio() {
     }
     panic!("telemetry snapshot never reflected this run under parallel tests");
 }
+
+#[test]
+fn reduce_attempt2_parse_failure_records_attempt2_length() {
+    let _stage2_guard = lock_stage2_test();
+    let first_reply = "not json!!".to_owned(); // len = 10
+    let second_reply = r#"{"title":"Truncated attempt two..."#.to_owned(); // len = 35
+    let second_len = second_reply.len();
+    let mut inp = meeting_input("");
+    inp.existing_transcript = Some("[00:00] quick standup about release dates".to_owned());
+    for _ in 0..64 {
+        reset_pipeline_telemetry();
+        let mut backend = FakeBackend::new(vec![
+            Ok(CLASSIFY_MEETING_REPLY.to_owned()),
+            Ok(first_reply.clone()),
+            Ok(second_reply.clone()),
+        ]);
+        let out = process_capture_with_hooks(
+            &inp,
+            &mut backend,
+            fixed_now(),
+            &mut RecordingObserver::new(),
+        );
+        assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+        if let Some(telemetry) = last_pipeline_telemetry()
+            && telemetry.stage2_attempts == 2
+            && telemetry.tape_kind.as_deref() == Some("meeting")
+        {
+            assert_eq!(
+                telemetry.reduce_error.as_deref(),
+                Some(format!("parse: missing closing brace (len={second_len})").as_str())
+            );
+            return;
+        }
+    }
+    panic!("telemetry snapshot never reflected this Attempt-2 parse failure under parallel tests");
+}
+
+#[test]
+fn reduce_attempt1_timeout_records_backend_timeout() {
+    let _stage2_guard = lock_stage2_test();
+    let mut inp = meeting_input("");
+    inp.existing_transcript = Some("[00:00] quick standup about release dates".to_owned());
+    for _ in 0..64 {
+        reset_pipeline_telemetry();
+        let mut backend = FakeBackend::new(vec![
+            Ok(CLASSIFY_MEETING_REPLY.to_owned()),
+            Err(InferenceError::Timeout("deadline hit".to_owned())),
+        ]);
+        let out = process_capture_with_hooks(
+            &inp,
+            &mut backend,
+            fixed_now(),
+            &mut RecordingObserver::new(),
+        );
+        assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+        if let Some(telemetry) = last_pipeline_telemetry()
+            && telemetry.stage2_attempts == 1
+            && telemetry.reduce_error.as_deref() == Some("backend: timeout")
+        {
+            return;
+        }
+    }
+    panic!("telemetry snapshot never reflected this Attempt-1 timeout under parallel tests");
+}

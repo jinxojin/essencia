@@ -31,10 +31,10 @@ use crate::extraction::{
 use crate::meeting::{
     MEETING_SINGLE_PASS_CHARS, MeetingMapNotes, MeetingReduceNotes, TAPE_TAG, TapeKind,
     assemble_meeting_summary, chunk_excerpt_fallback, classifier_transcript_excerpt,
-    dedupe_highlights, dedupe_task_candidates, format_chunk_with_markers, format_timestamp_ms,
-    map_chunk_char_budget, markers_for_chunks, merge_map_notes, parse_meeting_map_notes,
-    parse_meeting_reduce_notes, parse_tape_kind, split_transcript_chunks, tape_tags,
-    user_body_markers, user_marker_timestamps_ms,
+    dedupe_highlights, format_chunk_with_markers, format_timestamp_ms, map_chunk_char_budget,
+    markers_for_chunks, merge_map_notes, parse_meeting_map_notes, parse_meeting_reduce_notes,
+    parse_tape_kind, sanitize_tape_tasks, split_transcript_chunks, tape_tags, user_body_markers,
+    user_marker_timestamps_ms,
 };
 pub use crate::postprocess::{collapse_repeated_list_tasks, normalize_extraction_tags};
 use crate::postprocess::{sanitize_due_text, strip_narrator_prefix};
@@ -71,6 +71,13 @@ pub struct PipelineTelemetry {
     /// fast path, `2` after a grammar-enforced retry. Recorded by
     /// [`record_stage2_attempts`] once [`run_text_extraction`] finishes.
     pub stage2_attempts: u32,
+    /// Tape Mode: the classified tape kind (meeting/lecture/interview/general),
+    /// or None when no classify call was made or classify failed open.
+    pub tape_kind: Option<String>,
+    /// Tape Mode: whether the classifier failed open to General (parse or backend error).
+    pub classify_failed_open: bool,
+    /// Tape Mode: secret-free reduce error metadata (e.g. "parse: missing closing brace (len=1234)").
+    pub reduce_error: Option<String>,
 }
 
 static LAST_PIPELINE_RUN: Mutex<Option<PipelineTelemetry>> = Mutex::new(None);
@@ -105,8 +112,44 @@ fn record_stage2_attempts(attempts: u32) {
                     ocr_chars: None,
                     ocr_seeded_whisper: false,
                     stage2_attempts: attempts,
+                    tape_kind: None,
+                    classify_failed_open: false,
+                    reduce_error: None,
                 });
             }
+        }
+    }
+}
+
+/// Record secret-free Tape Reduce failure metadata into the current
+/// telemetry snapshot (error class + reply byte length only — never text).
+fn record_reduce_error(reason: String) {
+    if let Ok(mut slot) = LAST_PIPELINE_RUN.lock()
+        && let Some(telemetry) = slot.as_mut()
+    {
+        telemetry.reduce_error = Some(reason);
+    }
+}
+
+/// Map a Reduce failure to a concise, secret-free diagnostic label.
+fn classify_reduce_error(err: &InferenceError, raw_len: Option<usize>) -> String {
+    match err {
+        InferenceError::Timeout(_) => "backend: timeout".to_owned(),
+        InferenceError::Unavailable(_) => "backend: unavailable".to_owned(),
+        InferenceError::Rejected(_) => "backend: rejected".to_owned(),
+        InferenceError::Io(_) => "backend: io".to_owned(),
+        InferenceError::Cancelled(_) => "backend: cancelled".to_owned(),
+        InferenceError::Parse(msg) => {
+            let class =
+                if msg.contains("no JSON object") || msg.contains("EOF") || msg.contains("missing")
+                {
+                    "parse: missing closing brace"
+                } else if msg.contains("invalid type") {
+                    "parse: invalid type"
+                } else {
+                    "parse: error"
+                };
+            format!("{class} (len={})", raw_len.unwrap_or(0))
         }
     }
 }
@@ -508,6 +551,9 @@ pub fn process_capture_with_hooks(
             && input.audio_path.is_some()
             && whisper_hint.is_some(),
         stage2_attempts: 0,
+        tape_kind: None,
+        classify_failed_open: false,
+        reduce_error: None,
     });
     observer.on_progress("transcribe", 0, 1);
     let transcript = seeded_transcript.or_else(|| {
@@ -652,7 +698,7 @@ pub fn process_capture_with_hooks(
 /// from stalling a run that has many calls.
 const MEETING_CLASSIFY_MAX_TOKENS: u32 = 24;
 const MEETING_MAP_MAX_TOKENS: u32 = 384;
-const MEETING_REDUCE_MAX_TOKENS: u32 = 768;
+const MEETING_REDUCE_MAX_TOKENS: u32 = 1024;
 
 /// One Meeting/Tape Mode extraction call (classify, Map, or Reduce): a
 /// single attempt with no automatic retry ladder — a meeting has many
@@ -710,8 +756,10 @@ fn tape_classify_kind(raw: &str) -> Option<TapeKind> {
 /// shape); only an unparseable reply earns one grammar-enforced retry, and
 /// any backend failure — a decode timeout above all — degrades honestly to
 /// [`TapeKind::General`] at once (fail-open). A classifier hiccup never
-/// sinks a meeting run, and never buys a second decode.
-fn run_tape_classify(backend: &mut dyn InferenceBackend, transcript: &str) -> TapeKind {
+/// sinks a meeting run, and never buys a second decode. Returns the kind
+/// and a boolean indicating whether the classifier failed open (parse or
+/// backend error).
+fn run_tape_classify(backend: &mut dyn InferenceBackend, transcript: &str) -> (TapeKind, bool) {
     for enforce_grammar in [false, true] {
         let raw = match backend.extract(&ExtractionRequest {
             system_prompt: TAPE_CLASSIFY_PROMPT.to_owned(),
@@ -728,16 +776,16 @@ fn run_tape_classify(backend: &mut dyn InferenceBackend, transcript: &str) -> Ta
         }) {
             // Backend failure (timeout, unavailable, rejected): fail open
             // now — retrying a dead engine only doubles the wait.
-            Err(_) => return TapeKind::default(),
+            Err(_) => return (TapeKind::default(), true),
             Ok(raw) => raw,
         };
         if let Some(kind) = tape_classify_kind(&raw) {
-            return kind;
+            return (kind, false);
         }
         // Unparseable reply: fall through to the one grammar-enforced
         // retry, then fail open to General.
     }
-    TapeKind::default()
+    (TapeKind::default(), true)
 }
 
 /// Meeting/Tape Mode Map-Reduce (ADR-0111 Phase 1, Tape Mode slice 1).
@@ -771,8 +819,16 @@ fn run_meeting_map_reduce(
     // Reduce prompt variant and the summary heading. Marker-agnostic
     // input; fail-open to General on any error.
     observer.on_progress("classify", 0, 1);
-    let kind = run_tape_classify(backend, &transcript);
+    let (kind, classify_failed_open) = run_tape_classify(backend, &transcript);
     observer.on_progress("classify", 1, 1);
+
+    // Record classify telemetry metadata (secret-free).
+    if let Ok(mut slot) = LAST_PIPELINE_RUN.lock()
+        && let Some(telemetry) = slot.as_mut()
+    {
+        telemetry.tape_kind = Some(kind.as_str().to_owned());
+        telemetry.classify_failed_open = classify_failed_open;
+    }
 
     // Marker emphasis: the user's `[MM:SS]` body markers are injected
     // per chunk as a "Marked moments:" header — never into the Reduce
@@ -876,15 +932,17 @@ fn run_meeting_map_reduce(
         false,
         Some(MEETING_REDUCE_MAX_TOKENS),
     ) {
-        Err(_) => {
+        Err(err) => {
             // Backend failure (a decode timeout above all): the run falls
             // back honestly, and the one call it made stays visible in the
             // harness telemetry instead of reporting 0.
             record_stage2_attempts(reduce_attempts);
+            record_reduce_error(classify_reduce_error(&err, None));
             return None;
         }
         Ok(raw) => raw,
     };
+    let mut last_raw_len = raw.len();
     // Reduce is the one call whose parse failure sinks the whole run (Map
     // chunks degrade to excerpts individually), so it earns exactly one
     // grammar-enforced retry before the honest fallback.
@@ -894,18 +952,30 @@ fn run_meeting_map_reduce(
         let retry_user_text = format!(
             "{user_text}\n\nReturn ONLY a single valid JSON object matching the required keys."
         );
-        reduce = run_meeting_stage(
+        reduce = match run_meeting_stage(
             backend,
             &tape_reduce_prompt(kind),
             &retry_user_text,
             temperature,
             true,
             Some(MEETING_REDUCE_MAX_TOKENS),
-        )
-        .and_then(|raw| parse_meeting_reduce_notes(&raw));
+        ) {
+            Ok(retry_raw) => {
+                last_raw_len = retry_raw.len();
+                parse_meeting_reduce_notes(&retry_raw)
+            }
+            Err(err) => Err(err),
+        };
     }
     record_stage2_attempts(reduce_attempts);
-    let reduce = reduce.ok()?;
+    let reduce = match reduce {
+        Ok(reduce) => reduce,
+        Err(err) => {
+            // Record secret-free error metadata before falling back.
+            record_reduce_error(classify_reduce_error(&err, Some(last_raw_len)));
+            return None;
+        }
+    };
     observer.on_progress("reduce", 1, 1);
 
     let title = if reduce.title.trim().is_empty() {
@@ -935,7 +1005,10 @@ fn run_meeting_map_reduce(
     } else {
         ensure_trailing_period(&summary)
     };
-    let tasks = tasks_from_candidates(&dedupe_task_candidates(&reduce.tasks), now);
+    let tasks = tasks_from_candidates(
+        &sanitize_tape_tasks(&reduce.tasks, &transcript, &marker_ms),
+        now,
+    );
     Some(CapturePipelineOutput {
         capture_id: input.capture_id.clone(),
         title,

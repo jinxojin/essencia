@@ -46,14 +46,15 @@ pub use extraction::{
     ScreenType, VisionGate, parse_llm_json, parse_vision_gate_json,
 };
 pub use meeting::{
-    MARKER_CHUNK_TOLERANCE_MS, MEETING_CHUNK_OVERLAP_CHARS, MEETING_LONG_AUDIO_THRESHOLD_MS,
-    MEETING_SINGLE_PASS_CHARS, MEETING_TAG, MeetingMapNotes, MeetingReduceNotes, TAPE_TAG,
-    TapeKind, TranscriptBlock, assemble_meeting_summary, chunk_excerpt_fallback,
-    classifier_transcript_excerpt, dedupe_highlights, format_chunk_with_markers,
-    format_chunked_transcript, format_timestamp_ms, is_tape_tag, map_chunk_char_budget,
-    markers_for_chunks, meeting_tags, parse_meeting_map_notes, parse_meeting_reduce_notes,
-    parse_tape_kind, parse_timestamp_ms, split_transcript_chunks, stitch_chunk_overlap, tape_tags,
-    user_body_markers, user_marker_timestamps_ms,
+    MARKER_CHUNK_TOLERANCE_MS, MAX_TAPE_TASKS, MEETING_CHUNK_OVERLAP_CHARS,
+    MEETING_LONG_AUDIO_THRESHOLD_MS, MEETING_SINGLE_PASS_CHARS, MEETING_TAG, MeetingMapNotes,
+    MeetingReduceNotes, TAPE_TAG, TapeKind, TranscriptBlock, assemble_meeting_summary,
+    chunk_excerpt_fallback, classifier_transcript_excerpt, dedupe_highlights,
+    format_chunk_with_markers, format_chunked_transcript, format_timestamp_ms, is_tape_tag,
+    map_chunk_char_budget, markers_for_chunks, meeting_tags, parse_meeting_map_notes,
+    parse_meeting_reduce_notes, parse_tape_kind, parse_timestamp_ms, sanitize_tape_tasks,
+    split_transcript_chunks, stitch_chunk_overlap, tape_tags, user_body_markers,
+    user_marker_timestamps_ms,
 };
 #[cfg(any(feature = "native-llama", feature = "native-whisper"))]
 pub use native_backend::{NativeBackend, clamp_max_tokens, clamp_n_ctx};

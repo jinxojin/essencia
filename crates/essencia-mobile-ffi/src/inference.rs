@@ -144,6 +144,9 @@ pub struct DebugRunTelemetryFfi {
     pub discard_reason: Option<String>,
     pub ocr_chars: Option<u32>,
     pub ocr_seeded_whisper: Option<bool>,
+    pub tape_kind: Option<String>,
+    pub classify_failed_open: bool,
+    pub reduce_error: Option<String>,
 }
 
 /// Last text-run stats as plain FFI field values, read from the
@@ -209,7 +212,10 @@ pub fn last_debug_run_telemetry() -> DebugRunTelemetryFfi {
         screen_type: pipeline.as_ref().and_then(|p| p.screen_type.clone()),
         discard_reason: pipeline.as_ref().and_then(|p| p.discard_reason.clone()),
         ocr_chars: pipeline.as_ref().and_then(|p| p.ocr_chars),
-        ocr_seeded_whisper: pipeline.map(|p| p.ocr_seeded_whisper),
+        ocr_seeded_whisper: pipeline.as_ref().map(|p| p.ocr_seeded_whisper),
+        tape_kind: pipeline.as_ref().and_then(|p| p.tape_kind.clone()),
+        classify_failed_open: pipeline.as_ref().is_some_and(|p| p.classify_failed_open),
+        reduce_error: pipeline.as_ref().and_then(|p| p.reduce_error.clone()),
     }
 }
 
@@ -920,6 +926,9 @@ mod tests {
         assert_eq!(telemetry.discard_reason, None);
         assert_eq!(telemetry.ocr_chars, None);
         assert_eq!(telemetry.ocr_seeded_whisper, None);
+        assert_eq!(telemetry.tape_kind, None);
+        assert!(!telemetry.classify_failed_open);
+        assert_eq!(telemetry.reduce_error, None);
     }
 
     /// ADR-0033: the service-side warm entry point must be a safe

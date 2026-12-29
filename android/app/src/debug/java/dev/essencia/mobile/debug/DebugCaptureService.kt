@@ -572,6 +572,9 @@ class DebugCaptureService : Service() {
             // .toLong() keeps org.json from serializing the ULong as a
             // quoted string (same reason as the timing fields above).
             timings.putOpt("stage2_attempts", telemetry.stage2Attempts?.toLong())
+            timings.putOpt("tape_kind", telemetry.tapeKind)
+            timings.put("classify_failed_open", telemetry.classifyFailedOpen)
+            timings.putOpt("reduce_error", telemetry.reduceError)
             result.put("timings", timings)
             writeResult(context, runId, result)
         } finally {

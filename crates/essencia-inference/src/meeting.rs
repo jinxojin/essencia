@@ -41,12 +41,14 @@ pub const TAPE_TAG: &str = "tape";
 pub const MEETING_TAG: &str = "meeting";
 /// Re-stamp a transcript block at least this often, even when no silence
 /// was skipped, so a reader can always locate a moment in the recording.
-pub const MEETING_TIMESTAMP_INTERVAL_MS: u64 = 60_000;
+pub const MEETING_TIMESTAMP_INTERVAL_MS: u64 = 50_000;
 /// Longest owner/action overlap considered when stitching two chunks.
-const STITCH_MAX_WORDS: usize = 6;
+const STITCH_MAX_WORDS: usize = 14;
 /// Shortest owner/action overlap accepted when stitching two chunks — a
 /// single shared word is usually coincidence, not a repeated phrase.
 const STITCH_MIN_WORDS: usize = 2;
+/// Shortest owner/action overlap accepted in fuzzy (skip-tail) mode.
+const STITCH_MIN_WORDS_FUZZY: usize = 4;
 /// Total character budget for the classifier excerpt (trimmed, marker-
 /// agnostic); above it the excerpt is head + ellipsis + midpoint tail.
 const CLASSIFIER_EXCERPT_CHARS: usize = 1800;
@@ -146,11 +148,11 @@ fn word_key(word: &str) -> String {
 
 /// Strips the seam words whisper repeats between two adjacent texts: the
 /// 2 s audio overlap makes the tail of `previous` reappear at the front of
-/// `next`. Compares the last [`STITCH_MAX_WORDS`] words of `previous`
-/// against the first [`STITCH_MAX_WORDS`] words of `next` (case- and
-/// punctuation-insensitive) and drops the longest run of at least
-/// [`STITCH_MIN_WORDS`] matching words from the front of `next`. Returns
-/// the remaining tail of `next` (empty when `next` is all seam repeat).
+/// `next`. Tries exact tail match first (skip_tail=0, count descending from
+/// [`STITCH_MAX_WORDS`] down to [`STITCH_MIN_WORDS`]), then fuzzy match with
+/// skip_tail 1..=2 (count descending from [`STITCH_MAX_WORDS`] down to
+/// [`STITCH_MIN_WORDS_FUZZY`]). Returns the remaining tail of `next` (empty
+/// when `next` is all seam repeat).
 pub fn strip_overlap_prefix(previous: &str, next: &str) -> String {
     let next = next.trim();
     if previous.trim().is_empty() || next.is_empty() {
@@ -158,23 +160,64 @@ pub fn strip_overlap_prefix(previous: &str, next: &str) -> String {
     }
     let prev_words: Vec<&str> = previous.split_whitespace().collect();
     let next_words: Vec<&str> = next.split_whitespace().collect();
-    let limit = STITCH_MAX_WORDS.min(prev_words.len()).min(next_words.len());
-    let mut matched = 0usize;
-    for count in (STITCH_MIN_WORDS..=limit).rev() {
-        let head: Vec<String> = prev_words[prev_words.len() - count..]
-            .iter()
-            .map(|word| word_key(word))
-            .collect();
-        let tail: Vec<String> = next_words[..count]
-            .iter()
-            .map(|word| word_key(word))
-            .collect();
-        if head == tail {
-            matched = count;
-            break;
+    let prev_len = prev_words.len();
+    let next_len = next_words.len();
+
+    // Pre-compute normalized keys for efficiency
+    let prev_keys: Vec<String> = prev_words.iter().map(|w| word_key(w)).collect();
+    let next_keys: Vec<String> = next_words.iter().map(|w| word_key(w)).collect();
+
+    // Pass 1: exact match (skip_tail = 0)
+    let limit_exact = STITCH_MAX_WORDS.min(prev_len).min(next_len);
+    for count in (STITCH_MIN_WORDS..=limit_exact).rev() {
+        let start = prev_len - count;
+        let mut matched = true;
+        for i in 0..count {
+            let prev_key = &prev_keys[start + i];
+            let next_key = &next_keys[i];
+            if prev_key.is_empty() || next_key.is_empty() {
+                matched = false;
+                break;
+            }
+            if prev_key != next_key {
+                matched = false;
+                break;
+            }
+        }
+        if matched {
+            return next_words[count..].join(" ");
         }
     }
-    next_words[matched..].join(" ")
+
+    // Pass 2: fuzzy match with skip_tail 1..=2
+    let limit_fuzzy = STITCH_MAX_WORDS.min(prev_len).min(next_len);
+    for skip_tail in 1..=2 {
+        for count in (STITCH_MIN_WORDS_FUZZY..=limit_fuzzy).rev() {
+            if skip_tail + count > prev_len {
+                continue;
+            }
+            let start = prev_len - skip_tail - count;
+            let mut matched = true;
+            for i in 0..count {
+                let prev_key = &prev_keys[start + i];
+                let next_key = &next_keys[i];
+                if prev_key.is_empty() || next_key.is_empty() {
+                    matched = false;
+                    break;
+                }
+                if prev_key != next_key {
+                    matched = false;
+                    break;
+                }
+            }
+            if matched {
+                return next_words[count..].join(" ");
+            }
+        }
+    }
+
+    // No match found, return next unchanged
+    next.to_owned()
 }
 
 /// Joins two chunks whose 2 s audio overlap made whisper repeat a phrase
@@ -399,22 +442,90 @@ fn split_oversized(piece: &str, budget: usize) -> Vec<String> {
     parts
 }
 
-/// Deserializes a JSON string or `null` into an empty `String`.
+/// Deserializes a JSON string, array of strings, or `null` into a `String`.
+/// Accepts: null → "", string as-is, or array of strings joined with " ".
 fn deserialize_null_string<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum StringOrVec {
+        Null(()),
+        String(String),
+        Vec(Vec<String>),
+    }
+    match StringOrVec::deserialize(deserializer)? {
+        StringOrVec::Null(_) => Ok(String::new()),
+        StringOrVec::String(s) => Ok(s),
+        StringOrVec::Vec(v) => Ok(v.join(" ")),
+    }
 }
 
-/// Deserializes a JSON array of strings (dropping `null` items) or `null`
-/// into an empty `Vec<String>`.
+/// Deserializes a JSON array of strings or bare string into `Vec<String>`.
+/// Accepts: null → [], bare string → vec with that string (if non-empty),
+/// array items that may be string, null (dropped), or object carrying
+/// "text"/"point"/"item"/"summary"/"title".
 fn deserialize_null_string_vec<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    let items: Option<Vec<Option<String>>> = Option::deserialize(deserializer)?;
-    Ok(items.unwrap_or_default().into_iter().flatten().collect())
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum StringVecOrItem {
+        Null(()),
+        String(String),
+        Vec(Vec<serde_json::Value>),
+    }
+
+    match StringVecOrItem::deserialize(deserializer)? {
+        StringVecOrItem::Null(_) => Ok(Vec::new()),
+        StringVecOrItem::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty()
+                || trimmed.eq_ignore_ascii_case("none")
+                || trimmed.eq_ignore_ascii_case("n/a")
+            {
+                Ok(Vec::new())
+            } else {
+                Ok(vec![trimmed.to_owned()])
+            }
+        }
+        StringVecOrItem::Vec(items) => {
+            let mut out = Vec::new();
+            for item in items {
+                match item {
+                    serde_json::Value::String(s) => {
+                        let trimmed = s.trim();
+                        if !trimmed.is_empty()
+                            && !trimmed.eq_ignore_ascii_case("none")
+                            && !trimmed.eq_ignore_ascii_case("n/a")
+                        {
+                            out.push(trimmed.to_owned());
+                        }
+                    }
+                    serde_json::Value::Null => {} // Drop nulls
+                    serde_json::Value::Object(map) => {
+                        // Try keys in order: text, point, item, summary, title
+                        if let Some(s) = ["text", "point", "item", "summary", "title"]
+                            .iter()
+                            .find_map(|key| map.get(*key).and_then(|v| v.as_str()))
+                        {
+                            let trimmed = s.trim();
+                            if !trimmed.is_empty()
+                                && !trimmed.eq_ignore_ascii_case("none")
+                                && !trimmed.eq_ignore_ascii_case("n/a")
+                            {
+                                out.push(trimmed.to_owned());
+                            }
+                        }
+                    }
+                    _ => {} // Drop other types
+                }
+            }
+            Ok(out)
+        }
+    }
 }
 
 /// Deserializes Tape Map/Reduce tasks tolerantly for grammar-less engines
@@ -504,6 +615,54 @@ pub struct MeetingMapNotes {
     pub tasks: Vec<ExtractedTaskCandidate>,
 }
 
+/// Strips trailing commas from JSON outside quoted strings. Removes commas
+/// that immediately precede } or ] while tracking quote state to avoid
+/// removing commas inside strings.
+fn strip_trailing_commas(json: &str) -> String {
+    let mut result = String::with_capacity(json.len());
+    let mut in_string = false;
+    let mut escape_next = false;
+    let mut chars = json.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if escape_next {
+            result.push(ch);
+            escape_next = false;
+            continue;
+        }
+
+        match ch {
+            '\\' if in_string => {
+                escape_next = true;
+                result.push(ch);
+            }
+            '"' => {
+                in_string = !in_string;
+                result.push(ch);
+            }
+            ',' if !in_string => {
+                // Check if next non-whitespace char is } or ]
+                let mut peek = chars.clone();
+                let mut found_comma = false;
+                while let Some(&next) = peek.peek() {
+                    if next.is_whitespace() {
+                        peek.next();
+                    } else {
+                        found_comma = matches!(next, '}' | ']');
+                        break;
+                    }
+                }
+                if !found_comma {
+                    result.push(ch);
+                }
+            }
+            _ => result.push(ch),
+        }
+    }
+
+    result
+}
+
 /// Parses one Map reply. A reply with no JSON object is an error so the
 /// caller can fall back to a raw excerpt of the chunk instead of silently
 /// contributing nothing.
@@ -511,7 +670,8 @@ pub fn parse_meeting_map_notes(raw: &str) -> Result<MeetingMapNotes, InferenceEr
     let candidate = crate::extraction::extract_json_object(raw).ok_or_else(|| {
         InferenceError::Parse("no JSON object found in the meeting map output".to_owned())
     })?;
-    serde_json::from_str(candidate).map_err(|err| {
+    let cleaned = strip_trailing_commas(candidate);
+    serde_json::from_str(&cleaned).map_err(|err| {
         InferenceError::Parse(format!("meeting map JSON did not match the schema: {err}"))
     })
 }
@@ -553,7 +713,8 @@ pub fn parse_meeting_reduce_notes(raw: &str) -> Result<MeetingReduceNotes, Infer
     let candidate = crate::extraction::extract_json_object(raw).ok_or_else(|| {
         InferenceError::Parse("no JSON object found in the meeting reduce output".to_owned())
     })?;
-    serde_json::from_str(candidate).map_err(|err| {
+    let cleaned = strip_trailing_commas(candidate);
+    serde_json::from_str(&cleaned).map_err(|err| {
         InferenceError::Parse(format!(
             "meeting reduce JSON did not match the schema: {err}"
         ))
@@ -593,12 +754,155 @@ pub fn meeting_tags(model_tags: &[String]) -> Vec<String> {
     tape_tags(model_tags)
 }
 
+/// Hard cap on Tape Mode extracted tasks after sanitization and dedup.
+pub const MAX_TAPE_TASKS: usize = 8;
+/// Per-section bullet caps inside [`assemble_meeting_summary`].
+const MAX_SUMMARY_KEY_POINTS: usize = 8;
+const MAX_SUMMARY_OPEN_ITEMS: usize = 5;
+const MAX_SUMMARY_HIGHLIGHTS: usize = 5;
+/// Common English stopwords ignored during near-duplicate bullet overlap.
+const CONTENT_TOKEN_STOPWORDS: &[&str] = &[
+    "the", "a", "an", "to", "of", "in", "on", "for", "is", "are", "was", "were", "be", "and", "or",
+    "that", "this", "with", "from", "by", "as", "at", "it", "its", "will", "should", "can",
+    "could", "would", "has", "have", "had",
+];
+/// Field labels that small models sometimes leak into `overview`.
+const LEAKED_OVERVIEW_LABELS: &[&str] = &[
+    "key points:",
+    "highlights:",
+    "open items:",
+    "tags:",
+    "tasks:",
+    "key_points:",
+    "open_items:",
+];
+
+/// Cuts `overview` at the earliest leaked field label preceded by
+/// whitespace or sentence punctuation (Guard B).
+fn strip_leaked_overview_labels(text: &str) -> &str {
+    let mut prev: Option<char> = None;
+    for (idx, ch) in text.char_indices() {
+        if idx > 0
+            && let Some(p) = prev
+            && (p.is_whitespace() || matches!(p, '.' | '!' | '?' | ';'))
+        {
+            let rest = &text[idx..];
+            if LEAKED_OVERVIEW_LABELS.iter().any(|label| {
+                rest.len() >= label.len()
+                    && rest.is_char_boundary(label.len())
+                    && rest[..label.len()].eq_ignore_ascii_case(label)
+            }) {
+                return text[..idx].trim();
+            }
+        }
+        prev = Some(ch);
+    }
+    text.trim()
+}
+
+/// Removes any case-insensitive `"marked moments:"` phrase safely without
+/// byte-offset slicing on lowercased UTF-8 strings (Guard A).
+fn strip_marked_moments_phrase(text: &str) -> String {
+    const NEEDLE: &str = "marked moments:";
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        let rest = &text[i..];
+        if rest.len() >= NEEDLE.len()
+            && rest.is_char_boundary(NEEDLE.len())
+            && rest[..NEEDLE.len()].eq_ignore_ascii_case(NEEDLE)
+        {
+            out.push(' ');
+            i += NEEDLE.len();
+        } else if let Some(ch) = rest.chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// Scrubs inline `[MM:SS]` / `[H:MM:SS]` stamps, collapses whitespace, and
+/// trims empty wrappers or dangling punctuation left behind (Guard A).
+fn clean_summary_text(text: &str) -> String {
+    let mut s = strip_inline_timestamps(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    loop {
+        let next = s
+            .replace("( )", "")
+            .replace("()", "")
+            .replace("[ ]", "")
+            .replace("[]", "")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if next == s {
+            break;
+        }
+        s = next;
+    }
+    loop {
+        let next = s
+            .replace(" .", ".")
+            .replace(" ,", ",")
+            .replace(" ;", ";")
+            .replace(" :", ":")
+            .replace(" !", "!")
+            .replace(" ?", "?")
+            .replace(" )", ")")
+            .replace("( ", "(");
+        if next == s {
+            break;
+        }
+        s = next;
+    }
+    let trimmed = s
+        .trim_start_matches(|c: char| {
+            c.is_whitespace() || matches!(c, ',' | ';' | ':' | '-' | '–' | '—' | '/' | '|')
+        })
+        .trim_end_matches(|c: char| {
+            c.is_whitespace() || matches!(c, ',' | ';' | ':' | '-' | '–' | '—' | '/' | '|')
+        });
+    let trimmed = trimmed.strip_prefix(". ").unwrap_or(trimmed).trim();
+    if !trimmed.chars().any(|c| c.is_alphanumeric()) {
+        return String::new();
+    }
+    trimmed.to_owned()
+}
+
+/// Normalized exact-dedup key: lowercased alphanumeric words joined by single space.
+fn normalize_for_dedup(s: &str) -> String {
+    s.trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Lowercased alphanumeric content tokens (`len >= 2`, stopwords removed)
+/// for soft near-duplicate suppression across summary sections (Guard B).
+fn content_tokens(text: &str) -> std::collections::HashSet<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|tok| tok.chars().count() >= 2 && !CONTENT_TOKEN_STOPWORDS.contains(tok))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Deterministic summary body: Overview, then the kind-specific key
 /// points section, then Open items, then Highlights. Empty sections are
-/// omitted so a short recording never renders empty headers. The heading
-/// follows the classifier verdict (Tape Mode slice 1); raw `[MM:SS]`
-/// markers are never prepended here — marker emphasis travels through the
-/// per-chunk "Marked moments:" header, not the summary.
+/// omitted so a short recording never renders empty headers. Applies
+/// Guards A (marker/`Marked moments:` scrub) and B (exact + >=80%
+/// content-token near-duplicate suppression, section caps 8/5/5, leaked
+/// overview label trim). The heading follows the classifier verdict (Tape
+/// Mode slice 1); raw `[MM:SS]` markers never appear here.
 pub fn assemble_meeting_summary(
     kind: TapeKind,
     overview: &str,
@@ -612,33 +916,70 @@ pub fn assemble_meeting_summary(
         TapeKind::Interview => "Key answers",
         TapeKind::General => "Key points",
     };
+
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut kept_token_sets: Vec<std::collections::HashSet<String>> = Vec::new();
+
     let mut out = String::new();
-    let overview = overview.trim();
+    let overview = clean_summary_text(&strip_marked_moments_phrase(strip_leaked_overview_labels(
+        overview,
+    )));
     if !overview.is_empty() {
-        out.push_str(overview);
+        out.push_str(&overview);
     }
-    for (heading, items) in [
-        (key_heading, key_points),
-        ("Open items", open_items),
-        ("Highlights", highlights),
+
+    for (heading, items, cap) in [
+        (key_heading, key_points, MAX_SUMMARY_KEY_POINTS),
+        ("Open items", open_items, MAX_SUMMARY_OPEN_ITEMS),
+        ("Highlights", highlights, MAX_SUMMARY_HIGHLIGHTS),
     ] {
-        if items.is_empty() {
-            continue;
-        }
-        if !out.is_empty() {
-            out.push('\n');
-        }
-        out.push_str(heading);
-        out.push(':');
+        let mut filtered: Vec<String> = Vec::new();
         for item in items {
-            let item = item.trim();
-            if item.is_empty() {
+            let trimmed = item.trim();
+            if trimmed.is_empty() || trimmed.to_lowercase().contains("marked moments:") {
                 continue;
             }
+            let cleaned = clean_summary_text(trimmed);
+            if cleaned.is_empty() {
+                continue;
+            }
+            let normalized = normalize_for_dedup(&cleaned);
+            if normalized.is_empty() || seen.contains(&normalized) {
+                continue;
+            }
+            let tokens = content_tokens(&cleaned);
+            if tokens.len() >= 4
+                && kept_token_sets
+                    .iter()
+                    .any(|prev| tokens.intersection(prev).count() * 5 >= tokens.len() * 4)
+            {
+                continue;
+            }
+            seen.insert(normalized);
+            kept_token_sets.push(tokens);
+            filtered.push(cleaned);
+            if filtered.len() >= cap {
+                break;
+            }
+        }
+
+        if filtered.is_empty() {
+            continue;
+        }
+
+        if !out.is_empty() && !out.ends_with("\n\n") {
+            out.push('\n');
+            out.push('\n');
+        }
+
+        out.push_str(heading);
+        out.push(':');
+        for item in filtered {
             out.push_str("\n- ");
-            out.push_str(item);
+            out.push_str(&item);
         }
     }
+
     out
 }
 
@@ -938,6 +1279,154 @@ pub fn dedupe_task_candidates(
     out
 }
 
+fn strip_due_prefix(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 4
+        && trimmed.is_char_boundary(4)
+        && (trimmed[..4].eq_ignore_ascii_case("due:") || trimmed[..4].eq_ignore_ascii_case("due "))
+    {
+        trimmed[4..].trim()
+    } else {
+        trimmed
+    }
+}
+
+fn is_pure_digits_colon(s: &str) -> bool {
+    !s.is_empty() && s.contains(':') && s.chars().all(|c| c.is_ascii_digit() || c == ':')
+}
+
+fn is_zero_recording_stamp(s: &str) -> bool {
+    if !is_pure_digits_colon(s) {
+        return false;
+    }
+    let parts: Vec<&str> = s.split(':').collect();
+    match parts.as_slice() {
+        [mm, ss] => {
+            !mm.is_empty()
+                && !ss.is_empty()
+                && mm.parse::<u64>().ok() == Some(0)
+                && ss.parse::<u64>().is_ok_and(|sec| sec < 60)
+        }
+        [hh, mm, ss] => {
+            !hh.is_empty()
+                && !mm.is_empty()
+                && !ss.is_empty()
+                && hh.parse::<u64>().ok() == Some(0)
+                && mm.parse::<u64>().ok() == Some(0)
+                && ss.parse::<u64>().is_ok_and(|sec| sec < 60)
+        }
+        _ => false,
+    }
+}
+
+fn contains_standalone_digits_token(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let mut search_start = 0;
+    while let Some(rel) = haystack[search_start..].find(needle) {
+        let start = search_start + rel;
+        let end = start + needle.len();
+        let before_ok = haystack[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_ascii_digit() && c != ':');
+        let after_ok = haystack[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_ascii_digit() && c != ':');
+        if before_ok && after_ok {
+            return true;
+        }
+        search_start = end;
+    }
+    false
+}
+
+fn has_hallucinated_year(due: &str, transcript: &str) -> bool {
+    let bytes = due.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i - start == 4 {
+                let year = &due[start..i];
+                if (year.starts_with("19") || year.starts_with("20")) && !transcript.contains(year)
+                {
+                    return true;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+/// Tape Mode Guard C: deduplicates candidates, strips leading `"due:"` /
+/// `"due "`, drops prose/marker/recording-timestamp/hallucinated-year
+/// `due_text` values to `None`, and caps the list at [`MAX_TAPE_TASKS`].
+pub fn sanitize_tape_tasks(
+    candidates: &[ExtractedTaskCandidate],
+    transcript: &str,
+    marker_timestamps_ms: &[u64],
+) -> Vec<ExtractedTaskCandidate> {
+    let mut out = dedupe_task_candidates(candidates);
+    let stripped_transcript = strip_inline_timestamps(transcript);
+    let mut marker_stamps: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for &ms in marker_timestamps_ms {
+        let formatted = format_timestamp_ms(ms);
+        let inner = formatted
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            .unwrap_or(&formatted)
+            .to_owned();
+        marker_stamps.insert(formatted);
+        marker_stamps.insert(inner);
+    }
+
+    for task in &mut out {
+        task.due_text = task.due_text.as_deref().and_then(|raw| {
+            let due = strip_due_prefix(raw);
+            if due.is_empty() || due.chars().count() > 60 || due.split_whitespace().count() > 8 {
+                return None;
+            }
+            let is_bracketed = due.starts_with('[') && due.ends_with(']');
+            let unbracketed = if is_bracketed {
+                due[1..due.len() - 1].trim()
+            } else {
+                due
+            };
+            if is_bracketed && parse_timestamp_ms(unbracketed).is_some() {
+                return None;
+            }
+            if marker_stamps.contains(due) || marker_stamps.contains(unbracketed) {
+                return None;
+            }
+            if is_pure_digits_colon(unbracketed)
+                && parse_timestamp_ms(unbracketed)
+                    .is_some_and(|ms| marker_timestamps_ms.contains(&ms))
+            {
+                return None;
+            }
+            if is_zero_recording_stamp(unbracketed)
+                && !contains_standalone_digits_token(&stripped_transcript, unbracketed)
+            {
+                return None;
+            }
+            if has_hallucinated_year(due, transcript) {
+                return None;
+            }
+            Some(due.to_owned())
+        });
+    }
+    out.truncate(MAX_TAPE_TASKS);
+    out
+}
+
 /// Merges the per-chunk Map notes into one Reduce input: every chunk's
 /// summary, decisions, open items, and tasks in chunk order, deduplicated
 /// on the normalized line so repeated seams do not triple-list.
@@ -1029,7 +1518,31 @@ mod tests {
     }
 
     #[test]
-    fn transcript_blocks_stamp_every_sixty_seconds_and_after_silence() {
+    fn stitch_dedupes_exact_seam_regression() {
+        // Real recording seam: "It might be good if we did something like" repeated.
+        assert_eq!(
+            strip_overlap_prefix(
+                "It might be good if we did something like this.",
+                "It might be good if we did something like a pancake breakfast to encourage them to come."
+            ),
+            "a pancake breakfast to encourage them to come."
+        );
+    }
+
+    #[test]
+    fn stitch_dedupes_exact_seam_regression_2() {
+        // Real recording seam: "It's a lot to deal with for" repeated.
+        assert_eq!(
+            strip_overlap_prefix(
+                "It's a lot to deal with for him.",
+                "It's a lot to deal with for middle schooler."
+            ),
+            "middle schooler."
+        );
+    }
+
+    #[test]
+    fn transcript_blocks_stamp_every_fifty_seconds_and_after_silence() {
         let blocks = vec![
             TranscriptBlock {
                 start_ms: 0,
@@ -1042,8 +1555,8 @@ mod tests {
                 after_silence: false,
             },
             TranscriptBlock {
-                start_ms: 62_000,
-                text: "past a minute".to_owned(),
+                start_ms: 52_000,
+                text: "past fifty seconds".to_owned(),
                 after_silence: false,
             },
             TranscriptBlock {
@@ -1052,11 +1565,11 @@ mod tests {
                 after_silence: true,
             },
         ];
-        // 28 s is inside the 60 s window (no stamp); 62 s and the silent
+        // 28 s is inside the 50 s window (no stamp); 52 s and the silent
         // gap jump both stamp.
         assert_eq!(
             format_chunked_transcript(&blocks),
-            "[00:00] opening\nstill talking\n[01:02] past a minute\n[1:23:20] after a long silent gap"
+            "[00:00] opening\nstill talking\n[00:52] past fifty seconds\n[1:23:20] after a long silent gap"
         );
         // Empty blocks never contribute a line.
         assert_eq!(
@@ -1117,7 +1630,7 @@ mod tests {
         ];
         assert_eq!(
             format_chunked_transcript(&blocks),
-            "[00:00] ship the release notes today\nand Kaiya reviews it"
+            "[00:00] ship the release notes today\n[00:56] and Kaiya reviews it"
         );
     }
 
@@ -1187,6 +1700,66 @@ mod tests {
         )
         .expect("legacy alias parse");
         assert_eq!(legacy.key_points, vec!["Ship Friday".to_owned()]);
+    }
+
+    #[test]
+    fn map_notes_tolerate_bare_strings_and_objects() {
+        // Bare string in open_items
+        let notes = parse_meeting_map_notes(
+            r#"{"summary":"Test","key_points":[],"open_items":"Review budget","tasks":[]}"#,
+        )
+        .expect("bare string parse");
+        assert_eq!(notes.open_items, vec!["Review budget".to_owned()]);
+
+        // Object items in key_points
+        let notes = parse_meeting_map_notes(
+            r#"{"summary":"Test","key_points":[{"text":"Ship API"},{"point":"Update docs"}],"open_items":[],"tasks":[]}"#
+        )
+        .expect("object items parse");
+        assert_eq!(notes.key_points.len(), 2);
+        assert_eq!(notes.key_points[0], "Ship API");
+        assert_eq!(notes.key_points[1], "Update docs");
+
+        // Trailing commas
+        let notes = parse_meeting_map_notes(
+            r#"{"summary":"Test","key_points":["A","B",],"open_items":[],"tasks":[]}"#,
+        )
+        .expect("trailing comma parse");
+        assert_eq!(notes.key_points, vec!["A".to_owned(), "B".to_owned()]);
+
+        // Null and empty values
+        let notes = parse_meeting_map_notes(
+            r#"{"summary":null,"key_points":null,"open_items":[],"tasks":[]}"#,
+        )
+        .expect("null values parse");
+        assert_eq!(notes.summary, "");
+        assert!(notes.key_points.is_empty());
+    }
+
+    #[test]
+    fn reduce_notes_tolerate_objects_and_bare_strings() {
+        // Object items in highlights
+        let notes = parse_meeting_reduce_notes(
+            r#"{"title":"Standup","overview":"Sync","key_points":[],"highlights":[{"summary":"Budget approved"},{"item":"API shipped"}],"open_items":[],"tags":[],"tasks":[]}"#
+        )
+        .expect("object highlights parse");
+        assert_eq!(notes.highlights.len(), 2);
+        assert_eq!(notes.highlights[0], "Budget approved");
+        assert_eq!(notes.highlights[1], "API shipped");
+
+        // Bare string in tags
+        let notes = parse_meeting_reduce_notes(
+            r#"{"title":"Standup","overview":"Sync","key_points":[],"highlights":[],"open_items":[],"tags":"urgent","tasks":[]}"#
+        )
+        .expect("bare string tags parse");
+        assert_eq!(notes.tags, vec!["urgent".to_owned()]);
+
+        // Drop "none" and "n/a" case-insensitive
+        let notes = parse_meeting_reduce_notes(
+            r#"{"title":"Standup","overview":"Sync","key_points":[],"highlights":[],"open_items":[],"tags":["None","N/A","valid"],"tasks":[]}"#
+        )
+        .expect("none/na filter parse");
+        assert_eq!(notes.tags, vec!["valid".to_owned()]);
     }
 
     #[test]
@@ -1272,7 +1845,7 @@ mod tests {
                 &[],
                 &[]
             ),
-            "Overview.\nKey decisions:\n- Ship Friday"
+            "Overview.\n\nKey decisions:\n- Ship Friday"
         );
         assert_eq!(
             assemble_meeting_summary(
@@ -1322,6 +1895,171 @@ mod tests {
             ),
             "Highlights:\n- budget approved"
         );
+    }
+
+    #[test]
+    fn summary_cross_section_dedup() {
+        // Bullet appears in both key_points and open_items: second is dropped
+        assert_eq!(
+            assemble_meeting_summary(
+                TapeKind::Meeting,
+                "",
+                &["Ship API".to_owned()],
+                &["Ship API".to_owned()],
+                &[]
+            ),
+            "Key decisions:\n- Ship API"
+        );
+
+        // Bullet appears in all three sections: only first survives
+        assert_eq!(
+            assemble_meeting_summary(
+                TapeKind::Meeting,
+                "",
+                &["Update docs".to_owned()],
+                &["update docs".to_owned()],
+                &["UPDATE DOCS".to_owned()]
+            ),
+            "Key decisions:\n- Update docs"
+        );
+
+        // Section entirely deduped away: header omitted
+        assert_eq!(
+            assemble_meeting_summary(
+                TapeKind::Meeting,
+                "Overview.",
+                &["Budget approved".to_owned()],
+                &["Budget approved".to_owned()],
+                &[]
+            ),
+            "Overview.\n\nKey decisions:\n- Budget approved"
+        );
+    }
+
+    #[test]
+    fn summary_scrubs_marked_moments_and_inline_timestamps() {
+        let out = assemble_meeting_summary(
+            TapeKind::Meeting,
+            "Marked moments: [00:18], [00:54]. Budget passed ([00:50]).",
+            &[
+                "Marked moments: [00:18], [00:54]".to_owned(),
+                "Ship API [00:50]".to_owned(),
+                "[00:18], [00:54]".to_owned(),
+            ],
+            &["Check rollout [1:02:03]".to_owned()],
+            &[],
+        );
+        assert_eq!(
+            out,
+            "Budget passed.\n\nKey decisions:\n- Ship API\n\nOpen items:\n- Check rollout"
+        );
+        assert!(!out.to_lowercase().contains("marked moments:"));
+        assert!(!out.contains("[00:18]") && !out.contains("[00:50]") && !out.contains("[1:02:03]"));
+    }
+
+    #[test]
+    fn summary_suppresses_near_duplicate_bullets_across_sections() {
+        let mut many_kp: Vec<String> =
+            vec!["Finalize budget allocation with finance team".to_owned()];
+        many_kp.extend((1..=9).map(|i| format!("Unique decision alpha{i} beta{i} gamma{i}")));
+        let open = vec![
+            "Finalize the budget allocation with finance team".to_owned(),
+            "Confirm warehouse lease renewal terms".to_owned(),
+            "Open item delta1".to_owned(),
+            "Open item delta2".to_owned(),
+            "Open item delta3".to_owned(),
+            "Open item delta4".to_owned(),
+            "Open item delta5".to_owned(),
+        ];
+        let highlights = vec![
+            "Finalize budget allocation with the finance team".to_owned(),
+            "Highlight epsilon1".to_owned(),
+            "Highlight epsilon2".to_owned(),
+            "Highlight epsilon3".to_owned(),
+            "Highlight epsilon4".to_owned(),
+            "Highlight epsilon5".to_owned(),
+            "Highlight epsilon6".to_owned(),
+        ];
+        let out = assemble_meeting_summary(TapeKind::Meeting, "", &many_kp, &open, &highlights);
+        assert!(out.contains("Confirm warehouse lease renewal terms"));
+        assert!(!out.contains("Finalize the budget allocation"));
+        assert!(!out.contains("Finalize budget allocation with the finance team"));
+        let section_counts: Vec<usize> = out
+            .split("\n\n")
+            .map(|block| block.lines().skip(1).count())
+            .collect();
+        assert_eq!(section_counts, vec![8, 5, 5]);
+    }
+
+    #[test]
+    fn summary_strips_leaked_overview_field_labels() {
+        let out = assemble_meeting_summary(
+            TapeKind::General,
+            "Short summary of the call. Tags: phone, lease Tasks: call back",
+            &["Replace kitchen faucet".to_owned()],
+            &[],
+            &[],
+        );
+        assert_eq!(
+            out,
+            "Short summary of the call.\n\nKey points:\n- Replace kitchen faucet"
+        );
+    }
+
+    #[test]
+    fn sanitize_tape_tasks_drops_marker_stamps_prose_and_hallucinated_years() {
+        let transcript = "[00:44] Let us ship the update on 2027-02-06.";
+        let candidates = vec![
+            ExtractedTaskCandidate {
+                title: "Task 1".to_owned(),
+                due_text: Some("00:15".to_owned()),
+            },
+            ExtractedTaskCandidate {
+                title: "Task 2".to_owned(),
+                due_text: Some("[00:44]".to_owned()),
+            },
+            ExtractedTaskCandidate {
+                title: "Task 3".to_owned(),
+                due_text: Some("Due: 2024-01-15".to_owned()),
+            },
+            ExtractedTaskCandidate {
+                title: "Task 4".to_owned(),
+                due_text: Some(
+                    "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"
+                        .to_owned(),
+                ),
+            },
+            ExtractedTaskCandidate {
+                title: "Task 5".to_owned(),
+                due_text: Some("Due: Friday".to_owned()),
+            },
+            ExtractedTaskCandidate {
+                title: "Task 6".to_owned(),
+                due_text: Some("2027-02-06".to_owned()),
+            },
+            ExtractedTaskCandidate {
+                title: "Task 7".to_owned(),
+                due_text: Some("00:44".to_owned()),
+            },
+            ExtractedTaskCandidate {
+                title: "Task 8".to_owned(),
+                due_text: Some("1:20".to_owned()),
+            },
+            ExtractedTaskCandidate {
+                title: "Task 9".to_owned(),
+                due_text: Some("tomorrow".to_owned()),
+            },
+        ];
+        let out = sanitize_tape_tasks(&candidates, transcript, &[44_000, 80_000]);
+        assert_eq!(out.len(), MAX_TAPE_TASKS);
+        assert_eq!(out[0].due_text, None, "00:15 dropped");
+        assert_eq!(out[1].due_text, None, "[00:44] dropped");
+        assert_eq!(out[2].due_text, None, "hallucinated 2024 dropped");
+        assert_eq!(out[3].due_text, None, "15-word prose dropped");
+        assert_eq!(out[4].due_text.as_deref(), Some("Friday"));
+        assert_eq!(out[5].due_text.as_deref(), Some("2027-02-06"));
+        assert_eq!(out[6].due_text, None, "marker 00:44 dropped");
+        assert_eq!(out[7].due_text, None, "marker 1:20 dropped");
     }
 
     #[test]

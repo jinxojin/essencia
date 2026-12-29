@@ -64,6 +64,7 @@ import uniffi.essencia_mobile.ProcessCaptureRequestFfi
 import uniffi.essencia_mobile.TransportHandle
 import uniffi.essencia_mobile.cancelProcessingEngine
 import uniffi.essencia_mobile.currentProcessingProgress
+import uniffi.essencia_mobile.lastDebugRunTelemetry
 import uniffi.essencia_mobile.setPrefixCacheDir
 import uniffi.essencia_mobile.unloadEmbeddingEngine
 import java.util.concurrent.atomic.AtomicReference
@@ -861,10 +862,14 @@ class CaptureProcessor(
                 val liteRtError = if (useLiteRt) LiteRtDriverHolder.lastError() else null
                 if (!cancelledLate) {
                     if (useLiteRt && (outcome.aiStatus == "fallback" || liteRtError != null)) {
+                        val detail = liteRtError ?: run {
+                            val telemetry = runCatching { lastDebugRunTelemetry() }.getOrNull()
+                            telemetry?.reduceError?.let { reduceErr ->
+                                "reduce $reduceErr (kind=${telemetry.tapeKind ?: "none"}, attempts=${telemetry.stage2Attempts ?: 0})"
+                            } ?: "pipeline reported \"${outcome.aiStatus}\""
+                        }
                         engineFallbackNotice =
-                            "LiteRT-LM fell back: " +
-                                (liteRtError ?: "pipeline reported \"${outcome.aiStatus}\"") +
-                                ". Switch back to llama.cpp (Stable), or " +
+                            "LiteRT-LM fell back: $detail. Switch back to llama.cpp (Stable), or " +
                                 "re-download the experimental model."
                     } else if (useCustomEndpoint && outcome.aiStatus == "fallback") {
                         engineFallbackNotice =

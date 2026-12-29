@@ -185,9 +185,25 @@ internal class AndroidLiteRtSession(
         val conversation = newConversation(systemPrompt, maxTokens, temperature)
         try {
             val reply = conversation.sendMessage(Message.user(userContents))
-            return reply.contents.contents
+            val text = reply.contents.contents
                 .mapNotNull { content -> (content as? Content.Text)?.text }
                 .joinToString("")
+            
+            // Check for empty/blank reply and log finishReason metadata.
+            if (text.isBlank()) {
+                Log.w(LITERT_LOG_TAG, "empty reply finishReason=${reply.finishReason}")
+                throw IllegalStateException("empty reply (finishReason=${reply.finishReason})")
+            }
+            
+            val finish = reply.finishReason?.trim()?.lowercase()
+            if (finish != null && finish != "stop") {
+                Log.w(
+                    LITERT_LOG_TAG,
+                    "non-stop finishReason=${reply.finishReason} maxOutputToken=$maxTokens chars=${text.length}",
+                )
+            }
+            
+            return text
         } finally {
             closeQuietly(conversation)
         }
