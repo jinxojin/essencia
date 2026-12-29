@@ -387,11 +387,17 @@ Tape Mode slice 3 rebrands the user-facing copy to **Tape**; the
   session without opening the Library: `capture/MeetingTileService.kt`
   (Quick Settings tile — mirrors active/paused state, tap opens the
   sheet and autostarts only when no session runs),
-  `widget/MeetingWidget.kt` (2x2 homescreen widget — idle Start
-  pill, and an idle header tap starts recording directly; live Signal
-  Red dot + Chronometer + marker count + Add marker / Pause / Stop pills
-  while active, with a live header tap reopening the sheet; every color
-  is a resource, ADR-0097; Stop drives `ACTION_STOP_AND_SAVE`), the Essential Key `meeting`
+  `widget/MeetingWidget.kt` (2x2 homescreen widget on a 16dp grid — idle
+  TAPE dot title, centered 72x32 pack-aware twin-reel emblem, and RECORD
+  dot pill, with an idle header tap starting a session directly;
+  persistent `widget_status_dot` tinted Signal Red live or `widget_muted`
+  paused + 24sp Doto timer readout + combined status/marker dot strip +
+  centered 52x24 active twin-reel emblem + Add marker / Pause / Stop
+  glyph pills while active, with the add-marker icon tinted muted when
+  paused on an already-marked second and a live header tap reopening the
+  sheet; every color and glyph is a resource and the timer re-renders
+  through a screen-gated 1 Hz partial tick, ADR-0097; Stop drives
+  `ACTION_STOP_AND_SAVE`), the Essential Key `meeting`
   gesture (`CaptureAccessibles.ACTION_MEETING` — label reads "Start
   tape"; drops a pure-timestamp marker when a session runs, else
   launches with `EXTRA_MEETING_AUTOSTART`), and the long-press `meeting`
