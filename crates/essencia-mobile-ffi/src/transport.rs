@@ -716,6 +716,11 @@ impl TransportHandle {
             enable_reasoning: engine_config.enable_reasoning,
             is_meeting,
             context_window_tokens: engine_config.n_ctx,
+            // Transcript-fed runs (debug harness tape bench): a
+            // transcript already stored on the capture rides straight
+            // into the pipeline and skips the speech backend. Fresh
+            // captures carry `None` and transcribe normally.
+            existing_transcript: capture.transcript.clone(),
         };
         let _progress_guard = crate::inference::ProcessingProgressGuard;
         let mut observer = ShellObserver {

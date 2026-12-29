@@ -216,6 +216,13 @@ pub struct CapturePipelineInput {
     /// Engine context window in tokens, used to size Map chunks
     /// (`0` = engine default, treated as the smallest supported window).
     pub context_window_tokens: u32,
+    /// Transcript already stored on the capture (the debug harness seeds
+    /// it from a committed `.txt` fixture through `enrich_capture_ai`,
+    /// and a re-process of a processed voice note reuses the stored
+    /// text). A trimmed non-blank value is reused as the run's
+    /// transcript and the speech backend is never called for it;
+    /// `None`/blank keeps the normal audio path.
+    pub existing_transcript: Option<String>,
 }
 
 /// Live progress of one pipeline run, polled by the shell while a long
@@ -474,6 +481,16 @@ pub fn process_capture_with_hooks(
     // return so a discarded image still reports its gate verdict.
     // stage2_attempts starts at 0 (no Stage 2 call yet); a completed
     // Stage 2 pass overwrites it via record_stage2_attempts().
+    // Transcript-fed run (debug harness tape bench + re-process of a
+    // processed voice note): a stored transcript seeds the capture
+    // before processing, so the speech backend never runs for it and
+    // the OCR hint has nothing to seed.
+    let seeded_transcript = input
+        .existing_transcript
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
     record_pipeline_telemetry(PipelineTelemetry {
         screen_type: vision_gate
             .as_ref()
@@ -485,21 +502,26 @@ pub fn process_capture_with_hooks(
             .as_ref()
             .map(|gate| gate.ocr_text.chars().count() as u32),
         // Honest seeding: the OCR hint only reaches whisper when this
-        // capture actually carries audio to transcribe.
-        ocr_seeded_whisper: input.audio_path.is_some() && whisper_hint.is_some(),
+        // capture actually transcribes audio — never when the stored
+        // transcript short-circuits the speech backend.
+        ocr_seeded_whisper: seeded_transcript.is_none()
+            && input.audio_path.is_some()
+            && whisper_hint.is_some(),
         stage2_attempts: 0,
     });
     observer.on_progress("transcribe", 0, 1);
-    let transcript = input
-        .audio_path
-        .as_deref()
-        .and_then(|path| {
-            backend
-                .transcribe_with_hooks(path, whisper_hint.as_deref(), observer)
-                .ok()
-        })
-        .map(|text| text.trim().to_owned())
-        .filter(|text| !text.is_empty());
+    let transcript = seeded_transcript.or_else(|| {
+        input
+            .audio_path
+            .as_deref()
+            .and_then(|path| {
+                backend
+                    .transcribe_with_hooks(path, whisper_hint.as_deref(), observer)
+                    .ok()
+            })
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty())
+    });
     observer.on_progress("transcribe", 1, 1);
     let utterance = utterance_text(&input.text, transcript.as_deref());
 
@@ -649,7 +671,11 @@ fn run_meeting_stage(
         system_prompt: system_prompt.to_owned(),
         user_text: user_text.to_owned(),
         image_path: None,
-        extended: false,
+        // Extended on: the tape stages run grammar-enforced JSON
+        // (schema_for_request attaches the stage schema on extended +
+        // enforce_grammar + reasoning-off), so a malformed reply can
+        // never cost a whole chunk's worth of decode.
+        extended: true,
         temperature,
         enable_reasoning,
         // Grammar on: a meeting runs many of these and a malformed JSON
@@ -676,7 +702,10 @@ fn run_tape_classify(backend: &mut dyn InferenceBackend, transcript: &str) -> Ta
             system_prompt: TAPE_CLASSIFY_PROMPT.to_owned(),
             user_text: classifier_transcript_excerpt(transcript),
             image_path: None,
-            extended: false,
+            // Extended on: the classifier grammar (the four-word `kind`
+            // enum) attaches via schema_for_request on extended +
+            // enforce_grammar + reasoning-off.
+            extended: true,
             temperature: 0.0,
             enable_reasoning: false,
             enforce_grammar: true,
@@ -760,7 +789,11 @@ fn run_meeting_map_reduce(
                 &tape_map_prompt(kind),
                 &chunk_input,
                 temperature,
-                input.enable_reasoning,
+                // Reasoning forced off on every tape stage (see the note at
+                // the Reduce call): a Reasoning-mode toggle must never drop
+                // the grammar that keeps one malformed chunk from costing a
+                // whole chunk's decode.
+                false,
                 Some(MEETING_MAP_MAX_TOKENS),
             );
             notes.push(match reply {
@@ -789,12 +822,19 @@ fn run_meeting_map_reduce(
         merged.overview.clone()
     };
     let user_text = meeting_reduce_user_text(&reduce_source, &merged);
+    // Reasoning forced off on every tape stage (Map, Reduce, Reduce retry),
+    // unlike the single-pass ladder which honours `input.enable_reasoning`:
+    // `schema_for_request` attaches the JSON grammar only on
+    // `enforce_grammar + extended + reasoning-off`, so honouring the user's
+    // Reasoning-mode toggle here would silently drop the grammar and let one
+    // malformed reply sink a Reduce (its parse failure sinks the whole run).
+    // Matches Desktop `llm.rs`, which sets `enable_thinking = false` for tape.
     let raw = run_meeting_stage(
         backend,
         &tape_reduce_prompt(kind),
         &user_text,
         temperature,
-        input.enable_reasoning,
+        false,
         Some(MEETING_REDUCE_MAX_TOKENS),
     )
     .ok()?;
@@ -808,7 +848,7 @@ fn run_meeting_map_reduce(
             &tape_reduce_prompt(kind),
             &user_text,
             temperature,
-            input.enable_reasoning,
+            false,
             Some(MEETING_REDUCE_MAX_TOKENS),
         )
         .and_then(|raw| parse_meeting_reduce_notes(&raw));
@@ -901,30 +941,38 @@ fn meeting_reduce_user_text(source: &str, merged: &MeetingReduceNotes) -> String
 /// Honest Meeting/Tape Mode result when Map-Reduce was cancelled or
 /// produced nothing usable: the full transcript and the user's markers
 /// are kept, and the canonical `tape` tag is applied. Never fabricated
-/// model output. The title derives from the user's first marker when
-/// present, else the first transcript sentence — a transcript-backed
-/// fallback is never titled the empty-utterance voice label.
+/// model output. The title derives from the first transcript sentence,
+/// else the first non-marker plain line of the body, else the honest
+/// `"Tape"` label — never a bare `[MM:SS]` marker.
 fn meeting_fallback(
     input: &CapturePipelineInput,
     transcript: Option<String>,
     now: NaiveDateTime,
 ) -> CapturePipelineOutput {
-    let markers = user_body_markers(&input.text);
-    let utterance = markers.first().map_or_else(
-        || {
-            transcript
-                .as_deref()
-                .map(first_transcript_sentence)
-                .unwrap_or_default()
-        },
-        String::clone,
-    );
+    let utterance = transcript
+        .as_deref()
+        .map(first_transcript_sentence)
+        .filter(|sentence| !sentence.is_empty())
+        .or_else(|| first_plain_body_line(&input.text))
+        .unwrap_or_else(|| "Tape".to_owned());
     let mut out = fallback_output(input, &utterance, transcript, now, CaptureMode::VoiceOnly);
     // Markers only: the fallback never pastes the transcript over the
     // user's body either — it travels in `transcript`.
     out.body = input.text.trim().to_owned();
     out.tags = vec![TAPE_TAG.to_owned()];
     out
+}
+
+/// First non-marker plain line of the user body: the fallback title's
+/// second source, after the transcript sentence. Marker lines (the
+/// `[MM:SS]` stamps [`user_body_markers`] finds) never qualify — a
+/// bare stamp is never a title.
+fn first_plain_body_line(body: &str) -> Option<String> {
+    let markers = user_body_markers(body);
+    body.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !markers.iter().any(|marker| marker == *line))
+        .map(str::to_owned)
 }
 
 /// First sentence of a transcript (up to the first terminator), so the

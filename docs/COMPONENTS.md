@@ -326,23 +326,39 @@ Tape Mode slice 3 rebrands the user-facing copy to **Tape**; the
 `meeting` spelling read-compatible everywhere (§9.1).
 
 - **`MeetingRecorderSheet` (`capture/MeetingRecorderSheet.kt`)** —
-  bottom sheet for a tape recording: one header row carrying the
-  recording/paused status (the dot stays visible while paused, muted —
-  Signal Red only while actively recording), the dead-center inline
-  level-meter boxes (two equal weighted side blocks keep the meter from
-  shifting on state changes), and the right-aligned live
-  `MM:SS`/`H:MM:SS` timer (2026-12-28 on-device handout — no sheet
-  title, no gray telemetry card), Pause/Resume, Add marker, the pure
-  `[MM:SS]` marker list (Tape Mode slice 3 — no inline relabel editor;
-  a marker's timestamp is its whole record), Save as the sheet's
-  single Execute. Discard is a Ghost confirm whose destructive button
-  arms after a 3-second count. Entries that ask for a fresh session
-  autostart it the moment the sheet opens (2026-12-28 on-device
-  handout — the idle "Start recording" state is retired; a denied mic
-  grant surfaces the startError banner). Recording state lives in
-  `MeetingRecorderService` (user-started foreground mic service,
-  `exported=false`, partial wake lock only while actively recording);
-  the sheet polls elapsed, paused, markers, and AI stage progress.
+  bottom sheet for a tape recording: a single-line header ("Tape" +
+  live state — Signal Red dot + "Recording" only while actively
+  recording, muted dot + "Paused" while paused), the `EssenciaTapeDeck`
+  telemetry card, the always-visible MARKERS card (count + slot-0
+  `[ + ]` add pill + read-only mono `MM:SS` pills in a wrapping
+  FlowRow; the middle Pause/Add-marker row and the boxed marker list
+  are retired), Save as
+  the sheet's Execute while a session runs. Discard is a Ghost confirm
+  whose destructive button arms after a 3-second count. Entries that
+  ask for a fresh session autostart it the moment the sheet opens
+  (2026-12-28 on-device handout); the idle sheet keeps a full-width
+  "Start recording" Execute as the retry path after a denied grant or
+  an ended session — a denial re-arms the permission launcher, never a
+  dead end (one Execute per state; the two never show together).
+  Recording state lives in `MeetingRecorderService` (user-started
+  foreground mic service, `exported=false`, partial wake lock only
+  while actively recording); the sheet collects the service's
+  `sessionVersion` StateFlow for zero-lag state/marker reads and polls
+  elapsed + AI stage progress on a 250ms tick.
+- **`EssenciaTapeDeck` (`capture/EssenciaTapeDeck.kt`)** — pure Compose
+  Canvas deck readout: pack-aware twin 48dp reels (Minimal Ring — outer
+  ring + one radial stripe + center dot — for Classic; a 14+3+1 Dot
+  Matrix for Dot Matrix) spinning at 26 RPM supply / 1.12x take-up with
+  180ms spin-up and 250ms coast-to-stop inertia, a top-anchored
+  [Play/Pause] (EssenciaIcons-routed) + tabular-mono `MM:SS` transport,
+  the 12-square `RecordingLevelMeter` directly below, and an Essential
+  Yellow cue bridge across the reel inner edges plus yellow glow
+  overlays on both reels, pulsing on every new marker through a
+  decoupled `MarkerGlowEnvelope` (50ms easeOutCubic attack, 750ms exit
+  with a slower width decay); an in-sheet `+` tap fires the pulse on
+  the tap frame via `pulseTrigger` (the markerCount catch-up dedupes,
+  external drops still pulse); reduced motion keeps the reels at rest
+  and pulses opacity only.
 - **`StreamingWavWriter` (`capture/StreamingWavWriter.kt`)** —
   crash-safe WAV writer behind the service: streams PCM to disk with a
   5 s header-size flush, so a killed process leaves a recoverable draft
@@ -372,9 +388,10 @@ Tape Mode slice 3 rebrands the user-facing copy to **Tape**; the
   (Quick Settings tile — mirrors active/paused state, tap opens the
   sheet and autostarts only when no session runs),
   `widget/MeetingWidget.kt` (2x2 homescreen widget — idle Start
-  pill; live Signal Red dot + Chronometer + marker count + Add marker /
-  Pause / Stop pills while active; every color is a resource, ADR-0097;
-  Stop drives `ACTION_STOP_AND_SAVE`), the Essential Key `meeting`
+  pill, and an idle header tap starts recording directly; live Signal
+  Red dot + Chronometer + marker count + Add marker / Pause / Stop pills
+  while active, with a live header tap reopening the sheet; every color
+  is a resource, ADR-0097; Stop drives `ACTION_STOP_AND_SAVE`), the Essential Key `meeting`
   gesture (`CaptureAccessibles.ACTION_MEETING` — label reads "Start
   tape"; drops a pure-timestamp marker when a session runs, else
   launches with `EXTRA_MEETING_AUTOSTART`), and the long-press `meeting`
@@ -417,5 +434,7 @@ Tape Mode slice 3 rebrands the user-facing copy to **Tape**; the
   (canonical `tape` or legacy `meeting`, case-insensitive —
   `inspectorShowsMarkers`) with parsed marker lines and locally
   playable audio; a tap seeks the voice player through the `seekRequest`
-  nonce. The stage line maps the slice-1 `classify` stage to
+  nonce — a pre-prepare tap queues in the playback controller and
+  applies once on prepare. The stage line maps the slice-1 `classify`
+  stage to
   "Classifying" (`inspectorStageLine`).

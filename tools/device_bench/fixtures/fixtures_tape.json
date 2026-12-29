@@ -1,0 +1,73 @@
+{
+  "comment": "Tape suite (transcript-fed): one case per TapeKind Map-Reduce path (Meeting, Lecture, Interview, General — the classifier is fail-open, so General doubles as the unknown-label verdict). Each case forwards a committed `.txt` transcript from `fixtures/transcripts/` through the `transcript` extra: the harness seeds it onto the capture with the existing `enrichCaptureAi` export, so the pipeline reuses it and Whisper never runs. Every case carries the canonical `tape` tag and bare `[MM:SS]` body markers (pure timestamps, no text labels): the markers must survive in the body (ADR-0111 invariant 1), never leak into the summary, and the legacy `meeting` spelling must be normalized away. Each case also asserts its TapeKind summary heading (Key decisions / Key concepts / Key answers / Key points). The meeting transcript exceeds the 4k-context single-chunk Map budget, so its Map and Reduce stages both execute.",
+  "cases": [
+    {
+      "id": "tape_meeting",
+      "transcript": "tape_meeting.txt",
+      "tags": "tape",
+      "markers": "00:14, 02:15, 04:30",
+      "timeout_s": 300,
+      "expect": {
+        "expect_discarded": false,
+        "expect_transcript_nonempty": true,
+        "expect_tags_include": ["tape"],
+        "expect_tags_exclude": ["meeting"],
+        "expect_summary_contains": ["Key decisions:"],
+        "expect_summary_not_contains": ["[00:14]", "[02:15]", "[04:30]"],
+        "expect_body_contains": ["[00:14]", "[02:15]", "[04:30]"],
+        "expect_tasks_max": 8
+      }
+    },
+    {
+      "id": "tape_lecture",
+      "transcript": "tape_lecture.txt",
+      "tags": "tape",
+      "markers": "00:18, 00:54",
+      "timeout_s": 300,
+      "expect": {
+        "expect_discarded": false,
+        "expect_transcript_nonempty": true,
+        "expect_tags_include": ["tape"],
+        "expect_tags_exclude": ["meeting"],
+        "expect_summary_contains": ["Key concepts:"],
+        "expect_summary_not_contains": ["[00:18]", "[00:54]"],
+        "expect_body_contains": ["[00:18]", "[00:54]"],
+        "expect_tasks_max": 8
+      }
+    },
+    {
+      "id": "tape_interview",
+      "transcript": "tape_interview.txt",
+      "tags": "tape",
+      "markers": "00:26, 01:08",
+      "timeout_s": 300,
+      "expect": {
+        "expect_discarded": false,
+        "expect_transcript_nonempty": true,
+        "expect_tags_include": ["tape"],
+        "expect_tags_exclude": ["meeting"],
+        "expect_summary_contains": ["Key answers:"],
+        "expect_summary_not_contains": ["[00:26]", "[01:08]"],
+        "expect_body_contains": ["[00:26]", "[01:08]"],
+        "expect_tasks_max": 8
+      }
+    },
+    {
+      "id": "tape_general",
+      "transcript": "tape_general.txt",
+      "tags": "tape",
+      "markers": "00:15, 00:33",
+      "timeout_s": 300,
+      "expect": {
+        "expect_discarded": false,
+        "expect_transcript_nonempty": true,
+        "expect_tags_include": ["tape"],
+        "expect_tags_exclude": ["meeting"],
+        "expect_summary_contains": ["Key points:"],
+        "expect_summary_not_contains": ["[00:15]", "[00:33]"],
+        "expect_body_contains": ["[00:15]", "[00:33]"],
+        "expect_tasks_max": 8
+      }
+    }
+  ]
+}

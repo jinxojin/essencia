@@ -22,6 +22,7 @@ fn input(text: &str) -> CapturePipelineInput {
         enable_reasoning: false,
         is_meeting: false,
         context_window_tokens: 0,
+        existing_transcript: None,
     }
 }
 
@@ -1360,6 +1361,55 @@ fn meeting_fallback_titles_from_transcript_when_no_markers() {
 }
 
 #[test]
+fn meeting_fallback_titles_from_transcript_over_bare_markers() {
+    // A fallback Tape with bare `[MM:SS]` markers and a transcript: the
+    // title derives from the first transcript sentence — a bare stamp
+    // line is never the title.
+    let mut backend = FakeBackend::new(vec![]);
+    backend.transcript = Some("The roadmap was approved. Follow-ups remain.".to_owned());
+    let mut observer = RecordingObserver::new().cancelling(0);
+    let out = process_capture_with_hooks(
+        &meeting_input("[00:14]\n[00:46]"),
+        &mut backend,
+        fixed_now(),
+        &mut observer,
+    );
+    assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+    assert_eq!(out.title, "The roadmap was approved");
+    assert_eq!(out.summary, out.title);
+    assert_eq!(out.body, "[00:14]\n[00:46]");
+    assert_eq!(out.tags, vec!["tape".to_owned()]);
+}
+
+#[test]
+fn meeting_fallback_title_uses_plain_line_then_honest_label() {
+    // No transcript: the first non-marker plain line titles the tape;
+    // markers-only input falls to the honest "Tape" label.
+    let mut backend = FakeBackend::new(vec![]);
+    let mut observer = RecordingObserver::new().cancelling(0);
+    let plain = process_capture_with_hooks(
+        &meeting_input("[00:14]\nShip the beta draft"),
+        &mut backend,
+        fixed_now(),
+        &mut observer,
+    );
+    assert_eq!(plain.ai_status, AI_STATUS_FALLBACK);
+    assert_eq!(plain.title, "Ship the beta draft");
+
+    let mut bare_backend = FakeBackend::new(vec![]);
+    let mut bare_observer = RecordingObserver::new().cancelling(0);
+    let bare = process_capture_with_hooks(
+        &meeting_input("[00:14]\n[00:46]"),
+        &mut bare_backend,
+        fixed_now(),
+        &mut bare_observer,
+    );
+    assert_eq!(bare.ai_status, AI_STATUS_FALLBACK);
+    assert_eq!(bare.title, "Tape");
+    assert_eq!(bare.summary, "Tape");
+}
+
+#[test]
 fn plain_process_capture_never_reports_progress() {
     let mut backend = FakeBackend::new(vec![Ok(GOOD_JSON.to_owned())]);
     backend.transcript = Some("call mom".to_owned());
@@ -1431,6 +1481,56 @@ fn tape_classifier_runs_before_map_on_marker_stripped_text() {
             .map(|(_, completed, total)| (*completed, *total))
             .collect::<Vec<_>>(),
         vec![(0, 1), (1, 1)]
+    );
+}
+
+#[test]
+fn tape_stages_force_reasoning_off_so_the_grammar_stays_attached() {
+    // `schema_for_request` attaches the JSON grammar only on
+    // `enforce_grammar + extended + reasoning-off`, so a user's Reasoning-mode
+    // toggle must never leak into a tape run: every request (Classify, Map,
+    // Reduce, and the grammar-enforced Reduce retry) runs thinking-off with
+    // the stage schema attached. Matches Desktop `llm.rs`
+    // (`chat_template_kwargs.enable_thinking = false`).
+    let transcript = format!(
+        "[00:00] {} [01:15] {} [02:30] {}",
+        long_transcript(500),
+        long_transcript(500),
+        long_transcript(500)
+    );
+    let chunk_count = split_transcript_chunks(&transcript, 4500).len();
+    assert!(chunk_count > 1, "test needs a multi-chunk transcript");
+    let mut replies: Vec<Result<String, InferenceError>> =
+        vec![Ok(CLASSIFY_MEETING_REPLY.to_owned())];
+    replies.extend((0..chunk_count).map(|_| Ok(MAP_REPLY.to_owned())));
+    // Unparseable Reduce first, so the one grammar-enforced retry is recorded.
+    replies.push(Ok("reduce {{{ not json".to_owned()));
+    replies.push(Ok(REDUCE_REPLY.to_owned()));
+    let mut backend = FakeBackend::new(replies);
+    backend.transcript = Some(transcript);
+    let mut inp = meeting_input("[00:12] kickoff\n[01:02] decision");
+    inp.enable_reasoning = true;
+    let mut observer = RecordingObserver::new();
+    let out = process_capture_with_hooks(&inp, &mut backend, fixed_now(), &mut observer);
+    assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    // Classify (1) + Map (one per chunk) + Reduce attempt (2).
+    assert_eq!(
+        backend.reasoning_flags.len(),
+        chunk_count + 3,
+        "expected classify + map + reduce + reduce retry"
+    );
+    assert!(
+        backend.reasoning_flags.iter().all(|&flag| !flag),
+        "tape stage leaked reasoning: {:?}",
+        backend.reasoning_flags
+    );
+    assert!(
+        backend.grammar_flags.iter().all(|&flag| flag),
+        "tape stage lost its grammar"
+    );
+    assert!(
+        backend.attempts.iter().all(|&(extended, _)| extended),
+        "tape stage ran a non-extended attempt"
     );
 }
 
@@ -1579,4 +1679,103 @@ fn tape_fallback_title_uses_first_sentence_not_marker() {
     assert_eq!(out.title, "The roadmap was approved");
     assert!(!out.title.contains("[00:12]"), "title: {}", out.title);
     assert_eq!(out.body, "[00:12] kickoff");
+}
+
+// ---------------------------------------------------------------------------
+// Transcript-fed runs (debug harness tape bench): a stored transcript
+// replaces the speech backend entirely.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn tape_run_reuses_stored_transcript_without_whisper() {
+    // audio_path = None with a stored transcript: the harness tape bench
+    // shape — Classify, one Map per chunk, then Reduce over the stored
+    // text. The speech backend never runs.
+    let transcript = format!(
+        "[00:00] {} [02:15] {} [04:30] {}",
+        long_transcript(500),
+        long_transcript(500),
+        long_transcript(500)
+    );
+    let chunk_count = split_transcript_chunks(&transcript, 4500).len();
+    assert!(chunk_count > 1, "test needs a multi-chunk transcript");
+    let mut replies: Vec<Result<String, InferenceError>> =
+        vec![Ok(CLASSIFY_MEETING_REPLY.to_owned())];
+    replies.extend((0..chunk_count).map(|_| Ok(MAP_REPLY.to_owned())));
+    replies.push(Ok(REDUCE_REPLY.to_owned()));
+    let mut backend = FakeBackend::new(replies);
+    // A whisper call would return this canary instead — its presence in
+    // the output proves the backend ran.
+    backend.transcript = Some("fresh whisper output".to_owned());
+    let mut inp = input("[00:14] kickoff\n[02:15] budget\n[04:30] wrap");
+    inp.is_meeting = true;
+    inp.existing_transcript = Some(transcript.clone());
+    let mut observer = RecordingObserver::new();
+    let out = process_capture_with_hooks(&inp, &mut backend, fixed_now(), &mut observer);
+    assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    assert!(
+        !backend.events.contains(&"transcribe".to_owned()),
+        "whisper ran despite the stored transcript"
+    );
+    // Classify first, then one Map per chunk, then Reduce.
+    assert_eq!(
+        backend.system_prompts.first().map(String::as_str),
+        Some(crate::prompt::TAPE_CLASSIFY_PROMPT)
+    );
+    let map_calls = backend
+        .system_prompts
+        .iter()
+        .filter(|prompt| prompt.starts_with(crate::prompt::MEETING_MAP_PROMPT))
+        .count();
+    assert_eq!(map_calls, chunk_count, "one Map call per chunk");
+    // The stored transcript rides the output verbatim; the canary never
+    // appears, and the body keeps the user's markers only.
+    assert_eq!(out.transcript.as_deref(), Some(transcript.as_str()));
+    assert_eq!(out.body, "[00:14] kickoff\n[02:15] budget\n[04:30] wrap");
+}
+
+#[test]
+fn stored_transcript_skips_whisper_even_with_audio() {
+    // audio_path + a stored transcript: the speech backend never runs,
+    // so the OCR hint seeds nothing (ocr_seeded_whisper stays false).
+    // Unique OCR marker re-arms the process-global snapshot read.
+    let gate = r#"{"screen_type":"useful_content","discard_reason":null,"ocr_text":"WWQQ11","scene":"A bench note."}"#;
+    let transcript = "[00:00] quick standup, nothing blocked".to_owned();
+    let mut inp = meeting_input("");
+    inp.existing_transcript = Some(transcript.clone());
+    inp.image_path = Some("/tmp/shot.png".into());
+    for _ in 0..64 {
+        reset_pipeline_telemetry();
+        let mut backend = FakeBackend::new(vec![
+            Ok(gate.to_owned()),
+            Ok(CLASSIFY_MEETING_REPLY.to_owned()),
+            Ok(
+                r#"{"title":"Standup","overview":"Short sync.","key_points":[],"highlights":[],"open_items":[],"tags":[],"tasks":[]}"#
+                    .to_owned(),
+            ),
+        ]);
+        // A whisper call would return this canary instead.
+        backend.transcript = Some("fresh whisper output".to_owned());
+        let out = process_capture_with_hooks(
+            &inp,
+            &mut backend,
+            fixed_now(),
+            &mut RecordingObserver::new(),
+        );
+        assert!(
+            !backend.events.contains(&"transcribe".to_owned()),
+            "whisper ran despite the stored transcript"
+        );
+        assert_eq!(out.transcript.as_deref(), Some(transcript.as_str()));
+        if let Some(telemetry) = last_pipeline_telemetry()
+            && telemetry.ocr_chars == Some(6)
+        {
+            assert!(
+                !telemetry.ocr_seeded_whisper,
+                "the OCR hint must not seed a whisper run that never happens"
+            );
+            return;
+        }
+    }
+    panic!("telemetry snapshot never reflected this run under parallel tests");
 }

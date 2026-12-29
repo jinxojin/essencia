@@ -313,6 +313,7 @@ scripts/release-gate.sh --host
 python3 scripts/check-ste100-docs.py
 python3 tools/device_bench/run_fixtures.py            # llama.cpp suite (debug build)
 python3 tools/device_bench/run_fixtures.py --suite litert
+python3 tools/device_bench/run_fixtures.py --suite tape   # transcript-fed Map-Reduce suite
 ```
 
 </details>

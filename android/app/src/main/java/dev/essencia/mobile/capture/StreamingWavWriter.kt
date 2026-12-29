@@ -71,6 +71,13 @@ class StreamingWavWriter internal constructor(
     private var currentFile: File? = null
     private var sidecarFile: File? = null
 
+    /** Owner callback for an unexpected mid-session mic fault (EOF or a
+      *  throw while recording): the writer patches the header, drops the
+      *  recording flag once, and invokes this so the service can release
+      *  the wake lock, surface an honest error, and refresh. Cleared on
+      *  [stop] — a deliberate stop never fires it. */
+    private var unexpectedStop: (() -> Unit)? = null
+
     val isRecording: Boolean get() = recording.get()
     val isPaused: Boolean get() = paused.get()
 
@@ -87,8 +94,15 @@ class StreamingWavWriter internal constructor(
 
     /** Starts recording into `dir/<sessionId>.wav` + sidecar; false when
      *  the mic cannot start. Every failure path after file creation
-     *  deletes the draft, so a failed start never leaks an orphan. */
-    fun start(sessionId: String, dir: File): Boolean = synchronized(lock) {
+     *  deletes the draft, so a failed start never leaks an orphan.
+      *  [onUnexpectedStop] (optional) fires exactly once when the mic
+      *  dies mid-session (EOF or a throw) — see [handleUnexpectedMicStop]. */
+    fun start(
+        sessionId: String,
+        dir: File,
+        onUnexpectedStop: (() -> Unit)? = null,
+    ): Boolean = synchronized(lock) {
+        unexpectedStop = onUnexpectedStop
         startSession(sessionId, dir, null)
     }
 
@@ -101,9 +115,18 @@ class StreamingWavWriter internal constructor(
      * missing, empty, or short seed falls back to a plain [start] — the
      * entry point never fails on a bad seed.
      */
-    fun startSeeded(sessionId: String, dir: File, seedWav: File?): Boolean =
+    fun startSeeded(
+        sessionId: String,
+        dir: File,
+        seedWav: File?,
+        onUnexpectedStop: (() -> Unit)? = null,
+    ): Boolean =
         synchronized(lock) {
-            val seed = readSeedPcm(seedWav) ?: return@synchronized start(sessionId, dir)
+            unexpectedStop = onUnexpectedStop
+            // Fallback keeps the owner callback: a bad seed must not
+            // silently cost the session its mid-session fault notice.
+            val seed = readSeedPcm(seedWav)
+                ?: return@synchronized start(sessionId, dir, onUnexpectedStop)
             val started = startSession(sessionId, dir, seed)
             // Only a started session consumes the seed: a failed start
             // leaves the caller's file untouched so it can retry.
@@ -200,7 +223,9 @@ class StreamingWavWriter internal constructor(
 
     /** Reader thread: read PCM16, write bytes, flush the header at the
      *  5 s threshold and on the pause edge. A framework fault (negative
-     *  code or a throw) exits the loop once, like [VoiceRecorder]. */
+     *  code or a throw) while recording exits once through
+     *  [handleUnexpectedMicStop]; a deliberate [stop] ends the loop via
+     *  the [recording] flag and never fires the owner callback. */
     private fun readerLoop(source: AudioInputSource) {
         val buffer = ShortArray(1024)
         val bytes = ByteArray(2048)
@@ -208,7 +233,10 @@ class StreamingWavWriter internal constructor(
         while (recording.get()) {
             val read = runCatching { source.read(buffer, 0, buffer.size) }
                 .getOrDefault(-1)
-            if (read < 0) break
+            if (read < 0) {
+                handleUnexpectedMicStop()
+                return
+            }
             if (read == 0) continue
             val nowPaused = paused.get()
             if (nowPaused && !wasPaused) {
@@ -233,7 +261,8 @@ class StreamingWavWriter internal constructor(
                 stream.seek(DATA_START_BYTES + dataBytes.get())
                 stream.write(bytes, 0, read * 2)
             } catch (e: Exception) {
-                break
+                handleUnexpectedMicStop()
+                return
             }
             val total = dataBytes.addAndGet((read * 2).toLong())
             if (total >= nextFlushBytes) {
@@ -241,6 +270,40 @@ class StreamingWavWriter internal constructor(
                 nextFlushBytes = total + HEADER_FLUSH_BYTES
             }
         }
+    }
+
+    /** An unexpected mic fault (EOF or a throw) while recording: patch
+      *  the header so the partial draft stays playable, drop the
+      *  recording flag exactly once, release the mic and the stream, and
+      *  notify the owner. A deliberate [stop] wins the race (it clears
+      *  [recording] first), so the callback never fires for a user-initiated
+      *  stop. The teardown runs under [lock] so a concurrent start/stop
+      *  never sees half-cleared fields; the callback fires after the lock
+      *  is released, because the owner re-enters this writer's paths. */
+    private fun handleUnexpectedMicStop() {
+        if (!recording.getAndSet(false)) return
+        val owner = synchronized(lock) {
+            flushHeader(dataBytes.get())
+            paused.set(false)
+            levelInternal = 0f
+            // A fault ends the session exactly like a stop: close the
+            // stream and release the mic now, so a dead mic never holds an
+            // AudioRecord or a file handle until the user taps Stop.
+            val stream = raf
+            raf = null
+            if (stream != null) runCatching { stream.close() }
+            val source = input
+            input = null
+            thread = null
+            val callback = unexpectedStop
+            unexpectedStop = null
+            if (source != null) {
+                runCatching { source.stop() }
+                runCatching { source.release() }
+            }
+            callback
+        }
+        runCatching { owner?.invoke() }
     }
 
     /** Patch RIFF (offset 4) and data (offset 40) sizes for [size] bytes
@@ -337,6 +400,9 @@ class StreamingWavWriter internal constructor(
         }
         input = null
         levelInternal = 0f
+        // A deliberate stop never fires the unexpected-stop callback
+        // (recording is already false, so the handler is a no-op).
+        unexpectedStop = null
         return if (wasRecording) {
             (total * 1_000L) / (VOICE_SAMPLE_RATE * 2)
         } else {

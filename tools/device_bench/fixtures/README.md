@@ -57,11 +57,14 @@ missing bundle is an honest error result.
 
 ## Audio honesty
 
-No `.wav` fixtures ship yet — nothing here fabricates audio or
-transcripts. Voice stages report honest `null`s in the result JSON
-(`whisper.transcript: null`, `whisper.audio: false`) until real
-recordings are added under `fixtures/` and referenced via the
-`audio` extra. `unrelated_note_a/b` use the `text` extra instead.
+No `.wav` fixtures ship in git — nothing here fabricates audio. The
+tape suite (`fixtures_tape.json`) is transcript-fed: committed
+`transcripts/tape_*.txt` files replace generated recordings, forwarded
+through the `transcript` extra and seeded onto the capture before
+processing, so the pipeline reuses the stored transcript and Whisper
+never runs (`whisper.transcript` carries the stored text,
+`whisper.audio: false`). The image starter cases (`unrelated_note_a/b`)
+use the `text` extra instead.
 
 ## Assertion semantics (runner)
 

@@ -305,6 +305,48 @@ mod tests {
     }
 
     #[test]
+    fn tape_stages_attach_their_json_schema_on_extended_grammar_requests() {
+        // The tape classify/Map/Reduce stages run extended +
+        // enforce_grammar + reasoning-off (pipeline.rs), so each stage
+        // system prompt attaches its own JSON schema. The Map schema is
+        // kind-independent; the Reduce prompt varies across all four
+        // TapeKind variants and every variant maps to the same schema.
+        fn tape_request(system_prompt: &str) -> ExtractionRequest {
+            ExtractionRequest {
+                system_prompt: system_prompt.to_owned(),
+                user_text: "excerpt".to_owned(),
+                image_path: None,
+                extended: true,
+                temperature: 0.0,
+                enable_reasoning: false,
+                enforce_grammar: true,
+                max_tokens_cap: None,
+            }
+        }
+        assert_eq!(
+            schema_for_request(&tape_request(crate::prompt::TAPE_CLASSIFY_PROMPT)),
+            Some(crate::prompt::TAPE_CLASSIFY_JSON_SCHEMA)
+        );
+        assert_eq!(
+            schema_for_request(&tape_request(crate::prompt::MEETING_MAP_PROMPT)),
+            Some(crate::prompt::MEETING_MAP_JSON_SCHEMA)
+        );
+        for kind in [
+            crate::meeting::TapeKind::Meeting,
+            crate::meeting::TapeKind::Lecture,
+            crate::meeting::TapeKind::Interview,
+            crate::meeting::TapeKind::General,
+        ] {
+            assert_eq!(
+                schema_for_request(&tape_request(
+                    crate::prompt::tape_reduce_prompt(kind).as_str()
+                )),
+                Some(crate::prompt::MEETING_REDUCE_JSON_SCHEMA)
+            );
+        }
+    }
+
+    #[test]
     fn schema_grammar_is_none_for_reasoning_degraded_and_custom_requests() {
         let mut req = request(false);
         req.system_prompt = crate::prompt::SYSTEM_PROMPT.to_owned();

@@ -31,6 +31,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.essencia_core.CoreHandle
@@ -187,25 +190,68 @@ class MeetingRecorderService : Service() {
         val writer = StreamingWavWriter(this)
         val sessionId = "meeting-${System.currentTimeMillis()}"
         val draftsDir = StreamingWavWriter.draftsDir(filesDir)
-        val started = if (seedWav == null) {
-            writer.start(sessionId, draftsDir)
-        } else {
-            writer.startSeeded(sessionId, draftsDir, seedWav)
-        }
-        if (!started) {
-            startError = "Microphone could not start recording."
-            stopSelf()
-            return
-        }
+        // Register the session BEFORE the reader thread exists: a mic
+        // fault inside the start window races this block, and the
+        // callback only ends a session that is actually live
+        // ([stateLock] serializes both sides).
         synchronized(stateLock) {
             activeWriter = writer
             activeSessionId = sessionId
             sessionActive = true
             paused = false
+            startError = null
+            _sessionVersion.update { it + 1 }
         }
-        startError = null
-        // Wake lock only for the active recording (ADR-0111 §6).
-        acquireWakeLock()
+        // Unexpected mic preemption (deep-sweep v2): the writer reports
+        // a mid-session EOF/throw so the service releases the wake lock,
+        // ends the session, shows an honest error, and refreshes every
+        // surface — the partial draft stays on disk for the
+        // orphaned-draft banner. The release runs under [stateLock] so it
+        // cannot race [startSession]'s acquire.
+        val onUnexpectedStop = {
+            synchronized(stateLock) {
+                releaseWakeLock()
+                sessionActive = false
+                activeWriter = null
+                activeSessionId = null
+                paused = false
+                startError = "Microphone was interrupted by another app."
+                _sessionVersion.update { it + 1 }
+            }
+            refreshSurfaces()
+            stopSelf()
+        }
+        val started = if (seedWav == null) {
+            writer.start(sessionId, draftsDir, onUnexpectedStop)
+        } else {
+            writer.startSeeded(sessionId, draftsDir, seedWav, onUnexpectedStop)
+        }
+        if (!started) {
+            synchronized(stateLock) {
+                activeWriter = null
+                activeSessionId = null
+                sessionActive = false
+                paused = false
+                startError = "Microphone could not start recording."
+                _sessionVersion.update { it + 1 }
+            }
+            stopSelf()
+            return
+        }
+        // Wake lock only for the active recording (ADR-0111 §6), and the
+        // liveness check plus the acquire are one atomic step under
+        // [stateLock]: the mic can fault inside the start window, and a
+        // fault landing between the check and the acquire would release a
+        // lock that was never taken (or strand one the owner already took).
+        synchronized(stateLock) {
+            // A fault already ended the session (the callback cleared it):
+            // never wake-lock or relabel a dead writer.
+            if (!sessionActive || activeWriter !== writer || !writer.isRecording) {
+                stopSelf()
+                return
+            }
+            acquireWakeLock()
+        }
         updateNotification()
         refreshSurfaces()
     }
@@ -214,6 +260,7 @@ class MeetingRecorderService : Service() {
         val writer = activeWriter ?: return@synchronized
         paused = true
         writer.pause()
+        _sessionVersion.update { it + 1 }
         // Paused: not actively recording — the lock is released.
         releaseWakeLock()
         updateNotification()
@@ -224,6 +271,7 @@ class MeetingRecorderService : Service() {
         val writer = activeWriter ?: return@synchronized
         paused = false
         writer.resume()
+        _sessionVersion.update { it + 1 }
         acquireWakeLock()
         updateNotification()
         refreshSurfaces()
@@ -234,6 +282,7 @@ class MeetingRecorderService : Service() {
         // Pure timestamp markers (Tape Mode slice 3): a blank label stays
         // blank — the take's moment is the whole record.
         writer.addMarker(label)
+        _sessionVersion.update { it + 1 }
         if (haptic) clickOnce()
         updateNotification()
         refreshSurfaces()
@@ -292,6 +341,7 @@ class MeetingRecorderService : Service() {
                 throw e
             } catch (e: Exception) {
                 startError = e.message ?: "could not save tape"
+                _sessionVersion.update { it + 1 }
             } finally {
                 stopSelf()
             }
@@ -322,7 +372,7 @@ class MeetingRecorderService : Service() {
         // Assign first, clean up after the try-finally expression.
         val savedId = try {
             core.saveMeetingNote(
-                title = "Tape note",
+                title = "Tape",
                 body = body,
                 audioPath = draft.absolutePath,
                 durationMs = durationMs.toULong(),
@@ -353,6 +403,7 @@ class MeetingRecorderService : Service() {
         activeSessionId = null
         sessionActive = false
         paused = false
+        _sessionVersion.update { it + 1 }
         writer
     }
 
@@ -522,6 +573,13 @@ class MeetingRecorderService : Service() {
         private var paused = false
         private var serviceInstance: WeakReference<MeetingRecorderService>? = null
 
+        /** Bumped on every real session transition (start, pause,
+          *  resume, marker, stop, discard): the sheet collects it so the
+          *  UI re-reads state the instant a control fires, never waiting
+          *  for the next 250ms poll tick (zero-lag readout). */
+        private val _sessionVersion = MutableStateFlow(0)
+        val sessionVersion: StateFlow<Int> = _sessionVersion
+
         /** Set when the mic fails to start; the sheet surfaces it. */
         @Volatile
         var startError: String? = null
@@ -562,6 +620,7 @@ class MeetingRecorderService : Service() {
 
         internal fun clearStartError() {
             startError = null
+            _sessionVersion.update { it + 1 }
         }
 
         /** Surface a start failure the sheet cannot raise itself (2026-
@@ -569,7 +628,13 @@ class MeetingRecorderService : Service() {
          *  reports why nothing started — the idle Start button is gone. */
         internal fun noteStartError(message: String) {
             startError = message
+            _sessionVersion.update { it + 1 }
         }
+
+        /** The live session's id (null when none is active): the
+          *  scaffold's orphan scan excludes it so a live tape is never
+          *  offered as an orphan. */
+        fun activeSessionId(): String? = synchronized(stateLock) { activeSessionId }
 
         /** Take the live writer for Save: ends the session state here;
          *  the caller owns the final flush, the core write, and the
@@ -580,6 +645,7 @@ class MeetingRecorderService : Service() {
             activeSessionId = null
             sessionActive = false
             paused = false
+            _sessionVersion.update { it + 1 }
             writer
         }
 
@@ -744,7 +810,7 @@ object MeetingRecorderController {
                     val durationMs = writer.stop()
                     val body = formatMarkersBody(writer.markers())
                     val result = current.saveMeetingNote(
-                        title = "Tape note",
+                        title = "Tape",
                         body = body,
                         audioPath = draft.absolutePath,
                         durationMs = durationMs.toULong(),
@@ -752,10 +818,10 @@ object MeetingRecorderController {
                     )
                     runCatching { draft.delete() }
                     runCatching { sidecarFor(draft).delete() }
-                    MeetingRecorderService.finishServiceSession()
                     result
                 } ?: return@launch
                 processor.refreshNotes()
+                AutoSync.schedule(context)
                 processor.maybeAutoProcess(saved.id)
                 onSaved(saved.id)
             } catch (e: CancellationException) {
@@ -763,6 +829,11 @@ object MeetingRecorderController {
             } catch (e: Exception) {
                 processor.error = e.message ?: "could not save tape"
             } finally {
+                // The service lifecycle ends on every path — a failed
+                // save keeps the draft WAV + sidecar on disk for the
+                // orphaned-draft banner, so nothing leaks here.
+                runCatching { MeetingRecorderService.finishServiceSession() }
+                runCatching { MeetingSurfaceRefresher.refreshAll(context) }
                 // Every path releases the caller's busy latch.
                 onDone()
             }
@@ -789,7 +860,7 @@ object MeetingRecorderController {
                     val sidecar = sidecarFor(draft)
                     val body = runCatching { sidecar.readText() }.getOrDefault("").trim()
                     val result = current.saveMeetingNote(
-                        title = "Tape note",
+                        title = "Tape",
                         body = body,
                         audioPath = draft.absolutePath,
                         durationMs = durationMs.toULong(),
@@ -800,12 +871,23 @@ object MeetingRecorderController {
                     result
                 } ?: return@launch
                 processor.refreshNotes()
+                AutoSync.schedule(context)
                 processor.maybeAutoProcess(saved.id)
                 onSaved(saved.id)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 processor.error = e.message ?: "could not save tape"
+            } finally {
+                // Surface refresh on every path; finishServiceSession is
+                // a no-op unless a session lingers, and a failed save
+                // keeps the draft + sidecar on disk for retry. A live
+                // session owns its own wake lock and service, so an
+                // orphan save never ends one.
+                if (!MeetingRecorderService.isSessionActive()) {
+                    runCatching { MeetingRecorderService.finishServiceSession() }
+                }
+                runCatching { MeetingSurfaceRefresher.refreshAll(context) }
             }
         }
     }

@@ -172,6 +172,16 @@ class DebugCaptureService : Service() {
         val externalFixturesDir = context.getExternalFilesDir(null)
             ?.let { File(it, HARNESS_DIR) }
             ?.let { File(it, "fixtures") }
+        // Audio lookup fallback: tape WAVs are pushed under either the
+        // internal `debug_harness/fixtures/` dir or the legacy
+        // shell-pushed `debug_harness/fixtures/audio/` dir — a bare file
+        // name must resolve in both without the runner rewriting the case.
+        val audioFixturesDirs = listOfNotNull(
+            fixturesDir,
+            externalFixturesDir,
+            externalFixturesDir?.parentFile?.let { File(it, "fixtures/audio") },
+            File(fixturesDir, "audio"),
+        )
         val identity = DeviceIdentityStore(context).load()
             ?: throw IllegalStateException(
                 "device identity missing — open the app once before running the harness",
@@ -182,9 +192,30 @@ class DebugCaptureService : Service() {
         var captureId: String? = null
         var blobHashes = listOf<String>()
         try {
-            val imagePath = resolveInput(intent.getStringExtra(EXTRA_IMAGE), fixturesDir, externalFixturesDir, "image")
-            val audioPath = resolveInput(intent.getStringExtra(EXTRA_AUDIO), fixturesDir, externalFixturesDir, "audio")
+            val imagePath = resolveInput(
+                intent.getStringExtra(EXTRA_IMAGE),
+                listOf(fixturesDir, externalFixturesDir),
+                "image",
+            )
+            val audioPath = resolveInput(
+                intent.getStringExtra(EXTRA_AUDIO),
+                audioFixturesDirs,
+                "audio",
+            )
+            // Transcript-fed tape bench run: a committed `.txt`
+            // transcript resolves under the internal `fixtures/` dir,
+            // its `transcripts/` subdir, or the external dir. The text
+            // seeds the capture's AI transcript field below (the
+            // pipeline then reuses it instead of calling Whisper).
+            val transcriptPath = resolveInput(
+                intent.getStringExtra(EXTRA_TRANSCRIPT),
+                transcriptCandidateDirs(fixturesDir, externalFixturesDir),
+                "transcript",
+            )
+            val transcriptText = readTranscriptText(transcriptPath?.let(::File))
             val text = intent.getStringExtra(EXTRA_TEXT).orEmpty()
+            val tags = parseCsvTags(intent.getStringExtra(EXTRA_TAGS))
+            val markersBody = formatMarkersBody(intent.getStringExtra(EXTRA_MARKERS))
             val modelOverride = intent.getStringExtra(EXTRA_MODEL)?.trim()?.takeIf { it.isNotEmpty() }
             val clearCache = intent.getBooleanExtra(EXTRA_CLEAR_CACHE, false)
 
@@ -343,28 +374,65 @@ class DebugCaptureService : Service() {
             // Save the fixture as a temporary capture through the same
             // fast paths the composer uses, then process it.
             val blobDir = File(context.filesDir, "blobs").absolutePath
+            val audioDurationMs = audioPath?.let { wavDurationMs(File(it)) } ?: 0L
+            // Tape Mode (ADR-0111 §3): a `tape` (or legacy `meeting`) tag
+            // routes the run through Map-Reduce, and that routing reads
+            // the stored tags — so the tag and the `[MM:SS]` marker body
+            // must land BEFORE the pipeline runs, never after.
+            val tapeRequested = tags.any { it.equals("tape", ignoreCase = true) || it.equals("meeting", ignoreCase = true) }
             var saved: CaptureFfi? = null
-            if (imagePath != null) {
+            var meetingSaved = false
+            if (audioPath != null && tapeRequested && imagePath == null) {
+                // Same single core write MeetingRecorderService uses on
+                // Stop: canonical `tape` tag + marker body + audio blob.
+                saved = core.saveMeetingNote(
+                    "",
+                    markersBody,
+                    audioPath,
+                    audioDurationMs.toULong(),
+                    blobDir,
+                )
+                meetingSaved = true
+            }
+            if (saved == null && imagePath != null) {
                 saved = core.saveImageCapture(imagePath, "", blobDir)
             }
-            if (audioPath != null) {
-                val durationMs = wavDurationMs(File(audioPath))
-                saved = if (saved != null) {
-                    core.attachAudioToCapture(saved.id, audioPath, durationMs.toULong(), blobDir)
-                } else {
-                    core.saveVoiceNote("", audioPath, durationMs.toULong(), blobDir)
-                }
+            if (saved == null && audioPath != null) {
+                saved = core.saveVoiceNote("", audioPath, audioDurationMs.toULong(), blobDir)
+            }
+            if (!meetingSaved && saved != null && imagePath != null && audioPath != null) {
+                saved = core.attachAudioToCapture(saved.id, audioPath, audioDurationMs.toULong(), blobDir)
             }
             if (text.isNotBlank()) {
+                // Markers ride in the USER body group and are never
+                // overwritten by the transcript (ADR-0111 invariant 1).
+                val body = if (markersBody.isBlank()) text else "$text\n$markersBody"
                 saved = if (saved != null) {
-                    core.setCaptureText(saved.id, "", text)
+                    core.setCaptureText(saved.id, "", body)
                 } else {
-                    core.saveNote("", text, null)
+                    core.saveNote("", body, null)
                 }
             }
-            val capture = saved ?: throw IllegalArgumentException(
-                "no text/image/audio extra — nothing to process",
-            )
+            var capture = saved
+                ?: if (markersBody.isNotBlank() || transcriptText != null) {
+                    core.saveNote("", markersBody, null)
+                } else {
+                    throw IllegalArgumentException("no text/image/audio/transcript extra — nothing to process")
+                }
+            if (tags.isNotEmpty() && tags != capture.tags) {
+                // User tags (ADR-0005 USER group) through the same
+                // stamped record path the inspector uses — no duplicate
+                // tag-stripping logic here.
+                capture = core.saveCapture(capture.copy(tags = tags))
+            }
+            if (transcriptText != null) {
+                // Seed the stored transcript through the EXISTING AI-group
+                // export (ADR-0005 dual stamp): summary/caption untouched,
+                // `ai_status` stays "idle" until the real run enriches the
+                // record, and the pipeline reuses this text instead of
+                // calling Whisper. Zero new UniFFI surface.
+                core.enrichCaptureAi(capture.id, null, transcriptText, null, "idle", false)
+            }
             captureId = capture.id
 
             // Fresh telemetry before every run (stale llama.cpp values
@@ -529,23 +597,29 @@ class DebugCaptureService : Service() {
         }
     }
 
-    /** Resolve an extra to an existing file: absolute path, or a name
-      * under the app-owned internal `fixtures/` dir, falling back to
-      * the legacy shell-pushed external dir. A requested-but-missing
-      * file is an honest error, never a silent downgrade to a different
-      * input kind. */
+    /** Resolve an extra to an existing file: absolute path, then the
+      *  first candidate dir that holds it (app-owned internal
+      *  `fixtures/` first, then the legacy shell-pushed external dir).
+      *  A requested-but-missing file is an honest error, never a silent
+      *  downgrade to a different input kind. */
     private fun resolveInput(
         extra: String?,
-        internalFixturesDir: File,
-        externalFixturesDir: File?,
+        candidateDirs: List<File?>,
         kind: String,
     ): String? {
         val raw = extra?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val direct = File(raw)
         if (direct.isFile) return direct.absolutePath
-        for (dir in listOfNotNull(internalFixturesDir, externalFixturesDir)) {
+        for (dir in candidateDirs.mapNotNull { it }) {
             val candidate = File(dir, raw)
             if (candidate.isFile) return candidate.absolutePath
+            // A path-shaped extra (`fixtures/audio/x.wav`) does not resolve
+            // under a second fixtures root; its bare file name can.
+            val name = direct.name
+            if (name.isNotEmpty() && name != raw) {
+                val byName = File(dir, name)
+                if (byName.isFile) return byName.absolutePath
+            }
         }
         throw IllegalArgumentException("$kind fixture not found: $raw")
     }
@@ -646,8 +720,11 @@ class DebugCaptureService : Service() {
         const val EXTRA_RUN_ID = "run_id"
         const val EXTRA_IMAGE = "image"
         const val EXTRA_AUDIO = "audio"
+        const val EXTRA_TRANSCRIPT = "transcript"
         const val EXTRA_TEXT = "text"
         const val EXTRA_MODEL = "model"
+        const val EXTRA_TAGS = "tags"
+        const val EXTRA_MARKERS = "markers"
         const val EXTRA_CLEAR_CACHE = "clear_cache"
 
         /** Bound for the blob-reference scan during cleanup. */
@@ -679,6 +756,79 @@ class DebugCaptureService : Service() {
             val bundle: File?,
             val routingName: String,
         )
+
+        /** Harness tag cap: enough for a realistic tape case, small enough
+          *  that a typo'd extra cannot bloat the stored tag list. */
+        private const val TAG_LIMIT = 12
+
+        /** Comma-separated extra -> normalized tag list: trimmed, blanks
+          *  dropped, case-insensitive duplicates collapsed to the first
+          *  spelling, capped at [TAG_LIMIT]. Pure — JVM unit-tested. */
+        internal fun parseCsvTags(raw: String?): List<String> {
+            val value = raw?.trim().orEmpty()
+            if (value.isEmpty()) return emptyList()
+            val tags = mutableListOf<String>()
+            for (part in value.split(',', ';', '\n')) {
+                val tag = part.trim()
+                if (tag.isEmpty()) continue
+                if (tags.any { it.equals(tag, ignoreCase = true) }) continue
+                tags += tag
+                if (tags.size == TAG_LIMIT) break
+            }
+            return tags
+        }
+
+        /** One marker stamp (`MM:SS` / `H:MM:SS`) plus its optional label,
+          *  with the stamp brackets optional on either side. */
+        private val MARKER_EXTRA_RE = Regex("""^\[?(\d{1,3}:\d{2}(?::\d{2})?)\]?\s*(.*)$""")
+
+        /** Comma-separated extra -> the `[MM:SS] label` body block the
+          *  pipeline reads for marker emphasis (ADR-0111 invariant 1):
+          *  accepts `[01:20] Budget` and `1:20 Budget` alike, renders each
+          *  marker as one newline-joined line with the recorder's stamp
+          *  shape (`MM:SS`, `H:MM:SS` at one hour and above — same rule as
+          *  `formatMeetingTimestamp`), keeps the stamp alone when the label
+          *  is blank, and skips anything that is not a stamp. Pure — JVM
+          *  unit-tested. */
+        internal fun formatMarkersBody(raw: String?): String {
+            val value = raw?.trim().orEmpty()
+            if (value.isEmpty()) return ""
+            val lines = mutableListOf<String>()
+            for (part in value.split(',', ';', '\n')) {
+                val segment = part.trim()
+                if (segment.isEmpty()) continue
+                val match = MARKER_EXTRA_RE.matchEntire(segment) ?: continue
+                val parts = match.groupValues[1].split(':').map { it.toLong() }
+                val totalSeconds = when (parts.size) {
+                    3 -> (parts[0] * 60 + parts[1]) * 60 + parts[2]
+                    2 -> parts[0] * 60 + parts[1]
+                    else -> continue
+                }
+                val hours = totalSeconds / 3600
+                val stamp = if (hours > 0) {
+                    "%d:%02d:%02d".format(hours, (totalSeconds % 3600) / 60, totalSeconds % 60)
+                } else {
+                    "%02d:%02d".format((totalSeconds % 3600) / 60, totalSeconds % 60)
+                }
+                val label = match.groupValues[2].trim()
+                val line = if (label.isEmpty()) "[$stamp]" else "[$stamp] $label"
+                if (!lines.contains(line)) lines += line
+            }
+            return lines.joinToString("\n")
+        }
+
+        /** Candidate dirs for a committed transcript fixture, in resolution
+          *  order: the internal harness `fixtures/` dir, its `transcripts/`
+          *  subdir (the committed bench layout), then the legacy
+          *  shell-pushed external dir. Pure — JVM unit-tested. */
+        internal fun transcriptCandidateDirs(fixturesDir: File, externalFixturesDir: File?): List<File?> =
+            listOf(fixturesDir, File(fixturesDir, "transcripts"), externalFixturesDir)
+
+        /** Transcript fixture file -> trimmed text. A null/missing/blank
+          *  file yields null — the run then stays on the normal audio
+          *  path, never an empty transcript. Pure — JVM unit-tested. */
+        internal fun readTranscriptText(file: File?): String? =
+            file?.takeIf { it.isFile }?.readText()?.trim()?.takeIf { it.isNotEmpty() }
 
         /** Pure override resolution: the built-in [LiteRtPreset.ID] pins
           *  [LiteRtPreset.FILE_NAME]; any other bare `.litertlm` name

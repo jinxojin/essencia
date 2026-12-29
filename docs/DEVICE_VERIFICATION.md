@@ -12,7 +12,7 @@ preference. Record results in the table at the bottom; a row is
 the maintainer's eyeball/ear verdict, dated, against a build
 (SHA or release tag).
 
-> **Automated headless pipeline checks:** For repeatable on-device AI/pipeline regression sweeps (vision gate, `ocr_seeded_whisper`, `SYSTEM_PROMPT` prefix-cache hits — including the `disk_prefix_cold` → `am force-stop` → `disk_prefix_warm_after_kill` persistence pair, cross-capture leakage checks), use the debug-only `adb` harness in [`tools/device_bench/README.md`](../tools/device_bench/README.md): `python3 tools/device_bench/run_fixtures.py` for the llama.cpp suite, `--suite litert` for the LiteRT-LM (Gemma 4 E2B) suite. Verified 2026-12-21 on Nothing Phone 3a (A059, Android 17) at `c0ffd62`: llama.cpp suite 7/7 and LiteRT-LM suite 6/6, every Stage 2 case `stage2_attempts=1` (disk-tier persistence pair passes — see the Results log row for `c0ffd62`). The checklists below cover the physical-only checks that still require a human finger, ear, or hardware key press.
+> **Automated headless pipeline checks:** For repeatable on-device AI/pipeline regression sweeps (vision gate, `ocr_seeded_whisper`, `SYSTEM_PROMPT` prefix-cache hits — including the `disk_prefix_cold` → `am force-stop` → `disk_prefix_warm_after_kill` persistence pair, cross-capture leakage checks), use the debug-only `adb` harness in [`tools/device_bench/README.md`](../tools/device_bench/README.md): `python3 tools/device_bench/run_fixtures.py` for the llama.cpp suite, `--suite litert` for the LiteRT-LM (Gemma 4 E2B) suite, `--suite tape` for the transcript-fed Map-Reduce suite (committed `fixtures/transcripts/tape_*.txt` files, no audio). Verified 2026-12-21 on Nothing Phone 3a (A059, Android 17) at `c0ffd62`: llama.cpp suite 7/7 and LiteRT-LM suite 6/6, every Stage 2 case `stage2_attempts=1` (disk-tier persistence pair passes — see the Results log row for `c0ffd62`). The checklists below cover the physical-only checks that still require a human finger, ear, or hardware key press.
 
 ## Capture gestures & composer
 
@@ -352,7 +352,7 @@ next `tools/list`.
 
 | Date | Build | Device | Rows passed | Notes |
 | --- | --- | --- | --- | --- |
-| 2026-12-28 | Working tree on top of `810de7a` (Meeting Mode Phase 1; debug APK built 13:25) | Nothing Phone 3a (A059, Android 17, `00143154F000085`) | Slice D.3 smoke: install/launch, foreground service + notification + wake-lock scoping, pause/resume, markers, 60 s lock, Save + draft cleanup, progress, mid-run Stop, reprocess, marker seek pass. Phone↔desktop iroh sync blocked (desktop peer unreachable). | Details in the subsection below. Evidence: `/tmp/opencode/d3-smoke/`. |
+| 2026-12-28 | Working tree on top of `810de7a` (Tape Mode Phase 1; debug APK built 13:25) | Nothing Phone 3a (A059, Android 17, `00143154F000085`) | Slice D.3 smoke: install/launch, foreground service + notification + wake-lock scoping, pause/resume, markers, 60 s lock, Save + draft cleanup, progress, mid-run Stop, reprocess, marker seek pass. Phone↔desktop iroh sync blocked (desktop peer unreachable). | Details in the subsection below. Evidence: `/tmp/opencode/d3-smoke/`. |
 | 2026-12-26 | `ea46d41` + Fix A/B (v0.7.0 pre-release: Desktop `WorkspaceSnapshot` v1 import + unwrapped backup error toast; debug APK `arm64-v8a`) | Nothing Phone 3a (A059, Android 17, `00143154F000085`) | Gate B `adb-smoke` C0-C2 + C4-C6 pass (C3 skip), Gate B2 pass, Local API/MCP E2E pass, Backup cross-platform pass, Peer Sync E2E pass | Final `adb-smoke`: C2 `0` FATAL/ANR, C4 `6/67` janky (`8%`, 50th `11 ms`, 90th `16 ms`, 95th `18 ms`, 99th `20 ms`, `0` missed vsync), C5 `453869 KB` PSS, C6 `0` secrets. Initial cold run 1 hit `21/73` (`28%`); warm run passed at `8/61` (`13%`). Found and fixed two bugs live: Desktop backup import rejection and raw `text=` toast prefix. Original vault restored and `dev.essencia.mobile` left untouched. |
 | 2026-12-24 | `e1f8fee` (v0.6.4 release gate: Gate A + `--ste100-strict` + Gate C debug verify & R8 `assembleRelease` + Gate B `adb-smoke` on `dev.essencia.mobile.debug`) | Nothing Phone 3a (A059, Android 17, `00143154F000085`) | Gate A 10/10 (`cargo-test-workspace` passed on re-run; `ste100` 0 findings), Gate C debug verify + R8 `assembleRelease` + ProGuard 3/3, Gate B `adb-smoke` C0–C2 + C4–C6 pass (C3 skipped) | Initial `release-gate-e1f8fee.md` hit transient `cargo-test-workspace` exit 101 (clean re-run exit 0) and warm-process C4 (`33/49` = `67%`) / C5 (`1823291 KB`); cold `am force-stop` re-run passed C4 (`12/75` = `16% <= 20%`), C5 (`1520609 KB <= 1572864 KB`), C2 (`0` FATAL/ANR), C6 (`0` secrets). Ask Vault empty-state IME gap (`100 px`) and Settings hardware Back (`Appearance`, `Local Models`) verified live. `dev.essencia.mobile` left untouched. Evidence: `/tmp/essencia-release-gate/release-gate-e1f8fee.md`. |
 | 2026-12-23 | `e019c04` (v0.6.3 release gate: Gate A 10/10 + `--ste100-strict` + R8 `assembleRelease` + Gate B `adb-smoke` warm re-run + Gate B2 on-device matrix, all on `dev.essencia.mobile.debug`) | Nothing Phone 3a (A059, Android 17, `00143154F000085`) | Gate A 10/10 (`ste100` 0 findings), Gate C R8 `assembleRelease` + ProGuard 3/3, Gate B `adb-smoke` C0–C2 + C4–C6 pass, Gate B2 matrix 16 pass / 5 skip | Run 1 cold-install C4 failed at `24/75` (`32%`); the warm re-run passed at `8/62` (`12%`). `TOTAL PSS 160794 KB`. `0` app FATAL/ANR/secret lines. `dev.essencia.mobile` (`v0.6.1`) left untouched. Evidence: `/tmp/opencode/v063-b2/`. |
@@ -366,7 +366,7 @@ next `tools/list`.
 | 2026-12-15 | `987c382` (dogfood `android-debug-2026-12-15-widget-dark-glyph-size`) | Nothing phone (A059, Android 17) | Homescreen widgets & shortcuts — all rows | Maintainer-verified on device across the ADR-0097 saga (`f469623`→`987c382`): theme flips, launch-task hygiene (trampoline affinity + `CLEAR_TASK` morph), adaptive dark shortcut icons at final glyph size. |
 | 2026-12-15 | `0.1.10`/`0.1.11` releases (10110/10111) + spike dev builds | Nothing phone (A059, Android 17) | Capture gestures (hold-to-talk, hold-off, text-never-arms, per-gesture presets, single-press freeing), meter (5x retest pending on 0.1.11 — user verdict good), capture page org, clipboard text/image/toggle, viewer pinch, voice player, orbit feel, crop drag, deep search, For You source, inspector parity, collections local, engine config, pack box, existence re-check, manage imported, create preset, rename/delete preset, reminders opt-in/T-30 fire/never-notifies, themes (Extra Dark, Light+system-dark), composer bars | Maintainer finger/ear pass. Notes: T-30 fired exactly at due−30 (task due 19:05, fired 18:35) after a power-hold reboot incident earlier (Android ~10s power-hold forced reboot → ADR-0102 tap-to-talk). Sensitive-clip sub-check unexercised (no password-manager clip handy). Deep paging/library-scroll deferred (needs >50 active captures; workspace ~9). Migration n/a on current installs. Vault merge still pending (post-reinstall re-pair). Delete-referenced-custom + picker-kind probe + manage redesign + entry-bar transparency: fixes built after 0.1.11, retest on next tag. No due-time editing exists in mobile UI (recorded gap). |
 
-### Meeting Mode Phase 1 — Slice D.3 on-device smoke test (2026-12-28)
+### Tape Mode Phase 1 — Slice D.3 on-device smoke test (2026-12-28)
 
 Live ADB run on `dev.essencia.mobile.debug` (uid `10430`, pid `22724`, serial `00143154F000085`). Device clock window `14:33`–`14:47`. Evidence: `/tmp/opencode/d3-smoke/` (UI dumps, `dumpsys-power-final.txt`, `dumpsys-services-final.txt`, `dumpsys-notification-final.txt`, `full-logcat.txt`, screenshots).
 
@@ -386,7 +386,7 @@ Live ADB run on `dev.essencia.mobile.debug` (uid `10430`, pid `22724`, serial `0
 | Teardown after save | pass | Final `dumpsys activity services`: `0` MeetingRecorderService records; notification record removed (channel stays registered); `0` active wake locks. |
 | Phone↔desktop iroh sync | blocked | Peer list shows `Essencia desktop` (`1 paired`, fingerprint `55223d20…`). `Sync now` ran SyncService `14:46:15`→`14:46:35` (~20 s) with the `essencia-sync` multicast lock; no peer contact. SELinux denied `nlmsg_readpriv`/sysfs `net` reads for discovery; the desktop app is not running on the host. End-to-end sync (audio blob, tags, markers, transcript, 0009 FTS) unverified. No visible sync status line on the Sync page or For You after the attempt (observation, not a verified bug). |
 
-### Meeting Mode fast entry points — on-device smoke, second pass (2026-12-28)
+### Tape Mode fast entry points — on-device smoke, second pass (2026-12-28)
 
 Slices 1–7b landed in the working tree. Automated unit tests, debug
 builds, and the Paparazzi golden gate pass. This second pass ran live
@@ -401,8 +401,8 @@ built 16:31). The desktop app ran from the local debug build.
 | Library `Meeting` filter + floating Record | pass | Pill `Meeting 2` filters to the two meeting captures. Floating **Record** opens the Meeting sheet. Shots: `shot_library_meeting_filter.png`, `shot_record_sheet.png`. |
 | Launcher `meeting` shortcut (trampoline path) | partial | `SHORTCUT_MEETING` intent autostarts one session: service `MEETING_START` + FGS notification id 73. Launcher long-press UI not exercised. |
 | Service marker + Stop-and-save | pass | Sheet **Add marker** writes `[00:36] Marker` plus a haptic. **Save** produces capture `01a2bd9e` with tag `meeting`. Drafts empty, 0 service records after teardown. |
-| Voice Composer seeded handoff | partial | **Meeting Mode** chip fires `MEETING_START_SEEDED`. Saved blob holds 38.1 s. Composer temp files consumed. Drafts clean after Save. Speech content untested: the take was silence. |
-| Essential Key `meeting` gesture | pass | Mapping `essential_triple=meeting` saved and shown as **Start meeting**. User confirmed the physical Essential Key triple press successfully initiated Meeting Mode (F3). |
+| Voice Composer seeded handoff | partial | **Tape Mode** chip fires `MEETING_START_SEEDED`. Saved blob holds 38.1 s. Composer temp files consumed. Drafts clean after Save. Speech content untested: the take was silence. |
+| Essential Key `meeting` gesture | pass | Mapping `essential_triple=meeting` saved and shown as **Start meeting**. User confirmed the physical Essential Key triple press successfully initiated Tape Mode (F3). |
 | Quick Settings Meeting tile | pending | Tile declared with `BIND_QUICK_SETTINGS_TILE`. Add/tap and lock-screen `unlockAndRun` not exercised. |
 | Morphing 2x2 Meeting widget | pending | `MeetingWidgetProvider` registered in the `appwidget` dump. Homescreen placement + Light/Dark morph not exercised. The 2026-12-21 note was wrong: the service exists as `appwidget`. |
 
@@ -510,3 +510,27 @@ Live ADB verification on `dev.essencia.mobile.debug` (serial `00143154F000085`, 
 | Smoke-capture cleanup | pass | Capture `01a2c0cf-cb26-7060-8d47-989d531357c2` moved to Trash ("Moved to Trash."); `files/_smoke_snap` removed; RECORD_AUDIO untouched (pre-granted USER_SET); no settings changed. |
 
 Restoration: Tape filter toggled off; app left on Library. No permission, credential, or setting changes.
+
+### Option A — live Whisper chunking smoke gate (pending, phone disconnected)
+
+The transcript-fed tape bench (`--suite tape`) proves the Map-Reduce
+stages over stored text but never exercises the speech backend. The
+remaining gap is the chunked Whisper path itself: recordings over
+`MEETING_LONG_AUDIO_THRESHOLD_MS` (45 s) transcribe window-by-window
+through the whisper facade (`whisper_facade_transcribe_chunked`,
+ADR-0111 Phase 1) with cooperative cancel and per-window progress.
+Option A closes it with one live 90 s recording — no fixtures, no TTS,
+one real take:
+
+| Step | Action | Expected evidence |
+| --- | --- | --- |
+| 1 | Install the debug build, open the app once so the device identity exists. Speech model installed (Settings > Local Models). | Launch clean; 0 app FATAL in logcat. |
+| 2 | Record a tape of ~90 s of real speech (tap **Record a tape**, speak, wait past the 45 s long-audio threshold, add one `[MM:SS]` marker, Save). | Capture row `kind=voice`, `audio_duration ≥ 01:30`, canonical `tape` tag. |
+| 3 | Process the capture (auto foreground pass or the Process button). | `transcribe` stage reports progress across multiple windows (per-window `on_progress` callbacks in logcat), not a single 0→1 jump; then classify/map/reduce run; `ai_status=completed`. |
+| 4 | Inspect the result. | Transcript carries re-stamped `[MM:SS]` blocks (≥ 60 s interval restamping, `format_chunked_transcript` shape); body keeps the user marker verbatim (ADR-0111 invariant 1); summary heading present with no raw stamps. |
+| 5 | Cancel pass: record another ~90 s take and tap Stop mid-transcribe. | Cancel lands between windows (`InferenceError::Cancelled`, never a generic failure); the honest fallback keeps the full transcript plus markers — no fabricated summary. |
+
+Verdict: **pending** — the phone was disconnected when this gate was
+documented, so no live evidence exists yet. Run the table on the next
+connected device and record the verdicts here (pass/skip per row, with
+logcat + DB-row evidence), then move the row into the Results log.

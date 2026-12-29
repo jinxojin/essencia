@@ -309,15 +309,28 @@ class VoiceMemoPlayerTest {
     }
 
     @Test
-    fun seekBeforeDurationIsIgnored() {
+    fun prePreparedSeekAppliesOnceWhenPrepared() {
         val fake = FakePlaybackTransport()
         val controller = openPlaybackController(File("memo.wav")) { fake }!!
+        // A pre-prepared marker tap queues instead of vanishing…
         controller.seekTo(500)
         assertEquals(0, fake.seekCalls.size)
+        // …and applies exactly once when prepare lands (clamped).
         fake.firePrepared(1_000)
-        controller.seekTo(400)
-        assertEquals(listOf(400), fake.seekCalls)
-        assertEquals(400, controller.positionMs)
+        assertEquals(listOf(500), fake.seekCalls)
+        assertEquals(500, controller.positionMs)
+        fake.firePrepared(1_000)
+        assertEquals("pending seek must clear", listOf(500), fake.seekCalls)
+    }
+
+    @Test
+    fun prePreparedSeekClampsToThePreparedDuration() {
+        val fake = FakePlaybackTransport()
+        val controller = openPlaybackController(File("memo.wav")) { fake }!!
+        controller.seekTo(5_000)
+        fake.firePrepared(1_000)
+        assertEquals(listOf(1_000), fake.seekCalls)
+        assertEquals(1_000, controller.positionMs)
     }
 
     @Test

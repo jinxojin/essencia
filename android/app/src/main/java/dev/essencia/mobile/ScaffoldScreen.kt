@@ -355,6 +355,7 @@ internal fun EssenciaScaffoldScreen(
             withContext(Dispatchers.IO) {
                 StreamingWavWriter.findOrphanedDrafts(
                     StreamingWavWriter.draftsDir(context.filesDir),
+                    MeetingRecorderService.activeSessionId(),
                 )
             }
         } else {
@@ -556,7 +557,7 @@ internal fun EssenciaScaffoldScreen(
             isModelInstalled = { modelsController.state.value.embeddingInstalled },
             isForeground = { appForeground.value },
             isProcessing = { processor.processingNoteId != null },
-            isRecording = { processor.recording },
+            isRecording = { processor.recording || MeetingRecorderService.isSessionActive() },
             // A generating Ask session holds the generation engine (the
             // embedder is unloaded for its RAM handoff): backfill and
             // hybrid query embedding stay out of the way (ADR-0109 §4).

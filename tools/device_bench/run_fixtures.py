@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
 """Stdlib-only adb driver for the debug-only capture harness.
 
-Streams the fixture PNGs into the debug app's OWNED internal harness
+Streams ONLY the fixture files the selected suite references (PNGs from
+``fixtures/``, committed ``.txt`` transcripts from
+``fixtures/transcripts/``) into the debug app's OWNED internal harness
 dir ``files/debug_harness/`` (created/read/written via ``run-as <pkg>``
 so the app UID never hits EACCES on shell-owned storage), broadcasts
 ``dev.essencia.mobile.DEBUG_CAPTURE`` for every case in the selected
-suite (``--suite llama`` -> ``fixtures.json`` (default), ``--suite
-litert`` -> ``fixtures_litert.json``; in file order — cold/warm pairs
-depend on it), polls each atomic ``results/<run_id>.json``, pulls it
-back with raw binary ``adb exec-out`` bytes into ``runs/<timestamp>/``,
-runs the assertions, and prints a compact Markdown scoreboard (with a
-prominent engine/model header). Exits non-zero on any device, run, or
-assertion failure.
+suite (``--suite llama`` -> ``fixtures.json`` (default),
+``litert`` -> ``fixtures_litert.json``, ``tape`` ->
+``fixtures_tape.json``; in file order — cold/warm pairs depend on it),
+polls each atomic ``results/<run_id>.json``, pulls it back with raw
+binary ``adb exec-out`` bytes into ``runs/<timestamp>/``, runs the
+assertions, and prints a compact Markdown scoreboard (with a prominent
+engine/model header). Exits non-zero on any device, run, or assertion
+failure.
+
+The tape suite is transcript-fed: every case references a committed
+``fixtures/transcripts/tape_*.txt`` file (no audio ships, nothing is
+generated), forwarded as the ``transcript`` extra.
 
 Requires only the Python 3 standard library and an ``adb`` binary on
 PATH. ``--self-test`` exercises the assertion engine offline (no
@@ -23,6 +30,7 @@ import json
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
@@ -34,9 +42,15 @@ POLL_INTERVAL_S = 1.0
 DEFAULT_TIMEOUT_S = 180.0
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 RUNS_ROOT = Path(__file__).resolve().parent / "runs"
-# --suite -> committed fixtures file (single source of truth shared by
-# the runner and the offline self-test).
-SUITE_FIXTURE_FILES = {"llama": "fixtures.json", "litert": "fixtures_litert.json"}
+# --suite -> committed fixtures file (all suites live in fixtures/ next
+# to their PNGs and transcripts).
+SUITE_FIXTURE_FILES = {
+    "llama": "fixtures.json",
+    "litert": "fixtures_litert.json",
+    "tape": "fixtures_tape.json",
+}
+# Broadcast extras forwarded verbatim when the case (or --model) sets them.
+FORWARDED_EXTRAS = ("image", "audio", "transcript", "text", "model", "tags", "markers")
 
 
 # ---------------------------------------------------------------------------
@@ -86,9 +100,47 @@ def harness_paths(pkg):
     return {"base": base, "fixtures": f"{base}/fixtures", "results": f"{base}/results"}
 
 
-def push_fixtures(serial, pkg, fixtures_dir):
-    """Create the app-owned harness dirs, then stream every fixture file
-    (PNGs, WAVs, JSON) in as raw binary stdin through run-as."""
+def resolve_fixture_file(kind, name, fixtures_dir):
+    """Local path for one referenced fixture: images live in
+    ``fixtures/``; transcripts resolve under ``fixtures/transcripts/``
+    first (the committed bench layout), then ``fixtures/``. Returns None
+    when nothing matches."""
+    roots = [Path(fixtures_dir)]
+    if kind == "transcript":
+        roots.insert(0, Path(fixtures_dir) / "transcripts")
+    for root in roots:
+        candidate = root / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def collect_fixture_files(cases, fixtures_dir):
+    """(local paths, missing names) for every image/audio/transcript a
+    case references, in first-reference order. Pushing only what the
+    suite uses keeps a tape sweep off multi-hundred-MB unrelated
+    fixtures."""
+    found = []
+    missing = []
+    seen = set()
+    for case in cases:
+        for kind in ("image", "audio", "transcript"):
+            name = case.get(kind)
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            local = resolve_fixture_file(kind, name, fixtures_dir)
+            if local is None:
+                missing.append((kind, name))
+            else:
+                found.append(local)
+    return found, missing
+
+
+def push_fixtures(serial, pkg, files):
+    """Create the app-owned harness dirs, then stream each referenced
+    fixture file (PNGs, transcripts) in as raw binary stdin through
+    run-as."""
     paths = harness_paths(pkg)
     res = adb(
         ["shell", "run-as", pkg, "mkdir", "-p", paths["fixtures"], paths["results"]],
@@ -97,14 +149,12 @@ def push_fixtures(serial, pkg, fixtures_dir):
     if res.returncode != 0:
         raise RuntimeError(f"run-as mkdir failed: {res.stderr.strip()}")
     pushed = []
-    for local in sorted(fixtures_dir.iterdir()):
-        if not local.is_file() or local.name == "README.md":
-            continue
+    for local in files:
         remote = shlex.quote(f"{paths['fixtures']}/{local.name}")
         res = adb_bytes(
             ["exec-in", "run-as", pkg, "sh", "-c", f"cat > {remote}"],
             serial,
-            timeout=120,
+            timeout=300,
             input=local.read_bytes(),
         )
         if res.returncode != 0:
@@ -125,13 +175,26 @@ def clear_results(serial, pkg):
     )
 
 
-def broadcast_case(serial, pkg, case):
+def format_extra_value(value):
+    """One broadcast extra as a string: a JSON list (tags, markers) is
+    comma-joined — the receiver parses comma-separated extras, never a
+    Python list repr. Pure — self-tested."""
+    if isinstance(value, (list, tuple)):
+        return ",".join(str(v) for v in value)
+    return str(value)
+
+
+def broadcast_case(serial, pkg, case, model_override=None):
     cmd = ["shell", "am", "broadcast", "-p", pkg, "-a", ACTION,
            "--es", "run_id", shlex.quote(case["id"])]
-    for extra in ("image", "audio", "text", "model"):
+    for extra in FORWARDED_EXTRAS:
         value = case.get(extra)
+        if extra == "model" and not value:
+            # --model pins the engine for the whole sweep; a case-level
+            # `model` always wins.
+            value = model_override
         if value:
-            cmd += ["--es", extra, shlex.quote(str(value))]
+            cmd += ["--es", extra, shlex.quote(format_extra_value(value))]
     if case.get("clear_cache"):
         cmd += ["--ez", "clear_cache", "true"]
     # The receiver hands off to DebugCaptureService and returns
@@ -212,6 +275,9 @@ def check_case(case, result, results_by_id):
         return False, [f"run reported failure: {result.get('error')}"]
     expect = case.get("expect") or {}
     text = report_text(result)
+    stage2 = result.get("stage2_output") or {}
+    whisper = result.get("whisper") or {}
+    timings = result.get("timings") or {}
     for needle in expect.get("expect_contains", []):
         if needle.lower() not in text:
             failures.append(f"missing expected text: {needle!r}")
@@ -258,6 +324,50 @@ def check_case(case, result, results_by_id):
                     f"stage2_output.{field} {this_stage2.get(field)!r} != "
                     f"{match_reference} {ref_stage2.get(field)!r}"
                 )
+    # --- Field-scoped expectations -------------------------------------
+    # Each one reads a SINGLE result field, so a needle leaking into an
+    # unrelated field (e.g. a raw [MM:SS] stamp in the summary) cannot
+    # hide behind the whole-report haystack.
+    summary = stage2.get("summary")
+    for needle in expect.get("expect_summary_contains", []):
+        if not isinstance(summary, str) or needle.lower() not in summary.lower():
+            failures.append(f"summary missing {needle!r} (got {summary!r})")
+    for needle in expect.get("expect_summary_not_contains", []):
+        if isinstance(summary, str) and needle.lower() in summary.lower():
+            failures.append(f"summary unexpectedly contains {needle!r}")
+    body = stage2.get("body")
+    for needle in expect.get("expect_body_contains", []):
+        if not isinstance(body, str) or needle.lower() not in body.lower():
+            failures.append(f"body missing {needle!r} (got {body!r})")
+    transcript = whisper.get("transcript")
+    if expect.get("expect_transcript_nonempty"):
+        if not (isinstance(transcript, str) and transcript.strip()):
+            failures.append(f"transcript expected non-empty, got {transcript!r}")
+    for needle in expect.get("expect_transcript_contains", []):
+        if not isinstance(transcript, str) or needle.lower() not in transcript.lower():
+            failures.append(f"transcript missing {needle!r} (got {transcript!r})")
+    tags = [str(tag).lower() for tag in (stage2.get("tags") or [])]
+    for needle in expect.get("expect_tags_include", []):
+        if needle.lower() not in tags:
+            failures.append(f"tags missing {needle!r} (got {tags})")
+    for needle in expect.get("expect_tags_exclude", []):
+        if needle.lower() in tags:
+            failures.append(f"tags unexpectedly contain {needle!r} (got {tags})")
+    tasks = stage2.get("tasks")
+    task_count = len(tasks) if isinstance(tasks, list) else None
+    if "expect_tasks_min" in expect:
+        if task_count is None or task_count < int(expect["expect_tasks_min"]):
+            failures.append(f"tasks {task_count!r} below minimum {expect['expect_tasks_min']!r}")
+    if "expect_tasks_max" in expect:
+        if task_count is None or task_count > int(expect["expect_tasks_max"]):
+            failures.append(f"tasks {task_count!r} above maximum {expect['expect_tasks_max']!r}")
+    if "expect_stage2_attempts" in expect:
+        actual = timings.get("stage2_attempts")
+        if actual != expect["expect_stage2_attempts"]:
+            failures.append(
+                f"timings.stage2_attempts={actual!r}, "
+                f"expected {expect['expect_stage2_attempts']!r}"
+            )
     return not failures, failures
 
 
@@ -403,6 +513,32 @@ def self_test():
         ({"id": "q", "expect": {"expect_contains": ["bramble"]}}, litert_result, True),
         ({"id": "r", "expect": {"expect_contains": ["nope"]}}, litert_result, False),
         ({"id": "s", "expect": {"expect_prefix_cache_hit": False}}, litert_result, False),
+        # Field-scoped assertions: each reads one field, so a needle in an
+        # unrelated field never satisfies it.
+        ({"id": "t", "expect": {"expect_summary_contains": ["latency"]}}, good, True),
+        ({"id": "u", "expect": {"expect_summary_contains": ["plants"]}}, good, False),
+        ({"id": "v", "expect": {"expect_summary_not_contains": ["latency"]}}, good, False),
+        ({"id": "w", "expect": {"expect_summary_not_contains": ["plants"]}}, good, True),
+        ({"id": "x", "expect": {"expect_body_contains": ["bramble"]}}, good, True),
+        ({"id": "y", "expect": {"expect_body_contains": ["latency"]}}, good, False),
+        ({"id": "z", "expect": {"expect_transcript_nonempty": True}}, good, False),
+        ({"id": "aa", "expect": {"expect_transcript_nonempty": True}},
+         {**good, "whisper": {"transcript": "we cut p99 to 2.4ms", "audio": True}}, True),
+        ({"id": "ab", "expect": {"expect_transcript_contains": ["2.4ms"]}},
+         {**good, "whisper": {"transcript": "we cut p99 to 2.4ms", "audio": True}}, True),
+        ({"id": "ac", "expect": {"expect_transcript_contains": ["9.9ms"]}},
+         {**good, "whisper": {"transcript": "we cut p99 to 2.4ms", "audio": True}}, False),
+        ({"id": "ad", "expect": {"expect_tags_include": ["release"]}}, good, True),
+        ({"id": "ae", "expect": {"expect_tags_include": ["tape"]}}, good, False),
+        ({"id": "af", "expect": {"expect_tags_exclude": ["meeting"]}}, good, True),
+        ({"id": "ag", "expect": {"expect_tags_exclude": ["release"]}}, good, False),
+        ({"id": "ah", "expect": {"expect_tasks_min": 1, "expect_tasks_max": 2}}, good, True),
+        ({"id": "ai", "expect": {"expect_tasks_min": 2}}, good, False),
+        ({"id": "aj", "expect": {"expect_tasks_max": 0}}, good, False),
+        # Pre-LLM gate: a silence/noise recording must short-circuit
+        # Stage 2 entirely (attempts 0), never a fabricated extraction.
+        ({"id": "ak", "expect": {"expect_stage2_attempts": 0}}, good, False),
+        ({"id": "al", "expect": {"expect_stage2_attempts": 1}}, good, True),
     ]
     failures = 0
     for case, result, want_ok in checks:
@@ -444,9 +580,9 @@ def self_test():
     print(summary_header([
         {"id": "litert-demo", "ok": True, "failures": [], "result": litert_result},
     ]))
-    # --suite selection: both suites resolve to their committed fixtures
-    # files and carry cases.
-    for suite in ("llama", "litert"):
+    # --suite selection: all three suites resolve to their committed
+    # fixtures files and carry cases.
+    for suite in tuple(SUITE_FIXTURE_FILES):
         path = resolve_fixtures_file(FIXTURES_DIR, suite)
         cases = json.loads(path.read_text()).get("cases") or []
         if path.name != SUITE_FIXTURE_FILES[suite] or not cases:
@@ -454,6 +590,56 @@ def self_test():
             print(f"  self-test suite {suite}: FAIL ({path})")
         else:
             print(f"  self-test suite {suite}: pass ({path.name}, {len(cases)} cases)")
+    # Selective push: only the files a case references travel to the
+    # device; a transcript resolves under fixtures/transcripts/ (the
+    # committed layout) and an unknown name is reported as missing (the
+    # runner fail-fasts with the exact remedy). The sentinel name can
+    # never collide with a committed fixture, so the check stays
+    # deterministic.
+    sample_cases = [
+        {"id": "a", "image": "bench_lockscreen.png"},
+        {"id": "b", "transcript": "tape_meeting.txt"},
+        {"id": "c", "transcript": "__missing_self_test_sentinel__.txt"},
+    ]
+    found, missing = collect_fixture_files(sample_cases, FIXTURES_DIR)
+    found_names = [path.name for path in found]
+    if found_names != ["bench_lockscreen.png", "tape_meeting.txt"] or missing != [
+        ("transcript", "__missing_self_test_sentinel__.txt")
+    ]:
+        failures += 1
+        print(f"  self-test selective push: FAIL ({found_names}, {missing})")
+    else:
+        print("  self-test selective push: pass")
+    # Audio fixtures resolve from the fixtures root like images; a
+    # synthetic WAV keeps this deterministic regardless of what a suite
+    # commits.
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        (Path(tmp_dir) / "bench_voice.wav").write_bytes(b"RIFF")
+        audio_found, audio_missing = collect_fixture_files(
+            [{"id": "d", "audio": "bench_voice.wav"}], tmp_dir
+        )
+    audio_names = [path.name for path in audio_found]
+    if audio_names != ["bench_voice.wav"] or audio_missing:
+        failures += 1
+        print(f"  self-test audio collect: FAIL ({audio_names}, {audio_missing})")
+    else:
+        print("  self-test audio collect: pass")
+    # Broadcast extras: JSON lists (tags, markers) forward comma-joined —
+    # the receiver parses comma-separated extras, never a Python repr.
+    extra_cases = [
+        (["tape"], "tape"),
+        (["00:14", "00:46"], "00:14,00:46"),
+        ("tape", "tape"),
+    ]
+    extra_mismatches = 0
+    for value, want in extra_cases:
+        if format_extra_value(value) != want:
+            extra_mismatches += 1
+    if extra_mismatches:
+        failures += 1
+        print(f"  self-test extra formatting: FAIL ({extra_mismatches}/{len(extra_cases)} mismatched)")
+    else:
+        print("  self-test extra formatting: pass (lists comma-join)")
     print(scoreboard([
         {"id": "demo", "ok": True, "failures": [], "result": good},
     ]))
@@ -477,11 +663,17 @@ def main(argv=None):
                         help=f"debug application id (default {DEFAULT_PKG})")
     parser.add_argument("--fixtures", default=str(FIXTURES_DIR),
                         help="fixtures directory containing the suite files "
-                             "(fixtures.json / fixtures_litert.json)")
+                             "(fixtures.json / fixtures_litert.json / "
+                             "fixtures_tape.json) and the transcripts/ dir")
+    parser.add_argument("--model", default=None,
+                        help="model override for every case without its own "
+                             "`model` (catalog GGUF id, gemma4-e2b-experimental, "
+                             "or an installed .litertlm bundle name)")
     parser.add_argument("--suite", choices=tuple(SUITE_FIXTURE_FILES), default="llama",
-                        help="fixture suite: llama (fixtures.json, default) or "
+                        help="fixture suite: llama (fixtures.json, default), "
                              "litert (fixtures_litert.json — LiteRT-LM engine, "
-                             "no llama.cpp prefix-cache assertions)")
+                             "no llama.cpp prefix-cache assertions) or tape "
+                             "(fixtures_tape.json — transcript-fed Map-Reduce)")
     parser.add_argument("--serial", default=None,
                         help="adb serial (default: the only attached device)")
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S,
@@ -505,6 +697,18 @@ def main(argv=None):
         print(f"error: no cases in {fixtures_file}", file=sys.stderr)
         return 2
 
+    # Selective push: only the files this suite references travel to the
+    # device. A missing fixture is a fail-fast with the exact remedy —
+    # never a broadcast that times out on an absent file.
+    files, missing = collect_fixture_files(cases, args.fixtures)
+    if missing:
+        for kind, name in missing:
+            print(f"error: missing {kind} fixture {name!r} (looked in {args.fixtures})",
+                  file=sys.stderr)
+        print("error: commit the fixture under tools/device_bench/fixtures/ "
+              "(transcripts under fixtures/transcripts/)", file=sys.stderr)
+        return 2
+
     devices = attached_devices()
     if not devices:
         print("error: no adb device attached (adb devices is empty) — "
@@ -516,7 +720,7 @@ def main(argv=None):
         return 2
 
     try:
-        pushed = push_fixtures(serial, args.pkg, fixtures_dir)
+        pushed = push_fixtures(serial, args.pkg, files)
         print(f"pushed {len(pushed)} fixture file(s): {', '.join(pushed)}")
         clear_results(serial, args.pkg)
     except (RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
@@ -530,15 +734,18 @@ def main(argv=None):
     results_by_id = {}
     for case in cases:
         run_id = case["id"]
+        # Per-case wait: a tape Map-Reduce sweep needs far longer than a
+        # single-shot note case (timeout_s wins over --timeout).
+        case_timeout = float(case.get("timeout_s", args.timeout))
         try:
             if case.get("force_stop_before"):
                 force_stop(serial, args.pkg)
-            broadcast_case(serial, args.pkg, case)
-            remote = wait_for_result(serial, args.pkg, run_id, args.timeout)
+            broadcast_case(serial, args.pkg, case, args.model)
+            remote = wait_for_result(serial, args.pkg, run_id, case_timeout)
             if remote is None:
                 rows.append({
                     "id": run_id, "ok": False,
-                    "failures": [f"no result within {args.timeout:.0f}s"],
+                    "failures": [f"no result within {case_timeout:.0f}s"],
                     "result": {},
                 })
                 continue

@@ -149,6 +149,7 @@ Use the debug-only headless `adb` capture harness to test real on-device inferen
 # Install the debug build and open Essencia Dev once (initializes device identity):
 python3 tools/device_bench/run_fixtures.py              # llama.cpp suite (fixtures.json) + Markdown scoreboard
 python3 tools/device_bench/run_fixtures.py --suite litert  # LiteRT-LM suite (fixtures_litert.json, Gemma 4 E2B)
+python3 tools/device_bench/run_fixtures.py --suite tape     # transcript-fed tape suite (fixtures_tape.json)
 python3 tools/device_bench/run_fixtures.py --self-test  # offline assertion self-test (no device required)
 ```
 

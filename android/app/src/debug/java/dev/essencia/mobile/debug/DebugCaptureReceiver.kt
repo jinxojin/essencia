@@ -17,10 +17,13 @@ import androidx.core.content.ContextCompat
  *
  * Registered strictly from `src/debug/AndroidManifest.xml` — release
  * builds carry no such surface. Extras: `run_id` (required), `image`,
- * `audio`, `text` (absolute paths or names under the pushed
- * `fixtures/` dir), `model` (catalog model-id override), `clear_cache`
- * (boolean — unloads the resident engine + prefix snapshot first for
- * deterministic cold runs).
+ * `audio`, `transcript` (absolute paths or names under the pushed
+ * `fixtures/` dir — a committed `.txt` transcript seeds the capture
+ * before processing), `text`, `model` (catalog model-id override), `tags`
+ * (comma-separated capture tags — `tape` routes Map-Reduce),
+ * `markers` (comma-separated `[MM:SS] label` highlights for the body),
+ * `clear_cache` (boolean — unloads the resident engine + prefix snapshot
+ * first for deterministic cold runs).
  */
 class DebugCaptureReceiver : BroadcastReceiver() {
 
@@ -39,8 +42,11 @@ class DebugCaptureReceiver : BroadcastReceiver() {
         for (extra in listOf(
             DebugCaptureService.EXTRA_IMAGE,
             DebugCaptureService.EXTRA_AUDIO,
+            DebugCaptureService.EXTRA_TRANSCRIPT,
             DebugCaptureService.EXTRA_TEXT,
             DebugCaptureService.EXTRA_MODEL,
+            DebugCaptureService.EXTRA_TAGS,
+            DebugCaptureService.EXTRA_MARKERS,
         )) {
             intent.getStringExtra(extra)?.let { serviceIntent.putExtra(extra, it) }
         }

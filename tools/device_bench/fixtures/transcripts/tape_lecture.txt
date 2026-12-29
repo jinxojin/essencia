@@ -1,0 +1,4 @@
+[00:00] Today we cover cache invalidation strategies. The core question is simple: when the data changes, how quickly does a stale copy stop being served?
+[00:18] Write through invalidates the cache inside the same transaction as the write, so readers never see a stale value, but every write pays the invalidation cost.
+[00:36] Time based expiry is the opposite trade. Reads stay cheap, and staleness is bounded by the expiry window, which is often measured in minutes rather than milliseconds.
+[00:54] For the assignment you must justify one strategy for a read heavy catalog, and name the failure mode you accept when that strategy is wrong.

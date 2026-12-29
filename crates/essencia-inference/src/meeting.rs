@@ -558,30 +558,6 @@ pub fn dedupe_highlights(model_highlights: &[String]) -> Vec<String> {
     out
 }
 
-/// Highlights with the user's own `[MM:SS]` markers first: the moments the
-/// user chose to mark outrank anything the model picked up.
-pub fn assemble_meeting_highlights(
-    user_markers: &[String],
-    model_highlights: &[String],
-) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for marker in user_markers {
-        let marker = marker.trim();
-        if marker.is_empty() || out.iter().any(|existing: &String| existing == marker) {
-            continue;
-        }
-        out.push(marker.to_owned());
-    }
-    for highlight in model_highlights {
-        let highlight = highlight.trim();
-        if highlight.is_empty() || out.iter().any(|existing: &String| existing == highlight) {
-            continue;
-        }
-        out.push(highlight.to_owned());
-    }
-    out
-}
-
 /// The `[MM:SS]` / `[H:MM:SS]` marker lines the user typed into the body,
 /// in order. These are preserved verbatim and never replaced by the
 /// transcript (ADR-0111 §3).
@@ -1181,19 +1157,11 @@ mod tests {
     }
 
     #[test]
-    fn markers_are_read_from_the_body_and_precede_highlights() {
+    fn markers_are_read_from_the_body() {
         let body = "[00:12] start\nnotes\n[1:02:03] decision\nnot a marker";
         assert_eq!(
             user_body_markers(body),
             vec!["[00:12] start".to_owned(), "[1:02:03] decision".to_owned()]
-        );
-        let highlights = assemble_meeting_highlights(
-            &["[00:12] start".to_owned()],
-            &["[00:12] start".to_owned(), "budget approved".to_owned()],
-        );
-        assert_eq!(
-            highlights,
-            vec!["[00:12] start".to_owned(), "budget approved".to_owned()]
         );
     }
 

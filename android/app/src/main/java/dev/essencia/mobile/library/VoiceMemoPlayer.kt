@@ -224,10 +224,22 @@ internal class AudioPlaybackController(
     var positionMs = 0
         private set
 
+    /** A marker seek requested before prepare (the inspector queues
+      *  pre-prepared marker taps): applied — clamped to the known
+      *  duration — exactly once when `onPrepared` lands, then cleared. */
+    private var pendingSeekMs: Int? = null
+
     init {
         transport.onPrepared = { duration ->
             prepared = true
             durationMs = duration.coerceAtLeast(0)
+            val pending = pendingSeekMs
+            pendingSeekMs = null
+            if (pending != null && durationMs > 0) {
+                val clamped = pending.coerceIn(0, durationMs)
+                runCatching { transport.seekTo(clamped) }
+                positionMs = clamped
+            }
             onStateChanged()
         }
         transport.onCompleted = {
@@ -270,10 +282,17 @@ internal class AudioPlaybackController(
         return playing
     }
 
-    /** Seek [ms] into a known duration; before prepare or after an
-     *  error there is no live transport to seek and no lie to commit. */
+    /** Seek [ms] into a known duration. Before prepare (and not errored)
+      *  the request queues and applies on prepare; after an error there
+      *  is no live transport to seek and no lie to commit. */
     fun seekTo(ms: Int) {
-        if (!prepared || errored || durationMs <= 0) return
+        if (errored) return
+        if (!prepared) {
+            // Pre-prepared marker tap: queue it, apply on prepare.
+            pendingSeekMs = ms
+            return
+        }
+        if (durationMs <= 0) return
         val clamped = ms.coerceIn(0, durationMs)
         runCatching { transport.seekTo(clamped) }
         positionMs = clamped
@@ -321,7 +340,8 @@ internal fun VoiceMemoPlayer(
     // External seek (ADR-0111 Phase 1, meeting markers): a
     // `(timestampMs, nonce)` pair — the nonce changes on every tap so
     // re-tapping the same marker re-seeks; null means no request.
-    // The controller's prepared/error gate applies as usual.
+    // Pre-prepare taps queue in the controller and apply on prepare;
+    // the error gate still ignores them.
     seekRequest: Pair<Long, Int>? = null,
 ) {
     val colors = EssenciaTheme.colors

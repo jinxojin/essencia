@@ -591,7 +591,7 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   Essential Key `meeting` gesture (`CaptureAccessibles.ACTION_MEETING`),
   long-press `meeting` shortcut, one-shot autostart extra. Slice 5:
   Library `Meeting` filter pill + floating Record/Open-meeting button +
-  "No meetings yet" empty state. Slice 6: Voice Composer Meeting Mode
+  "No meetings yet" empty state. Slice 6: Voice Composer Tape Mode
   pill with seeded handoff (`ACTION_START_SEEDED` + `handedOff` latch,
   zero lost words). Slice 7a (F2): persistent last-sync outcome readout
   in Settings > Sync. Slice 7b (desktop): clickable `Add marker` button,
@@ -618,4 +618,25 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   `[MM:SS]` chips (inline relabel editor removed, blank default labels);
   inspector stage line maps the slice-1 `classify` stage. Desktop copy
   and its tags still say "Meeting" — open gap recorded in
-  `docs/DESIGN_SYNC.md` until Slice C mirrors it.
+  `docs/DESIGN_SYNC.md` until Slice C mirrors it. Slice 1 parity
+  nit-picks (2026-12-29): the default untitled tape title reads
+  **Tape**, matching desktop `TAPE_CAPTURE_TITLE`; the dead
+  `assemble_meeting_highlights` helper is removed and `dedupe_highlights`
+  stays.
+- [x] Transcript-fed Tape bench (2026-12-29): the debug harness tape
+  suite runs on committed `tools/device_bench/fixtures/transcripts/
+  tape_*.txt` transcripts instead of generated audio — `run_fixtures.py`
+  forwards the `transcript` extra, `DebugCaptureService` resolves it
+  under `fixtures/` + `fixtures/transcripts/` + the external dir, seeds
+  it through the existing `enrichCaptureAi` export, and the pipeline
+  reuses the stored transcript (`CapturePipelineInput.
+  existing_transcript`, seeded from `capture.transcript` in
+  `process_and_apply_inner`) so Whisper never runs; the meeting
+  transcript exceeds the 4k-context single-chunk Map budget, so
+  Map+Reduce both execute. The audio-bench scaffolding is deleted
+  (`fetch_audio_fixtures.py`, `audio_manifest.json`, `tts_scripts/`,
+  `fixtures_voice.json`, `fixtures_audio/` + the `.gitignore` line);
+  `fixtures_tape.json` moves to `fixtures/fixtures_tape.json`
+  (`timeout_s: 300`, all four TapeKind headings). Option A live 90 s
+  Whisper chunking smoke gate documented in `docs/DEVICE_VERIFICATION.md`
+  (pending — phone disconnected at write time).

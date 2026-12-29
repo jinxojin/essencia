@@ -12,7 +12,8 @@ import org.junit.rules.TemporaryFolder
 /** Strict JVM fake for the [AudioInputSource] seam: fills every read
  *  with a fixed non-zero sample (so the meter and byte counts are
  *  meaningful), dies after [readsUntilDead] successful reads like a
- *  closed framework object, and can refuse to init at all. */
+ *  closed framework object, can refuse to init at all, and counts its
+ *  teardown calls so a test can prove the writer really released it. */
 private class ScriptedMic(
     private val readsUntilDead: Int = Int.MAX_VALUE,
     private val ready: Boolean = true,
@@ -23,6 +24,12 @@ private class ScriptedMic(
         private set
     private var live = false
     private var reads = 0
+
+    /** Teardown calls, in order: [stop] then [release]. */
+    var stopCalls = 0
+        private set
+    var releaseCalls = 0
+        private set
 
     override fun startRecording() {
         if (startThrows) throw IllegalStateException("mic init failed")
@@ -39,11 +46,13 @@ private class ScriptedMic(
     }
 
     override fun stop() {
+        stopCalls++
         live = false
         isRecordingLive = false
     }
 
     override fun release() {
+        releaseCalls++
         live = false
         isRecordingLive = false
     }
@@ -89,18 +98,72 @@ class StreamingWavWriterTest {
     fun headerFlushesAtTheFiveSecondBoundary() {
         val dir = tmp.newFolder("drafts")
         // 79 reads x 1024 samples x 2 bytes = 161 792 bytes: the first
-        // crossing of the 160 000-byte flush threshold, then dead.
+        // crossing of the 160 000-byte flush threshold, then the mic
+        // dies — the EOF drops the recording flag (no callback here).
         val mic = ScriptedMic(readsUntilDead = 79)
         val writer = newWriter(mic)
         assertTrue(writer.start("session-a", dir))
         awaitTrue { writer.elapsedMs() >= 5_000 }
+        // The dead mic's EOF settles before the deliberate stop, so the
+        // stop outcome is deterministic (byte-accurate stop duration is
+        // covered by pauseDiscardsSamplesAndCountsBytesOnly).
+        awaitTrue { !writer.isRecording }
         val file = writer.file()!!
         val dataSize = intLeAt(file, 40)
         assertEquals(161_792, dataSize)
         assertEquals(36 + 161_792, intLeAt(file, 4))
         val duration = writer.stop()
-        assertEquals(5_056, duration)
+        assertEquals(0L, duration)
         assertEquals(44 + 161_792, file.length())
+    }
+
+    @Test
+    fun unexpectedMicEofFlushesHeaderAndFiresCallbackOnce() {
+        val dir = tmp.newFolder("drafts-eof")
+        var fires = 0
+        // 3 reads x 1024 samples x 2 bytes = 6 144 bytes, then dead.
+        val mic = ScriptedMic(readsUntilDead = 3)
+        val writer = newWriter(mic)
+        assertTrue(writer.start("session-eof", dir) { fires++ })
+        // The fault fires the owner callback exactly once; the header is
+        // patched to the bytes on disk before the callback runs.
+        awaitTrue { fires == 1 }
+        assertFalse(writer.isRecording)
+        assertEquals(0f, writer.inputLevel)
+        val file = writer.file()!!
+        assertEquals(6_144, intLeAt(file, 40))
+        assertEquals(44L + 6_144, file.length())
+        // A deliberate stop after the fault never double-fires.
+        writer.stop()
+        assertEquals(1, fires)
+    }
+
+    @Test
+    fun unexpectedMicFaultReleasesTheMicAndKeepsTheDraft() {
+        val dir = tmp.newFolder("drafts-fault-teardown")
+        var fires = 0
+        // 3 reads x 1024 samples x 2 bytes = 6 144 bytes, then dead.
+        val mic = ScriptedMic(readsUntilDead = 3)
+        val writer = newWriter(mic)
+        assertTrue(writer.start("session-fault", dir) { fires++ })
+        // The fault tears the session down where it happens: the mic is
+        // stopped and released (a dead AudioRecord is never left held
+        // until the user taps Stop) and the stream is closed after the
+        // header patch, so the partial draft stays playable. Both happen
+        // before the owner callback, so the callback is the last signal.
+        awaitTrue { fires == 1 }
+        assertTrue("mic stopped: ${mic.stopCalls}", mic.stopCalls >= 1)
+        assertTrue("mic released: ${mic.releaseCalls}", mic.releaseCalls >= 1)
+        assertFalse(writer.isRecording)
+        assertEquals(0f, writer.inputLevel)
+        val file = writer.file()!!
+        assertEquals(6_144, intLeAt(file, 40))
+        assertEquals(44L + 6_144, file.length())
+        // A deliberate stop after the fault never double-fires and never
+        // re-touches the closed stream.
+        writer.stop()
+        assertEquals(1, fires)
+        assertEquals(44L + 6_144, file.length())
     }
 
     @Test
@@ -224,8 +287,10 @@ class StreamingWavWriterTest {
         assertTrue(writer.elapsedMs() >= 1_000)
         // The consumed seed is deleted only after a successful start.
         assertFalse(seed.exists())
-        val duration = writer.stop()
-        assertTrue(duration >= 1_000)
+        // The dead mic's EOF settles first, so the deliberate stop is
+        // deterministic (0 — the fault already dropped the flag).
+        awaitTrue { !writer.isRecording }
+        assertEquals(0L, writer.stop())
     }
 
     @Test
@@ -244,6 +309,39 @@ class StreamingWavWriterTest {
         assertTrue(writer2.startSeeded("session-missing", dir, File(dir, "nope.wav")))
         awaitTrue { writer2.elapsedMs() >= 50 }
         writer2.stop()
+    }
+
+    @Test
+    fun seedFallbackStillForwardsTheUnexpectedStopCallback() {
+        val dir = tmp.newFolder("drafts-seed-fallback")
+        var fires = 0
+        // Missing seed: the plain-start fallback keeps the caller's
+        // callback, so a mid-session fault is still reported once.
+        val mic = ScriptedMic(readsUntilDead = 2)
+        val writer = newWriter(mic)
+        assertTrue(
+            writer.startSeeded("session-seed-fallback", dir, File(dir, "nope.wav")) { fires++ },
+        )
+        assertTrue(writer.file()?.isFile == true)
+        // 2 reads x 2 048 bytes, then the dead mic fires the callback.
+        awaitTrue { fires == 1 }
+        assertTrue("mic released: ${mic.releaseCalls}", mic.releaseCalls >= 1)
+        assertFalse(writer.isRecording)
+        assertEquals(4_096, intLeAt(writer.file()!!, 40))
+        writer.stop()
+        assertEquals(1, fires)
+        // A short seed takes the same path and is never consumed.
+        val short = tmp.newFile("short-seed.wav")
+        short.writeBytes(ByteArray(10))
+        val mic2 = ScriptedMic(readsUntilDead = 0)
+        var fires2 = 0
+        val writer2 = newWriter(mic2)
+        assertTrue(writer2.startSeeded("session-short-fallback", dir, short) { fires2++ })
+        assertTrue(short.exists())
+        awaitTrue { fires2 == 1 }
+        assertTrue("mic released: ${mic2.releaseCalls}", mic2.releaseCalls >= 1)
+        writer2.stop()
+        assertEquals(1, fires2)
     }
 
     @Test

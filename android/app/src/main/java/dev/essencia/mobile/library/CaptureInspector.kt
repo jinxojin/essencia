@@ -253,7 +253,10 @@ fun CaptureInspectorSheet(
     var seekNonce by remember(note.id) { mutableIntStateOf(0) }
     // Marker rows only for meeting captures whose body carries parsed
     // `[MM:SS] label` lines (the invariant marker block, §5 ADR-0111).
-    val meetingMarkers = remember(note.id, note.body) {
+    // Keys cover every input of inspectorShowsMarkers — tags, body, and
+    // the audio presence — so a body/tags/audio change never leaves a
+    // stale marker list behind.
+    val meetingMarkers = remember(note.id, note.body, note.tags, audioFile) {
         if (inspectorShowsMarkers(note.tags, note.body, audioFile != null)) {
             parseTimestampMarkers(note.body)
         } else {
@@ -432,12 +435,17 @@ fun CaptureInspectorSheet(
                     note.body
                 }
                 if (notesPlusTranscript) {
-                    Text(
-                        text = bodyForRender,
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.body,
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    // A marker-only body strips to nothing: skip the empty
+                    // body Text and its gap rather than render a blank
+                    // line above the transcript.
+                    if (bodyForRender.isNotBlank()) {
+                        Text(
+                            text = bodyForRender,
+                            color = colors.textSecondary,
+                            fontSize = EssenciaTypeSizes.body,
+                        )
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    }
                     Text(
                         text = "Transcript",
                         color = colors.textPrimary,

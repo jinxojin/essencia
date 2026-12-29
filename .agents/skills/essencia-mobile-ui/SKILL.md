@@ -465,18 +465,30 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   Don't invent a second detail anatomy.
 - **Tape recording (ADR-0111 Phase 1 Slice B, slice 3 rebrand).**
   `MeetingRecorderSheet` (bottom sheet from the Library `Tape` pill or
-  the recording notification): title + mono timer row, live state line
-  (Signal Red dot ONLY while actively recording — never while paused),
-  level meter, Pause/Resume + Add marker (`Secondary` pair), the pure
-  `[MM:SS]` marker list (slice 3 — no inline relabel editor), Save as
-  the sheet's single `Execute`, Discard `Ghost` behind a confirm sheet
-  whose destructive button arms after a 5-second count. Closing the
+  the recording notification): single-line header ("Tape" + live state
+  — Signal Red dot + "Recording" ONLY while actively recording, muted
+  dot + "Paused" while paused), the `EssenciaTapeDeck` telemetry card
+  (pack-aware twin 48dp reels — Minimal Ring for Classic, Dot Matrix
+  for Dot Matrix — 26 RPM supply / 1.12x take-up, 180ms spin-up /
+  250ms coast inertia; top-anchored [Play/Pause] + tabular-mono `MM:SS`
+  transport; 12-square level meter below; Essential Yellow cue bridge
+  + reel glow pulsing per dropped marker through a decoupled
+  MarkerGlowEnvelope — 50ms attack / 750ms exit; an in-sheet + tap
+  fires the pulse on the tap frame), the always-visible MARKERS card
+  (count + slot-0 `[ + ]` add pill + read-only mono `MM:SS` pills in a
+  wrapping FlowRow — the middle Pause/Add-marker row and boxed marker
+  list are retired),
+  Idle "Start recording" and live "Save" are the sheet's `Execute`
+  (mutually exclusive — one per state), Discard `Ghost` behind a
+  confirm sheet whose destructive button arms after a 3-second count.
+  Closing the
   sheet never stops a
   live session (foreground service + notification actions keep it);
   a killed process leaves the draft for the floating orphaned-draft
   recovery banner (Save repairs the WAV header + sidecar markers,
   Discard deletes both). The inspector adds tappable `[MM:SS]` marker
-  rows (48dp, TalkBack "Jump to MM:SS") that seek the voice player and
+  rows (48dp, TalkBack "Jump to MM:SS") that seek the voice player
+  (pre-prepare taps queue until prepare lands) and
   a polled stage line (Transcribing/Classifying/Summarizing/Assembling
   + counter).
   Wake locks stay scoped to the active recording only (§1 battery law).
@@ -486,7 +498,8 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   the Signal Red dot recording-only, a live Chronometer while recording
   and a frozen `MM:SS Paused` readout while paused, plural-aware marker
   count, and Add marker/Pause/Stop pills (Stop saves and deletes the
-  draft); every widget color is a resource (ADR-0097). The Essential
+  draft); an idle header tap starts recording, a live one reopens the
+  sheet; every widget color is a resource (ADR-0097). The Essential
   Key `meeting` gesture drops a pure-timestamp marker when a session
   runs, else launches with the one-shot `EXTRA_MEETING_AUTOSTART`.
 

@@ -14,3 +14,4 @@ android/keystore.properties
 *.jks
 # Dated desktop-agent handouts: local snapshots, never committed.
 docs/DESKTOP_AGENT_HANDOUT_*.md
+tools/device_bench/runs/

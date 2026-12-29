@@ -1,0 +1,6 @@
+[00:00] Thanks for joining. Start by telling us how you moved from backend work into systems programming.
+[00:12] I was writing service code for years and kept getting pulled into performance bugs. Reading allocation traces taught me more than any book did.
+[00:26] What advice do you give to someone making that switch this year?
+[00:40] Pick one small service and profile it end to end. Learning the toolchain on code you already understand beats learning it on a toy project.
+[00:55] And the mistake you see most often in candidates?
+[01:08] Optimizing before measuring. A guessed fix usually moves the cost somewhere else and leaves the user waiting the same amount.

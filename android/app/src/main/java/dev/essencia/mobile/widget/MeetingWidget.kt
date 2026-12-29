@@ -209,12 +209,13 @@ class MeetingWidgetProvider : AppWidgetProvider() {
                 false,
             )
         }
-        // Tap-to-open: the header, marker line, and action row open the
-        // meeting sheet (autostart off — a live session just reopens;
-        // with none the sheet's own Record button starts one).
+        // Tap-to-open: the marker line and action row open the meeting
+        // sheet (autostart off — a live session just reopens). The header
+        // follows the session state: with a live session it reopens the
+        // sheet; idle it starts recording directly, like the Record pill.
         views.setOnClickPendingIntent(
             R.id.widget_meeting_header,
-            openMeetingIntent(context),
+            if (state.active) openMeetingIntent(context) else recordIntent(context),
         )
         views.setOnClickPendingIntent(
             R.id.widget_meeting_markers,

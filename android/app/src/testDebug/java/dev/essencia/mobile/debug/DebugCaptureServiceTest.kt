@@ -78,4 +78,111 @@ class DebugCaptureServiceTest {
         assertEquals(InferenceEngine.LLAMA_STABLE, engineForModelFile(resolution.routingName))
         assertTrue(LiteRtImport.scanImported(modelsDir).isEmpty())
     }
+
+    // ---- Harness extras: tags CSV + marker body (task_mobile_bench_audio_suites) ----
+
+    @Test
+    fun csvTagsTrimAndKeepOrder() {
+        assertEquals(
+            listOf("tape", "roadmap", "budget"),
+            DebugCaptureService.parseCsvTags("tape, roadmap, budget"),
+        )
+    }
+
+    @Test
+    fun csvTagsDropBlanksAndCollapseCaseDuplicates() {
+        assertEquals(
+            listOf("tape", "meeting"),
+            DebugCaptureService.parseCsvTags(" tape ,, TAPE;meeting "),
+        )
+    }
+
+    @Test
+    fun csvTagsEmptyAndNullYieldNothing() {
+        assertTrue(DebugCaptureService.parseCsvTags(null).isEmpty())
+        assertTrue(DebugCaptureService.parseCsvTags("   ").isEmpty())
+        assertTrue(DebugCaptureService.parseCsvTags(",, ; ").isEmpty())
+    }
+
+    @Test
+    fun csvTagsCapAtHarnessLimit() {
+        val raw = (1..20).joinToString(",") { "tag$it" }
+        assertEquals(12, DebugCaptureService.parseCsvTags(raw).size)
+    }
+
+    @Test
+    fun markersRenderBracketedAndBareStamps() {
+        assertEquals(
+            "[00:12] Alice opens\n[01:30] Budget decision",
+            DebugCaptureService.formatMarkersBody("00:12 Alice opens, [1:30] Budget decision"),
+        )
+    }
+
+    @Test
+    fun markersKeepHourStampUnpadded() {
+        assertEquals(
+            "[1:02:05] Wrap up",
+            DebugCaptureService.formatMarkersBody("[1:02:05] Wrap up"),
+        )
+    }
+
+    @Test
+    fun markersDropLabelOnlyStampAndSkipGarbage() {
+        assertEquals(
+            "[03:45]\n[05:00] Risks",
+            DebugCaptureService.formatMarkersBody("3:45, not a stamp, 5:00 Risks"),
+        )
+    }
+
+    @Test
+    fun markersDedupeIdenticalLines() {
+        assertEquals(
+            "[02:00] Same note",
+            DebugCaptureService.formatMarkersBody("2:00 Same note, [02:00] Same note"),
+        )
+    }
+
+    @Test
+    fun markersEmptyInputYieldsEmptyBody() {
+        assertEquals("", DebugCaptureService.formatMarkersBody(null))
+        assertEquals("", DebugCaptureService.formatMarkersBody("  "))
+    }
+
+    // ---- Harness extras: transcript-fed tape bench -------------------------
+
+    @Test
+    fun transcriptCandidateDirsCoverInternalAndExternalRoots() {
+        val fixturesDir = tmp.newFolder("fixtures")
+        val external = tmp.newFolder("external")
+        assertEquals(
+            listOf(fixturesDir, File(fixturesDir, "transcripts"), external),
+            DebugCaptureService.transcriptCandidateDirs(fixturesDir, external),
+        )
+        assertEquals(
+            listOf(fixturesDir, File(fixturesDir, "transcripts"), null),
+            DebugCaptureService.transcriptCandidateDirs(fixturesDir, null),
+        )
+    }
+
+    @Test
+    fun readTranscriptTextTrimsAndRejectsBlankOrMissing() {
+        val fixturesDir = tmp.newFolder("fixtures")
+        val committed = File(fixturesDir, "tape_meeting.txt")
+        committed.writeText("  [00:00] morning everyone\n[00:14] migration done\n")
+        assertEquals(
+            "[00:00] morning everyone\n[00:14] migration done",
+            DebugCaptureService.readTranscriptText(committed),
+        )
+        val blank = File(fixturesDir, "blank.txt")
+        blank.writeText("   \n  ")
+        assertNull("a blank transcript stays null (normal audio path)", DebugCaptureService.readTranscriptText(blank))
+        assertNull(
+            "a missing transcript stays null",
+            DebugCaptureService.readTranscriptText(File(fixturesDir, "absent.txt")),
+        )
+        assertNull(
+            "no extra stays null",
+            DebugCaptureService.readTranscriptText(null),
+        )
+    }
 }
