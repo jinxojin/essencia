@@ -30,7 +30,10 @@ class MeetingTileService : TileService() {
         val paused = MeetingRecorderService.isPaused()
         qsTile?.apply {
             label = getString(R.string.meeting_tile_label)
-            icon = Icon.createWithResource(this@MeetingTileService, R.drawable.ic_tile)
+            // Distinct Twin-Reel glyph (2026-12-29 widget/QS polish): the
+            // Tape tile no longer shares the capture tile's ring, so the
+            // two tiles read apart in the QS editor.
+            icon = Icon.createWithResource(this@MeetingTileService, R.drawable.ic_tile_tape)
             subtitle = if (active && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 getString(
                     if (paused) {

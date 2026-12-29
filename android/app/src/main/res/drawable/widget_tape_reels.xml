@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="72dp"
+    android:height="32dp"
+    android:viewportWidth="72"
+    android:viewportHeight="32">
+    <!-- Classic-pack twin-reel emblem for the Tape widget idle row:
+         two minimal rings + axle dots centered at (18,15) and (54,15)
+         with a bottom tape bridge. Tinted via @color/widget_due. -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M6.00,15.00a12.00,12.00 0 1,0 24.00,0a12.00,12.00 0 1,0 -24.00,0z M8.40,15.00a9.60,9.60 0 1,0 19.20,0a9.60,9.60 0 1,0 -19.20,0z M15.80,15.00a2.20,2.20 0 1,0 4.40,0a2.20,2.20 0 1,0 -4.40,0z M42.00,15.00a12.00,12.00 0 1,0 24.00,0a12.00,12.00 0 1,0 -24.00,0z M44.40,15.00a9.60,9.60 0 1,0 19.20,0a9.60,9.60 0 1,0 -19.20,0z M51.80,15.00a2.20,2.20 0 1,0 4.40,0a2.20,2.20 0 1,0 -4.40,0z M18,26.2h36v1.6h-36z" />
+</vector>

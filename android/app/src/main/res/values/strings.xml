@@ -1,14 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Essencia</string>
-    <string name="tile_label">Essencia capture</string>
+    <string name="tile_label">Capture</string>
     <string name="widget_next_task_label">Next task</string>
     <string name="widget_next_task_desc">Your most upcoming task</string>
+    <string name="widget_next_task_due_desc">Due time</string>
     <string name="widget_capture_label">Quick capture</string>
     <string name="widget_capture_desc">Text and voice capture shortcuts</string>
     <string name="widget_meeting_label">Tape</string>
     <string name="widget_meeting_desc">Tape recording controls</string>
     <string name="widget_meeting_dot_desc">Recording</string>
+    <string name="widget_meeting_reels_desc">Tape reels</string>
+    <string name="widget_meeting_record_desc">Record</string>
+    <string name="widget_meeting_timer_desc">Elapsed time</string>
     <string name="widget_meeting_highlight_desc">Add marker</string>
     <string name="widget_meeting_toggle_desc">Pause</string>
     <string name="widget_meeting_stop_desc">Stop and save</string>
@@ -20,7 +24,7 @@
     <string name="shortcut_sync_long">Sync with paired devices now</string>
     <string name="shortcut_meeting_short">Tape</string>
     <string name="shortcut_meeting_long">Start a tape</string>
-    <string name="meeting_tile_label">Tape</string>
+    <string name="meeting_tile_label">Record a Tape</string>
     <string name="meeting_tile_subtitle_recording">Recording</string>
     <string name="meeting_tile_subtitle_paused">Paused</string>
     <string name="a11y_label">Essencia Essential Key</string>

@@ -6,17 +6,20 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.view.View
 import android.widget.RemoteViews
 import dev.essencia.mobile.EssenciaActivity
 import dev.essencia.mobile.R
 import dev.essencia.mobile.home.pendingTasks
 import dev.essencia.mobile.home.taskDueDateTime
-import dev.essencia.mobile.home.taskDueLabel
 import dev.essencia.mobile.home.taskIsOverdue
 import dev.essencia.mobile.identity.loadIdentityOrNull
 import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import java.io.File
 import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.Locale
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.TaskFfi
 
@@ -39,6 +42,72 @@ internal fun nextUpcomingTask(
         ?: dated.firstOrNull()?.first
         ?: pending.firstOrNull()
 }
+
+/**
+ * The Next Task card's rendered state (2026-12-29 dot-matrix polish):
+ * the flush title line, the succinct widget due readout, and whether
+ * it tints Signal Red. Pure — unit-tested; the provider only maps it
+ * onto RemoteViews.
+ */
+internal data class NextTaskStatus(
+    val hasTask: Boolean,
+    val title: String,
+    val dueLabel: String,
+    val overdue: Boolean,
+)
+
+private val widgetClockFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
+
+private val widgetFutureTimedFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMM dd HH:mm", Locale.ENGLISH)
+
+private val widgetFutureDateFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("MMM dd", Locale.ENGLISH)
+
+/**
+ * Succinct due readout tailored for the 2x2 Next Task widget (keeps
+ * `ForYouData.kt::taskDueLabel()` unchanged for in-app parity):
+ * overdue collapses to `"Overdue"`, today timed shows only `"HH:mm"`,
+ * tomorrow omits the date, future dates drop the year.
+ */
+internal fun widgetTaskDueLabel(task: TaskFfi, now: LocalDateTime): String {
+    if (taskIsOverdue(task, now)) return "Overdue"
+    val due = taskDueDateTime(task)
+    if (due != null) {
+        val hasTime = !(due.hour == 0 && due.minute == 0 && due.second == 0 && due.nano == 0)
+        val clock = due.format(widgetClockFormatter)
+        return when (ChronoUnit.DAYS.between(now.toLocalDate(), due.toLocalDate())) {
+            0L -> if (hasTime) clock else "Today"
+            1L -> if (hasTime) "Tomorrow $clock" else "Tomorrow"
+            else -> if (hasTime) {
+                due.format(widgetFutureTimedFormatter)
+            } else {
+                due.format(widgetFutureDateFormatter)
+            }
+        }
+    }
+    val fallback = task.dueLabel.trim()
+    return if (fallback.isNotEmpty() && !fallback.equals("No due date", ignoreCase = true)) {
+        fallback
+    } else {
+        "No due date"
+    }
+}
+
+/** Map the selected task onto the card's copy. A null task is the honest
+ *  empty state: "No upcoming tasks" / "All clear", never a stale label. */
+internal fun widgetNextTaskStatus(task: TaskFfi?, now: LocalDateTime): NextTaskStatus =
+    if (task == null) {
+        NextTaskStatus(hasTask = false, title = "No upcoming tasks", dueLabel = "All clear", overdue = false)
+    } else {
+        NextTaskStatus(
+            hasTask = true,
+            title = task.title.ifBlank { "(untitled task)" },
+            dueLabel = widgetTaskDueLabel(task, now),
+            overdue = taskIsOverdue(task, now),
+        )
+    }
 
 /** Asks the system to re-run [NextTaskWidgetProvider.onUpdate] for
  *  every placed widget. Called by the scaffold whenever the task
@@ -108,31 +177,39 @@ class NextTaskWidgetProvider : AppWidgetProvider() {
     private fun widgetViews(context: Context, task: TaskFfi?): RemoteViews {
         // Colors/backgrounds come from resources (layout +
         // values-night/drawable-night) so the launcher re-resolves
-        // them on device flips; only text/clicks are set here, plus
-        // the state-dependent due tint recorded as a COLOR RESOURCE
+        // them on device flips; the only state-dependent tint is
+        // recorded as a COLOR RESOURCE through setColorStateList
         // (see widgetDueColorRes). No CONFIGURATION_CHANGED refresh:
         // the widget host re-inflates the layout itself on a night
         // flip, and every recorded color is a resource id, so there
         // is nothing stale to re-render.
         val views = RemoteViews(context.packageName, R.layout.widget_next_task)
-        val now = LocalDateTime.now()
-        if (task != null) {
-            views.setTextViewText(
-                R.id.widget_next_task_title,
-                task.title.ifBlank { "(untitled task)" },
-            )
-            views.setTextViewText(
-                R.id.widget_next_task_due,
-                taskDueLabel(task, now),
-            )
-            views.setColor(
-                R.id.widget_next_task_due,
-                "setTextColor",
-                widgetDueColorRes(taskIsOverdue(task, now)),
-            )
+        val status = widgetNextTaskStatus(task, LocalDateTime.now())
+        views.setTextViewText(R.id.widget_next_task_title, status.title)
+        // Due hero: the Doto-Medium readout as a tinted bitmap. The
+        // monospace TextView underneath stays as the honest fallback
+        // when the renderer has no room to draw.
+        val due = WidgetDotTextRenderer.render(
+            context = context,
+            text = status.dueLabel,
+            textSizeSp = 16f,
+            maxWidthDp = 132f,
+        )
+        if (due == null) {
+            views.setTextViewText(R.id.widget_next_task_due, status.dueLabel)
+            views.setColor(R.id.widget_next_task_due, "setTextColor", widgetDueColorRes(status.overdue))
+            views.setViewVisibility(R.id.widget_next_task_due, View.VISIBLE)
+            views.setViewVisibility(R.id.widget_next_task_due_image, View.GONE)
         } else {
-            views.setTextViewText(R.id.widget_next_task_title, "No upcoming tasks")
-            views.setTextViewText(R.id.widget_next_task_due, "All clear")
+            views.setImageViewBitmap(R.id.widget_next_task_due_image, due)
+            views.setColorStateList(
+                R.id.widget_next_task_due_image,
+                "setImageTintList",
+                widgetDueColorRes(status.overdue),
+            )
+            views.setContentDescription(R.id.widget_next_task_due_image, status.dueLabel)
+            views.setViewVisibility(R.id.widget_next_task_due_image, View.VISIBLE)
+            views.setViewVisibility(R.id.widget_next_task_due, View.GONE)
         }
         // Deliberately a launcher launch (no trampoline, no
         // NO_ANIMATION): the system morphs the app open from this

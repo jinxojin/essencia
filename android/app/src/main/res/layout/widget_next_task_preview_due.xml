@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher widget-picker placeholder for the Next Task widget's due
+     state (ADR-0097): a flush serif 17sp title and succinct Doto-Medium
+     due hero matching the runtime card, with static sample copy. Colors
+     are resources only (values/values-night widget_colors.xml). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_next_task_preview_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_widget_card"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:fontFamily="serif"
+        android:lineSpacingMultiplier="1.15"
+        android:maxLines="3"
+        android:text="Ship the tape deck polish"
+        android:textColor="@color/widget_title"
+        android:textSize="17sp"
+        android:textStyle="normal" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:fontFamily="monospace"
+        android:letterSpacing="0.08"
+        android:maxLines="1"
+        android:text="18:00"
+        android:textColor="@color/widget_due"
+        android:textSize="16sp" />
+</LinearLayout>

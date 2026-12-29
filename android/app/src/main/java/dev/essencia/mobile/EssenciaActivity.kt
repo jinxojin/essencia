@@ -229,7 +229,12 @@ class EssenciaActivity : ComponentActivity() {
                         iconPack = iconPackState.value,
                         onIconPackChange = { pack ->
                             iconPackState.value = pack
-                            themePrefs.edit().putString("icon_pack", pack.prefValue).apply()
+                            // commit(), not apply(): the widget refreshers
+                            // below read the pack back through
+                            // EssenciaIcons.savedIconPack, so the write has
+                            // to land before they re-render (a posted apply
+                            // would let a widget draw the previous pack).
+                            themePrefs.edit().putString("icon_pack", pack.prefValue).commit()
                             // Icon-pack switch (2026-12-24 audit): a posted
                             // notification keeps the glyph it was built
                             // with — re-post the capture notification only
@@ -251,6 +256,19 @@ class EssenciaActivity : ComponentActivity() {
                                         ),
                                     )
                                 }
+                            }
+                            // Homescreen glyphs follow the pack too
+                            // (2026-12-29 polish): re-render the Tape widget
+                            // and the capture shortcut pills. Both are
+                            // guarded — a missing widget never breaks the
+                            // settings tap.
+                            runCatching {
+                                dev.essencia.mobile.widget.MeetingWidgetRefresher
+                                    .refresh(this@EssenciaActivity)
+                            }
+                            runCatching {
+                                dev.essencia.mobile.widget.CaptureShortcutsWidgetRefresher
+                                    .refresh(this@EssenciaActivity)
                             }
                         },
                     )

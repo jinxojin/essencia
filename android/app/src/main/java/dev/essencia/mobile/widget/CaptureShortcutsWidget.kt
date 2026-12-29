@@ -3,11 +3,31 @@ package dev.essencia.mobile.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
 import dev.essencia.mobile.R
 import dev.essencia.mobile.capture.CaptureComposerActivity
+import dev.essencia.mobile.theme.EssenciaIcons
+import dev.essencia.mobile.theme.UiIcon
+
+/** Asks the system to re-run [CaptureShortcutsWidgetProvider.onUpdate]
+ *  for every placed widget. The Settings icon-pack switch calls this so
+ *  the pill glyphs repaint with the new pack. */
+object CaptureShortcutsWidgetRefresher {
+    fun refresh(context: Context) {
+        val manager = AppWidgetManager.getInstance(context)
+        val ids = manager.getAppWidgetIds(
+            ComponentName(context, CaptureShortcutsWidgetProvider::class.java),
+        )
+        if (ids.isEmpty()) return
+        val intent = Intent(context, CaptureShortcutsWidgetProvider::class.java)
+            .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+        context.sendBroadcast(intent)
+    }
+}
 
 /**
  * 2x2 homescreen widget: two stacked full-width icon-only pill
@@ -20,6 +40,12 @@ import dev.essencia.mobile.capture.CaptureComposerActivity
  * so the launcher's tap-origin launch morph lands on an empty
  * window and only the dock's bottom glide animates, as with
  * Essential Key entries. Capture never opens the full app.
+ *
+ * The two pill glyphs follow the saved icon pack (2026-12-29
+ * polish): [EssenciaIcons.resource] with [savedIconPack], the same
+ * routing point every in-app glyph uses, so a pack switch in
+ * Settings repaints the widget through
+ * [CaptureShortcutsWidgetRefresher].
  */
 class CaptureShortcutsWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(
@@ -35,11 +61,18 @@ class CaptureShortcutsWidgetProvider : AppWidgetProvider() {
     private fun widgetViews(context: Context): RemoteViews {
         // Colors/backgrounds/tints come entirely from resources
         // (layout + values-night/drawable-night) so the launcher
-        // re-resolves them on device flips; only clicks are set.
-        // No CONFIGURATION_CHANGED refresh: this widget records no
-        // colors at all, and the widget host re-inflates the layout
-        // itself on a night flip.
+        // re-resolves them on device flips; the provider sets the
+        // pack glyphs and the clicks.
         val views = RemoteViews(context.packageName, R.layout.widget_capture)
+        val pack = EssenciaIcons.savedIconPack(context)
+        views.setImageViewResource(
+            R.id.widget_capture_text_icon,
+            EssenciaIcons.resource(pack, UiIcon.Keyboard),
+        )
+        views.setImageViewResource(
+            R.id.widget_capture_voice_icon,
+            EssenciaIcons.resource(pack, UiIcon.Microphone),
+        )
         views.setOnClickPendingIntent(
             R.id.widget_capture_text_row,
             captureIntent(context, 1, CaptureComposerActivity.MODE_TEXT),

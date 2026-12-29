@@ -3,7 +3,9 @@ package dev.essencia.mobile.widget
 import dev.essencia.mobile.R
 import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.essencia_core.TaskFfi
 
@@ -15,6 +17,7 @@ class NextTaskWidgetTest {
         id: String,
         status: String = "upcoming",
         dueAt: String? = null,
+        dueLabel: String = "",
         deleted: Boolean = false,
         captureId: String? = null,
     ) = TaskFfi(
@@ -22,7 +25,7 @@ class NextTaskWidgetTest {
         sourceId = "local",
         title = "Task $id",
         dueAt = dueAt,
-        dueLabel = "",
+        dueLabel = dueLabel,
         status = status,
         captureId = captureId,
         hlc = "0-0",
@@ -91,5 +94,95 @@ class NextTaskWidgetTest {
         // field bug, 2026-12-14).
         assertEquals(R.color.widget_due_error, widgetDueColorRes(overdue = true))
         assertEquals(R.color.widget_due, widgetDueColorRes(overdue = false))
+    }
+
+    @Test
+    fun emptyStateNeverInventsACard() {
+        val status = widgetNextTaskStatus(null, now)
+        assertFalse(status.hasTask)
+        assertEquals("No upcoming tasks", status.title)
+        assertEquals("All clear", status.dueLabel)
+        // The overdue dot stays dark with no task: nothing is late.
+        assertFalse(status.overdue)
+    }
+
+    @Test
+    fun statusCarriesTitleDueAndOverdueFlag() {
+        val upcoming = widgetNextTaskStatus(
+            task("soon", dueAt = "2026-12-14T15:00:00"),
+            now,
+        )
+        assertTrue(upcoming.hasTask)
+        assertEquals("Task soon", upcoming.title)
+        assertFalse(upcoming.overdue)
+
+        val late = widgetNextTaskStatus(
+            task("late", dueAt = "2026-12-13T09:00:00"),
+            now,
+        )
+        assertTrue(late.hasTask)
+        assertTrue(late.overdue)
+
+        // A blank title degrades to the honest placeholder, never blank.
+        assertEquals(
+            "(untitled task)",
+            widgetNextTaskStatus(task("blank").copy(title = ""), now).title,
+        )
+    }
+
+    @Test
+    fun widgetDueLabelFormatsSuccinctlyForAllBuckets() {
+        val pastOverdue = widgetNextTaskStatus(
+            task("old", dueAt = "2026-12-10T18:00:00"),
+            now,
+        )
+        assertEquals("Overdue", pastOverdue.dueLabel)
+        assertTrue(pastOverdue.overdue)
+
+        val earlierToday = widgetNextTaskStatus(
+            task("early", dueAt = "2026-12-14T09:00:00"),
+            now,
+        )
+        assertEquals("Overdue", earlierToday.dueLabel)
+        assertTrue(earlierToday.overdue)
+
+        val laterToday = widgetNextTaskStatus(
+            task("today-timed", dueAt = "2026-12-14T18:30:00"),
+            now,
+        )
+        assertEquals("18:30", laterToday.dueLabel)
+        assertFalse(laterToday.overdue)
+
+        val todayDateOnly = widgetTaskDueLabel(
+            task("today-date", dueAt = "2026-12-14T00:00:00"),
+            LocalDateTime.of(2026, 12, 14, 0, 0),
+        )
+        assertEquals("Today", todayDateOnly)
+
+        assertEquals(
+            "Tomorrow 09:00",
+            widgetTaskDueLabel(task("tmr-timed", dueAt = "2026-12-15T09:00:00"), now),
+        )
+        assertEquals(
+            "Tomorrow",
+            widgetTaskDueLabel(task("tmr-date", dueAt = "2026-12-15T00:00:00"), now),
+        )
+        assertEquals(
+            "Jan 04 14:30",
+            widgetTaskDueLabel(task("fut-timed", dueAt = "2027-01-04T14:30:00"), now),
+        )
+        assertEquals(
+            "Jan 04",
+            widgetTaskDueLabel(task("fut-date", dueAt = "2027-01-04T00:00:00"), now),
+        )
+        assertEquals("No due date", widgetTaskDueLabel(task("undated"), now))
+        assertEquals(
+            "No due date",
+            widgetTaskDueLabel(task("undated-literal", dueLabel = "No due date"), now),
+        )
+        assertEquals(
+            "Next Friday",
+            widgetTaskDueLabel(task("freeform", dueLabel = "Next Friday"), now),
+        )
     }
 }

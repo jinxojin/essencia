@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Signal Red dot shared by the widget surfaces (2026-12-29
+     dot-matrix polish): the Tape Record pill dot, the live recording
+     dot, and the Next Task overdue dot. One 6-10dp dot resource so the
+     three read the same; tint comes from the widget error color
+     resource only (ADR-0097: values + values-night widget_colors.xml,
+     no baked ARGB). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="@color/widget_due_error" />
+</shape>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pure-white tintable status dot for the Tape widget (ADR-0097):
+     setColorStateList(..., "setImageTintList", @color/widget_*) tints
+     it cleanly to Signal Red while active or muted grey while paused. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#FFFFFF" />
+</shape>

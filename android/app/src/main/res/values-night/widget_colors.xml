@@ -4,7 +4,12 @@
 <resources>
     <color name="widget_title">#FFFFFF</color>
     <color name="widget_due">#FFFFFF</color>
+    <color name="widget_muted">#8E8E8E</color>
     <color name="widget_due_error">#FF4438</color>
+    <!-- Marker accent (2026-12-29 dot-matrix polish handout): the dark
+         card's Essential Yellow read accent. Widget-only shade — the
+         desktop token stays #FFD400. -->
+    <color name="widget_marker_accent">#F5C518</color>
     <color name="widget_text_icon">#000000</color>
     <color name="widget_voice_icon">#FFFFFF</color>
 </resources>

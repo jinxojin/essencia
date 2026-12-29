@@ -3,8 +3,10 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Rounded-square stop for the Meeting widget (widget-only asset,
-         ADR-0097 resource styling; tinted by the launcher). -->
+    <!-- Rounded-square stop for the Tape widget stop pill (widget-only
+         asset, ADR-0097 resource styling; the launcher tints it from
+         @color/widget_*). Solid Classic counterpart of
+         widget_meeting_stop_dot.xml. -->
     <path
         android:fillColor="#FFFFFF"
         android:pathData="M8,6 L16,6 A2,2 0 0 1 18,8 L18,16 A2,2 0 0 1 16,18 L8,18 A2,2 0 0 1 6,16 L6,8 A2,2 0 0 1 8,6 Z" />

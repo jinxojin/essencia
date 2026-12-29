@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Next-task homescreen widget (ADR-0097, 2x2): palette card
-     (28dp corners, drawable-night variant is black), serif title
-     (normal weight) at the top, mono due label pinned
-     bottom-left, no header label. All colors are resources
-     (@color/widget_*, values-night overrides) so the launcher
-     re-resolves them on device light/dark flips — providers set
-     only text + clicks (overdue due tint excepted). -->
+<!-- Next-task homescreen widget (ADR-0097, 2x2, 2026-12-29 dot-matrix
+     polish): palette card with a flush serif 17sp 3-line title and the
+     succinct due readout as a Doto-Medium hero image (16sp) the provider
+     renders and tints from @color/widget_due / @color/widget_due_error
+     with setColorStateList("setImageTintList", …) — a color resource,
+     never a baked ARGB (ADR-0097). The due TextView below is the honest
+     fallback for a readout the renderer cannot draw. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_next_task_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/bg_widget_card"
     android:orientation="vertical"
-    android:padding="20dp">
+    android:padding="16dp">
 
     <TextView
         android:id="@+id/widget_next_task_title"
@@ -32,6 +32,15 @@
         android:layout_height="0dp"
         android:layout_weight="1" />
 
+    <ImageView
+        android:id="@+id/widget_next_task_due_image"
+        android:layout_width="match_parent"
+        android:layout_height="22dp"
+        android:adjustViewBounds="true"
+        android:contentDescription="@string/widget_next_task_due_desc"
+        android:scaleType="fitStart"
+        android:tint="@color/widget_due" />
+
     <TextView
         android:id="@+id/widget_next_task_due"
         android:layout_width="match_parent"
@@ -42,5 +51,6 @@
         android:maxLines="1"
         android:text="All clear"
         android:textColor="@color/widget_due"
-        android:textSize="14sp" />
+        android:textSize="14sp"
+        android:visibility="gone" />
 </LinearLayout>

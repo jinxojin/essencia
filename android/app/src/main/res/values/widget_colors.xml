@@ -4,11 +4,17 @@
      (ADR-0097): the launcher re-resolves these on flip, no
      provider refresh needed. Values mirror EssenciaTokens. -->
 <resources>
-    <color name="widget_title">#111111</color>
-    <color name="widget_due">#666666</color>
+    <color name="widget_title">#000000</color>
+    <color name="widget_due">#111111</color>
+    <color name="widget_muted">#525252</color>
     <color name="widget_due_error">#C2141C</color>
+    <!-- Marker accent for the Tape widget marker count (2026-12-29
+         dot-matrix polish handout): a darkened Essential Yellow that
+         stays legible on the light palette card. Widget-only shade —
+         the desktop tokens keep #F5C400 for the in-app yellow. -->
+    <color name="widget_marker_accent">#946800</color>
     <color name="widget_text_icon">#FFFFFF</color>
-    <color name="widget_voice_icon">#111111</color>
+    <color name="widget_voice_icon">#000000</color>
     <!-- Night shortcut adaptive-icon background (drawable-night-v26
          only): EssenciaTokens widgetSurface #1B1B1B. Defined in the
          default values so the adaptive XML always links; it is only
