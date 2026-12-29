@@ -127,7 +127,7 @@ class MeetingRecorderService : Service() {
         super.onCreate()
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Meeting recording",
+            "Tape recording",
             NotificationManager.IMPORTANCE_LOW,
         )
         getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
@@ -231,7 +231,9 @@ class MeetingRecorderService : Service() {
 
     private fun addMarker(label: String, haptic: Boolean) = synchronized(stateLock) {
         val writer = activeWriter ?: return@synchronized
-        writer.addMarker(label.ifBlank { "Marker" })
+        // Pure timestamp markers (Tape Mode slice 3): a blank label stays
+        // blank — the take's moment is the whole record.
+        writer.addMarker(label)
         if (haptic) clickOnce()
         updateNotification()
         refreshSurfaces()
@@ -289,7 +291,7 @@ class MeetingRecorderService : Service() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                startError = e.message ?: "could not save meeting"
+                startError = e.message ?: "could not save tape"
             } finally {
                 stopSelf()
             }
@@ -320,7 +322,7 @@ class MeetingRecorderService : Service() {
         // Assign first, clean up after the try-finally expression.
         val savedId = try {
             core.saveMeetingNote(
-                title = "Meeting note",
+                title = "Tape note",
                 body = body,
                 audioPath = draft.absolutePath,
                 durationMs = durationMs.toULong(),
@@ -438,7 +440,7 @@ class MeetingRecorderService : Service() {
                     UiIcon.Microphone,
                 ),
             )
-            .setContentTitle("Meeting recording")
+            .setContentTitle("Tape recording")
             .setContentText(spec.contentText)
             // Native SystemUI chronometer (2026-12-28 handout): active
             // recording ticks every second with zero service work;
@@ -489,8 +491,9 @@ class MeetingRecorderService : Service() {
         const val EXTRA_HAPTIC = "dev.essencia.mobile.capture.MEETING_HAPTIC"
 
         /** Label the fast-entry marker buttons drop (Essential Key and
-          *  the Meeting widget); the sheet's inline rows use "Marker". */
-        const val MEETING_MARKER_LABEL = "Highlight"
+          *  the Meeting widget). Tape Mode slice 3 markers are pure
+          *  timestamps: the label is always blank. */
+        const val MEETING_MARKER_LABEL = ""
 
         private const val CHANNEL_ID = "meeting_recording"
         private const val NOTIFICATION_ID = 73
@@ -741,7 +744,7 @@ object MeetingRecorderController {
                     val durationMs = writer.stop()
                     val body = formatMarkersBody(writer.markers())
                     val result = current.saveMeetingNote(
-                        title = "Meeting note",
+                        title = "Tape note",
                         body = body,
                         audioPath = draft.absolutePath,
                         durationMs = durationMs.toULong(),
@@ -758,7 +761,7 @@ object MeetingRecorderController {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                processor.error = e.message ?: "could not save meeting"
+                processor.error = e.message ?: "could not save tape"
             } finally {
                 // Every path releases the caller's busy latch.
                 onDone()
@@ -786,7 +789,7 @@ object MeetingRecorderController {
                     val sidecar = sidecarFor(draft)
                     val body = runCatching { sidecar.readText() }.getOrDefault("").trim()
                     val result = current.saveMeetingNote(
-                        title = "Meeting note",
+                        title = "Tape note",
                         body = body,
                         audioPath = draft.absolutePath,
                         durationMs = durationMs.toULong(),
@@ -802,7 +805,7 @@ object MeetingRecorderController {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                processor.error = e.message ?: "could not save meeting"
+                processor.error = e.message ?: "could not save tape"
             }
         }
     }

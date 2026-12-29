@@ -82,7 +82,8 @@ const val CAPTURE_PAGE_SIZE = 50
  *  Counts and stage labels only — never transcripts or user content. */
 data class ProcessingStage(
     val captureId: String,
-    /** `transcribe` / `map` / `reduce`. */
+    /** `transcribe` / `classify` / `map` / `reduce` (Tape Mode slice 1
+     *  added `classify`; the inspector maps each to its label). */
     val stage: String,
     val completed: Long,
     val total: Long,
@@ -219,11 +220,12 @@ class CaptureProcessor(
     var hasMoreNotes by mutableStateOf(true)
     var loadingMoreNotes by mutableStateOf(false)
     var captureKindCounts by mutableStateOf<Map<String, Int>>(emptyMap())
-    // Workspace-wide count of captures carrying the invariant
-    // `meeting` tag (ADR-0111 §3): the Library Meeting pill badge and
-    // the meeting filter's pagination stop — a store count that never
-    // depends on loaded pages. Null until the first count load lands,
-    // so the check never settles on the first page alone.
+    // Workspace-wide count of captures carrying the invariant tape tag
+    // (ADR-0111 §3, Tape Mode slice 3: canonical `tape` + legacy
+    // `meeting`): the Library Tape pill badge and the tape filter's
+    // pagination stop — a store count that never depends on loaded
+    // pages. Null until the first count load lands, so the check never
+    // settles on the first page alone.
     var meetingNoteCount by mutableStateOf<Int?>(null)
 
     // Trashed captures for the Library Trash pill (2026-12-14):

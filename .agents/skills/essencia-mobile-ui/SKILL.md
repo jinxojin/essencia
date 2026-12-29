@@ -208,14 +208,16 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   content; duration/playback live in the inspector, ADR-0024); the
   meta stamp sits at the right of the title row — capture time
   (`HH:mm`) within 24h, else date (`d MMM`), ADR-0023. Tap a card →
-  inspector sheet. The `Meeting` pill sits inline in the filter row
+  inspector sheet. The `Tape` pill sits inline in the filter row
   (after the kind pills, before Collections/Trash; mutually exclusive
-  with All/kind/Collections/Trash) and filters the invariant `meeting`
-  tag; its badge carries the workspace-wide `meetingNoteCount` and
-  `meetingsComplete` stops pagination on the store count, never loaded
+  with All/kind/Collections/Trash) and filters the invariant tape tag
+  (canonical `tape`, legacy `meeting` read-compat, Tape Mode slice 3);
+  its badge carries the workspace-wide `meetingNoteCount` (both
+  spellings) and `meetingsComplete` stops pagination on the store
+  count, never loaded
   pages. A floating Secondary button (BottomCenter, `xxxl + lg` bottom
-  inset) reads **Open meeting** while a session runs, **Record a
-  meeting** when idle — both open the sheet, and the idle tap arms the
+  inset) reads **Open tape** while a session runs, **Record a tape**
+  when idle — both open the sheet, and the idle tap arms the
   sheet's one-shot autostart so the session begins the moment the sheet
   opens (ADR-0111 Slice 5 + 2026-12-28 handout; the home stays
   capture-free per ADR-0017).
@@ -321,11 +323,11 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   ignores live bar insets entirely (fixed sm top, IME-only
   bottom) so the hide animation can't resize the fit rect
   mid-shrink — ADR-0058/0059). Voice mode carries a compact
-  **Meeting Mode** pill directly above the dock (idle composer only):
+  **Tape Mode** pill directly above the dock (idle composer only):
   tap disarms hold-to-talk, seeds the in-flight recording into
   `MeetingRecorderService` via `ACTION_START_SEEDED` with zero lost
   words (the `handedOff` latch protects the seed from dispose/late
-  starts), deletes the temp screenshot, and opens the app's meeting
+  starts), deletes the temp screenshot, and opens the app's tape
   sheet with autostart off (ADR-0111 Slice 6)
   where the captured screen shrinks in (Animatable spring
   from full-coverage scale to its inset fit; the dock glides up
@@ -461,29 +463,32 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   badge is retired — `EssenciaAiBadge` remains for DOWNLOADING/
   EXPORTING only) and the Process button label.
   Don't invent a second detail anatomy.
-- **Meeting recording (ADR-0111 Phase 1 Slice B).** `MeetingRecorderSheet`
-  (bottom sheet from the Library `Meeting` pill or the recording
-  notification): title + mono timer row, live state line (Signal Red
-  dot ONLY while actively recording — never while paused), level meter,
-  Pause/Resume + Add marker (`Secondary` pair), the marker list (tap a
-  row → inline relabel, IME Done commits), Save as the sheet's single
-  `Execute`, Discard `Ghost` behind a confirm sheet whose destructive
-  button arms after a 5-second count. Closing the sheet never stops a
+- **Tape recording (ADR-0111 Phase 1 Slice B, slice 3 rebrand).**
+  `MeetingRecorderSheet` (bottom sheet from the Library `Tape` pill or
+  the recording notification): title + mono timer row, live state line
+  (Signal Red dot ONLY while actively recording — never while paused),
+  level meter, Pause/Resume + Add marker (`Secondary` pair), the pure
+  `[MM:SS]` marker list (slice 3 — no inline relabel editor), Save as
+  the sheet's single `Execute`, Discard `Ghost` behind a confirm sheet
+  whose destructive button arms after a 5-second count. Closing the
+  sheet never stops a
   live session (foreground service + notification actions keep it);
   a killed process leaves the draft for the floating orphaned-draft
   recovery banner (Save repairs the WAV header + sidecar markers,
   Discard deletes both). The inspector adds tappable `[MM:SS]` marker
   rows (48dp, TalkBack "Jump to MM:SS") that seek the voice player and
-  a polled stage line (Transcribing/Summarizing/Assembling + counter).
+  a polled stage line (Transcribing/Classifying/Summarizing/Assembling
+  + counter).
   Wake locks stay scoped to the active recording only (§1 battery law).
-  Fast entries (ADR-0111 addendum): QS `MeetingTileService` mirrors
+  Fast entries (ADR-0111 addendum; slice-3 labels read **Tape** while the
+  `Meeting*` IDs stay internal): QS `MeetingTileService` mirrors
   active/paused state and autostarts once; the 2x2 Meeting widget keeps
   the Signal Red dot recording-only, a live Chronometer while recording
   and a frozen `MM:SS Paused` readout while paused, plural-aware marker
-  count, and Highlight/Pause/Stop pills (Stop saves and deletes the
+  count, and Add marker/Pause/Stop pills (Stop saves and deletes the
   draft); every widget color is a resource (ADR-0097). The Essential
-  Key `meeting` gesture drops a highlight marker when a session runs,
-  else launches with the one-shot `EXTRA_MEETING_AUTOSTART`.
+  Key `meeting` gesture drops a pure-timestamp marker when a session
+  runs, else launches with the one-shot `EXTRA_MEETING_AUTOSTART`.
 
 ## §3 Anti-patterns (scan every screen; zero hits to ship)
 

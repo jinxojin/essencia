@@ -128,9 +128,9 @@ internal fun ScaffoldMeetingDraftBanner(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (draftCount > 1) {
-                            "$draftCount unsaved meetings"
+                            "$draftCount unsaved tapes"
                         } else {
-                            "Unsaved meeting"
+                            "Unsaved tape"
                         },
                         color = colors.textPrimary,
                         fontSize = EssenciaTypeSizes.body,

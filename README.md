@@ -148,7 +148,7 @@ You can also import custom `.gguf`, `.litertlm`, and Whisper `.bin` files from d
 
 Open a capture and tap **Stop processing** to cancel a capture in the queue or still in process. Essencia removes the capture from the queue, stops the engine, and leaves the capture unprocessed. Essencia writes nothing for a cancelled run.
 
-Tag a capture **meeting** for a long recording. Essencia transcribes the audio window by window and summarizes the transcript chunk by chunk (Map-Reduce). Your `[MM:SS]` time markers stay in the body. The transcript saves in its own field. Tap **Meeting** in the Library filter row to see your meeting captures. The floating button starts a new one, or opens the live session: pause, resume, and add `[MM:SS]` markers while the recording runs. Save keeps your markers; the transcript lands in its own field. If the process dies mid-recording, Essencia offers to save the draft when you reopen the app. Tap a `[MM:SS]` marker in the inspector to jump the player to that moment. Four fast entries start a meeting without opening the Library. They are the Meeting Quick Settings tile, the Meeting homescreen widget, the Essential Key meeting gesture, and the long-press meeting shortcut. The widget Stop button saves the capture and deletes the draft. The capture composer's voice mode shows a **Meeting Mode** pill above the dock. Tap it and Essencia moves the current recording into the meeting session without losing a word.
+Tag a capture **tape** for a long recording. Essencia transcribes the audio window by window and summarizes the transcript chunk by chunk (Map-Reduce). Your `[MM:SS]` time markers stay in the body. The transcript saves in its own field. Tap **Tape** in the Library filter row to see your tape captures. Captures tagged **meeting** in an older release also appear under **Tape**. The floating button starts a new one, or opens the live session: pause, resume, and add `[MM:SS]` markers while the recording runs. Save keeps your markers; the transcript lands in its own field. If the process dies mid-recording, Essencia offers to save the draft when you reopen the app. Tap a `[MM:SS]` marker in the inspector to jump the player to that moment. Four fast entries start a tape without opening the Library. They are the Tape Quick Settings tile, the Tape homescreen widget, the Essential Key tape gesture, and the long-press tape shortcut. The widget Stop button saves the capture and deletes the draft. The capture composer's voice mode shows a **Tape Mode** pill above the dock. Tap it and Essencia moves the current recording into the tape session without losing a word.
 
 ---
 
@@ -269,7 +269,7 @@ Read [`SECURITY.md`](SECURITY.md) for the full threat model and reporting proces
 ## Companion App & Roadmap
 
 - **[Essencia Desktop](https://github.com/jinxojin/essencia-desktop)** (Rust + Iced): Pairs with Essencia Mobile over encrypted LAN or Tailscale sync. It shares the same Rust core and database schema.
-- **Planned post-1.0:** Self-hosted `essencia-node` encrypted mailbox for offline async sync, and long-form Meeting Mode transcription.
+- **Planned post-1.0:** Self-hosted `essencia-node` encrypted mailbox for offline async sync, and the Tape Mode desktop mirror (Slice C, ADR-0111).
 
 ---
 

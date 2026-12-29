@@ -6,11 +6,12 @@ import org.junit.Test
 import uniffi.essencia_core.CaptureFfi
 
 /**
- * Meeting filter helpers (ADR-0111 Slice 5): the Library pill matches
- * the invariant `meeting` tag case-insensitively (the store normalizes
- * tags to lowercase either way), and the filter's pagination stops only
- * once the workspace-wide count is known and matched — never on loaded
- * pages alone.
+ * Tape filter helpers (ADR-0111 Slice 5, Tape Mode slice 3): the
+ * Library pill matches the invariant tag — canonical `tape` or legacy
+ * `meeting` — case-insensitively (the store normalizes tags to lowercase
+ * either way), and the filter's pagination stops only once the
+ * workspace-wide count is known and matched — never on loaded pages
+ * alone.
  */
 class MeetingFilterTest {
 
@@ -42,12 +43,18 @@ class MeetingFilterTest {
     )
 
     @Test
-    fun meetingTagMatchesCaseInsensitively() {
+    fun tapeTagMatchesBothSpellingsCaseInsensitively() {
+        // Canonical `tape` spelling (Tape Mode slice 3).
+        assertTrue(isMeetingNote(note(listOf("tape"))))
+        assertTrue(isMeetingNote(note(listOf("Tape"))))
+        assertTrue(isMeetingNote(note(listOf("notes", "tape"))))
+        // Legacy `meeting` spelling stays read-compatible.
         assertTrue(isMeetingNote(note(listOf("meeting"))))
         assertTrue(isMeetingNote(note(listOf("Meeting"))))
         assertTrue(isMeetingNote(note(listOf("notes", "meeting"))))
-        // A near-miss tag is not a meeting.
+        // Near-miss tags are not tape captures.
         assertFalse(isMeetingNote(note(listOf("meetings"))))
+        assertFalse(isMeetingNote(note(listOf("tapes"))))
         assertFalse(isMeetingNote(note(listOf("notes"))))
         assertFalse(isMeetingNote(note(emptyList())))
     }

@@ -46,11 +46,14 @@ pub use extraction::{
     ScreenType, VisionGate, parse_llm_json, parse_vision_gate_json,
 };
 pub use meeting::{
-    MEETING_CHUNK_OVERLAP_CHARS, MEETING_LONG_AUDIO_THRESHOLD_MS, MEETING_SINGLE_PASS_CHARS,
-    MEETING_TAG, MeetingMapNotes, MeetingReduceNotes, TranscriptBlock, assemble_meeting_highlights,
-    assemble_meeting_summary, chunk_excerpt_fallback, format_chunked_transcript,
-    format_timestamp_ms, map_chunk_char_budget, meeting_tags, parse_meeting_map_notes,
-    parse_meeting_reduce_notes, split_transcript_chunks, stitch_chunk_overlap, user_body_markers,
+    MARKER_CHUNK_TOLERANCE_MS, MEETING_CHUNK_OVERLAP_CHARS, MEETING_LONG_AUDIO_THRESHOLD_MS,
+    MEETING_SINGLE_PASS_CHARS, MEETING_TAG, MeetingMapNotes, MeetingReduceNotes, TAPE_TAG,
+    TapeKind, TranscriptBlock, assemble_meeting_highlights, assemble_meeting_summary,
+    chunk_excerpt_fallback, classifier_transcript_excerpt, dedupe_highlights,
+    format_chunk_with_markers, format_chunked_transcript, format_timestamp_ms, is_tape_tag,
+    map_chunk_char_budget, markers_for_chunks, meeting_tags, parse_meeting_map_notes,
+    parse_meeting_reduce_notes, parse_tape_kind, parse_timestamp_ms, split_transcript_chunks,
+    stitch_chunk_overlap, tape_tags, user_body_markers, user_marker_timestamps_ms,
 };
 #[cfg(any(feature = "native-llama", feature = "native-whisper"))]
 pub use native_backend::{NativeBackend, clamp_max_tokens, clamp_n_ctx};
@@ -65,6 +68,7 @@ pub use pipeline::{
 pub use prompt::{
     EXTRACTION_JSON_SCHEMA, ExtractionAttempt, ExtractionRequest, MEETING_MAP_JSON_SCHEMA,
     MEETING_MAP_PROMPT, MEETING_REDUCE_JSON_SCHEMA, MEETING_REDUCE_PROMPT, SYSTEM_PROMPT,
-    VISION_GATE_JSON_SCHEMA, VISION_GATE_PROMPT, VISION_GATE_USER_PROMPT, attempt_ladder,
-    json_schema_for_system_prompt,
+    TAPE_CLASSIFY_JSON_SCHEMA, TAPE_CLASSIFY_PROMPT, VISION_GATE_JSON_SCHEMA, VISION_GATE_PROMPT,
+    VISION_GATE_USER_PROMPT, attempt_ladder, json_schema_for_system_prompt, tape_map_prompt,
+    tape_reduce_prompt,
 };

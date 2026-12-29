@@ -29,7 +29,7 @@
             android:ellipsize="end"
             android:fontFamily="serif"
             android:maxLines="1"
-            android:text="Meeting"
+            android:text="Tape"
             android:textColor="@color/widget_title"
             android:textSize="17sp"
             android:textStyle="normal" />

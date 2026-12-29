@@ -318,26 +318,31 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   persists across process restarts (SharedPreferences); the live
   listener fires on the main thread only.
 
-## 5. Meeting Mode (`capture/`, ADR-0111 Phase 1 Slice B)
+## 5. Tape Mode (`capture/`, ADR-0111 Phase 1 Slice B + §9 addendum)
+
+Tape Mode slice 3 rebrands the user-facing copy to **Tape**; the
+`Meeting*` class, action, extra, and shortcut names stay internal
+(§9.5), and captures carry the canonical `tape` tag with the legacy
+`meeting` spelling read-compatible everywhere (§9.1).
 
 - **`MeetingRecorderSheet` (`capture/MeetingRecorderSheet.kt`)** —
-  bottom sheet for a meeting recording: one header row carrying the
+  bottom sheet for a tape recording: one header row carrying the
   recording/paused status (the dot stays visible while paused, muted —
   Signal Red only while actively recording), the dead-center inline
   level-meter boxes (two equal weighted side blocks keep the meter from
   shifting on state changes), and the right-aligned live
   `MM:SS`/`H:MM:SS` timer (2026-12-28 on-device handout — no sheet
-  title, no gray telemetry card), Pause/Resume, Add marker, marker list
-  (tap a row to relabel it, IME Done commits), Save as the sheet's
+  title, no gray telemetry card), Pause/Resume, Add marker, the pure
+  `[MM:SS]` marker list (Tape Mode slice 3 — no inline relabel editor;
+  a marker's timestamp is its whole record), Save as the sheet's
   single Execute. Discard is a Ghost confirm whose destructive button
   arms after a 3-second count. Entries that ask for a fresh session
   autostart it the moment the sheet opens (2026-12-28 on-device
   handout — the idle "Start recording" state is retired; a denied mic
   grant surfaces the startError banner). Recording state lives in
-  `MeetingRecorderService`
-  (user-started foreground mic service, `exported=false`, partial wake
-  lock only while actively recording); the sheet polls elapsed,
-  paused, markers, and AI stage progress.
+  `MeetingRecorderService` (user-started foreground mic service,
+  `exported=false`, partial wake lock only while actively recording);
+  the sheet polls elapsed, paused, markers, and AI stage progress.
 - **`StreamingWavWriter` (`capture/StreamingWavWriter.kt`)** —
   crash-safe WAV writer behind the service: streams PCM to disk with a
   5 s header-size flush, so a killed process leaves a recoverable draft
@@ -353,8 +358,9 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   the user's body block the transcript never overwrites (ADR-0111
   invariant 1).
 - **`ScaffoldMeetingDraftBanner` (`ScaffoldBanners.kt`)** — floating
-  recovery card for an orphaned meeting draft a killed recording left
-  on disk, restyled to the `AdwBoxedList` card language (2026-12-28):
+  recovery card for an orphaned tape draft a killed recording left
+  on disk ("Unsaved tape" / "N unsaved tapes"), restyled to the
+  `AdwBoxedList` card language (2026-12-28):
   title + muted subtitle, a `UiIcon.Close` that defers the decision
   without deleting audio, and two balanced bottom actions — **Save**
   (Primary, wider; saves each orphaned draft as a capture) and
@@ -366,43 +372,50 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   (Quick Settings tile — mirrors active/paused state, tap opens the
   sheet and autostarts only when no session runs),
   `widget/MeetingWidget.kt` (2x2 homescreen widget — idle Start
-  pill; live Signal Red dot + Chronometer + marker count + Highlight /
+  pill; live Signal Red dot + Chronometer + marker count + Add marker /
   Pause / Stop pills while active; every color is a resource, ADR-0097;
   Stop drives `ACTION_STOP_AND_SAVE`), the Essential Key `meeting`
-  gesture (`CaptureAccessibles.ACTION_MEETING` — highlight marker when
-  a session runs, else launch with `EXTRA_MEETING_AUTOSTART`), and the
-  long-press `meeting` app shortcut (trampoline-routed). The service
-  owns `ACTION_STOP_AND_SAVE` (cold-open core, `saveMeetingNote`,
+  gesture (`CaptureAccessibles.ACTION_MEETING` — label reads "Start
+  tape"; drops a pure-timestamp marker when a session runs, else
+  launches with `EXTRA_MEETING_AUTOSTART`), and the long-press `meeting`
+  app shortcut (trampoline-routed, label "Tape"). The service owns
+  `ACTION_STOP_AND_SAVE` (cold-open core, `saveMeetingNote`,
   draft + sidecar cleanup, auto-process enqueue) and `ACTION_START_SEEDED`
   (`StreamingWavWriter.startSeeded`); `EXTRA_HAPTIC` confirms marker
   taps with one guarded click. `EXTRA_MEETING_AUTOSTART` is consumed
   once in `EssenciaActivity` so a relaunch never double-starts.
-- **Library Meeting filter (ADR-0111 Slice 5).** The `Meeting` pill is
-  inline in the top filter row (after the kind pills, before
-  Collections/Trash; mutually exclusive with All/kind/Collections/
-  Trash) and matches `note.tags` containing `meeting` case-insensitively
+- **Library Tape filter (ADR-0111 Slice 5, slice 3 rebrand).** The
+  `Tape` pill is inline in the top filter row (after the kind pills,
+  before Collections/Trash; mutually exclusive with All/kind/
+  Collections/Trash) and matches `note.tags` containing the canonical
+  `tape` or the legacy `meeting` tag, case-insensitively
   (`isMeetingNote`). The badge count is the workspace-wide
-  `processor.meetingNoteCount` (core `meeting_capture_count`, no
-  migration), and `meetingsComplete` stops pagination once the loaded
+  `processor.meetingNoteCount` (core `meeting_capture_count` over both
+  spellings through `count_captures_with_tags`, no migration), and
+  `meetingsComplete` stops pagination once the loaded
   pages match it — never loaded-page counts alone. The empty state reads
-  "No meetings yet" / "Tap Record a meeting below."; a floating
+  "No tapes yet" / "Tap Record a tape below."; a floating
   Secondary `AdwButton` at BottomCenter (bottom inset `xxxl + lg`)
-  reads **Open meeting** while a session is live, **Record a meeting**
+  reads **Open tape** while a session is live, **Record a tape**
   when idle, and both open `MeetingRecorderSheet` — the idle tap arms
   the sheet's one-shot autostart so the session begins the moment the
   sheet opens (2026-12-28 on-device handout; the sheet owns the single
   Execute budget).
-- **Composer Meeting Mode handoff (ADR-0111 Slice 6).** Voice mode shows
-  a compact **Meeting Mode** pill directly above the dock (only while
-  the composer is idle). Tap: disarm hold-to-talk, latch `handedOff`
-  (VoiceComposer dispose and late starts honor it, so the seed is never
-  deleted mid-copy), stop the recorder under `NonCancellable` IO, seed
-  the finalized WAV via `ACTION_START_SEEDED` +
+- **Composer Tape Mode handoff (ADR-0111 Slice 6, slice 3 rebrand).**
+  Voice mode shows a compact **Tape Mode** pill directly above the dock
+  (only while the composer is idle). Tap: disarm hold-to-talk, latch
+  `handedOff` (VoiceComposer dispose and late starts honor it, so the
+  seed is never deleted mid-copy), stop the recorder under
+  `NonCancellable` IO, seed the finalized WAV via
+  `ACTION_START_SEEDED` +
   `EXTRA_SEED_WAV_PATH` (zero lost words; a dispatch failure deletes
   the seed so no unsubmitted WAV survives), delete the temp screenshot
   when present, then open `EssenciaActivity` with `MODE_MEETING`
   (autostart off — the service session is already live) and finish.
 - **Inspector marker jump rows (`library/CaptureInspector.kt`)** —
-  tappable `[MM:SS]` rows render only for a `meeting`-tagged capture
-  with parsed marker lines and locally playable audio (`inspectorShowsMarkers`);
-  a tap seeks the voice player through the `seekRequest` nonce.
+  tappable `[MM:SS]` rows render only for a tape-tagged capture
+  (canonical `tape` or legacy `meeting`, case-insensitive —
+  `inspectorShowsMarkers`) with parsed marker lines and locally
+  playable audio; a tap seeks the voice player through the `seekRequest`
+  nonce. The stage line maps the slice-1 `classify` stage to
+  "Classifying" (`inspectorStageLine`).

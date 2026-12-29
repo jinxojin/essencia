@@ -48,6 +48,11 @@ class CaptureInspectorTest {
             "Transcribing 3/12",
             inspectorStageLine(ProcessingStage("c1", "transcribe", 3, 12)),
         )
+        // Tape Mode slice 1 classify stage.
+        assertEquals(
+            "Classifying 1/1",
+            inspectorStageLine(ProcessingStage("c1", "classify", 1, 1)),
+        )
         assertEquals(
             "Summarizing sections 1/4",
             inspectorStageLine(ProcessingStage("c1", "map", 1, 4)),
@@ -64,17 +69,21 @@ class CaptureInspectorTest {
     }
 
     @Test
-    fun markerRowsNeedMeetingTagBodyAndPlayableAudio() {
+    fun markerRowsNeedTapeTagBodyAndPlayableAudio() {
         val body = "[01:05] Ship Phase 1"
-        // Meeting tag + parsed markers + audio -> rows shown.
+        // Canonical `tape` tag + parsed markers + audio -> rows shown.
+        assertTrue(
+            inspectorShowsMarkers(listOf("tape", "work"), body, hasPlayableAudio = true),
+        )
+        // Legacy `meeting` spelling stays read-compatible.
         assertTrue(
             inspectorShowsMarkers(listOf("meeting", "work"), body, hasPlayableAudio = true),
         )
-        // No meeting tag -> never rows, whatever the body holds.
+        // No tape tag -> never rows, whatever the body holds.
         assertFalse(inspectorShowsMarkers(listOf("work"), body, hasPlayableAudio = true))
         // No playable audio -> no player to jump, no rows.
-        assertFalse(inspectorShowsMarkers(listOf("meeting"), body, hasPlayableAudio = false))
-        // Meeting tag but no parsed marker lines -> no rows.
-        assertFalse(inspectorShowsMarkers(listOf("meeting"), "plain prose", hasPlayableAudio = true))
+        assertFalse(inspectorShowsMarkers(listOf("tape"), body, hasPlayableAudio = false))
+        // Tape tag but no parsed marker lines -> no rows.
+        assertFalse(inspectorShowsMarkers(listOf("tape"), "plain prose", hasPlayableAudio = true))
     }
 }

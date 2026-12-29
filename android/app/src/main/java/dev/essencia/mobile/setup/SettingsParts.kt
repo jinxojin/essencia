@@ -53,7 +53,7 @@ internal fun essentialActionLabel(action: String): String = when (action) {
     CaptureAccessibles.ACTION_SCREENSHOT_VOICE -> "Voice"
     CaptureAccessibles.ACTION_OPEN_APP -> "Open Essencia"
     CaptureAccessibles.ACTION_ASSISTANT -> "Assistant action"
-    CaptureAccessibles.ACTION_MEETING -> "Start meeting"
+    CaptureAccessibles.ACTION_MEETING -> "Start tape"
     CaptureAccessibles.ACTION_CAMERA -> "Camera"
     CaptureAccessibles.ACTION_FLASHLIGHT -> "Flashlight"
     CaptureAccessibles.ACTION_SOUND_MODE -> "Sound mode"

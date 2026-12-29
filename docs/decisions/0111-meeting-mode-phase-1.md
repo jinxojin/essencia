@@ -3,7 +3,12 @@
 Status: accepted (2026-12-28) — Slice A ships the pure pipeline, the
 additive whisper C ABI, the FFI wiring, and the streaming core save. No
 UI, no recording mode, and no desktop mirror land in this slice; they
-are the Phase 1 Slice B/C items listed in §7.
+are the Phase 1 Slice B/C items listed in §7. Amended by the §8 fast-entry
+addendum and the §9 Tape Mode addendum (2026-12-28, mobile-only slices 1
+and 3: canonical `tape` tag with `meeting` read-compat, the `TapeKind`
+classifier, four Map/Reduce prompt variants on one `key_points` schema,
+and pure-timestamp marker emphasis). Sections §1–§8 stay as written; where
+§9 narrows or supersedes one of them it says so explicitly.
 
 Related: ADR-0005 (dual-stamp split — the transcript stays in the AI
 group, the user's markers in the USER group), ADR-0008 (on-device
@@ -163,3 +168,122 @@ the Library pill (no desktop mirror; desktop keeps `M`/`Ctrl+M`):
 
 Wake locks stay scoped to the active recording (§6). No new crates,
 dependencies, migrations, or wire-format changes.
+
+## 9. Addendum — Tape Mode (2026-12-28, mobile-only slices 1 and 3)
+
+Tape Mode renames the user-facing feature from Meeting to **Tape** and
+adds one cheap classifier pass before Map-Reduce. Both slices are
+mobile-only; the desktop mirror (Slice C) keeps the Meeting name and the
+legacy tag until it mirrors this. §1–§8 stay as written; §9.1–§9.3 state
+the narrow places where they supersede an earlier rule. No new crates,
+dependencies, SQL migrations, or wire-format changes (§3.5 holds).
+
+### 9.1 Canonical `tape` tag with `meeting` read-compat
+
+- `essencia_core::domain::TAPE_TAG = "tape"` is the invariant tag
+  (§3.2); `TAPE_TAG_LEGACY = "meeting"` is read-only. `is_tape_tag(tag)`
+  is the single case-insensitive matcher both spellings use, re-exported
+  from `essencia-inference`.
+- `save_meeting_note` stamps `vec![TAPE_TAG]`. The bridge re-asserts the
+  invariant only when no tag matches `is_tape_tag`, so a legacy `meeting`
+  capture is never re-stamped alongside (§3.2 unchanged in spirit: the
+  tag is written at save and never lost, whatever the tag path does).
+- `tape_tags` (alias `meeting_tags`) drops the legacy spelling as a
+  duplicate, leads with `tape` at index 0, and still tail-trims to the
+  normalization cap — never at the invariant tag.
+- `meeting_capture_count` counts both spellings through
+  `count_captures_with_tags([TAPE_TAG, TAPE_TAG_LEGACY])`: one
+  `COUNT(DISTINCT capture_id)` over lowercased tags, trashed and
+  tombstoned rows excluded, empty slice counts zero. The Library Tape pill
+  badge and the inspector marker rows match both spellings, so an upgraded
+  vault keeps its old captures visible.
+- **Supersedes §3.2 and §5 wording:** the invariant tag those sections
+  spell `meeting` is now the canonical `tape`, and every reader accepts
+  both spellings. Routing and filtering still never depend on AI output.
+
+### 9.2 Marker-agnostic `TapeKind` classifier
+
+- One extra call precedes Map: `TAPE_CLASSIFY_PROMPT` +
+  `TAPE_CLASSIFY_JSON_SCHEMA` (single `kind` key, enum meeting / lecture /
+  interview / general), temperature 0.0, reasoning off,
+  `MEETING_CLASSIFY_MAX_TOKENS = 24`, grammar-enforced, no retry ladder.
+  `parse_tape_kind` maps the wire label case-insensitively and defaults to
+  `TapeKind::General`.
+- **Fail-open (§3.3 holds):** any backend, parse, or grammar failure
+  degrades to `TapeKind::General`, which is also the enum default. A
+  classifier hiccup never sinks a recording run.
+- **Marker-agnostic input:** `classifier_transcript_excerpt` strips inline
+  `[MM:SS]` / `[H:MM:SS]` stamps (non-timestamp brackets such as
+  `[BLANK_AUDIO]` stay), normalizes whitespace, and passes the text whole
+  at or below 1800 characters. Above that it sends ~1200 head characters +
+  `\n...\n` + ~600 characters taken from the midpoint, each cut clamped to
+  a word boundary. User markers therefore never shape the verdict.
+- The kind selects the Map/Reduce prompt variant and the summary heading
+  (Key decisions / Key concepts / Key answers / Key points); it never
+  changes the tag, the transcript field, or the fallback path.
+- **Supersedes §6's "no prompts beyond Map/Reduce":** this slice adds the
+  classifier prompt plus lecture/interview/general variants of the Map and
+  Reduce prompts (the Meeting pair stays as shipped), nothing else.
+
+### 9.3 Four Map/Reduce variants on one `key_points` schema
+
+- `tape_map_prompt(kind)` and `tape_reduce_prompt(kind)` pick the variant;
+  the Meeting variant stays byte-identical to `MEETING_MAP_PROMPT` /
+  `MEETING_REDUCE_PROMPT`, which remain exported for callers. Lecture,
+  interview, and general differ only in the transcript description and the
+  `key_points` wording.
+- One JSON contract per stage, shared by all four kinds:
+  `MEETING_MAP_JSON_SCHEMA` (Map `decisions` → `key_points`) and
+  `MEETING_REDUCE_JSON_SCHEMA` (Reduce `key_decisions` → `key_points`).
+  `MeetingMapNotes` / `MeetingReduceNotes` accept the legacy spellings
+  through serde aliases, so a pre-slice reply still parses.
+- `json_schema_for_system_prompt` maps every variant to its stage schema,
+  so grammar enforcement covers all four kinds.
+
+### 9.4 Pure timestamp marker emphasis (zero summary duplication)
+
+- The user's `[MM:SS]` body markers stay verbatim in `body` (§3.1) and now
+  travel to the model only as a per-chunk emphasis header:
+  `format_chunk_with_markers` prefixes `Marked moments: [00:41], [01:15]`
+  to the chunk it belongs to.
+- `user_marker_timestamps_ms` parses the bracketed stamps (unparseable
+  markers drop out) and `markers_for_chunks` assigns each moment to the
+  last chunk starting within `MARKER_CHUNK_TOLERANCE_MS` (15 s) of it; a
+  single chunk, no stamps, or no markers puts everything in chunk 0.
+- A single-chunk run hands its marked chunk straight to Reduce; a
+  multi-chunk Reduce sees only the merged notes, so raw markers never
+  re-enter its input.
+- **Supersedes §5's marker-first Highlights:** Highlights are
+  `dedupe_highlights` prose with no raw `[MM:SS]` prepended, the summary
+  body no longer leads with markers, and the Reduce prompt body drops its
+  "User markers:" block. Marker emphasis is the per-chunk header plus the
+  prompt rule that weights marked moments and never copies a raw stamp
+  into any field — the same moment appears once, not in body, summary, and
+  Highlights at once. A transcript-backed title uses the first spoken
+  sentence, never a bare marker line.
+
+### 9.5 Upgrade-safe retained Android IDs
+
+Only user-facing copy changes; every persisted and cross-process
+identifier keeps its Phase 1 name, so an installed app's pending intents,
+widget/shortcut/tile registrations, saved captures, and draft paths all
+survive the upgrade untouched:
+
+- `MeetingRecorderService` and its `dev.essencia.mobile.capture.MEETING_*`
+  actions/extras (`ACTION_START_SEEDED`, `ACTION_STOP_AND_SAVE`,
+  `ACTION_EDIT_MARKER`, `EXTRA_MEETING_AUTOSTART`, `EXTRA_HAPTIC`), the
+  notification channel id, and `MODE_MEETING`.
+- `MeetingWidget`, `MeetingTileService`, `MeetingRecorderSheet`,
+  `MeetingMarkers`, `MeetingRecorderController`, `isMeetingNote`,
+  `meetingNoteCount`, `meeting_capture_count`, `save_meeting_note`, and
+  the `Meeting*` test classes.
+- `MEETING_MARKER_LABEL` is now `""`: fast entries (Essential Key, widget)
+  drop pure timestamp markers and the sheet's inline relabel editor is
+  gone — a marker's moment is its whole record. The relabel action stays
+  wired so an older caller still works.
+
+Copy surfaces read **Tape**: the Library pill and its empty state, the
+floating Record/Open button, the composer **Tape Mode** pill, the widget
+title, shortcut and tile labels, the notification title, the saved title
+("Tape note"), the orphaned-draft banner ("Unsaved tape" / "N unsaved
+tapes"), and the Essential Key action label ("Start tape").

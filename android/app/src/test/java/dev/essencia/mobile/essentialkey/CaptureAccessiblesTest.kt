@@ -31,7 +31,7 @@ class CaptureAccessiblesTest {
     @Test
     fun meetingGestureHasAnImperativeLabel() {
         assertEquals(
-            "Start meeting",
+            "Start tape",
             dev.essencia.mobile.setup.essentialActionLabel(CaptureAccessibles.ACTION_MEETING),
         )
     }

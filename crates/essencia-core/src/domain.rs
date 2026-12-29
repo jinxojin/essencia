@@ -417,6 +417,23 @@ impl Default for SyncPrefs {
 /// Maximum tags kept per capture; matches the desktop write-path cap.
 pub const MAX_TAGS_PER_CAPTURE: usize = 8;
 
+/// Canonical tag for Tape/Meeting Mode captures (ADR-0111 §3 invariant
+/// tag, Tape Mode slice 1): every new meeting/tape capture carries it, so
+/// routing and filtering never depend on AI output. Reads stay compatible
+/// with the legacy spelling through [`is_tape_tag`].
+pub const TAPE_TAG: &str = "tape";
+/// Legacy spelling of the Tape Mode invariant tag (Phase 1 shipped
+/// `meeting`). Read-only compatibility: new captures always carry
+/// [`TAPE_TAG`], never this one.
+pub const TAPE_TAG_LEGACY: &str = "meeting";
+
+/// True when `tag` identifies a Tape/Meeting Mode capture: a
+/// case-insensitive match on either the canonical `tape` or the legacy
+/// `meeting` spelling.
+pub fn is_tape_tag(tag: &str) -> bool {
+    tag.eq_ignore_ascii_case(TAPE_TAG) || tag.eq_ignore_ascii_case(TAPE_TAG_LEGACY)
+}
+
 /// Trims, drops empties, case-insensitively dedupes, and caps a tag list.
 ///
 /// First-seen spelling wins, and the cap is applied after dedupe so a burst of
@@ -530,5 +547,19 @@ mod tests {
         assert_eq!(capture.ai_status, "idle");
         assert!(!capture.ai_discarded_image);
         assert!(!capture.stamp.deleted);
+    }
+
+    #[test]
+    fn tape_tag_matches_both_spellings_case_insensitively() {
+        assert!(is_tape_tag("tape"));
+        assert!(is_tape_tag("TAPE"));
+        assert!(is_tape_tag("Tape"));
+        assert!(is_tape_tag("meeting"));
+        assert!(is_tape_tag("MEETING"));
+        assert!(!is_tape_tag("meetings"));
+        assert!(!is_tape_tag("tape-meeting"));
+        assert!(!is_tape_tag(""));
+        assert_eq!(TAPE_TAG, "tape");
+        assert_eq!(TAPE_TAG_LEGACY, "meeting");
     }
 }

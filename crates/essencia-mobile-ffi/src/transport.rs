@@ -697,14 +697,15 @@ impl TransportHandle {
                 })
             });
 
-        // Meeting Mode (ADR-0111 Phase 1): the `meeting` tag routes the
+        // Tape/Meeting Mode (ADR-0111 Phase 1, Tape Mode slice 3): the
+        // canonical `tape` tag (legacy `meeting` read-compat) routes the
         // transcript through Map-Reduce; the context window sizes the
         // Map chunks. Progress is polled from the slot the observer fills;
         // the guard clears it even when this run fails or panics.
         let is_meeting = capture
             .tags
             .iter()
-            .any(|tag| tag.eq_ignore_ascii_case(essencia_inference::MEETING_TAG));
+            .any(|tag| essencia_inference::is_tape_tag(tag));
         let input = essencia_inference::CapturePipelineInput {
             capture_id: entity.to_string(),
             text: capture.body.clone(),
@@ -765,17 +766,19 @@ impl TransportHandle {
                 if !out.tags.is_empty() {
                     updated.tags = out.tags.clone();
                 }
-                // Meeting Mode invariant (ADR-0111 §3): the `meeting` tag
-                // always survives, even if a future tag path drops it.
+                // Tape Mode invariant (ADR-0111 §3, slice 3): the canonical
+                // `tape` tag always survives, even if a future tag path drops
+                // it. A legacy `meeting` tag already counts (read-compat), so
+                // it is never re-stamped alongside.
                 if is_meeting
                     && !updated
                         .tags
                         .iter()
-                        .any(|tag| tag.eq_ignore_ascii_case(essencia_inference::MEETING_TAG))
+                        .any(|tag| essencia_inference::is_tape_tag(tag))
                 {
                     updated
                         .tags
-                        .insert(0, essencia_inference::MEETING_TAG.to_owned());
+                        .insert(0, essencia_inference::TAPE_TAG.to_owned());
                 }
                 if discard_image {
                     updated.image_asset = None;

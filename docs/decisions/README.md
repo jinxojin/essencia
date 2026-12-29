@@ -33,9 +33,10 @@ Reading guidance:
   (0101), power-button tap-to-talk (0102), native overlay composer (0103).
 - `0104`–`0105` — runtime & tooling: LiteRT-LM 0.21 bundle format (0104),
   local read-only HTTP + MCP endpoint (0105).
-- `0111` — Meeting Mode Phase 1 Slice A: chunked whisper transcription and
-  Map-Reduce meeting notes (pipeline + additive C ABI + streaming save;
-  no UI yet).
+- `0111` — Meeting/Tape Mode Phase 1 Slice A: chunked whisper
+  transcription and Map-Reduce notes (pipeline + additive C ABI +
+  streaming save); the §8 fast-entry and §9 Tape Mode addenda record the
+  mobile slices 1–7 follow-ups.
 
 | ADR | Title | Status |
 | --- | --- | --- |
@@ -149,4 +150,4 @@ Reading guidance:
 | [0108](0108-first-install-onboarding.md) | First-install onboarding — 4-step tour (Local Models, Capture, Sync, Local API), scaffold-owned `ModelsController`, post-auth `ClientActivityObserver`, MCP exit safety | accepted (2026-12-21) |
 | [0109](0109-hybrid-semantic-search-and-ask-vault.md) | Local-only hybrid semantic search (`0009_local_search_index.sql`, expanded FTS5 + `capture_embeddings`, optional GGUF embedder via `llama.cpp`, RRF) & Search-tab grounded Ask Vault | accepted (2026-12-22) |
 | [0110](0110-vault-key-recovery-and-rotation.md) | Vault-key recovery envelope (ESSAKEY1) + rotation UX — Argon2id KDF (`argon2` 0.6, the one crate this adds), XChaCha20-Poly1305 sealing, hard invariants, Step 2b plan | accepted (2026-12-28); core codec + FFI shipped (Step 2b-1), Settings → Sync UI and the desktop shared-vector run open |
-| [0111](0111-meeting-mode-phase-1.md) | Meeting Mode Phase 1 Slice A — streaming chunked WAV reader, Map-Reduce meeting pipeline, additive chunked whisper C ABI (cancel/progress callbacks), streaming blob ingest + `save_meeting_note`; zero new deps, zero migrations, zero wire changes | accepted (2026-12-28); pipeline + FFI shipped, UI (Slice B) and desktop mirror (Slice C) open |
+| [0111](0111-meeting-mode-phase-1.md) | Meeting/Tape Mode Phase 1 Slice A — streaming chunked WAV reader, Map-Reduce pipeline, additive chunked whisper C ABI (cancel/progress callbacks), streaming blob ingest + `save_meeting_note`; §8 mobile fast entries, §9 Tape Mode (canonical `tape` tag + `meeting` read-compat, marker-agnostic `TapeKind` classifier, four Map/Reduce variants on one `key_points` schema, pure-timestamp marker emphasis, retained Android IDs); zero new deps, zero migrations, zero wire changes | accepted (2026-12-28); slices 1 and 3 shipped on mobile, desktop mirror (Slice C) open |

@@ -604,4 +604,18 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   meeting blob sync stay blocked or pending (evidence in
   `docs/DEVICE_VERIFICATION.md`). Phase 2 deferrals
   (ADR-0111): Flip-to-Record, mid-meeting photos, speaker diarization,
-  live captions.
+  live captions. **Tape Mode slices 1 + 3 (mobile, 2026-12-28;
+  ADR-0111 §9):** slice 1 adds the marker-agnostic `TapeKind` classifier
+  (fail-open to general) before Map, four Map/Reduce prompt variants on
+  one `key_points` schema (legacy `decisions`/`key_decisions` parse as
+  aliases), and pure marker emphasis through the per-chunk
+  `Marked moments:` header (no raw `[MM:SS]` in Highlights, the summary
+  body, or the multi-chunk Reduce input); slice 3 makes `tape` the
+  canonical tag with legacy `meeting` read-compat in the bridge tag
+  invariant, the badge count, and both display filters; user-facing copy
+  rebrands to **Tape** (internal `Meeting*` IDs unchanged, so an upgrade
+  keeps pending intents, widgets, and saved captures); markers are pure
+  `[MM:SS]` chips (inline relabel editor removed, blank default labels);
+  inspector stage line maps the slice-1 `classify` stage. Desktop copy
+  and its tags still say "Meeting" — open gap recorded in
+  `docs/DESIGN_SYNC.md` until Slice C mirrors it.

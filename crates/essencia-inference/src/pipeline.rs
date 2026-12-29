@@ -20,6 +20,7 @@
 
 use chrono::NaiveDateTime;
 use essencia_core::domain::TaskStatus;
+use serde::Deserialize;
 use std::sync::Mutex;
 
 use crate::datetime::{format_local_iso, format_relative_label, is_overdue, parse_due_input};
@@ -28,18 +29,19 @@ use crate::extraction::{
     parse_llm_json, parse_vision_gate_json, salvage_truncated_vision_gate,
 };
 use crate::meeting::{
-    MEETING_SINGLE_PASS_CHARS, MEETING_TAG, MeetingMapNotes, MeetingReduceNotes,
-    assemble_meeting_highlights, assemble_meeting_summary, chunk_excerpt_fallback,
-    dedupe_task_candidates, map_chunk_char_budget, meeting_tags, merge_map_notes,
-    parse_meeting_map_notes, parse_meeting_reduce_notes, split_transcript_chunks,
-    user_body_markers,
+    MEETING_SINGLE_PASS_CHARS, MeetingMapNotes, MeetingReduceNotes, TAPE_TAG, TapeKind,
+    assemble_meeting_summary, chunk_excerpt_fallback, classifier_transcript_excerpt,
+    dedupe_highlights, dedupe_task_candidates, format_chunk_with_markers, format_timestamp_ms,
+    map_chunk_char_budget, markers_for_chunks, merge_map_notes, parse_meeting_map_notes,
+    parse_meeting_reduce_notes, parse_tape_kind, split_transcript_chunks, tape_tags,
+    user_body_markers, user_marker_timestamps_ms,
 };
 pub use crate::postprocess::{collapse_repeated_list_tasks, normalize_extraction_tags};
 use crate::postprocess::{sanitize_due_text, strip_narrator_prefix};
 use crate::prompt::{
-    EXTRACTION_TEMPERATURE, ExtractionRequest, MEETING_MAP_PROMPT, MEETING_REDUCE_PROMPT,
-    VISION_GATE_PROMPT, VISION_GATE_USER_PROMPT, attempt_ladder,
-    system_prompt_with_extra_instructions,
+    EXTRACTION_TEMPERATURE, ExtractionRequest, TAPE_CLASSIFY_PROMPT, VISION_GATE_PROMPT,
+    VISION_GATE_USER_PROMPT, attempt_ladder, system_prompt_with_extra_instructions,
+    tape_map_prompt, tape_reduce_prompt,
 };
 
 /// AI status label set while a capture is being processed.
@@ -205,9 +207,11 @@ pub struct CapturePipelineInput {
     /// Whether the native prompt leaves the thinking block open
     /// (ADR-0098 reasoning toggle; always false for Lite).
     pub enable_reasoning: bool,
-    /// Meeting Mode (ADR-0111 Phase 1): the capture is a long recording,
-    /// so the transcript goes through Map-Reduce instead of one Stage 2
-    /// pass. Set by the shell from the `meeting` tag.
+    /// Meeting/Tape Mode (ADR-0111 Phase 1, Tape Mode slice 1): the
+    /// capture is a long recording, so the transcript goes through the
+    /// classifier + Map-Reduce instead of one Stage 2 pass. Set by the
+    /// shell from a capture tagged `tape` (canonical) or `meeting`
+    /// (legacy spelling).
     pub is_meeting: bool,
     /// Engine context window in tokens, used to size Map chunks
     /// (`0` = engine default, treated as the smallest supported window).
@@ -215,11 +219,12 @@ pub struct CapturePipelineInput {
 }
 
 /// Live progress of one pipeline run, polled by the shell while a long
-/// Meeting Mode map/reduce is decoding (ADR-0111 Phase 1). Counts and
-/// stage labels only — never transcripts or user content.
+/// Meeting/Tape Mode classify/map/reduce is decoding (ADR-0111 Phase 1,
+/// Tape Mode slice 1). Counts and stage labels only — never transcripts
+/// or user content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PipelineProgress {
-    /// `transcribe` / `map` / `reduce`.
+    /// `transcribe` / `classify` / `map` / `reduce`.
     pub stage: &'static str,
     /// Units finished so far.
     pub completed: u64,
@@ -424,9 +429,9 @@ pub fn process_capture(
 
 /// [`process_capture`] plus cooperative cancellation and progress
 /// reporting (ADR-0111 Phase 1). The observer is consulted before every
-/// chunk and LLM call, and Meeting Mode Map-Reduce runs whenever
-/// [`CapturePipelineInput::is_meeting`] is set or the transcript outgrows
-/// [`MEETING_SINGLE_PASS_CHARS`].
+/// chunk and LLM call, and Meeting/Tape Mode classify + Map-Reduce runs
+/// whenever [`CapturePipelineInput::is_meeting`] is set or the transcript
+/// outgrows [`MEETING_SINGLE_PASS_CHARS`].
 pub fn process_capture_with_hooks(
     input: &CapturePipelineInput,
     backend: &mut dyn InferenceBackend,
@@ -498,9 +503,10 @@ pub fn process_capture_with_hooks(
     observer.on_progress("transcribe", 1, 1);
     let utterance = utterance_text(&input.text, transcript.as_deref());
 
-    // Meeting Mode (ADR-0111 Phase 1): a long recording cannot fit one
-    // Stage 2 prompt, so Map-Reduce it. The user's body markers stay
-    // untouched and the full transcript travels in its own field.
+    // Meeting/Tape Mode (ADR-0111 Phase 1, Tape Mode slice 1): a long
+    // recording cannot fit one Stage 2 prompt, so classify it and
+    // Map-Reduce it. The user's body markers stay untouched and the full
+    // transcript travels in its own field.
     let meeting = input.is_meeting
         || transcript
             .as_deref()
@@ -617,18 +623,20 @@ pub fn process_capture_with_hooks(
     }
 }
 
-/// Per-stage generation caps for Meeting Mode (ADR-0111): Map notes are
-/// compact per-chunk summaries and Reduce merges them into one record —
-/// neither needs the full Stage 2 budget, and a tight cap keeps one
-/// verbose reply from stalling a run that has many calls.
+/// Per-stage generation caps for Meeting/Tape Mode (ADR-0111, Tape Mode
+/// slice 1): the classifier emits one enum word, Map notes are compact
+/// per-chunk summaries, and Reduce merges them into one record — none
+/// needs the full Stage 2 budget, and tight caps keep one verbose reply
+/// from stalling a run that has many calls.
+const MEETING_CLASSIFY_MAX_TOKENS: u32 = 24;
 const MEETING_MAP_MAX_TOKENS: u32 = 384;
 const MEETING_REDUCE_MAX_TOKENS: u32 = 768;
 
-/// One Meeting Mode extraction call (Map or Reduce): a single grammar-
-/// enforced attempt with no retry ladder — a meeting has many chunks, so a
-/// failed chunk degrades to an excerpt instead of doubling cost.
-/// `max_tokens_cap` is the per-stage generation ceiling (applied as
-/// `min(configured max_tokens, cap)`).
+/// One Meeting/Tape Mode extraction call (classify, Map, or Reduce): a
+/// single grammar-enforced attempt with no retry ladder — a meeting has
+/// many chunks, so a failed chunk degrades to an excerpt instead of
+/// doubling cost. `max_tokens_cap` is the per-stage generation ceiling
+/// (applied as `min(configured max_tokens, cap)`).
 fn run_meeting_stage(
     backend: &mut dyn InferenceBackend,
     system_prompt: &str,
@@ -651,9 +659,44 @@ fn run_meeting_stage(
     })
 }
 
-/// Meeting Mode Map-Reduce (ADR-0111 Phase 1). Returns `None` when the run
-/// was cancelled or no stage produced usable output, so the caller can fall
-/// back honestly instead of dropping the transcript.
+/// The classifier reply shape: one `kind` word (Tape Mode slice 1).
+#[derive(Deserialize)]
+struct TapeClassifyReply {
+    kind: String,
+}
+
+/// Tape Mode classifier (slice 1): one cheap call over the
+/// marker-agnostic transcript excerpt. Temperature 0.0, reasoning off,
+/// 24-token cap. Any backend/parse failure degrades honestly to
+/// [`TapeKind::General`] (fail-open) — a classifier hiccup never sinks a
+/// meeting run.
+fn run_tape_classify(backend: &mut dyn InferenceBackend, transcript: &str) -> TapeKind {
+    let reply = backend
+        .extract(&ExtractionRequest {
+            system_prompt: TAPE_CLASSIFY_PROMPT.to_owned(),
+            user_text: classifier_transcript_excerpt(transcript),
+            image_path: None,
+            extended: false,
+            temperature: 0.0,
+            enable_reasoning: false,
+            enforce_grammar: true,
+            max_tokens_cap: Some(MEETING_CLASSIFY_MAX_TOKENS),
+        })
+        .ok();
+    reply
+        .and_then(|raw| {
+            crate::extraction::extract_json_object(&raw)
+                .and_then(|json| serde_json::from_str::<TapeClassifyReply>(json).ok())
+        })
+        .map(|parsed| parse_tape_kind(&parsed.kind))
+        .unwrap_or_default()
+}
+
+/// Meeting/Tape Mode Map-Reduce (ADR-0111 Phase 1, Tape Mode slice 1).
+/// Returns `None` when the run was cancelled or no stage produced usable
+/// output, so the caller can fall back honestly instead of dropping the
+/// transcript. Flow: classify (fail-open) → per-chunk Map with the
+/// user's markers injected as a "Marked moments:" header → Reduce.
 fn run_meeting_map_reduce(
     input: &CapturePipelineInput,
     backend: &mut dyn InferenceBackend,
@@ -675,7 +718,28 @@ fn run_meeting_map_reduce(
     if chunks.is_empty() {
         return None;
     }
-    let markers = user_body_markers(&input.text);
+
+    // Classify before Map (Tape Mode slice 1): the kind picks the Map/
+    // Reduce prompt variant and the summary heading. Marker-agnostic
+    // input; fail-open to General on any error.
+    observer.on_progress("classify", 0, 1);
+    let kind = run_tape_classify(backend, &transcript);
+    observer.on_progress("classify", 1, 1);
+
+    // Marker emphasis: the user's `[MM:SS]` body markers are injected
+    // per chunk as a "Marked moments:" header — never into the Reduce
+    // input for multi-chunk runs and never prepended to Highlights.
+    let marker_ms = user_marker_timestamps_ms(&input.text);
+    let chunk_markers = markers_for_chunks(&marker_ms, &chunks);
+    let chunk_marker_headers: Vec<Vec<String>> = chunk_markers
+        .iter()
+        .map(|markers| {
+            markers
+                .iter()
+                .map(|&moment| format_timestamp_ms(moment))
+                .collect()
+        })
+        .collect();
 
     // Map: one condensed note per chunk. A single chunk short-circuits
     // straight to Reduce — summarizing a chunk that already fits is waste.
@@ -690,10 +754,11 @@ fn run_meeting_map_reduce(
                 u64::try_from(index).unwrap_or(0),
                 chunks.len() as u64,
             );
+            let chunk_input = format_chunk_with_markers(chunk, &chunk_marker_headers[index]);
             let reply = run_meeting_stage(
                 backend,
-                MEETING_MAP_PROMPT,
-                chunk,
+                &tape_map_prompt(kind),
+                &chunk_input,
                 temperature,
                 input.enable_reasoning,
                 Some(MEETING_MAP_MAX_TOKENS),
@@ -715,15 +780,18 @@ fn run_meeting_map_reduce(
     }
     observer.on_progress("reduce", 0, 1);
     let merged = merge_map_notes(&notes);
+    // Single-chunk short-circuit: hand the chunk — with its marker header
+    // — straight to Reduce. Multi-chunk Reduce sees only the merged
+    // notes; raw markers never re-enter its input.
     let reduce_source = if chunks.len() == 1 {
-        chunks[0].clone()
+        format_chunk_with_markers(&chunks[0], &chunk_marker_headers[0])
     } else {
         merged.overview.clone()
     };
-    let user_text = meeting_reduce_user_text(&markers, &reduce_source, &merged);
+    let user_text = meeting_reduce_user_text(&reduce_source, &merged);
     let raw = run_meeting_stage(
         backend,
-        MEETING_REDUCE_PROMPT,
+        &tape_reduce_prompt(kind),
         &user_text,
         temperature,
         input.enable_reasoning,
@@ -737,7 +805,7 @@ fn run_meeting_map_reduce(
     if reduce.is_err() && !observer.is_cancelled() {
         reduce = run_meeting_stage(
             backend,
-            MEETING_REDUCE_PROMPT,
+            &tape_reduce_prompt(kind),
             &user_text,
             temperature,
             input.enable_reasoning,
@@ -749,14 +817,24 @@ fn run_meeting_map_reduce(
     observer.on_progress("reduce", 1, 1);
 
     let title = if reduce.title.trim().is_empty() {
-        fallback_title(&transcript)
+        // Transcript-backed title: the first spoken sentence, never the
+        // user's bare `[MM:SS]` marker line (Tape Mode slice 1).
+        let sentence = first_transcript_sentence(&transcript);
+        let sentence = sentence.trim();
+        if sentence.is_empty() {
+            fallback_title(&transcript)
+        } else {
+            truncate_label(sentence, 80)
+        }
     } else {
         strip_narrator_prefix(reduce.title.trim())
     };
-    let highlights = assemble_meeting_highlights(&markers, &reduce.highlights);
+    // Highlights stay clean prose: no raw marker prepending.
+    let highlights = dedupe_highlights(&reduce.highlights);
     let summary = assemble_meeting_summary(
+        kind,
         &reduce.overview,
-        &reduce.key_decisions,
+        &reduce.key_points,
         &reduce.open_items,
         &highlights,
     );
@@ -776,30 +854,20 @@ fn run_meeting_map_reduce(
         image_path: input.image_path.clone(),
         ai_status: AI_STATUS_COMPLETED.to_owned(),
         ai_discarded_image: false,
-        tags: meeting_tags(&reduce.tags),
+        tags: tape_tags(&reduce.tags),
         extracted_tasks: tasks,
         mode: CaptureMode::VoiceOnly,
     })
 }
 
-/// Reduce prompt body: the user's own markers first (they outrank anything
-/// the model extracted), then the chunk notes to merge.
-fn meeting_reduce_user_text(
-    markers: &[String],
-    source: &str,
-    merged: &MeetingReduceNotes,
-) -> String {
+/// Reduce prompt body: the chunk notes to merge (single-chunk runs hand
+/// the raw chunk over; multi-chunk runs hand the merged notes). The
+/// user's markers are no longer injected here (Tape Mode slice 1): they
+/// travel as the per-chunk "Marked moments:" header instead.
+fn meeting_reduce_user_text(source: &str, merged: &MeetingReduceNotes) -> String {
     let mut out = String::new();
-    if !markers.is_empty() {
-        out.push_str("User markers:\n");
-        for marker in markers {
-            out.push_str("- ");
-            out.push_str(marker);
-            out.push('\n');
-        }
-    }
     out.push_str("Notes:\n");
-    if merged.key_decisions.is_empty() && merged.open_items.is_empty() && merged.tasks.is_empty() {
+    if merged.key_points.is_empty() && merged.open_items.is_empty() && merged.tasks.is_empty() {
         // Single-chunk short-circuit: hand the raw transcript over.
         out.push_str(source.trim());
     } else {
@@ -807,9 +875,9 @@ fn meeting_reduce_user_text(
             out.push_str(source.trim());
             out.push('\n');
         }
-        if !merged.key_decisions.is_empty() {
-            out.push_str("Decisions: ");
-            out.push_str(&merged.key_decisions.join("; "));
+        if !merged.key_points.is_empty() {
+            out.push_str("Key points: ");
+            out.push_str(&merged.key_points.join("; "));
             out.push('\n');
         }
         if !merged.open_items.is_empty() {
@@ -830,12 +898,12 @@ fn meeting_reduce_user_text(
     out
 }
 
-/// Honest Meeting Mode result when Map-Reduce was cancelled or produced
-/// nothing usable: the full transcript and the user's markers are kept, and
-/// the `meeting` tag is applied. Never fabricated model output. The title
-/// derives from the user's first marker when present, else the first
-/// transcript sentence — a transcript-backed fallback is never titled the
-/// empty-utterance voice label.
+/// Honest Meeting/Tape Mode result when Map-Reduce was cancelled or
+/// produced nothing usable: the full transcript and the user's markers
+/// are kept, and the canonical `tape` tag is applied. Never fabricated
+/// model output. The title derives from the user's first marker when
+/// present, else the first transcript sentence — a transcript-backed
+/// fallback is never titled the empty-utterance voice label.
 fn meeting_fallback(
     input: &CapturePipelineInput,
     transcript: Option<String>,
@@ -855,7 +923,7 @@ fn meeting_fallback(
     // Markers only: the fallback never pastes the transcript over the
     // user's body either — it travels in `transcript`.
     out.body = input.text.trim().to_owned();
-    out.tags = vec![MEETING_TAG.to_owned()];
+    out.tags = vec![TAPE_TAG.to_owned()];
     out
 }
 

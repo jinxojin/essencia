@@ -59,13 +59,20 @@ Loaded for Rust core, transport, FFI, and Android platform work in
 9. **Battery honesty.** No polling loops, no alarms/wakelocks without an
    explicit user-visible foreground session, and every sync session is visible
    and cancellable.
-10. **Meeting Mode invariants (ADR-0111).** A `meeting`-tagged capture or a
-    transcript over `MEETING_SINGLE_PASS_CHARS` runs Map-Reduce
+10. **Tape Mode invariants (ADR-0111 §9).** A `tape`-tagged capture (the
+    legacy `meeting` spelling stays read-compatible through `is_tape_tag` —
+    never write it on a new capture) or a transcript over
+    `MEETING_SINGLE_PASS_CHARS` runs classifier + Map-Reduce
     (`crates/essencia-inference/src/meeting.rs` + `pipeline.rs`), never one
-    Stage 2 pass. The user's `[MM:SS]` body markers are never overwritten by
-    the transcript (it travels in its own field), the `meeting` tag always
-    survives tag normalization, and a cancelled/failed run falls back with
-    the full transcript + markers intact. Whisper cancel crosses the dlopen
+    Stage 2 pass. The classifier (`TAPE_CLASSIFY_PROMPT`, marker-agnostic
+    excerpt) fails open to `TapeKind::General`; the four prompt variants
+    share one `key_points` schema (legacy `decisions`/`key_decisions` parse
+    as aliases). The user's `[MM:SS]` body markers are never overwritten by
+    the transcript (it travels in its own field) and reach the model only
+    as the per-chunk `Marked moments:` header — never prepended to
+    Highlights or the summary. The canonical `tape` tag always survives tag
+    normalization, and a cancelled/failed run falls back with the full
+    transcript + markers intact. Whisper cancel crosses the dlopen
     boundary only via the chunked symbol's `cancel_cb` (the facade has its
     own process state); keep `catch_unwind` on every new C ABI symbol and
     never edit the legacy `essencia_whisper_transcribe*` signatures.

@@ -531,6 +531,31 @@ impl Database {
         Ok(count as u32)
     }
 
+    /// Active captures carrying any of [tags], case-insensitive, counted
+    /// once per capture (a capture carrying both tape spellings still
+    /// counts once). Trashed and tombstoned captures are excluded,
+    /// matching `count_captures_with_tag`. An empty slice counts zero.
+    pub fn count_captures_with_tags(&self, tags: &[&str]) -> Result<u32, StoreError> {
+        if tags.is_empty() {
+            return Ok(0);
+        }
+        let placeholders = vec!["?"; tags.len()].join(",");
+        let sql = format!(
+            "SELECT COUNT(DISTINCT c.capture_id) FROM capture_tags ct
+             JOIN captures c ON c.capture_id = ct.capture_id
+             WHERE c.deleted = 0 AND c.deleted_at IS NULL
+               AND LOWER(ct.tag) IN ({placeholders})"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let lowered: Vec<String> = tags.iter().map(|tag| tag.to_lowercase()).collect();
+        let params: Vec<&dyn rusqlite::ToSql> = lowered
+            .iter()
+            .map(|tag| tag as &dyn rusqlite::ToSql)
+            .collect();
+        let count: i64 = stmt.query_row(params.as_slice(), |row| row.get(0))?;
+        Ok(count as u32)
+    }
+
     /// Trashed captures (`deleted_at` set, not tombstoned), most
     /// recently written first.
     pub fn list_trashed_captures(&self, limit: usize) -> Result<Vec<Capture>, StoreError> {

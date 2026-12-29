@@ -398,7 +398,8 @@ fn handle_saves_meeting_note_atomically_with_invariant_tag() {
     assert_eq!(saved.kind, "voice");
     // Body markers survive verbatim; the transcript is NOT in the body.
     assert_eq!(saved.body, "[00:12] kickoff\n[01:02] decision");
-    assert_eq!(saved.tags, vec!["meeting".to_string()]);
+    // Tape Mode slice 1: the canonical `tape` tag leads the invariant tag.
+    assert_eq!(saved.tags, vec!["tape".to_string()]);
     assert_eq!(saved.audio_duration.as_deref(), Some("01:30"));
     assert_eq!(saved.ai_status, "idle");
     // Streaming ingest: content address matches the buffered hash and the
@@ -421,6 +422,12 @@ fn handle_saves_meeting_note_atomically_with_invariant_tag() {
     // Workspace-wide meeting count (ADR-0111 §3): the two successful
     // saves count; the failed saves below add nothing.
     assert_eq!(handle.meeting_capture_count().unwrap(), 2);
+    // Read-compat (slice 1): a legacy `meeting`-tagged capture counts too.
+    let legacy = handle.save_note("legacy".into(), "b".into(), None).unwrap();
+    let mut legacy = legacy.clone();
+    legacy.tags = vec!["meeting".to_string()];
+    handle.save_capture(legacy).unwrap();
+    assert_eq!(handle.meeting_capture_count().unwrap(), 3);
     assert!(
         handle
             .save_meeting_note(

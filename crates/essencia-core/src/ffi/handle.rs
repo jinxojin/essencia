@@ -7,7 +7,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 use crate::crypto::VaultKey;
 use crate::derive::smart_rule_matches_capture;
-use crate::domain::{Capture, CollectionKind, SyncPrefs, SyncStamp, TaskStatus};
+use crate::domain::{
+    Capture, CollectionKind, SyncPrefs, SyncStamp, TAPE_TAG, TAPE_TAG_LEGACY, TaskStatus,
+};
 use crate::ids::{DeviceId, EntityId};
 use crate::store::Database;
 use crate::sync::EventBatch;
@@ -237,15 +239,17 @@ impl CoreHandle {
     }
 
     /// Meeting Mode fast-path (ADR-0111 Phase 1): a new voice capture
-    /// tagged `meeting` whose body carries the user's `[MM:SS]` markers
-    /// (never overwritten by the transcript — the transcript arrives
-    /// later through `enrich_capture_ai`). The audio blob streams
-    /// (BLAKE3 hash + temp-file copy) into the blob store *before* the
-    /// DB lock is taken; the capture then writes under that lock, so a
-    /// failure leaves no half-saved capture. `duration_ms` formats to the
-    /// desktop `MM:SS` label; `ai_status` starts `idle` (the Map-Reduce
-    /// run updates it). An empty `blob_dir` keeps the capture local-only;
-    /// an unreadable audio file fails the save honestly.
+    /// tagged with the canonical Tape Mode tag `tape` (the legacy
+    /// `meeting` spelling stays read-compatible through `is_tape_tag`)
+    /// whose body carries the user's `[MM:SS]` markers (never overwritten
+    /// by the transcript — the transcript arrives later through
+    /// `enrich_capture_ai`). The audio blob streams (BLAKE3 hash +
+    /// temp-file copy) into the blob store *before* the DB lock is taken;
+    /// the capture then writes under that lock, so a failure leaves no
+    /// half-saved capture. `duration_ms` formats to the desktop `MM:SS`
+    /// label; `ai_status` starts `idle` (the Map-Reduce run updates it).
+    /// An empty `blob_dir` keeps the capture local-only; an unreadable
+    /// audio file fails the save honestly.
     pub fn save_meeting_note(
         &self,
         title: String,
@@ -259,9 +263,10 @@ impl CoreHandle {
         }
         let mut capture = Capture::voice(title, audio_path.clone(), SyncStamp::legacy());
         capture.body = body;
-        // The invariant tag (ADR-0111 §3): every Meeting Mode capture
-        // carries it, so routing and filtering never depend on AI output.
-        capture.tags = vec!["meeting".to_string()];
+        // The invariant tag (ADR-0111 §3, Tape Mode slice 1): every
+        // Meeting/Tape Mode capture carries the canonical `tape` tag, so
+        // routing and filtering never depend on AI output.
+        capture.tags = vec![TAPE_TAG.to_string()];
         capture.audio_duration = Some(format_duration_mm_ss(duration_ms));
         if !blob_dir.trim().is_empty() {
             let ingested = crate::engine::ingest_audio_blob_file(
@@ -572,12 +577,15 @@ impl CoreHandle {
             .collect())
     }
 
-    /// Workspace-wide count of active captures carrying the invariant
-    /// `meeting` tag (ADR-0111 §3): the Library Meeting pill badge and
+    /// Workspace-wide count of active captures carrying the Tape Mode
+    /// invariant tag — canonical `tape` or legacy `meeting`, both
+    /// case-insensitive (ADR-0111 §3): the Library Meeting pill badge and
     /// the meeting filter's pagination stop — never a loaded-page count.
     pub fn meeting_capture_count(&self) -> Result<u32, CoreError> {
         let inner = self.lock()?;
-        Ok(inner.db.count_captures_with_tag("meeting")?)
+        Ok(inner
+            .db
+            .count_captures_with_tags(&[TAPE_TAG, TAPE_TAG_LEGACY])?)
     }
 
     /// Tombstones a capture and logs the delete. Returns the stamped record.

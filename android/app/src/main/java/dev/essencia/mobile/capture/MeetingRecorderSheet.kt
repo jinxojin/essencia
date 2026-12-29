@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,8 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,15 +29,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -53,7 +45,6 @@ import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaModalSheet
-import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.home.CaptureProcessor
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -70,9 +61,9 @@ import uniffi.essencia_core.CoreHandle
  * the [MeetingRecorderService] session — live state line (Signal Red
  * dot strictly while actively recording, muted dot while paused), timer,
  * level meter, Pause/Resume,
- * Add marker, the marker list (tap a row to relabel it, IME Done
- * commits), and Save as the sheet's single Execute. Discard is Ghost
- * behind a confirm sheet whose destructive button arms after a
+ * Add marker, the pure `[MM:SS]` marker list (Tape Mode slice 3 — no
+ * inline label editor), and Save as the sheet's single Execute. Discard
+ * is Ghost behind a confirm sheet whose destructive button arms after a
  * 3-second count. The entries that ask for a fresh session autostart
  * it the moment the sheet opens (2026-12-28 on-device handout — the
  * idle "Start recording" state is retired; a denied mic grant surfaces
@@ -159,7 +150,7 @@ fun MeetingRecorderSheet(
             // started; a composer seed is deleted off-main so it never
             // dangles in state or on disk for a later fresh recording.
             MeetingRecorderService.noteStartError(
-                "Microphone permission is required to record a meeting.",
+                "Microphone permission is required to record a tape.",
             )
             if (!seed.isNullOrBlank()) {
                 scope.launch(Dispatchers.IO) { runCatching { File(seed).delete() } }
@@ -186,11 +177,6 @@ fun MeetingRecorderSheet(
 
     var saving by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
-    // Marker relabel draft (null = none editing); the IME Done commits
-    // through the service action.
-    var editingMarker by remember { mutableStateOf<MeetingMarker?>(null) }
-    var editingLabel by remember { mutableStateOf("") }
-    val editFocus: FocusRequester = remember { FocusRequester() }
 
     EssenciaModalSheet(onDismiss = onDismiss) {
         Column(
@@ -274,74 +260,30 @@ fun MeetingRecorderSheet(
             // surfaces the startError banner instead of a dead button.
             if (active) {
                 if (markers.isNotEmpty()) {
+                    // Pure timestamp markers (Tape Mode slice 3): one
+                    // `[MM:SS]` row per marker, no inline label editor —
+                    // the take's moment is the whole record.
                     AdwBoxedList {
                         markers.forEachIndexed { index, marker ->
                             if (index > 0) EssenciaDivider()
                             val stamp = formatMeetingTimestamp(marker.timestampMs)
-                            if (editingMarker?.id == marker.id) {
-                                EssenciaTextField(
-                                    value = editingLabel,
-                                    onValueChange = { editingLabel = it },
-                                    placeholder = "Marker label",
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(
-                                        imeAction = ImeAction.Done,
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .padding(
+                                        horizontal = ADW_ROW_PAD_H,
+                                        vertical = ADW_ROW_PAD_V,
                                     ),
-                                    keyboardActions = KeyboardActions(
-                                        onDone = {
-                                            MeetingRecorderController.editMarkerLabel(
-                                                context,
-                                                marker.id,
-                                                editingLabel,
-                                            )
-                                            editingMarker = null
-                                        },
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .focusRequester(editFocus)
-                                        .padding(
-                                            horizontal = ADW_ROW_PAD_H,
-                                            vertical = ADW_ROW_PAD_V,
-                                        ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "[$stamp]",
+                                    color = colors.textPrimary,
+                                    fontSize = EssenciaTypeSizes.body,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
                                 )
-                            } else {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .semantics {
-                                            contentDescription = "Edit marker at $stamp"
-                                        }
-                                        .clickable {
-                                            editingMarker = marker
-                                            editingLabel = marker.label
-                                        }
-                                        .padding(
-                                            horizontal = ADW_ROW_PAD_H,
-                                            vertical = ADW_ROW_PAD_V,
-                                        ),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(
-                                        EssenciaSpacing.sm,
-                                    ),
-                                ) {
-                                    Text(
-                                        text = "[$stamp]",
-                                        color = colors.textPrimary,
-                                        fontSize = EssenciaTypeSizes.body,
-                                        fontFamily = FontFamily.Monospace,
-                                        style = TextStyle(fontFeatureSettings = "tnum"),
-                                    )
-                                    Text(
-                                        text = marker.label.ifBlank { "(no label)" },
-                                        color = colors.textSecondary,
-                                        fontSize = EssenciaTypeSizes.body,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
                             }
                         }
                     }
@@ -369,7 +311,7 @@ fun MeetingRecorderSheet(
                         label = "Add marker",
                         modifier = Modifier.weight(1f),
                         variant = EssenciaButtonVariant.Secondary,
-                        onClick = { MeetingRecorderController.addMarker(context, "Marker") },
+                        onClick = { MeetingRecorderController.addMarker(context, "") },
                     )
                 }
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -403,11 +345,6 @@ fun MeetingRecorderSheet(
                 )
             }
         }
-    }
-    LaunchedEffect(editingMarker?.id) {
-        // runCatching: a marker list change between tap and effect can
-        // detach the field; focus loss is harmless, a crash is not.
-        if (editingMarker != null) runCatching { editFocus.requestFocus() }
     }
     if (showDiscardConfirm) {
         DiscardConfirmSheet(

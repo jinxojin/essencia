@@ -8,6 +8,8 @@
 //! prompt, and bracket-only audio is a deterministic pre-LLM gate).
 //! Every hard rule and schema key is identical to desktop.
 
+use crate::meeting::TapeKind;
+
 /// Extraction system prompt: Prompt v9, exact desktop↔mobile parity.
 pub const SYSTEM_PROMPT: &str = r#"Extract structured JSON from a personal note. Output ONLY one JSON object with keys: "title", "summary", "tags", "extracted_tasks" (array of {"title", "due_text"}).
 
@@ -69,51 +71,194 @@ pub const EXTRACTION_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperti
 /// JSON Schema for the Stage 1 Vision Gate output.
 pub const VISION_GATE_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["screen_type","discard_reason","scene","ocr_text"],"properties":{"screen_type":{"type":"string","enum":["lockscreen","homescreen","useful_content"]},"discard_reason":{"type":["string","null"]},"scene":{"type":"string"},"ocr_text":{"type":"string"}}}"#;
 
-/// Meeting Mode Map stage (ADR-0111 Phase 1): condense ONE transcript
-/// chunk. Runs once per chunk, so it must stay cheap and never invent
-/// facts outside its slice.
-pub const MEETING_MAP_PROMPT: &str = r#"Summarize one chunk of a long meeting transcript. Output ONLY one JSON object with keys: "summary", "decisions", "open_items", "tasks" (array of {"title", "due_text"}).
+/// Tape Mode classifier (slice 1): one cheap pass over the recording
+/// before Map decides which prompt variant to use. Fail-open in the
+/// pipeline: any parse/backend failure degrades to `general`.
+pub const TAPE_CLASSIFY_PROMPT: &str = r#"Classify one recording transcript into a single kind. Output ONLY one JSON object with key: "kind" (one of "meeting", "lecture", "interview", "general").
+
+RULES:
+- "meeting": people coordinating, deciding, or assigning work.
+- "lecture": one speaker teaching, explaining, or presenting material.
+- "interview": question-and-answer between an asker and a responder.
+- "general": anything else, including phone calls, memos, music, and ambient sound.
+- Pick the single best kind. When unsure, choose "general"."#;
+
+/// JSON Schema for the tape classifier output.
+pub const TAPE_CLASSIFY_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["kind"],"properties":{"kind":{"type":"string","enum":["meeting","lecture","interview","general"]}}}"#;
+
+/// Meeting Map stage (ADR-0111 Phase 1, Tape Mode slice 1 unified
+/// schema): condense ONE transcript chunk. Runs once per chunk, so it
+/// must stay cheap and never invent facts outside its slice. Kept as the
+/// Meeting variant of [`tape_map_prompt`] for backward-compatible
+/// callers; the `decisions` key became `key_points`.
+pub const MEETING_MAP_PROMPT: &str = r#"Summarize one chunk of a long meeting transcript. Output ONLY one JSON object with keys: "summary", "key_points", "open_items", "tasks" (array of {"title", "due_text"}).
 
 RULES:
 - Language: Write every field in the SAME language as the chunk. Never translate.
 - Accuracy: Keep names, numbers, codes, dates, and URLs exactly as spoken. Never invent facts, times, or actions.
 - "summary": 1-2 sentences covering what this chunk decided or discussed. No preamble, no speaker labels.
-- "decisions": concrete choices actually made ("Ship Phase 1 on Friday"), empty array when none.
+- "key_points": concrete choices actually made ("Ship Phase 1 on Friday"), empty array when none.
 - "open_items": unresolved questions, blockers, or follow-ups, empty array when none.
 - "tasks": only explicit personal actions with an owner or a clear imperative. "due_text" only when a date/time is stated in this chunk.
+- When the chunk starts with "Marked moments:", those timestamps mark moments the user found important: weight them in "summary" and "key_points" and never copy the raw "[MM:SS]" markers into any field.
 - Ignore filler, small talk, and transcription noise."#;
 
-/// JSON Schema for the Meeting Mode Map stage output.
-pub const MEETING_MAP_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["summary","decisions","open_items","tasks"],"properties":{"summary":{"type":"string"},"decisions":{"type":"array","items":{"type":"string"},"maxItems":6},"open_items":{"type":"array","items":{"type":"string"},"maxItems":6},"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string"},"due_text":{"type":["string","null"]}}},"maxItems":8}}"#;
+/// Lecture Map variant of [`MEETING_MAP_PROMPT`]: the chunk is taught
+/// material, so key points are concepts and facts.
+const TAPE_MAP_LECTURE_PROMPT: &str = r#"Summarize one chunk of a long lecture transcript. Output ONLY one JSON object with keys: "summary", "key_points", "open_items", "tasks" (array of {"title", "due_text"}).
 
-/// Meeting Mode Reduce stage (ADR-0111 Phase 1): merge the per-chunk Map
-/// notes into one meeting record. The Rust assembly owns the marker and
-/// tag invariants; the model only writes prose.
-pub const MEETING_REDUCE_PROMPT: &str = r#"Merge the per-chunk notes of one long meeting into a single record. Output ONLY one JSON object with keys: "title", "overview", "key_decisions", "highlights", "open_items", "tags", "tasks" (array of {"title", "due_text"}).
+RULES:
+- Language: Write every field in the SAME language as the chunk. Never translate.
+- Accuracy: Keep names, numbers, codes, dates, and URLs exactly as spoken. Never invent facts, times, or actions.
+- "summary": 1-2 sentences covering what this chunk taught or explained. No preamble, no speaker labels.
+- "key_points": the key concepts, definitions, and facts taught in this chunk, empty array when none.
+- "open_items": unresolved questions, unclear points, or follow-ups, empty array when none.
+- "tasks": only explicit personal actions with an owner or a clear imperative. "due_text" only when a date/time is stated in this chunk.
+- When the chunk starts with "Marked moments:", those timestamps mark moments the user found important: weight them in "summary" and "key_points" and never copy the raw "[MM:SS]" markers into any field.
+- Ignore filler, small talk, and transcription noise."#;
+
+/// Interview Map variant of [`MEETING_MAP_PROMPT`]: the chunk is
+/// question-and-answer, so key points are answers and positions.
+const TAPE_MAP_INTERVIEW_PROMPT: &str = r#"Summarize one chunk of a long interview transcript. Output ONLY one JSON object with keys: "summary", "key_points", "open_items", "tasks" (array of {"title", "due_text"}).
+
+RULES:
+- Language: Write every field in the SAME language as the chunk. Never translate.
+- Accuracy: Keep names, numbers, codes, dates, and URLs exactly as spoken. Never invent facts, times, or actions.
+- "summary": 1-2 sentences covering what this chunk asked or answered. No preamble, no speaker labels.
+- "key_points": the key answers, positions, and claims stated in this chunk, empty array when none.
+- "open_items": unresolved questions, disagreements, or follow-ups, empty array when none.
+- "tasks": only explicit personal actions with an owner or a clear imperative. "due_text" only when a date/time is stated in this chunk.
+- When the chunk starts with "Marked moments:", those timestamps mark moments the user found important: weight them in "summary" and "key_points" and never copy the raw "[MM:SS]" markers into any field.
+- Ignore filler, small talk, and transcription noise."#;
+
+/// General Map variant of [`MEETING_MAP_PROMPT`]: the fail-open kind —
+/// key points are simply the main points covered.
+const TAPE_MAP_GENERAL_PROMPT: &str = r#"Summarize one chunk of a long recording transcript. Output ONLY one JSON object with keys: "summary", "key_points", "open_items", "tasks" (array of {"title", "due_text"}).
+
+RULES:
+- Language: Write every field in the SAME language as the chunk. Never translate.
+- Accuracy: Keep names, numbers, codes, dates, and URLs exactly as spoken. Never invent facts, times, or actions.
+- "summary": 1-2 sentences covering what this chunk discussed. No preamble, no speaker labels.
+- "key_points": the main points covered in this chunk, empty array when none.
+- "open_items": unresolved questions, blockers, or follow-ups, empty array when none.
+- "tasks": only explicit personal actions with an owner or a clear imperative. "due_text" only when a date/time is stated in this chunk.
+- When the chunk starts with "Marked moments:", those timestamps mark moments the user found important: weight them in "summary" and "key_points" and never copy the raw "[MM:SS]" markers into any field.
+- Ignore filler, small talk, and transcription noise."#;
+
+/// JSON Schema for the Map stage output (shared by all four tape kinds).
+pub const MEETING_MAP_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["summary","key_points","open_items","tasks"],"properties":{"summary":{"type":"string"},"key_points":{"type":"array","items":{"type":"string"},"maxItems":6},"open_items":{"type":"array","items":{"type":"string"},"maxItems":6},"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string"},"due_text":{"type":["string","null"]}}},"maxItems":8}}}"#;
+
+/// Meeting Reduce stage (ADR-0111 Phase 1, Tape Mode slice 1 unified
+/// schema): merge the per-chunk Map notes into one record. The Rust
+/// assembly owns the marker and tag invariants; the model only writes
+/// prose. Kept as the Meeting variant of [`tape_reduce_prompt`] for
+/// backward-compatible callers; `key_decisions` became `key_points`.
+pub const MEETING_REDUCE_PROMPT: &str = r#"Merge the per-chunk notes of one long meeting into a single record. Output ONLY one JSON object with keys: "title", "overview", "key_points", "highlights", "open_items", "tags", "tasks" (array of {"title", "due_text"}).
 
 RULES:
 - Language: Write every field in the SAME language as the notes. Never translate.
 - Accuracy: Keep names, numbers, codes, dates, and URLs exactly as written. Never invent facts, times, or actions, and never merge two different decisions into one.
 - "title": short sentence-case phrase (2-6 words, no ending period) naming the meeting's main subject.
 - "overview": 2-3 sentences summarizing the whole meeting.
-- "key_decisions": deduplicated concrete choices, most important first.
+- "key_points": deduplicated concrete choices, most important first.
 - "highlights": notable quotes, numbers, or outcomes worth keeping.
 - "open_items": unresolved questions, blockers, and follow-ups.
 - "tags": 2-4 lowercase topical words. No dates, weekday names, or clock times.
-- "tasks": deduplicated explicit personal actions; keep a stated owner as a "Owner: action" prefix. "due_text" only when a date/time is stated."#;
+- "tasks": deduplicated explicit personal actions; keep a stated owner as a "Owner: action" prefix. "due_text" only when a date/time is stated.
+- When the input contains "Marked moments:", those timestamps mark moments the user found important: weight them in "overview" and "key_points" and never copy the raw "[MM:SS]" markers into any field."#;
 
-/// JSON Schema for the Meeting Mode Reduce stage output.
-pub const MEETING_REDUCE_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["title","overview","key_decisions","highlights","open_items","tags","tasks"],"properties":{"title":{"type":"string"},"overview":{"type":"string"},"key_decisions":{"type":"array","items":{"type":"string"},"maxItems":8},"highlights":{"type":"array","items":{"type":"string"},"maxItems":8},"open_items":{"type":"array","items":{"type":"string"},"maxItems":8},"tags":{"type":"array","items":{"type":"string"},"maxItems":4},"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string"},"due_text":{"type":["string","null"]}}},"maxItems":12}}"#;
+/// Lecture Reduce variant of [`MEETING_REDUCE_PROMPT`].
+const TAPE_REDUCE_LECTURE_PROMPT: &str = r#"Merge the per-chunk notes of one long lecture into a single record. Output ONLY one JSON object with keys: "title", "overview", "key_points", "highlights", "open_items", "tags", "tasks" (array of {"title", "due_text"}).
+
+RULES:
+- Language: Write every field in the SAME language as the notes. Never translate.
+- Accuracy: Keep names, numbers, codes, dates, and URLs exactly as written. Never invent facts, times, or actions, and never merge two different points into one.
+- "title": short sentence-case phrase (2-6 words, no ending period) naming the lecture's main subject.
+- "overview": 2-3 sentences summarizing the whole lecture.
+- "key_points": deduplicated key concepts, most important first.
+- "highlights": notable quotes, numbers, or examples worth keeping.
+- "open_items": unresolved questions and follow-ups.
+- "tags": 2-4 lowercase topical words. No dates, weekday names, or clock times.
+- "tasks": deduplicated explicit personal actions; keep a stated owner as a "Owner: action" prefix. "due_text" only when a date/time is stated.
+- When the input contains "Marked moments:", those timestamps mark moments the user found important: weight them in "overview" and "key_points" and never copy the raw "[MM:SS]" markers into any field."#;
+
+/// Interview Reduce variant of [`MEETING_REDUCE_PROMPT`].
+const TAPE_REDUCE_INTERVIEW_PROMPT: &str = r#"Merge the per-chunk notes of one long interview into a single record. Output ONLY one JSON object with keys: "title", "overview", "key_points", "highlights", "open_items", "tags", "tasks" (array of {"title", "due_text"}).
+
+RULES:
+- Language: Write every field in the SAME language as the notes. Never translate.
+- Accuracy: Keep names, numbers, codes, dates, and URLs exactly as written. Never invent facts, times, or actions, and never merge two different answers into one.
+- "title": short sentence-case phrase (2-6 words, no ending period) naming the interview's main subject.
+- "overview": 2-3 sentences summarizing the whole interview.
+- "key_points": deduplicated key answers and positions, most important first.
+- "highlights": notable quotes, numbers, or claims worth keeping.
+- "open_items": unresolved questions, disagreements, and follow-ups.
+- "tags": 2-4 lowercase topical words. No dates, weekday names, or clock times.
+- "tasks": deduplicated explicit personal actions; keep a stated owner as a "Owner: action" prefix. "due_text" only when a date/time is stated.
+- When the input contains "Marked moments:", those timestamps mark moments the user found important: weight them in "overview" and "key_points" and never copy the raw "[MM:SS]" markers into any field."#;
+
+/// General Reduce variant of [`MEETING_REDUCE_PROMPT`].
+const TAPE_REDUCE_GENERAL_PROMPT: &str = r#"Merge the per-chunk notes of one long recording into a single record. Output ONLY one JSON object with keys: "title", "overview", "key_points", "highlights", "open_items", "tags", "tasks" (array of {"title", "due_text"}).
+
+RULES:
+- Language: Write every field in the SAME language as the notes. Never translate.
+- Accuracy: Keep names, numbers, codes, dates, and URLs exactly as written. Never invent facts, times, or actions, and never merge two different points into one.
+- "title": short sentence-case phrase (2-6 words, no ending period) naming the recording's main subject.
+- "overview": 2-3 sentences summarizing the whole recording.
+- "key_points": deduplicated main points, most important first.
+- "highlights": notable quotes, numbers, or outcomes worth keeping.
+- "open_items": unresolved questions, blockers, and follow-ups.
+- "tags": 2-4 lowercase topical words. No dates, weekday names, or clock times.
+- "tasks": deduplicated explicit personal actions; keep a stated owner as a "Owner: action" prefix. "due_text" only when a date/time is stated.
+- When the input contains "Marked moments:", those timestamps mark moments the user found important: weight them in "overview" and "key_points" and never copy the raw "[MM:SS]" markers into any field."#;
+
+/// JSON Schema for the Reduce stage output (shared by all four tape
+/// kinds).
+pub const MEETING_REDUCE_JSON_SCHEMA: &str = r#"{"type":"object","additionalProperties":false,"required":["title","overview","key_points","highlights","open_items","tags","tasks"],"properties":{"title":{"type":"string"},"overview":{"type":"string"},"key_points":{"type":"array","items":{"type":"string"},"maxItems":8},"highlights":{"type":"array","items":{"type":"string"},"maxItems":8},"open_items":{"type":"array","items":{"type":"string"},"maxItems":8},"tags":{"type":"array","items":{"type":"string"},"maxItems":4},"tasks":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["title"],"properties":{"title":{"type":"string"},"due_text":{"type":["string","null"]}}},"maxItems":12}}}"#;
+
+/// The Map stage prompt for one tape kind (Tape Mode slice 1). The four
+/// variants share the JSON contract and differ only in the transcript
+/// description and the "key_points" wording; the Meeting variant is
+/// [`MEETING_MAP_PROMPT`] verbatim.
+pub fn tape_map_prompt(kind: TapeKind) -> String {
+    match kind {
+        TapeKind::Meeting => MEETING_MAP_PROMPT.to_owned(),
+        TapeKind::Lecture => TAPE_MAP_LECTURE_PROMPT.to_owned(),
+        TapeKind::Interview => TAPE_MAP_INTERVIEW_PROMPT.to_owned(),
+        TapeKind::General => TAPE_MAP_GENERAL_PROMPT.to_owned(),
+    }
+}
+
+/// The Reduce stage prompt for one tape kind (Tape Mode slice 1); the
+/// Meeting variant is [`MEETING_REDUCE_PROMPT`] verbatim.
+pub fn tape_reduce_prompt(kind: TapeKind) -> String {
+    match kind {
+        TapeKind::Meeting => MEETING_REDUCE_PROMPT.to_owned(),
+        TapeKind::Lecture => TAPE_REDUCE_LECTURE_PROMPT.to_owned(),
+        TapeKind::Interview => TAPE_REDUCE_INTERVIEW_PROMPT.to_owned(),
+        TapeKind::General => TAPE_REDUCE_GENERAL_PROMPT.to_owned(),
+    }
+}
 
 /// Select the JSON schema matching a known system prompt (used by the native
 /// backend for llama.cpp grammar sampling). Custom prompts get no grammar.
 pub fn json_schema_for_system_prompt(system_prompt: &str) -> Option<&'static str> {
     let trimmed = system_prompt.trim_start();
-    if trimmed.starts_with(VISION_GATE_PROMPT) {
+    if trimmed.starts_with(TAPE_CLASSIFY_PROMPT) {
+        Some(TAPE_CLASSIFY_JSON_SCHEMA)
+    } else if trimmed.starts_with(VISION_GATE_PROMPT) {
         Some(VISION_GATE_JSON_SCHEMA)
-    } else if trimmed.starts_with(MEETING_MAP_PROMPT) {
+    } else if trimmed.starts_with(MEETING_MAP_PROMPT)
+        || trimmed.starts_with(TAPE_MAP_LECTURE_PROMPT)
+        || trimmed.starts_with(TAPE_MAP_INTERVIEW_PROMPT)
+        || trimmed.starts_with(TAPE_MAP_GENERAL_PROMPT)
+    {
         Some(MEETING_MAP_JSON_SCHEMA)
-    } else if trimmed.starts_with(MEETING_REDUCE_PROMPT) {
+    } else if trimmed.starts_with(MEETING_REDUCE_PROMPT)
+        || trimmed.starts_with(TAPE_REDUCE_LECTURE_PROMPT)
+        || trimmed.starts_with(TAPE_REDUCE_INTERVIEW_PROMPT)
+        || trimmed.starts_with(TAPE_REDUCE_GENERAL_PROMPT)
+    {
         Some(MEETING_REDUCE_JSON_SCHEMA)
     } else if trimmed.starts_with(SYSTEM_PROMPT) {
         Some(EXTRACTION_JSON_SCHEMA)
@@ -397,6 +542,77 @@ mod tests {
             Some(VISION_GATE_JSON_SCHEMA)
         );
         assert_eq!(json_schema_for_system_prompt("custom"), None);
+    }
+
+    #[test]
+    fn tape_prompts_and_schemas_cover_all_four_kinds() {
+        // Classifier schema: strict single-key object with the four kinds.
+        let classify: serde_json::Value =
+            serde_json::from_str(TAPE_CLASSIFY_JSON_SCHEMA).expect("classify schema JSON");
+        assert_eq!(classify["additionalProperties"], false);
+        let kinds = classify["properties"]["kind"]["enum"]
+            .as_array()
+            .expect("enum");
+        assert_eq!(
+            kinds,
+            &vec![
+                serde_json::json!("meeting"),
+                serde_json::json!("lecture"),
+                serde_json::json!("interview"),
+                serde_json::json!("general"),
+            ]
+        );
+
+        // Unified key_points schemas: no legacy decisions/key_decisions keys.
+        for schema in [MEETING_MAP_JSON_SCHEMA, MEETING_REDUCE_JSON_SCHEMA] {
+            let parsed: serde_json::Value = serde_json::from_str(schema).expect("schema JSON");
+            let required = parsed["required"].as_array().expect("required");
+            assert!(required.iter().any(|key| key == "key_points"));
+            assert!(
+                !required
+                    .iter()
+                    .any(|key| key == "decisions" || key == "key_decisions")
+            );
+        }
+
+        // Every prompt selects its schema, and every variant carries the
+        // Marked moments emphasis rule.
+        for kind in [
+            TapeKind::Meeting,
+            TapeKind::Lecture,
+            TapeKind::Interview,
+            TapeKind::General,
+        ] {
+            assert_eq!(
+                json_schema_for_system_prompt(&tape_map_prompt(kind)),
+                Some(MEETING_MAP_JSON_SCHEMA),
+                "map {kind:?}"
+            );
+            assert_eq!(
+                json_schema_for_system_prompt(&tape_reduce_prompt(kind)),
+                Some(MEETING_REDUCE_JSON_SCHEMA),
+                "reduce {kind:?}"
+            );
+            assert!(tape_map_prompt(kind).contains("Marked moments:"));
+            assert!(tape_reduce_prompt(kind).contains("Marked moments:"));
+            assert!(tape_map_prompt(kind).contains("key_points"));
+            assert!(tape_reduce_prompt(kind).contains("key_points"));
+        }
+        assert_eq!(
+            json_schema_for_system_prompt(TAPE_CLASSIFY_PROMPT),
+            Some(TAPE_CLASSIFY_JSON_SCHEMA)
+        );
+        // The Meeting variants stay byte-identical to the legacy aliases.
+        assert_eq!(tape_map_prompt(TapeKind::Meeting), MEETING_MAP_PROMPT);
+        assert_eq!(tape_reduce_prompt(TapeKind::Meeting), MEETING_REDUCE_PROMPT);
+        // The kinds differ where it matters.
+        assert!(tape_map_prompt(TapeKind::Lecture).contains("lecture transcript"));
+        assert!(tape_map_prompt(TapeKind::Interview).contains("interview transcript"));
+        assert!(tape_map_prompt(TapeKind::General).contains("recording transcript"));
+        assert!(
+            tape_reduce_prompt(TapeKind::Lecture).contains("Key concepts")
+                || tape_reduce_prompt(TapeKind::Lecture).contains("lecture")
+        );
     }
 
     #[test]

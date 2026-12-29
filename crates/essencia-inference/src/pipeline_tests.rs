@@ -1131,18 +1131,20 @@ fn long_transcript(words: usize) -> String {
         .join(" ")
 }
 
+const CLASSIFY_MEETING_REPLY: &str = r#"{"kind":"meeting"}"#;
 const MAP_REPLY: &str =
-    r#"{"summary":"Scoped Phase 1.","decisions":["Ship Friday"],"open_items":[],"tasks":[]}"#;
-const REDUCE_REPLY: &str = r#"{"title":"Phase 1 planning","overview":"Scoped the first phase.","key_decisions":["Ship Friday"],"highlights":["Budget approved"],"open_items":["Ask legal"],"tags":["Planning"],"tasks":[{"title":"Kaiya: ship Phase 1","due_text":"Friday"}]}"#;
+    r#"{"summary":"Scoped Phase 1.","key_points":["Ship Friday"],"open_items":[],"tasks":[]}"#;
+const REDUCE_REPLY: &str = r#"{"title":"Phase 1 planning","overview":"Scoped the first phase.","key_points":["Ship Friday"],"highlights":["Budget approved"],"open_items":["Ask legal"],"tags":["Planning"],"tasks":[{"title":"Kaiya: ship Phase 1","due_text":"Friday"}]}"#;
 
 #[test]
 fn meeting_mode_runs_map_then_reduce_and_keeps_markers() {
-    // One Map reply per chunk (the pipeline splits on the engine's default
-    // budget), then exactly one Reduce.
+    // One classify pass, then one Map reply per chunk (the pipeline splits
+    // on the engine's default budget), then exactly one Reduce.
     let chunk_count = split_transcript_chunks(&long_transcript(1400), 4500).len();
     assert!(chunk_count > 1, "test needs a multi-chunk transcript");
     let mut replies: Vec<Result<String, InferenceError>> =
-        (0..chunk_count).map(|_| Ok(MAP_REPLY.to_owned())).collect();
+        vec![Ok(CLASSIFY_MEETING_REPLY.to_owned())];
+    replies.extend((0..chunk_count).map(|_| Ok(MAP_REPLY.to_owned())));
     replies.push(Ok(REDUCE_REPLY.to_owned()));
     let mut backend = FakeBackend::new(replies);
     backend.transcript = Some(long_transcript(1400));
@@ -1153,13 +1155,17 @@ fn meeting_mode_runs_map_then_reduce_and_keeps_markers() {
         fixed_now(),
         &mut observer,
     );
-    // Map ran per chunk, then one Reduce.
+    // Classify ran first, then Map per chunk, then one Reduce.
+    assert_eq!(
+        backend.system_prompts.first().map(String::as_str),
+        Some(crate::prompt::TAPE_CLASSIFY_PROMPT)
+    );
     let map_calls = backend
         .system_prompts
         .iter()
         .filter(|prompt| prompt.starts_with(crate::prompt::MEETING_MAP_PROMPT))
         .count();
-    assert!(map_calls >= 1, "long transcript must run the Map stage");
+    assert_eq!(map_calls, chunk_count, "one Map call per chunk");
     assert_eq!(
         backend.system_prompts.last().map(String::as_str),
         Some(crate::prompt::MEETING_REDUCE_PROMPT)
@@ -1167,16 +1173,25 @@ fn meeting_mode_runs_map_then_reduce_and_keeps_markers() {
     // Body keeps the user's markers only; the transcript is never pasted over it.
     assert_eq!(out.body, "[00:12] kickoff\n[01:02] decision");
     assert!(out.transcript.is_some());
-    assert_eq!(out.tags.first().map(String::as_str), Some("meeting"));
+    // Tape Mode slice 1: the canonical `tape` tag leads; the legacy
+    // spelling is never forced alongside it.
+    assert_eq!(out.tags.first().map(String::as_str), Some("tape"));
+    assert!(!out.tags.iter().any(|tag| tag == "meeting"));
     assert_eq!(out.title, "Phase 1 planning");
     assert_eq!(out.extracted_tasks.len(), 1);
     assert_eq!(out.extracted_tasks[0].title, "Kaiya: ship Phase 1");
-    // Progress reports transcribe, map per chunk, then reduce.
+    // Progress reports transcribe, classify, map per chunk, then reduce.
     assert!(
         observer
             .progress
             .iter()
             .any(|(stage, _, _)| *stage == "transcribe")
+    );
+    assert!(
+        observer
+            .progress
+            .iter()
+            .any(|(stage, _, _)| *stage == "classify")
     );
     assert!(
         observer
@@ -1188,10 +1203,29 @@ fn meeting_mode_runs_map_then_reduce_and_keeps_markers() {
         observer.progress.last().map(|(stage, _, _)| *stage),
         Some("reduce")
     );
-    // Per-stage generation caps: Map 384, Reduce 768 (ADR-0111).
+    // Classify strictly precedes the first Map report.
+    let classify_done = observer
+        .progress
+        .iter()
+        .position(|(stage, completed, _)| *stage == "classify" && *completed == 1)
+        .expect("classify completion report");
+    let first_map = observer
+        .progress
+        .iter()
+        .position(|(stage, _, _)| *stage == "map")
+        .expect("map report");
+    assert!(classify_done < first_map, "classify must finish before Map");
+    // Per-stage generation caps: classify 24, Map 384, Reduce 768
+    // (ADR-0111, Tape Mode slice 1).
+    assert_eq!(
+        backend.max_token_caps.first().copied().flatten(),
+        Some(MEETING_CLASSIFY_MAX_TOKENS)
+    );
     assert!(
         backend.max_token_caps.iter().all(|cap| {
-            *cap == Some(MEETING_MAP_MAX_TOKENS) || *cap == Some(MEETING_REDUCE_MAX_TOKENS)
+            *cap == Some(MEETING_CLASSIFY_MAX_TOKENS)
+                || *cap == Some(MEETING_MAP_MAX_TOKENS)
+                || *cap == Some(MEETING_REDUCE_MAX_TOKENS)
         }),
         "every Meeting call must carry its per-stage cap"
     );
@@ -1199,43 +1233,53 @@ fn meeting_mode_runs_map_then_reduce_and_keeps_markers() {
 
 #[test]
 fn meeting_mode_single_chunk_short_circuits_to_reduce() {
-    let mut backend = FakeBackend::new(vec![Ok(
-        r#"{"title":"Standup","overview":"Short sync.","key_decisions":[],"highlights":[],"open_items":[],"tags":[],"tasks":[]}"#
-            .to_owned(),
-    )]);
+    let mut backend = FakeBackend::new(vec![
+        Ok(CLASSIFY_MEETING_REPLY.to_owned()),
+        Ok(
+            r#"{"title":"Standup","overview":"Short sync.","key_points":[],"highlights":[],"open_items":[],"tags":[],"tasks":[]}"#
+                .to_owned(),
+        ),
+    ]);
     backend.transcript = Some("quick standup, nothing blocked".to_owned());
     let mut observer = RecordingObserver::new();
     let out =
         process_capture_with_hooks(&meeting_input(""), &mut backend, fixed_now(), &mut observer);
-    // One extract call only: straight to Reduce, no Map pass.
-    assert_eq!(backend.system_prompts.len(), 1);
+    // Classify + Reduce only: straight to Reduce, no Map pass.
+    assert_eq!(backend.system_prompts.len(), 2);
     assert_eq!(
         backend.system_prompts[0],
+        crate::prompt::TAPE_CLASSIFY_PROMPT
+    );
+    assert_eq!(
+        backend.system_prompts[1],
         crate::prompt::MEETING_REDUCE_PROMPT
     );
     assert_eq!(out.body, "");
-    assert_eq!(out.tags, vec!["meeting".to_owned()]);
+    assert_eq!(out.tags, vec!["tape".to_owned()]);
 }
 
 #[test]
 fn long_transcript_without_the_flag_still_uses_meeting_mode() {
-    let mut backend = FakeBackend::new(vec![Ok(
-        r#"{"title":"Long review","overview":"Long.","key_decisions":[],"highlights":[],"open_items":[],"tags":[],"tasks":[]}"#
-            .to_owned(),
-    )]);
+    let mut backend = FakeBackend::new(vec![
+        Ok(CLASSIFY_MEETING_REPLY.to_owned()),
+        Ok(
+            r#"{"title":"Long review","overview":"Long.","key_points":[],"highlights":[],"open_items":[],"tags":[],"tasks":[]}"#
+                .to_owned(),
+        ),
+    ]);
     backend.transcript = Some(long_transcript(1400));
     let mut inp = input("");
     inp.audio_path = Some("/tmp/meeting.wav".into());
     let mut observer = RecordingObserver::new();
     let out = process_capture_with_hooks(&inp, &mut backend, fixed_now(), &mut observer);
-    assert_eq!(out.tags.first().map(String::as_str), Some("meeting"));
+    assert_eq!(out.tags.first().map(String::as_str), Some("tape"));
     assert!(out.transcript.is_some());
 }
 
 #[test]
 fn cancelled_meeting_run_falls_back_and_keeps_transcript() {
     let mut backend = FakeBackend::new(vec![Ok(
-        r#"{"title":"x","overview":"y","key_decisions":[],"highlights":[],"open_items":[],"tags":[],"tasks":[]}"#
+        r#"{"title":"x","overview":"y","key_points":[],"highlights":[],"open_items":[],"tags":[],"tasks":[]}"#
             .to_owned(),
     )]);
     backend.transcript = Some(long_transcript(1400));
@@ -1247,9 +1291,11 @@ fn cancelled_meeting_run_falls_back_and_keeps_transcript() {
         fixed_now(),
         &mut observer,
     );
-    // Cancelled before any stage: honest fallback, nothing fabricated.
+    // Cancelled before any stage (not even the classifier): honest
+    // fallback, nothing fabricated, canonical tape tag applied.
     assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
-    assert_eq!(out.tags, vec!["meeting".to_owned()]);
+    assert!(backend.system_prompts.is_empty());
+    assert_eq!(out.tags, vec!["tape".to_owned()]);
     assert_eq!(out.body, "[00:12] kickoff");
     assert_eq!(out.transcript.as_deref(), Some(transcript.as_str()));
 }
@@ -1259,6 +1305,7 @@ fn reduce_parse_failure_retries_once_with_grammar() {
     // Reduce is the one call whose parse failure sinks the run, so an
     // unparseable first reply earns exactly one grammar-enforced retry.
     let mut backend = FakeBackend::new(vec![
+        Ok(CLASSIFY_MEETING_REPLY.to_owned()),
         Ok("not json at all".to_owned()),
         Ok(REDUCE_REPLY.to_owned()),
     ]);
@@ -1275,16 +1322,18 @@ fn reduce_parse_failure_retries_once_with_grammar() {
     assert_eq!(reduce_calls, 2, "one retry, never a ladder");
     assert!(
         backend.grammar_flags.iter().all(|flag| *flag),
-        "both attempts stay grammar-enforced"
+        "all attempts stay grammar-enforced"
     );
-    assert!(
-        backend
-            .max_token_caps
-            .iter()
-            .all(|cap| *cap == Some(MEETING_REDUCE_MAX_TOKENS))
+    assert_eq!(
+        backend.max_token_caps,
+        vec![
+            Some(MEETING_CLASSIFY_MAX_TOKENS),
+            Some(MEETING_REDUCE_MAX_TOKENS),
+            Some(MEETING_REDUCE_MAX_TOKENS),
+        ]
     );
-    // The invariant tag leads; the model's own tag follows.
-    assert_eq!(out.tags, vec!["meeting".to_owned(), "planning".to_owned()]);
+    // The canonical tag leads; the model's own tag follows.
+    assert_eq!(out.tags, vec!["tape".to_owned(), "planning".to_owned()]);
     assert_eq!(out.body, "");
 }
 
@@ -1306,7 +1355,7 @@ fn meeting_fallback_titles_from_transcript_when_no_markers() {
         "Kaiya owns the rollout plan for the beta channel"
     );
     assert_eq!(out.body, "");
-    assert_eq!(out.tags, vec!["meeting".to_owned()]);
+    assert_eq!(out.tags, vec!["tape".to_owned()]);
     assert!(out.transcript.is_some());
 }
 
@@ -1319,4 +1368,215 @@ fn plain_process_capture_never_reports_progress() {
     let out = process_capture(&inp, &mut backend, fixed_now());
     assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
     assert!(!out.tags.contains(&"meeting".to_owned()));
+    assert!(!out.tags.contains(&"tape".to_owned()));
+}
+
+// ---------------------------------------------------------------------------
+// Tape Mode slice 1: classifier, 4-way prompts, marker emphasis, tag compat.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn tape_classifier_runs_before_map_on_marker_stripped_text() {
+    // A long transcript carries inline stamps; the classifier sees the
+    // marker-agnostic excerpt and runs before any Map call.
+    let transcript = format!(
+        "[00:00] {} [01:15] {} [02:30] {}",
+        long_transcript(500),
+        long_transcript(500),
+        long_transcript(500)
+    );
+    let chunk_count = split_transcript_chunks(&transcript, 4500).len();
+    assert!(chunk_count > 1, "test needs a multi-chunk transcript");
+    let mut replies: Vec<Result<String, InferenceError>> =
+        vec![Ok(CLASSIFY_MEETING_REPLY.to_owned())];
+    replies.extend((0..chunk_count).map(|_| Ok(MAP_REPLY.to_owned())));
+    replies.push(Ok(REDUCE_REPLY.to_owned()));
+    let mut backend = FakeBackend::new(replies);
+    backend.transcript = Some(transcript);
+    let mut observer = RecordingObserver::new();
+    let out = process_capture_with_hooks(
+        &meeting_input("[00:12] kickoff\n[01:02] decision"),
+        &mut backend,
+        fixed_now(),
+        &mut observer,
+    );
+    assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    // Classify is the first extract call, over marker-free text.
+    assert_eq!(
+        backend.system_prompts.first().map(String::as_str),
+        Some(crate::prompt::TAPE_CLASSIFY_PROMPT)
+    );
+    let classify_input = backend.user_texts.first().cloned().unwrap_or_default();
+    assert!(
+        !classify_input.contains("[00:00]"),
+        "stamp leaked to classifier"
+    );
+    assert!(
+        !classify_input.contains("[01:15]"),
+        "stamp leaked to classifier"
+    );
+    assert!(
+        !classify_input.contains("[02:30]"),
+        "stamp leaked to classifier"
+    );
+    // Classify progress brackets the call: (0,1) then (1,1), before Map.
+    let classify_reports: Vec<&(&'static str, u64, u64)> = observer
+        .progress
+        .iter()
+        .filter(|(stage, _, _)| *stage == "classify")
+        .collect();
+    assert_eq!(
+        classify_reports
+            .iter()
+            .map(|(_, completed, total)| (*completed, *total))
+            .collect::<Vec<_>>(),
+        vec![(0, 1), (1, 1)]
+    );
+}
+
+#[test]
+fn tape_lecture_routing_uses_key_concepts_heading() {
+    // A lecture-classified recording still routes through Map-Reduce
+    // (the tape tag routing), and the summary heading follows the kind.
+    let mut backend = FakeBackend::new(vec![
+        Ok(r#"{"kind":"lecture"}"#.to_owned()),
+        Ok(
+            r#"{"title":"Photosynthesis lecture","overview":"The lecture covered plant cells.","key_points":["Chloroplasts capture light"],"highlights":[],"open_items":[],"tags":["Biology"],"tasks":[]}"#
+                .to_owned(),
+        ),
+    ]);
+    backend.transcript = Some("quick lecture, nothing blocked".to_owned());
+    let mut observer = RecordingObserver::new();
+    let out =
+        process_capture_with_hooks(&meeting_input(""), &mut backend, fixed_now(), &mut observer);
+    assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    // The Reduce call used the Lecture variant.
+    assert_eq!(
+        backend.system_prompts.last().map(String::as_str),
+        Some(crate::prompt::tape_reduce_prompt(TapeKind::Lecture).as_str())
+    );
+    // Kind-aware heading, and the legacy tag is never forced on.
+    assert!(
+        out.summary.contains("Key concepts:"),
+        "summary: {}",
+        out.summary
+    );
+    assert!(!out.summary.contains("Key decisions:"));
+    assert_eq!(out.tags, vec!["tape".to_owned(), "biology".to_owned()]);
+}
+
+#[test]
+fn tape_classifier_failure_degrades_to_general() {
+    // An unparseable classifier reply fails open to General: the run
+    // completes with the General prompt variants.
+    let mut backend = FakeBackend::new(vec![
+        Ok("not json at all".to_owned()),
+        Ok(
+            r#"{"title":"Mixed recording","overview":"Mixed.","key_points":["Mixed topics covered"],"highlights":[],"open_items":[],"tags":[],"tasks":[]}"#
+                .to_owned(),
+        ),
+    ]);
+    backend.transcript = Some("quick recording, nothing blocked".to_owned());
+    let mut observer = RecordingObserver::new();
+    let out =
+        process_capture_with_hooks(&meeting_input(""), &mut backend, fixed_now(), &mut observer);
+    assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    assert_eq!(
+        backend.system_prompts.last().map(String::as_str),
+        Some(crate::prompt::tape_reduce_prompt(TapeKind::General).as_str())
+    );
+    assert!(
+        out.summary.contains("Key points:"),
+        "summary: {}",
+        out.summary
+    );
+    assert_eq!(out.tags.first().map(String::as_str), Some("tape"));
+}
+
+#[test]
+fn tape_marked_moments_inject_into_map_input_only() {
+    // The user's markers ride the Map chunk inputs as a "Marked moments:"
+    // header; they never reach the multi-chunk Reduce input, the summary,
+    // or the body.
+    let chunk_count = split_transcript_chunks(&long_transcript(1400), 4500).len();
+    assert!(chunk_count > 1, "test needs a multi-chunk transcript");
+    let mut replies: Vec<Result<String, InferenceError>> =
+        vec![Ok(CLASSIFY_MEETING_REPLY.to_owned())];
+    replies.extend((0..chunk_count).map(|_| Ok(MAP_REPLY.to_owned())));
+    replies.push(Ok(REDUCE_REPLY.to_owned()));
+    let mut backend = FakeBackend::new(replies);
+    backend.transcript = Some(long_transcript(1400));
+    let mut observer = RecordingObserver::new();
+    let out = process_capture_with_hooks(
+        &meeting_input("[00:41] important decision\n[01:15] budget"),
+        &mut backend,
+        fixed_now(),
+        &mut observer,
+    );
+    assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    // Calls: classify, Map×chunk_count, Reduce. The first Map input
+    // carries both markers (the transcript has no stamps, so everything
+    // lands in chunk 0) with the exact header shape, and the chunk body
+    // follows the header untouched.
+    let first_map_input = backend.user_texts.get(1).cloned().unwrap_or_default();
+    assert!(
+        first_map_input.starts_with("Marked moments: [00:41], [01:15]\n\nword0 "),
+        "map input: {first_map_input}"
+    );
+    // Multi-chunk Reduce sees no markers at all.
+    let reduce_input = backend.user_texts.last().cloned().unwrap_or_default();
+    assert!(
+        !reduce_input.contains("Marked moments:"),
+        "reduce input: {reduce_input}"
+    );
+    assert!(
+        !reduce_input.contains("[00:41]"),
+        "reduce input: {reduce_input}"
+    );
+    // Summary stays clean prose; body keeps the markers verbatim.
+    assert!(!out.summary.contains("[00:41]"), "summary: {}", out.summary);
+    assert!(!out.summary.contains("[01:15]"), "summary: {}", out.summary);
+    assert_eq!(out.body, "[00:41] important decision\n[01:15] budget");
+}
+
+#[test]
+fn tape_tag_survives_normalization_in_pipeline() {
+    // Model tags mixing the canonical and legacy spellings normalize to a
+    // single canonical `tape` leading the list.
+    let mut backend = FakeBackend::new(vec![
+        Ok(CLASSIFY_MEETING_REPLY.to_owned()),
+        Ok(
+            r#"{"title":"Planning","overview":"Scoped.","key_points":[],"highlights":[],"open_items":[],"tags":["Planning","tape","MEETING"],"tasks":[]}"#
+                .to_owned(),
+        ),
+    ]);
+    backend.transcript = Some("quick standup, nothing blocked".to_owned());
+    let mut observer = RecordingObserver::new();
+    let out =
+        process_capture_with_hooks(&meeting_input(""), &mut backend, fixed_now(), &mut observer);
+    assert_eq!(out.tags, vec!["tape".to_owned(), "planning".to_owned()]);
+}
+
+#[test]
+fn tape_fallback_title_uses_first_sentence_not_marker() {
+    // An empty Reduce title falls back to the transcript's first spoken
+    // sentence — never the user's bare `[00:12]` marker line.
+    let mut backend = FakeBackend::new(vec![
+        Ok(CLASSIFY_MEETING_REPLY.to_owned()),
+        Ok(
+            r#"{"title":"","overview":"Scoped.","key_points":[],"highlights":[],"open_items":[],"tags":[],"tasks":[]}"#
+                .to_owned(),
+        ),
+    ]);
+    backend.transcript = Some("The roadmap was approved. Follow-ups remain.".to_owned());
+    let mut observer = RecordingObserver::new();
+    let out = process_capture_with_hooks(
+        &meeting_input("[00:12] kickoff"),
+        &mut backend,
+        fixed_now(),
+        &mut observer,
+    );
+    assert_eq!(out.title, "The roadmap was approved");
+    assert!(!out.title.contains("[00:12]"), "title: {}", out.title);
+    assert_eq!(out.body, "[00:12] kickoff");
 }

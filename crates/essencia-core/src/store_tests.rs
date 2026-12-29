@@ -169,6 +169,28 @@ fn tag_counts_cover_active_captures_only() {
     assert_eq!(db.count_captures_with_tag("MEETING").unwrap(), 1);
     assert_eq!(db.count_captures_with_tag("errands").unwrap(), 1);
     assert_eq!(db.count_captures_with_tag("nope").unwrap(), 0);
+
+    // The Tape Mode read-compat count (slice 1): the canonical `tape`
+    // and the legacy `meeting` spellings both match, case-insensitively,
+    // and a capture carrying both still counts once.
+    let mut canonical = Capture::note("tape note", "b", stamp(&device));
+    canonical.tags = vec!["tape".to_string()];
+    db.upsert_capture(&canonical).unwrap();
+    let mut both = Capture::note("both spellings", "b", stamp(&device));
+    both.tags = vec!["tape".to_string(), "meeting".to_string()];
+    db.upsert_capture(&both).unwrap();
+    assert_eq!(
+        db.count_captures_with_tags(&["tape", "meeting"]).unwrap(),
+        3
+    );
+    assert_eq!(
+        db.count_captures_with_tags(&["TAPE", "Meeting"]).unwrap(),
+        3
+    );
+    assert_eq!(db.count_captures_with_tags(&["tape"]).unwrap(), 2);
+    assert_eq!(db.count_captures_with_tags(&["meeting"]).unwrap(), 2);
+    assert_eq!(db.count_captures_with_tags(&[]).unwrap(), 0);
+    assert_eq!(db.count_captures_with_tags(&["nope"]).unwrap(), 0);
 }
 
 #[test]

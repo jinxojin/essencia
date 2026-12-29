@@ -490,3 +490,23 @@ Token and endpoint IP values are redacted in every saved file.
 | Logcat hygiene after all taps | pass | `logcat-final.txt`: 0 app FATAL/ANR, 0 secret-shaped lines. The one FATAL line belongs to the uiautomator harness (pid 7029). |
 
 Restoration: Local API left Stopped. No scope, port, or bind changes. App left on For You.
+
+### Tape Mode on-device smoke check (2026-12-29)
+
+Live ADB verification on `dev.essencia.mobile.debug` (serial `00143154F000085`, Nothing Phone 3a, model A059). Fresh debug APK `android/app/build/outputs/apk/debug/app-debug.apk` (118 MB, built 2026-12-28 22:45, md5 `619c25ee8f2b5bbb4966e5d024729a01`) installed with `adb install -r`; `lastUpdateTime` = 2026-12-29 07:56:40. Working tree = Tape Mode slices 1-5, uncommitted on master @ `15e6379`. AI backend: llama.cpp `Qwen3.5-0.8B-Q6_K.gguf` (device default; no credential changes).
+
+| Check | Verdict | Evidence / reason |
+| --- | --- | --- |
+| Install + crash stability | pass | `install -r` Success; 43,083 logcat lines across the whole run: 0 FATAL exceptions, 0 SIGABRT, 0 SIGSEGV; app pid alive through the last dump. |
+| Library Tape pill + badge | pass | "Tape 5" badge counts 5 active legacy `meeting` captures (the 6th legacy capture sits in Trash, and the count excludes it); filter ON shows only tape captures; after the smoke save the badge reads 6 (5 legacy + 1 canonical `tape`); trash returns it to 5. Both spellings ride `count_captures_with_tags`. |
+| Floating Record/Open CTA | pass | Idle shows "Record a tape"; tap autostarts the sheet. Close the sheet with the session live and the label flips to "Open tape"; tap reopens the sheet onto the live session (timer continued at 00:22). Discard shows the confirm dialog ("Discard deletes the recording and its markers."); confirm stops the session, archives the notification, and stops the service. |
+| Recorder sheet + pure markers | pass | Sheet autostarts on open (no idle Start button). Header row = Recording status + level meter + timer. "Add marker" wrote bare `[00:28]` and `[00:30]` chips; no relabel editor exists. Save produced "Tape note". |
+| Save contract (tag/body/transcript) | pass | DB row `01a2c0cf-cb26-7060-8d47-989d531357c2`: `kind=voice`, `ai_status=completed`, `audio_duration=00:42`, tag set `minimal, recording, silence, tape` (canonical `tape` present); body keeps markers verbatim (`[00:28]smoke_body_line` / `[00:30]`); transcript travels alone (`[silence] [silence]`). |
+| Inspector Markers row | pass | Time-only pills `00:28` / `00:30`; plain body strips raw `[MM:SS]` lines (the Edit view shows the raw body preserved); tapping a pill seeks the player to `00:28 / 00:42`; Transcript renders as its own field. |
+| Map-Reduce live run | pass | Ambient (no speech) tape ran transcribe, classify, map, reduce on llama.cpp; kind resolved to general (fail-open on silence); summary heading "Key points:"; Highlights stayed prose with no raw `[MM:SS]` anywhere (§9.4). |
+| Copy surfaces | pass | Composer Voice mode shows the "Tape Mode" pill; Settings > Capture > Essential Key lists "Start tape" (triple press); ongoing notification title reads "Tape recording" (dumpsys). Widget/shortcut/tile labels verified in the APK resources (`strings.xml`: Tape, Start a tape, Tape recording controls). |
+| Physical surfaces | manual-only | Launcher widget placement, QS shade tap, and launcher shortcut long-press need hands; the labels above come from resources in the installed APK. |
+| Lecture/Meeting classifier scenarios | manual-only | Needs spoken scenario audio. No TTS tool on the host, no audio fixtures in-repo, and the debug harness does not stamp the tape tag. The kind mechanism passed the live run above; `MeetingFilterTest` and `pipeline_tests` cover the four headings. |
+| Smoke-capture cleanup | pass | Capture `01a2c0cf-cb26-7060-8d47-989d531357c2` moved to Trash ("Moved to Trash."); `files/_smoke_snap` removed; RECORD_AUDIO untouched (pre-granted USER_SET); no settings changed. |
+
+Restoration: Tape filter toggled off; app left on Library. No permission, credential, or setting changes.

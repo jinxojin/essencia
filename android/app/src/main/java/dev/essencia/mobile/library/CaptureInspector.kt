@@ -123,9 +123,10 @@ internal fun inspectorShowsRestorePill(aiDiscarded: Boolean, blobFile: File?): B
     aiDiscarded && blobFile != null
 
 /**
- * Marker-row visibility (ADR-0111 Phase 1): tappable `[MM:SS]` rows
- * render only for a meeting capture (the invariant `meeting` tag) whose
- * body carries parsed marker lines AND whose audio is locally playable
+ * Marker-row visibility (ADR-0111 Phase 1, Tape Mode slice 3): tappable
+ * `[MM:SS]` rows render only for a tape capture (the invariant `tape`
+ * tag, legacy `meeting` read-compat, case-insensitive) whose body
+ * carries parsed marker lines AND whose audio is locally playable
  * (a marker with no player to jump it would be a dead affordance).
  */
 internal fun inspectorShowsMarkers(
@@ -134,18 +135,21 @@ internal fun inspectorShowsMarkers(
     hasPlayableAudio: Boolean,
 ): Boolean =
     hasPlayableAudio &&
-        tags.contains("meeting") &&
+        tags.any { it.equals("tape", ignoreCase = true) ||
+            it.equals("meeting", ignoreCase = true) } &&
         parseTimestampMarkers(body).isNotEmpty()
 
 /**
- * Stage line for the inspector (ADR-0111 Phase 1): the stage label and
- * window counter rendered while a long map/reduce run is in flight.
- * Counts and stage labels only — never transcript content. A missing
- * counter (total 0) degrades to the bare label.
+ * Stage line for the inspector (ADR-0111 Phase 1, Tape Mode slice 1
+ * classify stage): the stage label and window counter rendered while a
+ * long classify/map/reduce run is in flight. Counts and stage labels
+ * only — never transcript content. A missing counter (total 0) degrades
+ * to the bare label.
  */
 internal fun inspectorStageLine(stage: ProcessingStage): String {
     val base = when (stage.stage) {
         "transcribe" -> "Transcribing"
+        "classify" -> "Classifying"
         "map" -> "Summarizing sections"
         "reduce" -> "Assembling summary"
         else -> stage.stage.replaceFirstChar { it.uppercase() }

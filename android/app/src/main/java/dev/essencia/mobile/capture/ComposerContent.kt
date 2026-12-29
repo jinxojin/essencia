@@ -645,7 +645,7 @@ internal fun ComposerContent(
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     EssenciaPill(
-                        label = "Meeting Mode",
+                        label = "Tape Mode",
                         selected = false,
                         compact = true,
                         onClick = { startMeetingHandoff() },

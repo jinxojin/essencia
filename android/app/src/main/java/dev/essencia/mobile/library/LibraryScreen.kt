@@ -350,13 +350,14 @@ fun LibraryScreen(
                         compact = true,
                     )
                 }
-                // Meeting filter (ADR-0111 Slice 5): inline in the top
-                // row between the kind pills and Collections; the
-                // workspace-wide tag count rides the badge, and the
-                // floating Record/Open button below starts or reopens
-                // the session.
+                // Tape filter (ADR-0111 Slice 5, Tape Mode slice 3
+                // rebrand): inline in the top row between the kind pills
+                // and Collections; the workspace-wide tag count (both
+                // `tape` and legacy `meeting` spellings) rides the badge,
+                // and the floating Record/Open button below starts or
+                // reopens the session.
                 EssenciaPill(
-                    label = "Meeting",
+                    label = "Tape",
                     count = processor.meetingNoteCount,
                     selected = showMeetings,
                     onClick = {
@@ -621,19 +622,19 @@ fun LibraryScreen(
             EssenciaEmptyState(
                 title = when {
                     showTrash -> "Trash is empty"
-                    showMeetings -> "No meetings yet"
+                    showMeetings -> "No tapes yet"
                     collectionId != null -> "Nothing in this collection"
                     filter == null -> "No captures yet"
                     else -> "No captures of this kind"
                 },
                 // Per-kind guidance (desktop parity): smart members
                 // arrive via the rule, manual members via the
-                // capture inspector's collection pills. The meeting
+                // capture inspector's collection pills. The tape
                 // view points at its floating Record button.
                 body = when {
                     showTrash -> "Trashed notes are kept for 30 days in " +
                         "Settings → Storage → Trash."
-                    showMeetings -> "Tap Record a meeting below."
+                    showMeetings -> "Tap Record a tape below."
                     pickedCollection?.kind == "smart" ->
                         "Captures matching the rule appear here automatically."
                     collectionId != null ->
@@ -742,10 +743,10 @@ fun LibraryScreen(
                 )
             }
         }
-        // Floating meeting entry (ADR-0111 Slice 5, 2026-12-28
-        // on-device handout): shown while the Meeting filter view is
-        // open — "Open meeting" when a session is live (the sheet
-        // reopens onto it), "Record a meeting" when idle (the tap
+        // Floating tape entry (ADR-0111 Slice 5, Tape Mode slice 3
+        // rebrand; 2026-12-28 on-device handout): shown while the Tape
+        // filter view is open — "Open tape" when a session is live (the
+        // sheet reopens onto it), "Record a tape" when idle (the tap
         // autostarts a session the moment the sheet opens). Both land
         // on onOpenMeeting; the sheet owns the Save/Discard chrome, so
         // the single Execute budget lives there, never here. Bottom
@@ -753,7 +754,7 @@ fun LibraryScreen(
         // New/Share.
         if (showMeetings) {
             AdwButton(
-                label = if (meetingSessionActive) "Open meeting" else "Record a meeting",
+                label = if (meetingSessionActive) "Open tape" else "Record a tape",
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(
@@ -802,13 +803,14 @@ internal fun collectionMembersComplete(
     loadedMatches >= expectedCount
 
 /**
- * Meeting-filter membership (ADR-0111 §3): true when [note] carries
- * the invariant `meeting` tag, case-insensitive so the display filter
- * matches the store's normalized (lowercased) tags either way. Pure —
- * unit-tested.
+ * Tape-filter membership (ADR-0111 §3, Tape Mode slice 3): true when
+ * [note] carries the invariant tag — canonical `tape` or legacy
+ * `meeting`, case-insensitive so the display filter matches the store's
+ * normalized (lowercased) tags either way. Pure — unit-tested.
  */
 internal fun isMeetingNote(note: CaptureFfi): Boolean =
-    note.tags.any { it.equals("meeting", ignoreCase = true) }
+    note.tags.any { it.equals("tape", ignoreCase = true) ||
+        it.equals("meeting", ignoreCase = true) }
 
 /**
  * Meeting-filter browse completeness (ADR-0111 Slice 5): the loaded
