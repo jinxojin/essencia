@@ -484,6 +484,125 @@ def coerce_tape_tasks(value: Any) -> list[dict[str, Any]]:
     return out
 
 
+_JSON_NUMBER_RE = re.compile(r"^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$")
+_BARE_KIND_PUNCT = "\"'`,.:;"
+
+
+def repair_unquoted_array_items(text: str) -> str:
+    """Fallback repair for unquoted bare identifiers in JSON arrays."""
+    out: list[str] = []
+    in_string = False
+    escaped = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch != "[":
+            out.append(ch)
+            i += 1
+            continue
+        inner_start = i + 1
+        j = inner_start
+        bracket_depth = 1
+        brace_depth = 0
+        arr_in_str = False
+        arr_esc = False
+        commas: list[int] = []
+        close_pos: int | None = None
+        while j < n:
+            c = text[j]
+            if arr_in_str:
+                if arr_esc:
+                    arr_esc = False
+                elif c == "\\":
+                    arr_esc = True
+                elif c == '"':
+                    arr_in_str = False
+            else:
+                if c == '"':
+                    arr_in_str = True
+                elif c == "{":
+                    brace_depth += 1
+                elif c == "}":
+                    brace_depth = max(0, brace_depth - 1)
+                elif c == "[":
+                    bracket_depth += 1
+                elif c == "]":
+                    bracket_depth -= 1
+                    if bracket_depth == 0:
+                        close_pos = j
+                        break
+                elif c == "," and bracket_depth == 1 and brace_depth == 0:
+                    commas.append(j)
+            j += 1
+        if close_pos is None:
+            out.append("[")
+            i += 1
+            continue
+        repaired_items: list[str] = []
+        seg_start = inner_start
+        for comma_idx in [*commas, close_pos]:
+            trimmed = text[seg_start:comma_idx].strip()
+            seg_start = comma_idx + 1
+            if not trimmed:
+                continue
+            if (
+                trimmed.startswith('"')
+                or trimmed in ("true", "false", "null")
+                or _JSON_NUMBER_RE.match(trimmed)
+            ):
+                repaired_items.append(trimmed)
+            elif trimmed.startswith(("{", "[")):
+                repaired_items.append(repair_unquoted_array_items(trimmed))
+            else:
+                repaired_items.append(json.dumps(trimmed, ensure_ascii=False))
+        out.append("[")
+        out.append(", ".join(repaired_items))
+        out.append("]")
+        i = close_pos + 1
+    return "".join(out)
+
+
+def _strip_markdown_fence(raw: str) -> str:
+    trimmed = raw.strip()
+    if trimmed.startswith("```"):
+        after_open = trimmed[3:]
+        nl = after_open.find("\n")
+        body = after_open[nl + 1 :] if nl != -1 else after_open
+        body_r = body.rstrip()
+        if body_r.endswith("```"):
+            body = body_r[:-3]
+        return body.strip()
+    return trimmed
+
+
+def _parse_bare_tape_kind(raw: str) -> str | None:
+    stripped = _strip_markdown_fence(raw).strip().strip(_BARE_KIND_PUNCT).strip()
+    lower = stripped.lower()
+    if lower.startswith("kind"):
+        after_ws = lower[4:].lstrip()
+        if after_ws.startswith((":", "=")):
+            lower = after_ws[1:].strip().strip(_BARE_KIND_PUNCT).strip()
+    if lower in TAPE_KINDS:
+        return lower
+    return None
+
+
 def _load_json_dict(raw: str) -> tuple[dict[str, Any] | None, str | None]:
     candidate = extract_json_object(raw)
     if candidate is None:
@@ -492,7 +611,11 @@ def _load_json_dict(raw: str) -> tuple[dict[str, Any] | None, str | None]:
     try:
         parsed = json.loads(cleaned)
     except json.JSONDecodeError:
-        return None, f"parse: error (len={len(raw)})"
+        repaired = repair_unquoted_array_items(cleaned)
+        try:
+            parsed = json.loads(repaired)
+        except json.JSONDecodeError:
+            return None, f"parse: error (len={len(raw)})"
     if not isinstance(parsed, dict):
         return None, f"parse: invalid type (len={len(raw)})"
     return parsed, None
@@ -500,15 +623,15 @@ def _load_json_dict(raw: str) -> tuple[dict[str, Any] | None, str | None]:
 
 def parse_tape_kind(raw: str) -> str | None:
     obj, err = _load_json_dict(raw)
-    if err or obj is None:
-        return None
-    kind = obj.get("kind")
-    if not isinstance(kind, str):
-        return None
-    normalized = kind.strip().lower()
-    if normalized in TAPE_KINDS:
-        return normalized
-    return "general"
+    if not err and obj is not None:
+        kind = obj.get("kind")
+        if not isinstance(kind, str):
+            return None
+        normalized = kind.strip().lower()
+        if normalized in TAPE_KINDS:
+            return normalized
+        return "general"
+    return _parse_bare_tape_kind(raw)
 
 
 def parse_meeting_map_notes(raw: str) -> tuple[dict[str, Any] | None, str | None]:
@@ -1387,6 +1510,36 @@ def self_test() -> int:
 
     cleaned = strip_trailing_commas('{"a": "hi, }", "b": [1, 2,],}')
     assert json.loads(cleaned) == {"a": "hi, }", "b": [1, 2]}
+    assert parse_tape_kind("interview") == "interview"
+    assert parse_tape_kind("  Meeting.\n") == "meeting"
+    assert parse_tape_kind("`lecture`") == "lecture"
+    assert parse_tape_kind("kind: general") == "general"
+    assert parse_tape_kind("kind = interview") == "interview"
+    assert parse_tape_kind("```text\nlecture\n```") == "lecture"
+    assert parse_tape_kind("unknown") is None
+
+    unquoted_raw = (
+        "```json\n{\n"
+        '  "title": "weekly student success meeting",\n'
+        '  "overview": "Discussed attendance.",\n'
+        '  "key_points": ["Check Friday absences"],\n'
+        '  "open_items": [],\n'
+        '  "highlights": [],\n'
+        '  "tags": [\n    attendance, health, student support, family issues\n  ],\n'
+        '  "tasks": [{"title": "Organize a pancake breakfast", "due_text": ""}]\n'
+        "}\n```"
+    )
+    unquoted_parsed, unquoted_err = parse_meeting_reduce_notes(unquoted_raw)
+    assert unquoted_err is None and unquoted_parsed is not None
+    assert unquoted_parsed["tags"] == [
+        "attendance",
+        "health",
+        "student support",
+        "family issues",
+    ]
+    assert unquoted_parsed["tasks"] == [
+        {"title": "Organize a pancake breakfast", "due_text": None}
+    ]
 
     parsed_map, err = parse_meeting_map_notes(
         '{"summary": null, "key_points": "Single point", "open_items": ["none", {"text": "Ask Sam"}], "tasks": ["Email Jo"],}'

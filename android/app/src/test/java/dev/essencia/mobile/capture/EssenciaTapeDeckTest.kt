@@ -383,4 +383,14 @@ class EssenciaTapeDeckTest {
         assertEquals("00:19", slots[2].stamp)
         assertFalse(slots[2].isAddControl)
     }
+
+    @Test
+    fun canAddTapeMarkerBlocksDuplicateSecondsAndInactiveSessions() {
+        val existing = listOf(MeetingMarker("m0", 5_000, ""))
+        assertFalse(canAddTapeMarker(active = false, elapsedMs = 0L, markers = emptyList()))
+        assertTrue(canAddTapeMarker(active = true, elapsedMs = 4_999L, markers = existing))
+        assertFalse(canAddTapeMarker(active = true, elapsedMs = 5_000L, markers = existing))
+        assertFalse(canAddTapeMarker(active = true, elapsedMs = 5_400L, markers = existing))
+        assertTrue(canAddTapeMarker(active = true, elapsedMs = 6_000L, markers = existing))
+    }
 }

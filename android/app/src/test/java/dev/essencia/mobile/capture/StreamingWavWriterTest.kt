@@ -4,6 +4,8 @@ import java.io.File
 import java.io.RandomAccessFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -242,6 +244,29 @@ class StreamingWavWriterTest {
         writer.discard()
         assertFalse(draftFile.exists())
         assertFalse(sidecar.exists())
+    }
+
+    @Test
+    fun duplicateSecondMarkerWhilePausedIsIgnored() {
+        val dir = tmp.newFolder("drafts-dup")
+        val writer = newWriter(ScriptedMic())
+        assertTrue(writer.start("session-dup", dir))
+        awaitTrue { writer.elapsedMs() >= 1_000L }
+        writer.pause()
+        // Wait for any in-flight scripted read to stop advancing elapsedMs.
+        awaitTrue {
+            val firstRead = writer.elapsedMs()
+            Thread.sleep(20)
+            writer.elapsedMs() == firstRead
+        }
+        val sidecar = writer.sidecarFile()!!
+        val first = writer.addMarker("")
+        assertNotNull(first)
+        val second = writer.addMarker("")
+        assertNull(second)
+        assertEquals(1, writer.markers().size)
+        assertEquals(1, sidecar.readLines().count { it.isNotBlank() })
+        writer.discard()
     }
 
     @Test

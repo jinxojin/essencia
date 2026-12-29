@@ -108,6 +108,64 @@ pub fn parse_tape_kind(raw: &str) -> TapeKind {
     }
 }
 
+/// The classifier JSON reply shape: one `kind` word.
+#[derive(Deserialize)]
+struct TapeClassifyReply {
+    kind: String,
+}
+
+fn strip_markdown_fence(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some(after_open) = trimmed.strip_prefix("```") {
+        let body = after_open
+            .find('\n')
+            .map(|idx| &after_open[idx + 1..])
+            .unwrap_or(after_open);
+        body.trim_end().strip_suffix("```").unwrap_or(body).trim()
+    } else {
+        trimmed
+    }
+}
+
+fn parse_bare_tape_kind(raw: &str) -> Option<TapeKind> {
+    const PUNCT: &[char] = &['"', '\'', '`', '.', ',', ':', ';'];
+    let stripped = strip_markdown_fence(raw).trim().trim_matches(PUNCT).trim();
+    let lower = stripped.to_lowercase();
+    let candidate = if let Some(rest) = lower.strip_prefix("kind") {
+        let after_ws = rest.trim_start();
+        if let Some(val) = after_ws
+            .strip_prefix(':')
+            .or_else(|| after_ws.strip_prefix('='))
+        {
+            val.trim().trim_matches(PUNCT).trim()
+        } else {
+            lower.as_str()
+        }
+    } else {
+        lower.as_str()
+    };
+    match candidate {
+        "meeting" => Some(TapeKind::Meeting),
+        "lecture" => Some(TapeKind::Lecture),
+        "interview" => Some(TapeKind::Interview),
+        "general" => Some(TapeKind::General),
+        _ => None,
+    }
+}
+
+/// Parses one raw classifier reply into a [`TapeKind`]: accepts strict
+/// `{"kind": "..."}` JSON first, then falls back to bare-word replies
+/// (e.g., `"interview"`, ``"`lecture`"``, `"kind: general"`) emitted by
+/// grammar-less engines like Gemma 4 E2B. Returns `None` for anything else.
+pub fn parse_tape_kind_reply(raw: &str) -> Option<TapeKind> {
+    if let Some(parsed) = crate::extraction::extract_json_object(raw)
+        .and_then(|json| serde_json::from_str::<TapeClassifyReply>(json).ok())
+    {
+        return Some(parse_tape_kind(&parsed.kind));
+    }
+    parse_bare_tape_kind(raw)
+}
+
 /// One decoded transcript window with its absolute position in the
 /// recording timeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -663,6 +721,118 @@ fn strip_trailing_commas(json: &str) -> String {
     result
 }
 
+/// Fallback repair for grammar-less engines (Gemma 4 E2B / LiteRT-LM)
+/// that emit unquoted bare identifiers inside JSON arrays such as
+/// `"tags": [attendance, health, student support]`. Only called when
+/// standard JSON parsing (after `strip_trailing_commas`) fails.
+fn repair_unquoted_array_items(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_string = false;
+    let mut escaped = false;
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let ch = input[i..].chars().next().unwrap();
+        let ch_len = ch.len_utf8();
+        if in_string {
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            i += ch_len;
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            out.push(ch);
+            i += ch_len;
+            continue;
+        }
+        if ch != '[' {
+            out.push(ch);
+            i += ch_len;
+            continue;
+        }
+        // Scan forward for the matching closing `]`.
+        let inner_start = i + 1;
+        let mut j = inner_start;
+        let mut bracket_depth = 1usize;
+        let mut brace_depth = 0usize;
+        let mut arr_in_str = false;
+        let mut arr_esc = false;
+        let mut commas = Vec::new();
+        let mut close_pos = None;
+        while j < bytes.len() {
+            let c = input[j..].chars().next().unwrap();
+            let c_len = c.len_utf8();
+            if arr_in_str {
+                if arr_esc {
+                    arr_esc = false;
+                } else if c == '\\' {
+                    arr_esc = true;
+                } else if c == '"' {
+                    arr_in_str = false;
+                }
+            } else {
+                match c {
+                    '"' => arr_in_str = true,
+                    '{' => brace_depth += 1,
+                    '}' => brace_depth = brace_depth.saturating_sub(1),
+                    '[' => bracket_depth += 1,
+                    ']' => {
+                        bracket_depth -= 1;
+                        if bracket_depth == 0 {
+                            close_pos = Some(j);
+                            break;
+                        }
+                    }
+                    ',' if bracket_depth == 1 && brace_depth == 0 => commas.push(j),
+                    _ => {}
+                }
+            }
+            j += c_len;
+        }
+        let Some(end) = close_pos else {
+            out.push('[');
+            i += 1;
+            continue;
+        };
+        out.push('[');
+        let mut seg_start = inner_start;
+        let mut first = true;
+        for comma_idx in commas.into_iter().chain(std::iter::once(end)) {
+            let trimmed = input[seg_start..comma_idx].trim();
+            seg_start = comma_idx + 1;
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !first {
+                out.push_str(", ");
+            }
+            first = false;
+            if trimmed.starts_with('"')
+                || matches!(trimmed, "true" | "false" | "null")
+                || serde_json::from_str::<serde_json::Number>(trimmed).is_ok()
+            {
+                out.push_str(trimmed);
+            } else if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                out.push_str(&repair_unquoted_array_items(trimmed));
+            } else {
+                out.push_str(
+                    &serde_json::to_string(trimmed).unwrap_or_else(|_| format!("\"{trimmed}\"")),
+                );
+            }
+        }
+        out.push(']');
+        i = end + 1;
+    }
+    out
+}
+
 /// Parses one Map reply. A reply with no JSON object is an error so the
 /// caller can fall back to a raw excerpt of the chunk instead of silently
 /// contributing nothing.
@@ -671,9 +841,11 @@ pub fn parse_meeting_map_notes(raw: &str) -> Result<MeetingMapNotes, InferenceEr
         InferenceError::Parse("no JSON object found in the meeting map output".to_owned())
     })?;
     let cleaned = strip_trailing_commas(candidate);
-    serde_json::from_str(&cleaned).map_err(|err| {
-        InferenceError::Parse(format!("meeting map JSON did not match the schema: {err}"))
-    })
+    serde_json::from_str(&cleaned)
+        .or_else(|_| serde_json::from_str(&repair_unquoted_array_items(&cleaned)))
+        .map_err(|err| {
+            InferenceError::Parse(format!("meeting map JSON did not match the schema: {err}"))
+        })
 }
 
 /// Reduce stage result: the merged meeting record.
@@ -714,11 +886,13 @@ pub fn parse_meeting_reduce_notes(raw: &str) -> Result<MeetingReduceNotes, Infer
         InferenceError::Parse("no JSON object found in the meeting reduce output".to_owned())
     })?;
     let cleaned = strip_trailing_commas(candidate);
-    serde_json::from_str(&cleaned).map_err(|err| {
-        InferenceError::Parse(format!(
-            "meeting reduce JSON did not match the schema: {err}"
-        ))
-    })
+    serde_json::from_str(&cleaned)
+        .or_else(|_| serde_json::from_str(&repair_unquoted_array_items(&cleaned)))
+        .map_err(|err| {
+            InferenceError::Parse(format!(
+                "meeting reduce JSON did not match the schema: {err}"
+            ))
+        })
 }
 
 /// Normalized tags with the canonical `tape` tag guaranteed present at
@@ -1824,6 +1998,50 @@ mod tests {
         assert_eq!(TapeKind::Interview.as_str(), "interview");
         assert_eq!(TapeKind::Meeting.as_str(), "meeting");
         assert_eq!(TapeKind::General.as_str(), "general");
+    }
+
+    #[test]
+    fn parse_tape_kind_accepts_bare_word_replies() {
+        assert_eq!(
+            parse_tape_kind_reply("interview"),
+            Some(TapeKind::Interview)
+        );
+        assert_eq!(
+            parse_tape_kind_reply("  Meeting.\n"),
+            Some(TapeKind::Meeting)
+        );
+        assert_eq!(parse_tape_kind_reply("`lecture`"), Some(TapeKind::Lecture));
+        assert_eq!(
+            parse_tape_kind_reply("kind: general"),
+            Some(TapeKind::General)
+        );
+        assert_eq!(
+            parse_tape_kind_reply("kind = interview"),
+            Some(TapeKind::Interview)
+        );
+        assert_eq!(
+            parse_tape_kind_reply("```text\nlecture\n```"),
+            Some(TapeKind::Lecture)
+        );
+        assert_eq!(
+            parse_tape_kind_reply(r#"{"kind":"meeting"}"#),
+            Some(TapeKind::Meeting)
+        );
+        assert_eq!(parse_tape_kind_reply("unknown"), None);
+        assert_eq!(parse_tape_kind_reply("I think it is a meeting"), None);
+    }
+
+    #[test]
+    fn parse_meeting_reduce_notes_repairs_unquoted_tags_array() {
+        let raw = "```json\n{\n  \"title\": \"weekly student success meeting\",\n  \"overview\": \"Discussed attendance.\",\n  \"key_points\": [\"Check Friday absences\"],\n  \"open_items\": [],\n  \"highlights\": [],\n  \"tags\": [\n    attendance, health, student support, family issues\n  ],\n  \"tasks\": [\n    {\n      \"title\": \"Organize a pancake breakfast\",\n      \"due_text\": \"\"\n    }\n  ]\n}\n```";
+        let notes = parse_meeting_reduce_notes(raw).expect("repairs unquoted tags array");
+        assert_eq!(
+            notes.tags,
+            vec!["attendance", "health", "student support", "family issues"]
+        );
+        assert_eq!(notes.tasks.len(), 1);
+        assert_eq!(notes.tasks[0].title, "Organize a pancake breakfast");
+        assert_eq!(notes.tasks[0].due_text, None);
     }
 
     #[test]

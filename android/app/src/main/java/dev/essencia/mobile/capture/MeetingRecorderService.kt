@@ -5,8 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -23,6 +25,8 @@ import dev.essencia.mobile.sync.AutoSync
 import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.UiIcon
 import dev.essencia.mobile.widget.MeetingSurfaceRefresher
+import dev.essencia.mobile.widget.MeetingWidgetRefresher
+import dev.essencia.mobile.widget.MeetingWidgetTicker
 import dev.essencia.mobile.widget.NextTaskWidgetRefresher
 import java.io.File
 import java.lang.ref.WeakReference
@@ -41,10 +45,11 @@ import uniffi.essencia_core.CoreHandle
 /**
  * Pure notification spec for the ongoing meeting recording (2026-12-28
  * handout): active recording ticks inside SystemUI via the native
- * chronometer — zero service wakeups and no 1 Hz timer loop — while a
- * pause freezes the text at "Paused · MM:SS" and resuming rebases the
- * chronometer so the paused gap never counts. Unit-tested by
- * MeetingNotificationSpecTest.
+ * chronometer — zero service wakeups and no 1 Hz timer loop for the
+ * notification — while a pause freezes the text at "Paused · MM:SS" and
+ * resuming rebases the chronometer so the paused gap never counts. (The
+ * homescreen Tape widget runs its own screen-gated 1 Hz partial tick;
+ * see MeetingWidgetTicker.) Unit-tested by MeetingNotificationSpecTest.
  */
 internal data class MeetingNotificationSpec(
     val contentText: String,
@@ -218,6 +223,7 @@ class MeetingRecorderService : Service() {
                 startError = "Microphone was interrupted by another app."
                 _sessionVersion.update { it + 1 }
             }
+            endWidgetTicking()
             refreshSurfaces()
             stopSelf()
         }
@@ -254,6 +260,9 @@ class MeetingRecorderService : Service() {
         }
         updateNotification()
         refreshSurfaces()
+        // Session live: arm the widget tick and the screen-on refresh.
+        registerScreenOnReceiver()
+        MeetingWidgetTicker.start(this)
     }
 
     private fun pauseSession() = synchronized(stateLock) {
@@ -261,10 +270,12 @@ class MeetingRecorderService : Service() {
         paused = true
         writer.pause()
         _sessionVersion.update { it + 1 }
-        // Paused: not actively recording — the lock is released.
+        // Paused: not actively recording — the lock is released and the
+        // widget timer freezes (the 1 Hz tick stops with it).
         releaseWakeLock()
         updateNotification()
         refreshSurfaces()
+        MeetingWidgetTicker.stop()
     }
 
     private fun resumeSession() = synchronized(stateLock) {
@@ -275,13 +286,15 @@ class MeetingRecorderService : Service() {
         acquireWakeLock()
         updateNotification()
         refreshSurfaces()
+        MeetingWidgetTicker.start(this)
     }
 
     private fun addMarker(label: String, haptic: Boolean) = synchronized(stateLock) {
         val writer = activeWriter ?: return@synchronized
         // Pure timestamp markers (Tape Mode slice 3): a blank label stays
-        // blank — the take's moment is the whole record.
-        writer.addMarker(label)
+        // blank — the take's moment is the whole record. Duplicate
+        // seconds are ignored so nothing bumps, vibrates, or refreshes.
+        writer.addMarker(label) ?: return@synchronized
         _sessionVersion.update { it + 1 }
         if (haptic) clickOnce()
         updateNotification()
@@ -299,6 +312,7 @@ class MeetingRecorderService : Service() {
         val writer = takeSessionWriter()
         synchronized(stateLock) { releaseWakeLock() }
         writer?.let { runCatching { it.stop() } }
+        endWidgetTicking()
         refreshSurfaces()
         stopSelf()
     }
@@ -316,6 +330,7 @@ class MeetingRecorderService : Service() {
     private fun stopAndSaveSession() {
         val writer = takeSessionWriter()
         synchronized(stateLock) { releaseWakeLock() }
+        endWidgetTicking()
         refreshSurfaces()
         if (writer == null) {
             stopSelf()
@@ -395,6 +410,7 @@ class MeetingRecorderService : Service() {
         val writer = takeSessionWriter()
         synchronized(stateLock) { releaseWakeLock() }
         writer?.discard()
+        endWidgetTicking()
         refreshSurfaces()
         stopSelf()
     }
@@ -417,6 +433,7 @@ class MeetingRecorderService : Service() {
         // Service death never deletes a draft: stop it and leave it
         // recoverable through the orphaned-draft banner.
         writer?.let { runCatching { it.stop() } }
+        endWidgetTicking()
         refreshSurfaces()
         super.onDestroy()
     }
@@ -424,6 +441,73 @@ class MeetingRecorderService : Service() {
     /** Widget + tile refresh for one state transition: both read the
       *  companion session state, so they re-render together. */
     private fun refreshSurfaces() = MeetingSurfaceRefresher.refreshAll(this)
+
+    // -- Widget surface ticking (2026-12-29 dot-matrix polish) ---------
+    //
+    // The homescreen Tape widget renders its timer as a Doto bitmap the
+    // launcher cannot tick by itself, so the service drives a 1 Hz
+    // PARTIAL update while a session records (the notification keeps its
+    // native chronometer). The receiver below re-renders the card when the
+    // screen comes back on — the ticker stops on an off screen, so the
+    // widget never shows a stale second. Both are session-scoped and
+    // idempotent: every end path calls [endWidgetTicking].
+
+    /** Screen-on receiver: refresh every Meeting surface, immediately tick
+      *  the timer bitmap, and restart the ticker when recording. */
+    private val screenOnReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            refreshSurfaces()
+            if (MeetingRecorderService.isSessionActive() && !MeetingRecorderService.isPaused()) {
+                MeetingWidgetRefresher.tickTimer(
+                    this@MeetingRecorderService,
+                    MeetingRecorderService.elapsedMs(),
+                )
+                MeetingWidgetTicker.start(this@MeetingRecorderService)
+            }
+        }
+    }
+
+    private val screenOnLock = Any()
+    private var screenOnRegistered = false
+
+    /** Register the screen-on receiver once per session. Thread-safe and
+      *  exception-safe: a rejected registration never breaks recording. */
+    private fun registerScreenOnReceiver() {
+        synchronized(screenOnLock) {
+            if (screenOnRegistered) return
+            screenOnRegistered = runCatching {
+                ContextCompat.registerReceiver(
+                    this,
+                    screenOnReceiver,
+                    IntentFilter(Intent.ACTION_SCREEN_ON),
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
+            }.isSuccess
+        }
+    }
+
+    /** Unregister the screen-on receiver. Thread-safe, idempotent, and
+      *  exception-safe across stop, discard, unexpected stop, and onDestroy. */
+    private fun unregisterScreenOnReceiver() {
+        val shouldUnregister = synchronized(screenOnLock) {
+            if (!screenOnRegistered) {
+                false
+            } else {
+                screenOnRegistered = false
+                true
+            }
+        }
+        if (shouldUnregister) {
+            runCatching { unregisterReceiver(screenOnReceiver) }
+        }
+    }
+
+    /** End every widget-side tick for this session: cancel the 1 Hz timer
+      *  and drop the screen-on receiver. Safe from any end path. */
+    private fun endWidgetTicking() {
+        MeetingWidgetTicker.stop()
+        unregisterScreenOnReceiver()
+    }
 
     /** Guarded confirmation click for a marker tap: haptics are garnish,
       *  never a failure path. */
@@ -617,6 +701,14 @@ class MeetingRecorderService : Service() {
 
         fun markers(): List<MeetingMarker> = synchronized(stateLock) {
             activeWriter?.markers() ?: emptyList()
+        }
+
+        /** True when the active session already has a marker at the
+          *  current formatted second (used by the Tape widget while paused). */
+        fun isCurrentSecondMarked(): Boolean = synchronized(stateLock) {
+            val writer = activeWriter ?: return false
+            val stamp = formatMeetingTimestamp(writer.elapsedMs())
+            writer.markers().any { formatMeetingTimestamp(it.timestampMs) == stamp }
         }
 
         /** The live draft, or null when no session is active. */

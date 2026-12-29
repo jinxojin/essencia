@@ -20,7 +20,6 @@
 
 use chrono::NaiveDateTime;
 use essencia_core::domain::TaskStatus;
-use serde::Deserialize;
 use std::sync::Mutex;
 
 use crate::datetime::{format_local_iso, format_relative_label, is_overdue, parse_due_input};
@@ -33,8 +32,8 @@ use crate::meeting::{
     assemble_meeting_summary, chunk_excerpt_fallback, classifier_transcript_excerpt,
     dedupe_highlights, format_chunk_with_markers, format_timestamp_ms, map_chunk_char_budget,
     markers_for_chunks, merge_map_notes, parse_meeting_map_notes, parse_meeting_reduce_notes,
-    parse_tape_kind, sanitize_tape_tasks, split_transcript_chunks, tape_tags, user_body_markers,
-    user_marker_timestamps_ms,
+    parse_tape_kind_reply, sanitize_tape_tasks, split_transcript_chunks, tape_tags,
+    user_body_markers, user_marker_timestamps_ms,
 };
 pub use crate::postprocess::{collapse_repeated_list_tasks, normalize_extraction_tags};
 use crate::postprocess::{sanitize_due_text, strip_narrator_prefix};
@@ -736,18 +735,10 @@ fn run_meeting_stage(
     })
 }
 
-/// The classifier reply shape: one `kind` word (Tape Mode slice 1).
-#[derive(Deserialize)]
-struct TapeClassifyReply {
-    kind: String,
-}
-
 /// Parse one classifier reply into a [`TapeKind`], or `None` when the text
-/// is not the expected JSON object (the retry trigger).
+/// is neither the expected JSON object nor a bare kind label (the retry trigger).
 fn tape_classify_kind(raw: &str) -> Option<TapeKind> {
-    crate::extraction::extract_json_object(raw)
-        .and_then(|json| serde_json::from_str::<TapeClassifyReply>(json).ok())
-        .map(|parsed| parse_tape_kind(&parsed.kind))
+    parse_tape_kind_reply(raw)
 }
 
 /// Tape Mode classifier (slice 1): one cheap call over the

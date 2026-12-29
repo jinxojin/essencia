@@ -329,12 +329,18 @@ class StreamingWavWriter internal constructor(
     fun resume() = synchronized(lock) { paused.set(false) }
 
     /** Append a marker at the current elapsed time and mirror the line
-     *  into the sidecar. Returns the marker, or null when no session. */
+     *  into the sidecar. Returns the marker, or null when no session
+     *  is active or the formatted second is already marked. */
     fun addMarker(label: String): MeetingMarker? = synchronized(lock) {
-        val sidecar = sidecarFile ?: return null
+        if (sidecarFile == null) return null
+        val nowMs = elapsedMs()
+        val stamp = formatMeetingTimestamp(nowMs)
+        if (markerList.any { formatMeetingTimestamp(it.timestampMs) == stamp }) {
+            return null
+        }
         val marker = MeetingMarker(
             id = "m${markerList.size}",
-            timestampMs = elapsedMs(),
+            timestampMs = nowMs,
             label = label.trim(),
         )
         markerList += marker

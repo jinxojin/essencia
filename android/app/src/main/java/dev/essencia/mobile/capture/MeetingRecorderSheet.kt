@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -88,6 +89,21 @@ fun tapeMarkerRowSlots(markers: List<MeetingMarker>): List<TapeMarkerSlot> =
                 stamp = formatMeetingTimestamp(it.timestampMs),
             )
         }
+
+/**
+ * True when a marker can be added at [elapsedMs]: requires an active
+ * session and no existing marker sharing the same formatted second.
+ * Pure — JVM-tested.
+ */
+fun canAddTapeMarker(
+    active: Boolean,
+    elapsedMs: Long,
+    markers: List<MeetingMarker>,
+): Boolean {
+    if (!active) return false
+    val stamp = formatMeetingTimestamp(elapsedMs)
+    return markers.none { formatMeetingTimestamp(it.timestampMs) == stamp }
+}
 
 /**
  * Meeting recording surface (ADR-0111 Phase 1 Slice B, deck rework):
@@ -359,6 +375,11 @@ fun MeetingRecorderSheet(
                         )
                     }
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    val canAddMarker = canAddTapeMarker(
+                        active = active,
+                        elapsedMs = elapsedMs,
+                        markers = markers,
+                    )
                     // Wrapping marker row (deep-sweep fix): a FlowRow, so
                     // a long marker list wraps onto more lines instead of
                     // scrolling sideways out of the card.
@@ -371,6 +392,7 @@ fun MeetingRecorderSheet(
                         tapeMarkerRowSlots(markers).forEach { slot ->
                             if (slot.isAddControl) {
                                 TapeMarkerAddPill(
+                                    enabled = canAddMarker,
                                     onAdd = {
                                         // Zero-lag pulse: fire the deck's
                                         // cue glow on this frame, then let
@@ -435,20 +457,25 @@ fun MeetingRecorderSheet(
  * TalkBack announces "Add marker", never a bare symbol.
  */
 @Composable
-private fun TapeMarkerAddPill(onAdd: () -> Unit) {
+private fun TapeMarkerAddPill(
+    enabled: Boolean,
+    onAdd: () -> Unit,
+) {
     val colors = EssenciaTheme.colors
     val haptics = rememberEssenciaHaptics()
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .heightIn(min = EssenciaSpacing.xxl)
+            .alpha(if (enabled) 1f else 0.38f)
             .clip(CircleShape)
             .semantics {
                 role = Role.Button
                 contentDescription = "Add marker"
             }
-            .essenciaPressScale(interaction, enabled = true)
+            .essenciaPressScale(interaction, enabled = enabled)
             .clickable(
+                enabled = enabled,
                 interactionSource = interaction,
                 onClick = {
                     haptics.perform(EssenciaHaptic.Tick)
