@@ -348,4 +348,79 @@ class CaptureInspectorTest {
         // With a model, the idle hint still owns the empty body.
         assertTrue(deriveTapeAskDisplayState(TapeAskUiState()).showEmptyHint)
     }
+
+    @Test
+    fun tapeAskHasChatTracksTurnsAnswerAndError() {
+        assertFalse(tapeAskHasChat(TapeAskUiState()))
+        assertTrue(tapeAskHasChat(TapeAskUiState(turns = listOf(AskTurn("Q", "A")))))
+        assertTrue(tapeAskHasChat(TapeAskUiState(answer = "A")))
+        assertTrue(tapeAskHasChat(TapeAskUiState(error = "boom")))
+        // Blank answer alone never reveals New.
+        assertFalse(tapeAskHasChat(TapeAskUiState(answer = "   ")))
+    }
+
+    @Test
+    fun tapeAskAnswerActionsHiddenOnNoModelEmptyHintAndGenerating() {
+        val idle = TapeAskUiState()
+        val idleDisplay = deriveTapeAskDisplayState(idle)
+        assertFalse(tapeAskAnswerActionsAllowed(idle, idleDisplay, hasModel = true))
+        assertFalse(tapeAskAnswerActionsAllowed(idle, idleDisplay, hasModel = false))
+
+        val noModel = TapeAskUiState(phase = TapeAskPhase.NoModel)
+        assertFalse(
+            tapeAskAnswerActionsAllowed(
+                noModel,
+                deriveTapeAskDisplayState(noModel, hasModel = true),
+                hasModel = true,
+            ),
+        )
+
+        val generating = TapeAskUiState(
+            phase = TapeAskPhase.Generating,
+            question = "Q",
+            answer = "partial",
+            turns = listOf(AskTurn("Old", "Old answer")),
+        )
+        val generatingDisplay = deriveTapeAskDisplayState(generating)
+        assertFalse(
+            tapeAskAnswerActionsAllowed(generating, generatingDisplay, hasModel = true),
+        )
+        assertNull(tapeAskLatestSettledAnswer(generating, generatingDisplay))
+    }
+
+    @Test
+    fun tapeAskLatestSettledAnswerUsesTurnsAndLiveStandaloneAnswer() {
+        val settled = TapeAskUiState(
+            phase = TapeAskPhase.Answered,
+            question = "Newest",
+            answer = "Newest answer",
+            turns = listOf(
+                AskTurn("Old", "Old answer"),
+                AskTurn("Newest", "Newest answer"),
+            ),
+        )
+        val settledDisplay = deriveTapeAskDisplayState(settled)
+        assertTrue(tapeAskAnswerActionsAllowed(settled, settledDisplay, hasModel = true))
+        assertEquals(
+            "Newest answer",
+            tapeAskLatestSettledAnswer(settled, settledDisplay),
+        )
+        val partialStop = TapeAskUiState(
+            phase = TapeAskPhase.Stopped,
+            question = "Q",
+            answer = "Partial answer",
+        )
+        val partialDisplay = deriveTapeAskDisplayState(partialStop)
+        assertEquals(
+            "Partial answer",
+            tapeAskLatestSettledAnswer(partialStop, partialDisplay),
+        )
+        val blank = TapeAskUiState(
+            phase = TapeAskPhase.Answered,
+            question = "Q",
+            answer = "   ",
+            turns = listOf(AskTurn("Q", "   ")),
+        )
+        assertNull(tapeAskLatestSettledAnswer(blank, deriveTapeAskDisplayState(blank)))
+    }
 }

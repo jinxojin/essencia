@@ -380,17 +380,33 @@ class VoiceMemoPlayerTest {
     }
 
     @Test
-    fun transportOffsetStaysCenteredUntilTimerOverflows() {
-        // Dead center while timer + gap clear: (300-100)/2 = 100 beats
-        // the clear-region offset (300-60-8-100) = 132.
-        assertEquals(100, computeTransportOffsetX(300, 100, 60, 8))
-        // A wide timer pulls the group left of dead center: the
-        // clear-region offset (300-120-8-100) = 72 wins.
-        assertEquals(72, computeTransportOffsetX(300, 100, 120, 8))
-        // Overflow: the clear-region offset goes negative -> clamp 0
-        // (shift left, never overlap the timer).
-        assertEquals(0, computeTransportOffsetX(200, 180, 60, 8))
-        // Degenerate zero-width row never goes negative.
-        assertEquals(0, computeTransportOffsetX(0, 0, 0, 0))
+    fun balancedTransportOffsetCentersUntilEdgeZonesOverflow() {
+        // Dead center while both zones + gap clear: (300-100)/2 = 100
+        // beats the right clamp (300-60-8-100) = 132 and the left clamp
+        // (40+8) = 48.
+        assertEquals(100, computeBalancedTransportOffsetX(300, 40, 100, 60, 8))
+        // A wide total zone pulls the group left: the right clamp
+        // (300-120-8-100) = 72 wins over dead center 100.
+        assertEquals(72, computeBalancedTransportOffsetX(300, 40, 100, 120, 8))
+        // A wide elapsed zone makes the clamp range empty (zones + gap
+        // exceed the row): keep the 0-floored dead center, never throw.
+        assertEquals(100, computeBalancedTransportOffsetX(300, 240, 100, 60, 8))
+        // Tight 360dp (1080px) hour-long roll-over: zones + transport
+        // exceed the row -> the clamp range is empty, so the group
+        // keeps the 0-floored dead center (never negative, never
+        // throws).
+        assertEquals(
+            240,
+            computeBalancedTransportOffsetX(1080, 200, 600, 400, 8),
+        )
+        // Zero overlap guarantee: dead center 390 stays inside the
+        // clear region [208, 572], so the transport never crosses
+        // either zone edge + gap.
+        assertEquals(
+            390,
+            computeBalancedTransportOffsetX(1080, 200, 300, 200, 8),
+        )
+        // Degenerate zero-width row stays 0.
+        assertEquals(0, computeBalancedTransportOffsetX(0, 0, 0, 0, 0))
     }
 }
