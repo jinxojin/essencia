@@ -152,6 +152,23 @@ read there, never restate from memory).
   the `+` control when that second is already marked. Every widget tint
   stays a `widget_*` color resource (ADR-0097). No new dependencies,
   crates, or migrations.
+- **2026-12-30**: Tape Prompt v3.3 frozen verbatim across both mobile
+  (`crates/essencia-inference/src/prompt.rs`) and desktop
+  (`src/integrations/ai/llm.rs`), keeping the positive five-example
+  `TAPE_CLASSIFY_PROMPT`, action-phrase meeting task rule without a
+  copyable example name, and lead-order `Return []` / `usually []` task
+  gates on lecture, interview, and general variants. Guard C
+  (`sanitize_tape_tasks`) gained matching title cleanup on mobile
+  (`meeting.rs`), desktop (`ai_meeting.rs`), and `scripts/tape-bench.py`:
+  scrubbing inline `[MM:SS]`/`[H:MM:SS]` timestamps and literal leading
+  `"Owner:"` / `"Owner -"` / `"Owner —"` prefixes (preserving named
+  owners), and dropping empty or placeholder task titles (`"None"`,
+  `"N/A"`, `"No action items"`, `"No tasks ..."`, etc.) before dedup and
+  capping. Earlier Wave A fixes keep `due_text` in multi-chunk Reduce
+  input, drop placeholder bullets, drop legacy `"meetings"` tags, merge
+  near-duplicate tasks while preserving `due_text`, and sentence-case
+  all-lowercase titles. **Converged:** zero new crates, deps,
+  migrations, or UniFFI exports.
 - **2026-12-29**: Tape Prompt v2 and deterministic guards A/B/C landed on
   both mobile (`crates/essencia-inference/src/{prompt.rs,meeting.rs,pipeline.rs}`)
   and desktop (`src/integrations/ai/llm.rs`, `src/services/{ai_meeting.rs,ai.rs}`).

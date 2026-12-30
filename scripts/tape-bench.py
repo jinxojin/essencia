@@ -949,6 +949,62 @@ def filter_due_text(raw: str | None) -> str | None:
     return trimmed
 
 
+PLACEHOLDER_TASK_TITLES = frozenset({
+    "none",
+    "n/a",
+    "na",
+    "null",
+    "nil",
+    "nothing",
+    "no task",
+    "no tasks",
+    "no action",
+    "no actions",
+    "no action items",
+    "no follow-up",
+    "no follow-ups",
+    "no assignments",
+    "no homework",
+    "none explicitly stated",
+    "none identified",
+    "none mentioned",
+})
+
+
+def _trim_task_title_start(text: str) -> str:
+    return text.lstrip(" \t\r\n-:—")
+
+
+def _trim_task_title_edges(text: str) -> str:
+    return text.strip(" \t\r\n-:—")
+
+
+def scrub_tape_task_title(raw: str) -> str:
+    no_stamps = strip_inline_timestamps(raw)
+    s = _trim_task_title_start(" ".join(no_stamps.split()))
+    while len(s) >= 5 and s[:5].lower() == "owner":
+        after = s[5:]
+        if after.startswith(":"):
+            s = _trim_task_title_start(after[1:])
+            continue
+        if after.startswith(" "):
+            after_ws = after.lstrip()
+            if after_ws and after_ws[0] in ":-—":
+                s = _trim_task_title_start(after_ws[1:])
+                continue
+        break
+    return _trim_task_title_edges(s)
+
+
+def is_placeholder_task_title(title: str) -> bool:
+    norm = title.strip().lower().rstrip(".!?").strip()
+    return (
+        not norm
+        or norm in PLACEHOLDER_TASK_TITLES
+        or norm.startswith(("no tasks ", "no action items ", "no follow-ups ", "none "))
+    )
+
+
 def sanitize_tape_tasks(
     tasks: list[dict[str, Any]],
     transcript: str,
@@ -965,8 +1021,8 @@ def sanitize_tape_tasks(
     seen_norm: list[str] = []
     seen_tokens: list[set[str]] = []
     for task in tasks:
-        title = str(task.get("title", "")).strip()
-        if not title:
+        title = scrub_tape_task_title(str(task.get("title", "")))
+        if is_placeholder_task_title(title):
             continue
         norm = normalize_for_dedup(title)
         if not norm:
@@ -1699,6 +1755,25 @@ def self_test() -> int:
     assert len(sanitized) == MAX_TAPE_TASKS
     assert [t["due_text"] for t in sanitized] == [
         None, None, None, None, "Friday", "2027-02-06", None, None
+    ]
+
+    # Placeholder drop + Owner:/timestamp scrub parity
+    scrubbed_tasks = sanitize_tape_tasks(
+        [
+            {"title": "None", "due_text": None},
+            {"title": "N/A", "due_text": None},
+            {"title": "No action items.", "due_text": None},
+            {"title": "No tasks were assigned.", "due_text": None},
+            {"title": "Owner: [00:15] - Confirm timeline", "due_text": None},
+            {"title": "Owner: [00:44]", "due_text": None},
+            {"title": "Maya: lower statement timeout", "due_text": "tomorrow"},
+        ],
+        "",
+        [],
+    )
+    assert [t["title"] for t in scrubbed_tasks] == [
+        "Confirm timeline",
+        "Maya: lower statement timeout",
     ]
 
     # Wave A assertions: due_text preserved in reduce input, placeholders dropped,
