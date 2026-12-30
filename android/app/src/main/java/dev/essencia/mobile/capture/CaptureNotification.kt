@@ -30,6 +30,11 @@ object CaptureNotification {
     private const val CHANNEL_ID = "capture_actions"
     private const val NOTIFICATION_ID = 4711
 
+    /** Open-app PendingIntent request code (2026-12-30 routing handout):
+     *  the capture notification keeps code 0; every other activity
+     *  deep-link owns a distinct code. */
+    internal const val OPEN_ACTIVITY_REQUEST_CODE = 0
+
     fun show(context: Context) {
         val manager =
             context.getSystemService(NotificationManager::class.java) ?: return
@@ -44,7 +49,7 @@ object CaptureNotification {
 
         val openApp = PendingIntent.getActivity(
             context,
-            0,
+            OPEN_ACTIVITY_REQUEST_CODE,
             Intent(context, EssenciaActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )

@@ -144,19 +144,21 @@ class EssenciaActivity : ComponentActivity() {
                 startPalette.toColorPalette().background.toArgb(),
             ),
         )
+        // Cold-launch capture payload (ADR-0108 phase 4): computed FIRST
+        // from the launch intent, before the extractors below strip their
+        // extras (extractMode consumes EXTRA_MODE once) and passed to the
+        // scaffold's onboarding gate — a cold EXTRA_MODE launch must still
+        // count as a payload, and the gate can never read the states
+        // afterwards.
+        val coldLaunchPayload = intent.action == Intent.ACTION_SEND ||
+            intent.action == Intent.ACTION_SEND_MULTIPLE ||
+            intent.action == Intent.ACTION_ASSIST ||
+            intent.hasExtra(EXTRA_MODE)
         sharedTextState.value = extractSharedText(intent)
         captureModeState.value = extractMode(intent)
         pendingImageUris.value = extractImageUris(intent)
         meetingAutostartState.value = extractMeetingAutostart(intent)
         meetingSeedWavState.value = extractMeetingSeedWavPath(intent)
-        // Cold-launch capture payload (ADR-0108 phase 4): computed once
-        // from the launch intent and passed to the scaffold's onboarding
-        // gate — the payload states above are consumed by the capture
-        // processor, so the gate can never read them afterwards.
-        val coldLaunchPayload = intent.action == Intent.ACTION_SEND ||
-            intent.action == Intent.ACTION_SEND_MULTIPLE ||
-            intent.action == Intent.ACTION_ASSIST ||
-            intent.hasExtra(EXTRA_MODE)
         if (dev.essencia.mobile.essentialkey.CaptureAccessibles
                 .notificationEnabled(this)
         ) {
@@ -344,9 +346,18 @@ class EssenciaActivity : ComponentActivity() {
      *  configured assistant action for a bare ACTION_ASSIST
      *  (ADR-0012/0038). Screenshot combos take the screenshot through
      *  the accessibility service, which re-opens this activity at the
-     *  input mode carrying the saved capture id. */
+     *  input mode carrying the saved capture id.
+     *
+     *  The extra is consumed once (2026-12-30 routing handout): reading
+     *  it also strips it from the live intent, so a configuration change
+     *  or a bare relaunch of the same deep-link never re-arms a mode the
+     *  scaffold already handled. onCreate computes its cold-launch
+     *  payload check BEFORE this runs. */
     private fun extractMode(intent: Intent?): String? {
-        intent?.getStringExtra(EXTRA_MODE)?.let { return it }
+        intent?.getStringExtra(EXTRA_MODE)?.let { mode ->
+            intent.removeExtra(EXTRA_MODE)
+            return mode
+        }
         if (intent?.action != Intent.ACTION_ASSIST) return null
         val service = dev.essencia.mobile.essentialkey.EssentialKeyService.instance
         return when (dev.essencia.mobile.essentialkey.CaptureAccessibles

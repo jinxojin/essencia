@@ -112,6 +112,27 @@ internal fun meetingNotificationSpec(
 }
 
 /**
+ * The recording notification's open-app deep-link shape (2026-12-30
+ * routing handout), split out so a pure JVM test pins it without an
+ * Intent: request code 4 stays disjoint from the other activity
+ * deep-links (capture 0, sync 1, reminders 2, local API 3, tape tile 5)
+ * because PendingIntent identity ignores extras, and the flags make the
+ * tap land on a fresh task instead of resuming a stale one.
+ */
+internal data class MeetingOpenActivitySpec(
+    val requestCode: Int,
+    val modeExtra: String,
+    val flags: Int,
+)
+
+/** The tape notification's open-app spec. Pure — unit-tested. */
+internal fun meetingOpenActivitySpec(): MeetingOpenActivitySpec = MeetingOpenActivitySpec(
+    requestCode = 4,
+    modeExtra = EssenciaActivity.EXTRA_MODE,
+    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP,
+)
+
+/**
  * Meeting recording foreground service (ADR-0111 Phase 1 Slice B): owns
  * the [StreamingWavWriter] session, the IMPORTANCE_LOW
  * "meeting_recording" notification (Pause/Resume, Add marker, Stop
@@ -564,11 +585,13 @@ class MeetingRecorderService : Service() {
     }
 
     private fun buildNotification(spec: MeetingNotificationSpec): Notification {
+        val open = meetingOpenActivitySpec()
         val openIntent = PendingIntent.getActivity(
             this,
-            0,
+            open.requestCode,
             Intent(this, EssenciaActivity::class.java)
-                .putExtra(EssenciaActivity.EXTRA_MODE, EssenciaActivity.MODE_MEETING),
+                .putExtra(open.modeExtra, EssenciaActivity.MODE_MEETING)
+                .addFlags(open.flags),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val toggleAction = if (spec.isPaused) ACTION_RESUME else ACTION_PAUSE

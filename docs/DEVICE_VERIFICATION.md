@@ -294,7 +294,7 @@ next `tools/list`.
 
 - [x] **Placement + live content**: both 2×2 widgets place from the
   picker (preview renders, not a placeholder); next-task shows the
-  live earliest pending due task (title ≤3 lines serif 17sp, mono due
+  live earliest pending due task (title ≤3 lines sans-serif-medium 17sp, mono due
   label bottom-left, red tint only when overdue) and refreshes on
   task reload / 30 min period.
 - [x] **Theme flip (resource theming)**: flipping device Light ↔ Dark

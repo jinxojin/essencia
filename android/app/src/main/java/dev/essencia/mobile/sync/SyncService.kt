@@ -15,6 +15,8 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.identity.loadIdentityOrNull
+import dev.essencia.mobile.theme.EssenciaIcons
+import dev.essencia.mobile.theme.UiIcon
 import java.io.File
 import java.util.Collections
 import java.util.concurrent.Executors
@@ -446,12 +448,14 @@ class SyncService : Service() {
     private fun buildNotification(text: String, ongoing: Boolean): android.app.Notification {
         val openIntent = PendingIntent.getActivity(
             this,
-            0,
+            OPEN_ACTIVITY_REQUEST_CODE,
             Intent(this, dev.essencia.mobile.EssenciaActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setSmallIcon(
+                EssenciaIcons.resource(EssenciaIcons.savedIconPack(this), UiIcon.Sync),
+            )
             .setContentTitle("Sync")
             .setContentText(text)
             .setOngoing(ongoing)
@@ -500,6 +504,10 @@ class SyncService : Service() {
 
         private const val CHANNEL_ID = "sync"
         private const val NOTIFICATION_ID = 41
+
+        /** Open-app PendingIntent request code (2026-12-30 routing
+         *  handout): disjoint from the other activity deep-links. */
+        internal const val OPEN_ACTIVITY_REQUEST_CODE = 1
         private const val BLOB_DIR_NAME = "blobs"
         private const val LOCK_TAG = "essencia-sync"
         private const val STATUS_POLL_MS = 500L

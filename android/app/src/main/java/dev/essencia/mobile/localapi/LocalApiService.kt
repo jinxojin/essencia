@@ -406,7 +406,7 @@ class LocalApiService : Service() {
         // a shared code let the last writer clobber this tap's mode.
         val openIntent = PendingIntent.getActivity(
             this,
-            3,
+            OPEN_ACTIVITY_REQUEST_CODE,
             Intent(this, dev.essencia.mobile.EssenciaActivity::class.java)
                 .putExtra(
                     dev.essencia.mobile.EssenciaActivity.EXTRA_MODE,
@@ -491,6 +491,11 @@ class LocalApiService : Service() {
 
     companion object {
         const val ACTION_STOP = "dev.essencia.mobile.localapi.STOP"
+
+        /** Open-app PendingIntent request code (2026-12-30 routing
+          *  handout): the Local API deep-link keeps code 3, disjoint from
+          *  capture 0, sync 1, reminders 2, tape 4, and the tape tile 5. */
+        internal const val OPEN_ACTIVITY_REQUEST_CODE = 3
 
         /** Icon-pack switch refresh (2026-12-24 audit): rebuild and
           *  re-post the ongoing notification with the new pack's glyph.

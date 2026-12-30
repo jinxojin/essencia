@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Next-task homescreen widget (ADR-0097, 2x2, 2026-12-29 dot-matrix
-     polish): palette card with a flush serif 17sp 3-line title and the
+<!-- Next-task homescreen widget (ADR-0097, 2x2, 2026-12-30 type polish):
+     palette card with a flush sans-serif-medium 17sp 3-line title and the
      succinct due readout as a Doto-Medium hero image (16sp) the provider
      renders and tints from @color/widget_due / @color/widget_due_error
      with setColorStateList("setImageTintList", …) — a color resource,
@@ -19,7 +19,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:ellipsize="end"
-        android:fontFamily="serif"
+        android:fontFamily="sans-serif-medium"
         android:lineSpacingMultiplier="1.15"
         android:maxLines="3"
         android:text="No upcoming tasks"

@@ -298,7 +298,16 @@ internal fun EssenciaScaffoldScreen(
         },
         // Meeting entry (ADR-0111 Phase 1 Slice B): the recording
         // notification's content intent reopens the scaffold sheet.
-        onMeetingRequest = { showMeetingSheet = true },
+        // Any overlay the user left open closes first (2026-12-30
+        // routing handout): pairing, trash, onboarding, and the
+        // inspector would otherwise stack on top of the sheet.
+        onMeetingRequest = {
+            showPairing = false
+            showTrash = false
+            showOnboarding = false
+            inspectorId = null
+            showMeetingSheet = true
+        },
         // Local API notification deep-link (2026-12-28 handout): the
         // ongoing LocalApiService notification opens Settings > Local
         // API (MCP & local HTTP) instead of the default tab.

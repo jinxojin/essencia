@@ -65,7 +65,7 @@ class MeetingTileService : TileService() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val pendingIntent = PendingIntent.getActivity(
                     this,
-                    0,
+                    OPEN_ACTIVITY_REQUEST_CODE,
                     intent,
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
@@ -80,5 +80,13 @@ class MeetingTileService : TileService() {
         } else {
             start()
         }
+    }
+
+    companion object {
+        /** Open-app PendingIntent request code (2026-12-30 routing
+         *  handout): the tape tile owns code 5, disjoint from every other
+         *  activity deep-link (capture 0, sync 1, reminders 2, local API
+         *  3, recording notification 4). */
+        internal const val OPEN_ACTIVITY_REQUEST_CODE = 5
     }
 }

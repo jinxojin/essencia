@@ -14,6 +14,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.EssenciaActivity
 import dev.essencia.mobile.identity.loadIdentityOrNull
+import dev.essencia.mobile.theme.EssenciaIcons
+import dev.essencia.mobile.theme.UiIcon
 import dev.essencia.mobile.trash.TRASH_LIST_LIMIT
 import java.io.File
 import java.time.LocalDateTime
@@ -107,6 +109,13 @@ object TaskReminderScheduler {
 
     private const val ACTION_FIRE = "dev.essencia.mobile.action.TASK_REMINDER"
     private const val REQUEST_CODE = 4702
+
+    /** Open-app PendingIntent request code (2026-12-30 routing handout):
+     *  disjoint from every other activity deep-link (capture 0, sync 1,
+     *  local API 3, tape 4, tape tile 5). PendingIntent identity ignores
+     *  extras, so a shared code let the last writer clobber this tap's
+     *  mode. */
+    internal const val OPEN_ACTIVITY_REQUEST_CODE = 2
     private const val CHANNEL_ID = "task_reminders"
     // Notification ids must stay disjoint from every other posted
     // notification: CaptureNotification pins 4711, and the old base
@@ -207,14 +216,16 @@ object TaskReminderScheduler {
         val label = taskDueLabel(task, now)
         val openIntent = PendingIntent.getActivity(
             context,
-            0,
+            OPEN_ACTIVITY_REQUEST_CODE,
             Intent(context, EssenciaActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setSmallIcon(
+                EssenciaIcons.resource(EssenciaIcons.savedIconPack(context), UiIcon.Calendar),
+            )
             .setContentTitle(task.title.ifBlank { "(untitled task)" })
             .setContentText(label)
             .setStyle(NotificationCompat.BigTextStyle().bigText(label))

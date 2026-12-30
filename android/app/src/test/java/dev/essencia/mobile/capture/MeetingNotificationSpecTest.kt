@@ -1,5 +1,10 @@
 package dev.essencia.mobile.capture
 
+import android.content.Intent
+import dev.essencia.mobile.EssenciaActivity
+import dev.essencia.mobile.home.TaskReminderScheduler
+import dev.essencia.mobile.localapi.LocalApiService
+import dev.essencia.mobile.sync.SyncService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -98,5 +103,36 @@ class MeetingNotificationSpecTest {
         assertEquals("Paused · 01:30 · 2 markers", spec.contentText)
         assertFalse(spec.usesChronometer)
         assertFalse(spec.showWhen)
+    }
+
+    @Test
+    fun tapeOpenSpecCarriesModeExtraAndFreshTaskFlags() {
+        // 2026-12-30 routing handout: the notification tap opens the
+        // meeting mode on a fresh/cleared task, and the request code is
+        // pinned so a future deep-link cannot collide with it.
+        val spec = meetingOpenActivitySpec()
+        assertEquals(4, spec.requestCode)
+        assertEquals(EssenciaActivity.EXTRA_MODE, spec.modeExtra)
+        assertEquals(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            spec.flags,
+        )
+    }
+
+    @Test
+    fun activityDeepLinkRequestCodesStayDisjoint() {
+        // PendingIntent identity ignores extras, so two deep-links sharing
+        // a request code let the last writer clobber the other's mode
+        // (the Local API field bug). Every surface owns one code.
+        val codes = listOf(
+            CaptureNotification.OPEN_ACTIVITY_REQUEST_CODE,
+            SyncService.OPEN_ACTIVITY_REQUEST_CODE,
+            TaskReminderScheduler.OPEN_ACTIVITY_REQUEST_CODE,
+            LocalApiService.OPEN_ACTIVITY_REQUEST_CODE,
+            meetingOpenActivitySpec().requestCode,
+            MeetingTileService.OPEN_ACTIVITY_REQUEST_CODE,
+        )
+        assertEquals(listOf(0, 1, 2, 3, 4, 5), codes)
+        assertEquals("request codes must be unique", codes.size, codes.toSet().size)
     }
 }
