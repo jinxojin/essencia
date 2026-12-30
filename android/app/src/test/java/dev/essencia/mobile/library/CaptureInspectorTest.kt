@@ -1,5 +1,6 @@
 package dev.essencia.mobile.library
 
+import dev.essencia.mobile.capture.formatMeetingTimestamp
 import dev.essencia.mobile.home.ProcessingStage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -184,5 +185,25 @@ class CaptureInspectorTest {
             "[00:12] Intro",
             inspectorUserNotes("[00:12] Intro", null, hasMarkers = false),
         )
+    }
+
+    @Test
+    fun displayMarkersCollapseDuplicateSameSecondTakes() {
+        // Legacy pre-patch bodies can carry twin `[MM:SS]` lines in one
+        // second: display collapses to a single pill per formatted
+        // timestamp (first wins) while distinct timestamps keep body
+        // order; the stored body itself is never touched.
+        val body = "[00:05] First take\n[00:05] Duplicate label\n" +
+            "[01:20] Second take\n[02:00] Third take\n[01:20] Late repeat"
+        val displayed = inspectorDisplayMarkers(body)
+        assertEquals(
+            listOf("00:05", "01:20", "02:00"),
+            displayed.map { formatMeetingTimestamp(it.timestampMs) },
+        )
+        assertEquals("First take", displayed.first().label)
+        assertEquals("Second take", displayed[1].label)
+        assertEquals("Third take", displayed[2].label)
+        // The saved body keeps every line (display dedup only).
+        assertEquals(5, body.lineSequence().count())
     }
 }

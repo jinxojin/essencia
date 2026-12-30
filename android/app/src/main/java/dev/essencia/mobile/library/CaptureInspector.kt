@@ -73,6 +73,7 @@ import dev.essencia.mobile.components.EssenciaMotion
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaTextField
+import dev.essencia.mobile.capture.MeetingMarker
 import dev.essencia.mobile.capture.bodyWithoutMarkerLines
 import dev.essencia.mobile.capture.formatMeetingTimestamp
 import dev.essencia.mobile.capture.parseTimestampMarkers
@@ -149,6 +150,17 @@ internal fun inspectorShowsMarkers(
         tags.any { it.equals("tape", ignoreCase = true) ||
             it.equals("meeting", ignoreCase = true) } &&
         parseTimestampMarkers(body).isNotEmpty()
+
+/**
+ * Display-only marker list (2026-12-30 handout): legacy pre-patch tapes
+ * can carry twin `[MM:SS]` lines in the same formatted second — the
+ * inspector shows one pill per timestamp (first wins) so the pair never
+ * renders as twins, while the saved body keeps every line untouched
+ * (ADR-0111 invariant 1). Mirrors the duplicate-second guard both repos
+ * apply at record time. Pure — JVM-tested.
+ */
+internal fun inspectorDisplayMarkers(body: String): List<MeetingMarker> =
+    parseTimestampMarkers(body).distinctBy { formatMeetingTimestamp(it.timestampMs) }
 
 /**
  * Stage line for the inspector (ADR-0111 Phase 1, Tape Mode slice 1
@@ -401,7 +413,7 @@ fun CaptureInspectorSheet(
     // stale marker list behind.
     val meetingMarkers = remember(note.id, note.body, note.tags, audioFile) {
         if (inspectorShowsMarkers(note.tags, note.body, audioFile != null)) {
-            parseTimestampMarkers(note.body)
+            inspectorDisplayMarkers(note.body)
         } else {
             emptyList()
         }
