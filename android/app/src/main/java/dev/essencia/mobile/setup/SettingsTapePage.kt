@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +45,7 @@ import dev.essencia.mobile.components.ADW_ROW_PAD_H
 import dev.essencia.mobile.components.ADW_ROW_PAD_V
 import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AdwPreferencesGroup
+import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AdwSwitchRow
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
@@ -52,7 +54,6 @@ import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaTextField
-import dev.essencia.mobile.models.ModelCatalog
 import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.models.TapeKindPreference
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -70,14 +71,13 @@ import uniffi.essencia_core.EnrollmentCandidateFfi
 import uniffi.essencia_core.SpeakerProfileFfi
 
 /**
- * Tape settings (ADR-0112 Slices 1–3): ships only real, wired controls.
- * 1. Speaker separation: `Identify speakers` switch + ~32 MB model pack
- *    download / progress / cancel / confirmation-gated delete.
- * 2. Processing: `Default tape type` override (non-Auto skips classification).
- * 3. Your voice: enroll from recent voice notes (medoid consensus) or a
- *    10-second live sample, with honest counts and confirmation-gated forget.
- * 4. Saved voices: live view of `speaker_profiles` with Rename and
- *    confirmation-gated Forget.
+ * Tape settings (ADR-0112 Slices 1–3, cleaned up Pass 1.7): ships only real,
+ * wired controls. Speaker-model download/import lives in Settings > Local
+ * Models; this page keeps the four crisp groups:
+ * 1. Speaker separation: `Identify speakers` switch + Local Models prompt.
+ * 2. Default tape type: `TapeKindPreference` pills directly in the group.
+ * 3. Your voice: stacked enrollment actions + honest counts.
+ * 4. Saved voices: live view of `speaker_profiles` with Rename and Forget.
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -86,6 +86,7 @@ internal fun SettingsTapePage(
     modelsController: ModelsController,
     tapeKindDefault: TapeKindPreference,
     onTapeKindDefaultChange: (TapeKindPreference) -> Unit,
+    onOpenLocalModels: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -97,7 +98,6 @@ internal fun SettingsTapePage(
     var renameDraft by remember { mutableStateOf("") }
     var renameError by remember { mutableStateOf<String?>(null) }
     var forgetTarget by remember { mutableStateOf<SpeakerProfileFfi?>(null) }
-    var confirmDeleteModels by remember { mutableStateOf(false) }
     // "Your voice" enrollment (ADR-0112 Slice 3): honest counts only — the
     // status line reports exactly what the consensus enrolled and skipped.
     val selfProfile = profiles.firstOrNull { it.isSelf }
@@ -113,16 +113,15 @@ internal fun SettingsTapePage(
 
     fun enrollFromVoiceNotes() {
         val currentCore = core ?: return
-        val embModel = File(
-            context.filesDir,
-            "models/" + ModelCatalog.DIARIZATION_EMBEDDING_MODEL.fileName,
-        )
-        if (!embModel.isFile) return
         enrollBusy = true
         enrollStatus = null
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
+                    val embModel = modelsController.resolveSpeakerModelPaths()
+                        ?.embeddingPath
+                        ?.let(::File)
+                        ?: return@runCatching EnrollOutcome.NO_MODELS
                     val notes = currentCore.listCaptures(500u).filter { cap ->
                         cap.kind == "voice" &&
                             !cap.audioPath.isNullOrBlank() &&
@@ -174,6 +173,7 @@ internal fun SettingsTapePage(
             enrollBusy = false
             enrollStatus = when (val result = outcome.getOrNull()) {
                 null, EnrollOutcome.UNREADABLE -> "Could not read the voice notes. Try again."
+                EnrollOutcome.NO_MODELS -> "Install speaker models in Local Models."
                 EnrollOutcome.NO_NOTES ->
                     "No voice notes of 5 seconds or more yet. Record a sample instead."
                 EnrollOutcome.DISAGREE -> "The samples disagree. Record a new sample."
@@ -192,16 +192,16 @@ internal fun SettingsTapePage(
 
     fun enrollSample(file: File) {
         val currentCore = core ?: return
-        val embModel = File(
-            context.filesDir,
-            "models/" + ModelCatalog.DIARIZATION_EMBEDDING_MODEL.fileName,
-        )
         recordSample = false
         enrollBusy = true
         enrollStatus = null
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
+                    val embModel = modelsController.resolveSpeakerModelPaths()
+                        ?.embeddingPath
+                        ?.let(::File)
+                        ?: throw IllegalStateException("Speaker embedding model missing")
                     val vector = SherpaOnnxSpeakerDiarizer().extractVoiceEmbedding(
                         embModel.absolutePath,
                         file.absolutePath,
@@ -227,157 +227,44 @@ internal fun SettingsTapePage(
         }
     }
 
-    val otherDownloadActive = modelsState.downloadingId != null ||
-        modelsState.litertDownloading ||
-        modelsState.embeddingDownloading
-
     Column {
         AdwPreferencesGroup(title = "Speaker separation") {
             AdwSwitchRow(
                 title = "Identify speakers",
-                subtitle = "Separates voices into speakers locally on-device (~32 MB models).",
+                subtitle = null,
                 checked = modelsState.tapeDiarizationEnabled,
                 onCheckedChange = { enabled ->
                     modelsController.setTapeDiarizationEnabled(enabled)
                 },
             )
-            EssenciaDivider()
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = ADW_ROW_PAD_H, vertical = ADW_ROW_PAD_V),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Speaker models",
-                            color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.body,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                        Text(
-                            text = "pyannote-segmentation-3.0 + WeSpeaker ResNet34-LM (~32 MB)",
-                            color = colors.textSecondary,
-                            fontSize = EssenciaTypeSizes.small,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                    when {
-                        modelsState.diarizationDownloading -> {
-                            AdwButton(
-                                label = "Cancel",
-                                variant = EssenciaButtonVariant.Ghost,
-                                onClick = { modelsController.cancelDownloads() },
-                            )
-                        }
-                        modelsState.diarizationInstalled -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(colors.surfaceRaised)
-                                        .border(1.dp, colors.dividerSubtle, CircleShape)
-                                        .padding(
-                                            horizontal = EssenciaSpacing.sm,
-                                            vertical = EssenciaSpacing.xs,
-                                        ),
-                                ) {
-                                    Text(
-                                        text = "Installed",
-                                        color = colors.textSecondary,
-                                        fontSize = EssenciaTypeSizes.caption,
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
-                                AdwButton(
-                                    label = "Delete",
-                                    variant = EssenciaButtonVariant.Ghost,
-                                    onClick = { confirmDeleteModels = true },
-                                )
-                            }
-                        }
-                        else -> {
-                            AdwButton(
-                                label = "Download",
-                                variant = EssenciaButtonVariant.Secondary,
-                                enabled = !otherDownloadActive,
-                                onClick = {
-                                    modelsController.downloadDiarizationModels(
-                                        enableOnSuccess = false,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-                if (modelsState.diarizationDownloading) {
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    val pct = (modelsState.diarizationProgress.coerceIn(0f, 1f) * 100f)
-                        .roundToInt()
+            if (!modelsState.diarizationInstalled) {
+                EssenciaDivider()
+                AdwRowContainer {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(EssenciaSpacing.sm)
-                                .clip(CircleShape)
-                                .background(colors.surfaceRaised)
-                                .border(1.dp, colors.dividerSubtle, CircleShape),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(
-                                        modelsState.diarizationProgress.coerceIn(0.02f, 1f),
-                                    )
-                                    .height(EssenciaSpacing.sm)
-                                    .clip(CircleShape)
-                                    .background(colors.essentialYellow),
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
                         Text(
-                            text = "$pct%",
+                            text = "Speaker models required",
                             color = colors.textSecondary,
-                            fontSize = EssenciaTypeSizes.caption,
-                            fontFamily = FontFamily.Monospace,
+                            fontSize = EssenciaTypeSizes.small,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                        AdwButton(
+                            label = "Local Models",
+                            variant = EssenciaButtonVariant.Ghost,
+                            onClick = onOpenLocalModels,
                         )
                     }
-                }
-                modelsState.diarizationError?.let { errorText ->
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    EssenciaBanner(
-                        message = errorText,
-                        tone = EssenciaBannerTone.Error,
-                    )
                 }
             }
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
-        AdwPreferencesGroup(title = "Processing") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = ADW_ROW_PAD_H, vertical = ADW_ROW_PAD_V),
-            ) {
-                Text(
-                    text = "Default tape type",
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.body,
-                    fontWeight = FontWeight.Medium,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                Text(
-                    text = "Auto detects meetings, lectures, and interviews. Choose a fixed type to skip classification.",
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+        AdwPreferencesGroup(title = "Default tape type") {
+            AdwRowContainer {
                 CompositionLocalProvider(
                     LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
                 ) {
@@ -405,12 +292,6 @@ internal fun SettingsTapePage(
                     .fillMaxWidth()
                     .padding(horizontal = ADW_ROW_PAD_H, vertical = ADW_ROW_PAD_V),
             ) {
-                Text(
-                    text = "Teach Essencia your voice from recent voice notes, or capture a 10-second sample.",
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 when {
                     enrollBusy -> {
                         Text(
@@ -424,31 +305,18 @@ internal fun SettingsTapePage(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(colors.surfaceRaised)
-                                    .border(1.dp, colors.dividerSubtle, CircleShape)
-                                    .padding(
-                                        horizontal = EssenciaSpacing.sm,
-                                        vertical = EssenciaSpacing.xs,
-                                    ),
-                            ) {
-                                Text(
-                                    text = "Enrolled",
-                                    color = colors.textSecondary,
-                                    fontSize = EssenciaTypeSizes.caption,
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
                             Text(
-                                text = "${selfProfile.sampleCount} " +
+                                text = "Enrolled · ${selfProfile.sampleCount} " +
                                     if (selfProfile.sampleCount == 1u) "sample" else "samples",
                                 color = colors.textSecondary,
                                 fontSize = EssenciaTypeSizes.caption,
                                 fontFamily = FontFamily.Monospace,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
-                            Spacer(modifier = Modifier.weight(1f))
+                            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
                             AdwButton(
                                 label = "Forget",
                                 variant = EssenciaButtonVariant.Ghost,
@@ -457,47 +325,79 @@ internal fun SettingsTapePage(
                         }
                         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                         if (modelsState.diarizationInstalled) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm)) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                            ) {
                                 AdwButton(
-                                    label = "Re-enroll",
+                                    label = "Re-enroll from voice notes",
                                     variant = EssenciaButtonVariant.Secondary,
+                                    modifier = Modifier.fillMaxWidth(),
                                     onClick = { enrollFromVoiceNotes() },
                                 )
                                 AdwButton(
-                                    label = "Capture again",
+                                    label = "Record 10s sample again", // ste100-ignore: imperative verb for a voice sample
                                     variant = EssenciaButtonVariant.Ghost,
+                                    modifier = Modifier.fillMaxWidth(),
                                     onClick = { recordSample = true },
                                 )
                             }
                         } else {
-                            Text(
-                                text = "Install the speaker models above to re-enroll.",
-                                color = colors.textSecondary,
-                                fontSize = EssenciaTypeSizes.small,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Install speaker models in Local Models.",
+                                    color = colors.textSecondary,
+                                    fontSize = EssenciaTypeSizes.small,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                                AdwButton(
+                                    label = "Local Models",
+                                    variant = EssenciaButtonVariant.Ghost,
+                                    onClick = onOpenLocalModels,
+                                )
+                            }
                         }
                     }
                     !modelsState.diarizationInstalled -> {
-                        Text(
-                            text = "Install the speaker models above, then enroll your voice.",
-                            color = colors.textSecondary,
-                            fontSize = EssenciaTypeSizes.small,
-                        )
-                    }
-                    else -> {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            AdwButton(
-                                label = "Enroll from voice notes",
-                                variant = EssenciaButtonVariant.Secondary,
-                                onClick = { enrollFromVoiceNotes() },
+                            Text(
+                                text = "Install speaker models in Local Models.",
+                                color = colors.textSecondary,
+                                fontSize = EssenciaTypeSizes.small,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
                             Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
                             AdwButton(
-                                label = "Capture 10 seconds",
+                                label = "Local Models",
                                 variant = EssenciaButtonVariant.Ghost,
+                                onClick = onOpenLocalModels,
+                            )
+                        }
+                    }
+                    else -> {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                        ) {
+                            AdwButton(
+                                label = "Enroll from voice notes",
+                                variant = EssenciaButtonVariant.Secondary,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { enrollFromVoiceNotes() },
+                            )
+                            AdwButton(
+                                label = "Record 10s voice sample", // ste100-ignore: imperative verb for a voice sample
+                                variant = EssenciaButtonVariant.Ghost,
+                                modifier = Modifier.fillMaxWidth(),
                                 onClick = { recordSample = true },
                             )
                         }
@@ -517,7 +417,7 @@ internal fun SettingsTapePage(
         AdwPreferencesGroup(title = "Saved voices") {
             if (profiles.isEmpty()) {
                 Text(
-                    text = "No saved voices yet. Named speakers from your tapes appear here.",
+                    text = "No saved voices yet.",
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.small,
                     modifier = Modifier
@@ -585,48 +485,6 @@ internal fun SettingsTapePage(
                             onClick = { forgetTarget = profile },
                         )
                     }
-                }
-            }
-        }
-    }
-
-    if (confirmDeleteModels) {
-        EssenciaModalSheet(onDismiss = { confirmDeleteModels = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = EssenciaSpacing.md, vertical = EssenciaSpacing.md),
-            ) {
-                Text(
-                    text = "Delete speaker models?",
-                    color = colors.textDisplay,
-                    fontSize = EssenciaTypeSizes.md,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                Text(
-                    text = "Essencia deletes the downloaded speaker models (~32 MB) and turns off Identify speakers. You can download them again later.",
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.body,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md, Alignment.End),
-                ) {
-                    AdwButton(
-                        label = "Close",
-                        variant = EssenciaButtonVariant.Ghost,
-                        onClick = { confirmDeleteModels = false },
-                    )
-                    AdwButton(
-                        label = "Delete",
-                        variant = EssenciaButtonVariant.Destructive,
-                        onClick = {
-                            confirmDeleteModels = false
-                            modelsController.deleteDiarizationModels()
-                        },
-                    )
                 }
             }
         }
@@ -857,14 +715,14 @@ private fun RecordVoiceSampleSheet(
                 .padding(horizontal = EssenciaSpacing.md, vertical = EssenciaSpacing.md),
         ) {
             Text(
-                text = "Capture 10 seconds",
+                text = "Record 10s sample", // ste100-ignore: imperative verb for a voice sample
                 color = colors.textDisplay,
                 fontSize = EssenciaTypeSizes.md,
                 fontWeight = FontWeight.SemiBold,
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             Text(
-                text = "Read any sentence for 10 seconds. Essencia needs at least 6 seconds of speech.",
+                text = "Read any sentence for 10 seconds (minimum 6 seconds).",
                 color = colors.textSecondary,
                 fontSize = EssenciaTypeSizes.body,
             )
@@ -942,12 +800,13 @@ private data class EnrollOutcome(
     val total: Int = 0,
     val skipped: Int = 0,
 ) {
-    enum class Kind { NO_NOTES, DISAGREE, UNREADABLE, OK }
+    enum class Kind { NO_NOTES, DISAGREE, UNREADABLE, NO_MODELS, OK }
 
     companion object {
         val NO_NOTES = EnrollOutcome(Kind.NO_NOTES)
         val DISAGREE = EnrollOutcome(Kind.DISAGREE)
         val UNREADABLE = EnrollOutcome(Kind.UNREADABLE)
+        val NO_MODELS = EnrollOutcome(Kind.NO_MODELS)
     }
 }
 

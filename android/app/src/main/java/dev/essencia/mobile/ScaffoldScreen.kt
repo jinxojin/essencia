@@ -1316,10 +1316,6 @@ internal fun EssenciaScaffoldScreen(
                 // shared sherpa extractor for "Remember this voice".
                 tapeSpeakerCore = handle,
                 tapeSpeakerDiarizer = remember { SherpaOnnxSpeakerDiarizer() },
-                tapeEmbeddingModelFile = File(
-                    context.filesDir,
-                    "models/" + ModelCatalog.DIARIZATION_EMBEDDING_MODEL.fileName,
-                ),
                 onTapeTranscriptUpdated = { updated ->
                     inspectorState.onTranscriptUpdated(inspectorNote.id, updated)
                 },

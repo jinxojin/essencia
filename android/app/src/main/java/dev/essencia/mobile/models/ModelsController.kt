@@ -195,12 +195,23 @@ data class ModelsUiState(
     val embeddingProgress: Float = 0f,
     val embeddingIndexedCount: Long? = null,
     val embeddingTotalCount: Long? = null,
-    /** Standalone opt-in speaker diarization models (ADR-0112). */
+    /** Standalone opt-in speaker diarization models (ADR-0112) — now
+     *  resolved through the shared built-in/custom ONNX helper (Pass 1.7). */
     val diarizationInstalled: Boolean = false,
     val diarizationDownloading: Boolean = false,
     val diarizationProgress: Float = 0f,
     val diarizationError: String? = null,
     val tapeDiarizationEnabled: Boolean = false,
+    /** Active speaker-model source (`BuiltIn` or `Custom` ONNX). */
+    val speakerModelMode: SpeakerModelMode = SpeakerModelMode.BuiltIn,
+    /** Persisted metadata for imported custom speaker ONNX slots. */
+    val customSpeakerSegmentation: CustomSpeakerModel? = null,
+    val customSpeakerEmbedding: CustomSpeakerModel? = null,
+    val customSpeakerSegmentationPresent: Boolean = false,
+    val customSpeakerEmbeddingPresent: Boolean = false,
+    /** Built-in catalog speaker files present at pinned sizes (distinct
+     *  from [diarizationInstalled], which can be true via custom files). */
+    val builtinSpeakerModelsInstalled: Boolean = false,
     /** Open two-part GGUF companion prompt (2026-12-23): the page
      *  renders it as the pairing sheet; null when none is open. */
     val pendingGgufPairPrompt: PendingGgufPairPrompt? = null,
@@ -220,6 +231,11 @@ data class ModelsUiState(
       *  computed on the IO dispatcher like [modelDirUsageLabel]. */
     val detailsStatusLabel: String = "Advanced",
 ) {
+    /** Shared Pass 1.7 readiness alias — same single source of truth as
+     *  [diarizationInstalled]. */
+    val speakerModelsReady: Boolean
+        get() = diarizationInstalled
+
     /** Live download readout for a single progress chrome: the built-in
      *  LiteRT bundle download wins when multiple channels are somehow
      *  live, then the embedding model, else the queued model download. Null when nothing downloads.
@@ -314,6 +330,13 @@ class ModelsController(
             },
             activeEmbeddingRef = registry.activeEmbeddingRef
                 ?: ModelCatalog.EMBEDDING_MODEL.id,
+            // Disk-backed speaker state lands through refreshInstalledModels()
+            // on the IO dispatcher; construction stays free of file I/O.
+            speakerModelMode = registry.speakerModelMode,
+            customSpeakerSegmentation =
+                registry.customSpeakerModel(SpeakerModelSlot.Segmentation),
+            customSpeakerEmbedding =
+                registry.customSpeakerModel(SpeakerModelSlot.Embedding),
             tapeDiarizationEnabled = EngineConfigStore.loadTapeDiarizationEnabled(appContext),
         ),
     )
@@ -400,19 +423,18 @@ class ModelsController(
                 CustomEndpointStore.load(appContext) to CustomEndpointStore.hasApiKey(appContext)
             }
             val diarization = withContext(ioDispatcher) {
-                val installed = ModelCatalog.DIARIZATION_MODELS.all {
-                    ModelsDiskProbe.isInstalled(it, modelsDir)
-                }
+                val speaker = registry.speakerModelSnapshot()
+                val installed = speaker.resolved != null
                 val persistedEnabled = EngineConfigStore.loadTapeDiarizationEnabled(appContext)
-                // Honesty rule (ADR-0112): missing models always turn
-                // Identify speakers OFF.
+                // Honesty rule (ADR-0112 + Pass 1.7): missing resolved
+                // models always turn Identify speakers OFF.
                 val effectiveEnabled = if (!installed && persistedEnabled) {
                     EngineConfigStore.saveTapeDiarizationEnabled(appContext, false)
                     false
                 } else {
                     persistedEnabled
                 }
-                installed to effectiveEnabled
+                speaker to effectiveEnabled
             }
             val activeKey = currentTextModelKey()
             val textReady = if (activeKey == "endpoint") {
@@ -436,7 +458,15 @@ class ModelsController(
                     embeddingInstalled = embedding.first.third,
                     embeddingIndexedCount = embedding.second?.indexedCount,
                     embeddingTotalCount = embedding.second?.totalActiveCount,
-                    diarizationInstalled = diarization.first,
+                    diarizationInstalled = diarization.first.resolved != null,
+                    speakerModelMode = diarization.first.mode,
+                    customSpeakerSegmentation = diarization.first.customSegmentation,
+                    customSpeakerEmbedding = diarization.first.customEmbedding,
+                    customSpeakerSegmentationPresent =
+                        diarization.first.customSegmentationPresent,
+                    customSpeakerEmbeddingPresent =
+                        diarization.first.customEmbeddingPresent,
+                    builtinSpeakerModelsInstalled = diarization.first.builtinInstalled,
                     tapeDiarizationEnabled = diarization.second,
                     activeSpeechRef = litert.third,
                     activeSpeechModelName = litert.third?.let {
@@ -1096,6 +1126,112 @@ class ModelsController(
         }
     }
 
+    // -- Speaker models: unified built-in + custom ONNX (Pass 1.7) ---------
+
+    /** Single shared path-resolution entry point for all diarization
+     *  consumers (Tape pass, enrollment, inspector Save voice). */
+    fun resolveSpeakerModelPaths(): SpeakerModelPaths? =
+        registry.resolveSpeakerModelPaths()
+
+    /** Select Built-in vs Custom ONNX speaker models. */
+    fun useSpeakerModelMode(mode: SpeakerModelMode) {
+        scope.launch {
+            withContext(ioDispatcher) { registry.speakerModelMode = mode }
+            _state.update { it.copy(diarizationError = null) }
+            refreshInstalledModels()
+        }
+    }
+
+    /** Import one custom speaker `.onnx` model via SAF into app-private
+     *  `models/speaker-custom/`. Non-`.onnx` or empty picks are rejected
+     *  with an honest in-sheet banner error. */
+    fun importSpeakerModel(uri: Uri, slot: SpeakerModelSlot) {
+        scope.launch {
+            var target: File? = null
+            try {
+                val imported = withContext(ioDispatcher) {
+                    val displayName = openableDisplayName(appContext, uri)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "model.onnx"
+                    val declaredSize = openableSizeBytes(appContext, uri)
+                    ModelImport.validateSpeakerModelFile(displayName, declaredSize)
+                        ?.let { throw IllegalArgumentException(it) }
+                    val dir = registry.speakerCustomDir().apply { mkdirs() }
+                    val availableBytes = ModelsDiskProbe.availableStorageBytes(dir)
+                    if (!hasEnoughFreeSpace(declaredSize, availableBytes)) {
+                        throw ModelDownloadException(
+                            "Import failed. Free up space, then pick the file again.",
+                        )
+                    }
+                    val dest = registry.uniqueSpeakerImportFile(displayName)
+                    target = dest
+                    val input = appContext.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("could not open selected file")
+                    input.use { stream ->
+                        dest.outputStream().use { out -> stream.copyTo(out) }
+                    }
+                    if (!dest.isFile || dest.length() <= 0L) {
+                        throw IllegalArgumentException(
+                            ModelImport.SPEAKER_ONNX_INVALID_MESSAGE,
+                        )
+                    }
+                    CustomSpeakerModel(
+                        originalFileName = displayName,
+                        storedFileName = dest.name,
+                        sizeBytes = dest.length(),
+                    )
+                }
+                withContext(ioDispatcher) {
+                    registry.saveCustomSpeakerModel(slot, imported)
+                    registry.speakerModelMode = SpeakerModelMode.Custom
+                }
+                _state.update {
+                    it.copy(diarizationError = null, speakerModelMode = SpeakerModelMode.Custom)
+                }
+                setMessage("Imported ${imported.originalFileName}.")
+                refreshInstalledModels()
+            } catch (e: CancellationException) {
+                withContext(NonCancellable + ioDispatcher) { target?.delete() }
+                throw e
+            } catch (e: Exception) {
+                withContext(NonCancellable + ioDispatcher) { target?.delete() }
+                val reason = e.message ?: ModelImport.SPEAKER_ONNX_INVALID_MESSAGE
+                _state.update { it.copy(diarizationError = reason) }
+                setMessage(reason, isError = true)
+            }
+        }
+    }
+
+    /** Remove one imported custom speaker ONNX slot. Files are deleted
+     *  from app-private storage; when no custom slots remain the active
+     *  mode returns to `BuiltIn` so the status copy stays honest. */
+    fun removeSpeakerModel(slot: SpeakerModelSlot) {
+        scope.launch {
+            withContext(ioDispatcher) {
+                registry.customSpeakerModel(slot)?.let { model ->
+                    val stored = model.storedFileName
+                    if (stored.isNotEmpty() && stored == File(stored).name) {
+                        File(registry.speakerCustomDir(), stored).delete()
+                    }
+                }
+                registry.clearCustomSpeakerModel(slot)
+                if (registry.customSpeakerModel(SpeakerModelSlot.Segmentation) == null &&
+                    registry.customSpeakerModel(SpeakerModelSlot.Embedding) == null
+                ) {
+                    registry.speakerModelMode = SpeakerModelMode.BuiltIn
+                }
+            }
+            _state.update {
+                it.copy(
+                    diarizationError = null,
+                    speakerModelMode = registry.speakerModelMode,
+                )
+            }
+            setMessage("Removed custom speaker model.")
+            refreshInstalledModels()
+        }
+    }
+
     /** Toggle `Identify speakers` (ADR-0112): enabling without installed
      *  models downloads the verified ~32 MB pack and enables ON only after
      *  SHA-256 verification succeeds. */
@@ -1219,14 +1355,22 @@ class ModelsController(
      *  `Identify speakers` OFF (Honesty Rule, ADR-0112). */
     fun deleteDiarizationModels() {
         scope.launch {
-            withContext(ioDispatcher) {
+            val stillReady = withContext(ioDispatcher) {
                 registry.deleteDiarizationModels()
-                EngineConfigStore.saveTapeDiarizationEnabled(appContext, false)
+                val ready = registry.resolveSpeakerModelPaths() != null
+                if (!ready) {
+                    EngineConfigStore.saveTapeDiarizationEnabled(appContext, false)
+                }
+                ready
             }
             _state.update {
                 it.copy(
-                    diarizationInstalled = false,
-                    tapeDiarizationEnabled = false,
+                    diarizationInstalled = stillReady,
+                    tapeDiarizationEnabled = if (stillReady) {
+                        it.tapeDiarizationEnabled
+                    } else {
+                        false
+                    },
                     diarizationError = null,
                 )
             }

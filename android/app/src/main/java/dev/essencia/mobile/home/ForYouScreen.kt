@@ -65,6 +65,8 @@ import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCollapsingSection
 import dev.essencia.mobile.components.EssenciaHaptic
 import dev.essencia.mobile.components.EssenciaMotion
+import dev.essencia.mobile.components.horizontalBleed
+import dev.essencia.mobile.components.horizontalScrollEdgeFade
 import dev.essencia.mobile.components.essenciaPressScale
 import dev.essencia.mobile.components.rememberEssenciaHaptics
 import dev.essencia.mobile.components.rememberScrollCollapseState
@@ -157,6 +159,8 @@ fun ForYouScreen(
         }
     }
     val listState = rememberLazyListState()
+    // Draw-phase edge fade state for the filter rail (Pass 1.7).
+    val filterScrollState = rememberScrollState()
     // FloatState read only in layout/draw (2026-12-23 smoothness
     // handout): collapsing pills trigger zero recompositions.
     val pillsCollapse = rememberScrollCollapseState(
@@ -172,7 +176,12 @@ fun ForYouScreen(
             // superscript on the labels; tapping the selected pill
             // again clears back to the full home.
             Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalBleed(EssenciaSpacing.md)
+                    .horizontalScrollEdgeFade(filterScrollState)
+                    .horizontalScroll(filterScrollState)
+                    .padding(horizontal = EssenciaSpacing.md),
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(
                     EssenciaSpacing.sm,
                 ),

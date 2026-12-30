@@ -274,13 +274,24 @@ class SherpaOnnxSpeakerDiarizer : TapeSpeakerDiarizer {
             stream.inputFinished()
             if (!extractor.isReady(stream)) return null
             val raw = extractor.compute(stream)
-            if (raw.size != DIARIZATION_EMBEDDING_DIM) return null
+            speakerEmbeddingDimensionError(raw.size)?.let { error ->
+                throw IllegalStateException(error)
+            }
             l2Normalize(raw)
         } finally {
             stream.release()
         }
     }
 }
+
+/** Honest dimension guard for custom speaker embedding ONNX outputs:
+ *  core `speaker_profiles` expects 256 little-endian f32 values (1024 B). */
+internal fun speakerEmbeddingDimensionError(actual: Int): String? =
+    if (actual == DIARIZATION_EMBEDDING_DIM) {
+        null
+    } else {
+        "Custom speaker embedding model must output 256-dim vectors (got $actual)."
+    }
 
 /** Pure L2 normalization helper matching `essencia_core::diarization::l2_normalize`. */
 internal fun l2Normalize(vec: FloatArray): FloatArray? {

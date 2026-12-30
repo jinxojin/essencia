@@ -102,12 +102,140 @@ class ModelRegistry(context: Context) {
     fun diarizationEmbeddingFile(): java.io.File =
         java.io.File(modelsDir(), ModelCatalog.DIARIZATION_EMBEDDING_MODEL.fileName)
 
-    fun diarizationModelsInstalled(): Boolean =
+    fun speakerCustomDir(): java.io.File = java.io.File(modelsDir(), "speaker-custom")
+
+    /** Built-in speaker catalog files at their exact pinned sizes. */
+    fun builtinSpeakerModelsInstalled(): Boolean =
         ModelCatalog.DIARIZATION_MODELS.all { model ->
-            val file = java.io.File(modelsDir(), model.fileName)
-            file.isFile && file.length() == model.sizeBytes
+            ModelsDiskProbe.isInstalled(model, modelsDir())
         }
 
+    /** Legacy built-in-only check kept for existing callers/tests. */
+    fun diarizationModelsInstalled(): Boolean = builtinSpeakerModelsInstalled()
+
+    /** Active speaker model source (`BuiltIn` default, `Custom` when the
+     *  user imported or selected custom ONNX slots). */
+    var speakerModelMode: SpeakerModelMode
+        get() = SpeakerModelMode.fromStorageKey(prefs.getString(KEY_SPEAKER_MODE, null))
+        set(value) {
+            prefs.edit().putString(KEY_SPEAKER_MODE, value.storageKey).commit()
+        }
+
+    fun customSpeakerModel(slot: SpeakerModelSlot): CustomSpeakerModel? {
+        val prefix = speakerCustomPrefix(slot)
+        val original = prefs.getString(prefix + "_original", null)?.takeIf { it.isNotBlank() }
+            ?: return null
+        val stored = prefs.getString(prefix + "_stored", null)?.takeIf { it.isNotBlank() }
+            ?: return null
+        val size = prefs.getLong(prefix + "_size", -1L)
+        if (size <= 0L) return null
+        return CustomSpeakerModel(
+            originalFileName = original,
+            storedFileName = stored,
+            sizeBytes = size,
+        )
+    }
+
+    fun saveCustomSpeakerModel(slot: SpeakerModelSlot, model: CustomSpeakerModel) {
+        val prefix = speakerCustomPrefix(slot)
+        prefs.edit()
+            .putString(prefix + "_original", model.originalFileName)
+            .putString(prefix + "_stored", model.storedFileName)
+            .putLong(prefix + "_size", model.sizeBytes)
+            .commit()
+    }
+
+    fun clearCustomSpeakerModel(slot: SpeakerModelSlot) {
+        val prefix = speakerCustomPrefix(slot)
+        prefs.edit()
+            .remove(prefix + "_original")
+            .remove(prefix + "_stored")
+            .remove(prefix + "_size")
+            .commit()
+    }
+
+    /** On-disk custom file for [slot], or null when metadata is absent,
+     *  the stored name is unsafe, or the copied file is missing/empty. */
+    fun customSpeakerFile(slot: SpeakerModelSlot): java.io.File? {
+        val model = customSpeakerModel(slot) ?: return null
+        val stored = model.storedFileName
+        if (stored.isEmpty() || stored != java.io.File(stored).name) return null
+        val file = java.io.File(speakerCustomDir(), stored)
+        if (!file.isFile || file.length() <= 0L) return null
+        return file
+    }
+
+    /** Unique copy target under `models/speaker-custom/`; never overwrites
+     *  an existing import or the other slot's file. */
+    fun uniqueSpeakerImportFile(displayName: String): java.io.File {
+        val safe = ModelImport.safeFileName(displayName)
+        val base = if (safe.endsWith(".onnx", ignoreCase = true)) {
+            safe.dropLast(".onnx".length)
+        } else {
+            safe
+        }.ifEmpty { "speaker" }
+        val dir = speakerCustomDir().apply { mkdirs() }
+        var candidate = java.io.File(dir, "$base.onnx")
+        var counter = 2
+        while (candidate.exists()) {
+            candidate = java.io.File(dir, "$base-$counter.onnx")
+            counter++
+        }
+        return candidate
+    }
+
+    /**
+     * Single source of truth for active speaker model files. `BuiltIn` needs
+     * both catalog files at their pinned sizes. `Custom` uses each imported
+     * custom `.onnx` when its copied file is present, falling back per slot
+     * to the installed built-in file.
+     */
+    fun resolveSpeakerModelPaths(): SpeakerModelPaths? {
+        val builtinSeg = diarizationSegmentationFile().takeIf {
+            ModelsDiskProbe.isInstalled(ModelCatalog.DIARIZATION_SEGMENTATION_MODEL, modelsDir())
+        }
+        val builtinEmb = diarizationEmbeddingFile().takeIf {
+            ModelsDiskProbe.isInstalled(ModelCatalog.DIARIZATION_EMBEDDING_MODEL, modelsDir())
+        }
+        if (speakerModelMode == SpeakerModelMode.BuiltIn) {
+            if (builtinSeg == null || builtinEmb == null) return null
+            return SpeakerModelPaths(
+                segmentationPath = builtinSeg.absolutePath,
+                embeddingPath = builtinEmb.absolutePath,
+            )
+        }
+        val seg = customSpeakerFile(SpeakerModelSlot.Segmentation) ?: builtinSeg ?: return null
+        val emb = customSpeakerFile(SpeakerModelSlot.Embedding) ?: builtinEmb ?: return null
+        return SpeakerModelPaths(
+            segmentationPath = seg.absolutePath,
+            embeddingPath = emb.absolutePath,
+        )
+    }
+
+    fun speakerModelSnapshot(): SpeakerModelSnapshot {
+        val builtinSeg = ModelsDiskProbe.isInstalled(
+            ModelCatalog.DIARIZATION_SEGMENTATION_MODEL,
+            modelsDir(),
+        )
+        val builtinEmb = ModelsDiskProbe.isInstalled(
+            ModelCatalog.DIARIZATION_EMBEDDING_MODEL,
+            modelsDir(),
+        )
+        return SpeakerModelSnapshot(
+            mode = speakerModelMode,
+            customSegmentation = customSpeakerModel(SpeakerModelSlot.Segmentation),
+            customEmbedding = customSpeakerModel(SpeakerModelSlot.Embedding),
+            customSegmentationPresent =
+                customSpeakerFile(SpeakerModelSlot.Segmentation) != null,
+            customEmbeddingPresent =
+                customSpeakerFile(SpeakerModelSlot.Embedding) != null,
+            builtinInstalled = builtinSeg && builtinEmb,
+            resolved = resolveSpeakerModelPaths(),
+        )
+    }
+
+    /** Deletes only the built-in catalog speaker files + `.part` files;
+     *  custom imports under `speaker-custom/` stay untouched. */
     fun deleteDiarizationModels() {
         for (model in ModelCatalog.DIARIZATION_MODELS) {
             val file = java.io.File(modelsDir(), model.fileName)
@@ -116,6 +244,9 @@ class ModelRegistry(context: Context) {
             if (part.isFile) part.delete()
         }
     }
+
+    private fun speakerCustomPrefix(slot: SpeakerModelSlot): String =
+        "speaker_custom_${slot.storageKey}"
 
     // -- Active configuration -------------------------------------------
 
@@ -500,6 +631,7 @@ class ModelRegistry(context: Context) {
         private const val KEY_OVERRIDE_TEXT = "override_text"
         private const val KEY_OVERRIDE_SPEECH = "override_speech"
         private const val KEY_OVERRIDE_VISION = "override_vision"
+        private const val KEY_SPEAKER_MODE = "speaker_model_mode"
 
         /** Name given to the preset synthesized from legacy overrides. */
         const val MIGRATED_PRESET_NAME = "My models"

@@ -9,7 +9,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -109,7 +110,19 @@ fun EssenciaCollapsingSection(
 ) {
     Column(
         modifier = Modifier
-            .clipToBounds()
+            // Vertical-only clip: the filter rail bleeds to the screen edges
+            // (horizontalBleed), so clipping to the column's horizontal width
+            // would cut the edge fades/pills. Height still clips the collapse.
+            .drawWithContent {
+                clipRect(
+                    left = -size.width,
+                    top = 0f,
+                    right = size.width * 2f,
+                    bottom = size.height,
+                ) {
+                    this@drawWithContent.drawContent()
+                }
+            }
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints)
                 val clamped = fraction().coerceIn(0f, 1f)

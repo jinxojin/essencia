@@ -758,11 +758,12 @@ class CaptureProcessor(
                             File(blobDir, hash).takeIf { it.isFile }?.absolutePath
                         }
                     val registry = ModelRegistry(context)
+                    val speakerModelPaths = registry.resolveSpeakerModelPaths()
                     var precomputedTranscript: String? = null
                     if (isTape && audioFilePath != null &&
                         note.transcript.isNullOrBlank() &&
                         selection.engineConfig.tapeDiarizationEnabled &&
-                        registry.diarizationModelsInstalled() &&
+                        speakerModelPaths != null &&
                         selection.speechModelPath.isNotEmpty()
                     ) {
                         val sttThreads = selection.textThreadsBatch
@@ -796,10 +797,8 @@ class CaptureProcessor(
                             val diarizeResult = try {
                                 runCatching {
                                     speakerDiarizer.diarize(
-                                        segModelPath =
-                                            registry.diarizationSegmentationFile().absolutePath,
-                                        embModelPath =
-                                            registry.diarizationEmbeddingFile().absolutePath,
+                                        segModelPath = speakerModelPaths.segmentationPath,
+                                        embModelPath = speakerModelPaths.embeddingPath,
                                         wavPath = audioFilePath,
                                     )
                                 }

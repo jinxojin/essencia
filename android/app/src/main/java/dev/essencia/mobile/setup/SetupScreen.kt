@@ -409,6 +409,9 @@ fun SettingsScreen(
                                 tapeKindDefault = preference
                                 EngineConfigStore.saveTapeKindDefault(context, preference)
                             },
+                            onOpenLocalModels = {
+                                onPageChange(SetupPage.LocalAi.name)
+                            },
                         )
                         SetupPage.Storage -> SettingsStoragePage(
                             storage = storage,

@@ -58,6 +58,8 @@ import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCollapsingSection
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaPill
+import dev.essencia.mobile.components.horizontalBleed
+import dev.essencia.mobile.components.horizontalScrollEdgeFade
 import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.components.rememberScrollCollapseState
 import dev.essencia.mobile.capture.MeetingRecorderService
@@ -247,6 +249,7 @@ fun LibraryScreen(
     // pinned space for cards as the grid scrolls down. The
     // fraction is a FloatState read only in layout/draw
     // (2026-12-23 handout): zero recompositions per frame.
+    val filterScrollState = rememberScrollState()
     val pillsCollapse = rememberScrollCollapseState(
         firstVisibleItemIndex = { gridState.firstVisibleItemIndex },
         firstVisibleItemScrollOffset = { gridState.firstVisibleItemScrollOffset },
@@ -318,7 +321,12 @@ fun LibraryScreen(
         // screen; the filter row is the first thing on show.
         EssenciaCollapsingSection(fraction = { pillsCollapse.floatValue }) {
             Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalBleed(EssenciaSpacing.md)
+                    .horizontalScrollEdgeFade(filterScrollState)
+                    .horizontalScroll(filterScrollState)
+                    .padding(horizontal = EssenciaSpacing.md),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
             ) {
                 EssenciaPill(

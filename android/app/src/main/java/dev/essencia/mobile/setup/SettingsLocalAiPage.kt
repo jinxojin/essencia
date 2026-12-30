@@ -47,6 +47,8 @@ import dev.essencia.mobile.models.ModelSheets
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.models.ModelsUiState
+import dev.essencia.mobile.models.SpeakerModelMode
+import dev.essencia.mobile.models.SpeakerModelSlot
 import dev.essencia.mobile.models.formatModelSize
 import dev.essencia.mobile.models.rememberCompanionGgufImportLauncher
 import dev.essencia.mobile.models.rememberModelImportLauncher
@@ -136,6 +138,11 @@ internal fun SettingsLocalAiPage(
             )
             EssenciaDivider()
             SemanticSearchRow(
+                controller = controller,
+                state = state,
+            )
+            EssenciaDivider()
+            SpeakerModelsRow(
                 controller = controller,
                 state = state,
             )
@@ -566,6 +573,56 @@ private fun SemanticSearchRow(
             options = options,
             onImportModel = importModel,
             onDismiss = { showSemanticPicker = false },
+        )
+    }
+}
+
+
+@Composable
+private fun SpeakerModelsRow(
+    controller: ModelsController,
+    state: ModelsUiState,
+) {
+    var showSpeakerPicker by remember { mutableStateOf(false) }
+    var pendingSlot by remember { mutableStateOf<SpeakerModelSlot?>(null) }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        val slot = pendingSlot
+        pendingSlot = null
+        if (uri != null && slot != null) {
+            controller.importSpeakerModel(uri, slot)
+        }
+    }
+    val subtitle = when {
+        state.speakerModelMode == SpeakerModelMode.BuiltIn -> when {
+            state.diarizationDownloading ->
+                "Downloading ${(state.diarizationProgress * 100).toInt()}%"
+            state.diarizationInstalled -> "Pyannote 3.0 + WeSpeaker · Ready"
+            else -> "Not installed"
+        }
+        state.diarizationInstalled -> "Custom ONNX · Ready"
+        else -> "Custom (missing model)"
+    }
+    val trailing = when (state.speakerModelMode) {
+        SpeakerModelMode.BuiltIn -> if (state.diarizationInstalled) "Built-in" else "Off"
+        SpeakerModelMode.Custom -> "Custom"
+    }
+    AdwNavigationRow(
+        title = "Speaker models",
+        subtitle = subtitle,
+        value = trailing,
+        onClick = { showSpeakerPicker = true },
+    )
+    if (showSpeakerPicker) {
+        SpeakerModelPickerSheet(
+            controller = controller,
+            state = state,
+            onImportSpeaker = { slot ->
+                pendingSlot = slot
+                importLauncher.launch(arrayOf("*/*"))
+            },
+            onDismiss = { showSpeakerPicker = false },
         )
     }
 }

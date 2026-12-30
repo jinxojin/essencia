@@ -104,6 +104,7 @@ import dev.essencia.mobile.capture.parseTimestampMarkers
 import dev.essencia.mobile.home.ProcessingStage
 import dev.essencia.mobile.home.taskDueLabel
 import dev.essencia.mobile.home.taskIsOverdue
+import dev.essencia.mobile.models.resolveSpeakerModelPaths
 import dev.essencia.mobile.search.AskAnswerActions
 import dev.essencia.mobile.search.AskChatTurn
 import dev.essencia.mobile.search.AskTurn
@@ -510,12 +511,12 @@ fun CaptureInspectorSheet(
     // the Markdown tile's core rendering (fallback in sheet).
     shareMarkdown: (() -> String?)? = null,
     // Tape speaker chips (ADR-0112 Slice 3): the core handle for
-    // rename/remember/merge writes, the cluster extractor for
-    // "Remember this voice", and the embedding model file. Null
-    // core hides the strip entirely (non-tape captures).
+    // rename/remember/merge writes and the cluster extractor for
+    // "Remember this voice". Null core hides the strip entirely
+    // (non-tape captures). The embedding path resolves through the
+    // shared Pass 1.7 speaker-model helper below.
     tapeSpeakerCore: CoreHandle? = null,
     tapeSpeakerDiarizer: TapeSpeakerDiarizer? = null,
-    tapeEmbeddingModelFile: File? = null,
     // Live transcript callback (ADR-0112 Slice 3.1): fired after
     // rename/remember/merge writes so the scaffold updates its note copy
     // and refreshes Library/Search immediately.
@@ -538,6 +539,12 @@ fun CaptureInspectorSheet(
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
+    // Pass 1.7: resolve the active speaker embedding model (custom ONNX
+    // or built-in fallback) through the shared helper, never a hardcoded
+    // catalog filename.
+    val speakerEmbeddingModelFile = remember(context, note.id) {
+        resolveSpeakerModelPaths(context)?.embeddingPath?.let(::File)
+    }
     val bitmap = rememberCaptureBitmap(imageFile)
     var showImageViewer by remember { mutableStateOf(false) }
     // Inline title/body editing (desktop StartEditCapture parity):
@@ -693,7 +700,6 @@ fun CaptureInspectorSheet(
     fun rememberTapeVoice() {
         val core = tapeSpeakerCore ?: return
         val diarizer = tapeSpeakerDiarizer ?: return
-        val modelFile = tapeEmbeddingModelFile ?: return
         val audio = audioFile ?: return
         val cluster = speakerCluster ?: return
         val targetName = speakerRenameDraft.trim().ifBlank { cluster.label }
@@ -702,6 +708,10 @@ fun CaptureInspectorSheet(
         tapeScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
+                    val modelFile = resolveSpeakerModelPaths(context)
+                        ?.embeddingPath
+                        ?.let(::File)
+                        ?: throw IllegalStateException("Speaker embedding model missing")
                     val turns = tapeSegments
                         .filter { it.clusterId == cluster.clusterId }
                         .map { seg ->
@@ -2182,7 +2192,7 @@ fun CaptureInspectorSheet(
                             variant = EssenciaButtonVariant.Secondary,
                             enabled = !speakerBusy &&
                                 tapeSpeakerDiarizer != null &&
-                                tapeEmbeddingModelFile?.isFile == true &&
+                                speakerEmbeddingModelFile?.isFile == true &&
                                 audioFile != null,
                             onClick = { rememberTapeVoice() },
                         )

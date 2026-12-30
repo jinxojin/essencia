@@ -23,6 +23,22 @@ object ModelImport {
         else -> null
     }
 
+    /** Honest error for a rejected custom speaker ONNX pick (Pass 1.7). */
+    const val SPEAKER_ONNX_INVALID_MESSAGE = "Select a valid .onnx model file."
+
+    /** Case-insensitive `.onnx` suffix check for custom speaker models. */
+    fun isSpeakerOnnxFile(fileName: String): Boolean =
+        fileName.trim().endsWith(".onnx", ignoreCase = true)
+
+    /** Rejects non-`.onnx` names or zero-byte picks immediately (null size
+     *  means the provider reported none; the post-copy length check still
+     *  rejects an empty file). Pure — JVM-testable. */
+    fun validateSpeakerModelFile(fileName: String, sizeBytes: Long? = null): String? {
+        if (!isSpeakerOnnxFile(fileName)) return SPEAKER_ONNX_INVALID_MESSAGE
+        if (sizeBytes != null && sizeBytes <= 0L) return SPEAKER_ONNX_INVALID_MESSAGE
+        return null
+    }
+
     /** GGUF files start with the ASCII magic `GGUF`. */
     fun isGguf(header: ByteArray): Boolean =
         header.size >= 4 &&

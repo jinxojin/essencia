@@ -26,6 +26,7 @@ import dev.essencia.mobile.models.ModelImport
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.models.ModelsUiState
+import dev.essencia.mobile.models.SpeakerModelSlot
 import dev.essencia.mobile.models.formatModelSize
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -62,6 +63,9 @@ internal fun ManageModelFilesGroup(
         (if (state.litertBuiltinInstalled) 1 else 0) +
         installedSpeech.size +
         (if (state.embeddingBuiltinInstalled) 1 else 0) +
+        (if (state.builtinSpeakerModelsInstalled) 1 else 0) +
+        (if (state.customSpeakerSegmentationPresent) 1 else 0) +
+        (if (state.customSpeakerEmbeddingPresent) 1 else 0) +
         state.customs.size +
         state.litertImports.size
 
@@ -209,7 +213,7 @@ internal fun ManageModelFilesGroup(
                     )
                 }
             }
-            if (state.diarizationInstalled) {
+            if (state.builtinSpeakerModelsInstalled) {
                 fileDivider()
                 AdwRowContainer {
                     ManagedModelFileRow(
@@ -222,12 +226,72 @@ internal fun ManageModelFilesGroup(
                             onRequestDelete(
                                 PendingModelDelete(
                                     title = "Delete speaker models?",
-                                    detail = "Delete speaker models " +
+                                    detail = "Delete built-in speaker models " +
                                         "(${formatModelSize(ModelCatalog.DIARIZATION_TOTAL_BYTES)}) " +
                                         "from this device? Identify speakers turns off " +
-                                        "until you download them again.",
+                                        "unless custom speaker models are ready.",
                                     confirmLabel = "Delete",
                                     onConfirm = { controller.deleteDiarizationModels() },
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
+            state.customSpeakerSegmentation?.takeIf {
+                state.customSpeakerSegmentationPresent
+            }?.let { custom ->
+                fileDivider()
+                AdwRowContainer {
+                    ManagedModelFileRow(
+                        name = custom.originalFileName,
+                        meta = "SPEAKER SEG · ONNX · " +
+                            formatModelSize(custom.sizeBytes),
+                        deleteDescription = "Remove ${custom.originalFileName}",
+                        onRemove = {
+                            onRequestDelete(
+                                PendingModelDelete(
+                                    title = "Remove ${custom.originalFileName}?",
+                                    detail = "Remove ${custom.originalFileName} " +
+                                        "(${formatModelSize(custom.sizeBytes)}) " +
+                                        "from Essencia? Your original file stays " +
+                                        "on this device.",
+                                    confirmLabel = "Remove",
+                                    onConfirm = {
+                                        controller.removeSpeakerModel(
+                                            SpeakerModelSlot.Segmentation,
+                                        )
+                                    },
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
+            state.customSpeakerEmbedding?.takeIf {
+                state.customSpeakerEmbeddingPresent
+            }?.let { custom ->
+                fileDivider()
+                AdwRowContainer {
+                    ManagedModelFileRow(
+                        name = custom.originalFileName,
+                        meta = "SPEAKER EMB · ONNX · " +
+                            formatModelSize(custom.sizeBytes),
+                        deleteDescription = "Remove ${custom.originalFileName}",
+                        onRemove = {
+                            onRequestDelete(
+                                PendingModelDelete(
+                                    title = "Remove ${custom.originalFileName}?",
+                                    detail = "Remove ${custom.originalFileName} " +
+                                        "(${formatModelSize(custom.sizeBytes)}) " +
+                                        "from Essencia? Your original file stays " +
+                                        "on this device.",
+                                    confirmLabel = "Remove",
+                                    onConfirm = {
+                                        controller.removeSpeakerModel(
+                                            SpeakerModelSlot.Embedding,
+                                        )
+                                    },
                                 ),
                             )
                         },
