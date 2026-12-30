@@ -567,3 +567,33 @@ Verdict: **pending** — the phone was disconnected when this gate was
 documented, so no live evidence exists yet. Run the table on the next
 connected device and record the verdicts here (pass/skip per row, with
 logcat + DB-row evidence), then move the row into the Results log.
+
+### Pass 1.1 polish — verification checklist (2026-12-30)
+
+Worker run had no device attached, so the physical rows below stay
+pending per ADR-0078; the host-verifiable checks are marked with their
+gate evidence.
+
+| Check | Verdict | Evidence / reason |
+| --- | --- | --- |
+| Orthogonal dot-matrix reels (51 dots, 3.00dp grid) | pass (host) | `MeetingWidgetTest.dotMatrixReelsHave51SymmetricGridDots`: 51 dots parsed from `widget_tape_reels_dot.xml`, exact mirror symmetry, min center distance 3.00dp. |
+| Marker label helper (`update_marker_label_in_body`) | pass (host) | `tape_markers` unit tests: add/update/clear, stamp + surrounding lines verbatim, first-match-wins, CRLF + no-trailing-newline preservation; UniFFI export compiles `--no-default-features`. |
+| Single-row 48.dp voice player | pass (host) | `:app:compileDebugKotlin` + `:app:testDebugUnitTest` green; layout is one Row (no Box overlap hacks). |
+| Option A inspector (pinned player + Overview \| Ask) | pending (device) | Open a tape: pinned player + tab bar; citation pills seek without playing; Thinking… pulse while generating. |
+| Seek-only markers + long-press label | pending (device) | Tap a marker pill: highlight + seek, playback never toggles; hold opens "Label marker"; Save rewrites only the label text. |
+| Speaker sheet copy ("Name for this speaker", "Save voice") | pending (device) | Copy verified in source; on-device render pending. |
+| Marker turn-snap & skip labels (backlog #2) | pending (device) | No device in the worker run; unchanged backlog row. |
+
+### Pass 1.3 chat UI + Stop fix — verification checklist (2026-12-30)
+
+Worker run had no device attached, so the physical rows below stay
+pending per ADR-0078; the host-verifiable checks are marked with their
+gate evidence.
+
+| Check | Verdict | Evidence / reason |
+| --- | --- | --- |
+| Instant Stop mid-generation (Ask Vault + tape) | pass (host) | `AskVaultControllerTest.instantStopFlipsPhaseBeforeTheStreamEndsAndIgnoresLateTokens` + `TapeAskControllerTest.instantStopFlipsPhaseBeforeTheStreamEndsAndIgnoresLateTokens`: CountDownLatch-backed stop flips phase to Stopped synchronously, keeps partial text + citations in turns, ignores late tokens. Device row: tap Stop mid-answer — phase flips immediately, partial text stays. |
+| Deadlock-safe LiteRT cancel (1,500 ms grace, deferred close) | pass (host) | `AndroidLiteRtSession.generateStream` defers `conversation.close()` to the daemon `essencia-litert-close` executor via `nativeFinished`/`deferClose`/`streamStarted`; `LiteRtEngineDriver`/`CoreAskVaultBackend` check `cancelFlag()` before engine work. Device row: Stop during prefill returns without an ANR/deadlock (logcat `EssenciaLiteRt`). |
+| Open in Ask Vault handoff (full conversation seed) | pass (host) | `AskVaultControllerTest.seedFromTapeConversationCarriesTheHandoffAndEmptyResetsToIdle`: turns/capture source/anchor/`citedIndices=[1]`/Answered, follow-up inherits turns, empty handoff resets to Idle. Device row: ask a tape question, tap Open in Ask Vault — vault shows carried turns + draft, citation pill seeks. |
+| Horizontal citation scroll (single-row rails) | pending (device) | Ask Vault sources + inspector citation rail are one horizontally scrolling row (no wrapping); verify pills scroll and tap-seek on device. |
+| Search/Ask vocabulary expansion | pending (device) | Strings verified in source ("Ask anything in your library", "Find anything you've saved", "No results found", "Ask about this recording", dock placeholders); verify render + TalkBack labels on device. |

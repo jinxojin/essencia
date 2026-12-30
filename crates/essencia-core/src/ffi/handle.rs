@@ -1721,3 +1721,12 @@ pub fn resolve_marker_seek_ms(
         .collect();
     crate::tape_markers::resolve_marker_seek_ms(marker_ms, has_label, &mapped)
 }
+
+/// Rewrites the label of the first `[MM:SS]` / `[H:MM:SS]` marker line
+/// matching `marker_ms` (ADR-0111 Invariant 1): the stamp token and all
+/// other lines stay verbatim; a blank `new_label` reduces the line to
+/// the bare stamp. Returns `body` unchanged when no line matches.
+#[uniffi::export]
+pub fn update_marker_label_in_body(body: String, marker_ms: u64, new_label: String) -> String {
+    crate::tape_markers::update_marker_label_in_body(&body, marker_ms, &new_label)
+}

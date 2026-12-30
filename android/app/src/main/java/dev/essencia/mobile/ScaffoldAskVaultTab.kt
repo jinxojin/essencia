@@ -31,6 +31,7 @@ internal fun AskVaultTab(
     onOpenSourceCapture: (uniffi.essencia_core.CaptureFfi, Long?) -> Unit,
     onOpenSourceTask: (uniffi.essencia_core.TaskFfi) -> Unit,
     onOpenLocalModels: () -> Unit,
+    onClear: () -> Unit = {},
 ) {
     val askState by controller.state.collectAsState()
     AskVaultView(
@@ -39,5 +40,6 @@ internal fun AskVaultTab(
         onOpenSourceCapture = onOpenSourceCapture,
         onOpenSourceTask = onOpenSourceTask,
         onOpenLocalModels = onOpenLocalModels,
+        onClear = onClear,
     )
 }

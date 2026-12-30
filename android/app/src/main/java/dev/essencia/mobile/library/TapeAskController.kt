@@ -70,17 +70,23 @@ interface TapeAskBackend {
 private const val TAPE_CITATION_SPEAKER_TOLERANCE_MS = 2_000L
 
 /** Map cited millisecond timestamps to clickable `[Speaker · MM:SS]` chips.
- *  Honesty rule: attach a speaker label only when a real `tape_segments` turn
- *  contains the timestamp or starts within 2,000 ms; non-diarized or unmatched
- *  timestamps render as plain `MM:SS` / `H:MM:SS`. */
+ *  Honesty rule: attach a speaker label only when a real `tape_segments`
+ *  turn owns the timestamp — the speaker whose segment starts in the
+ *  cited second wins first (a boundary citation like 12_000 belongs to the
+ *  speaker starting at 12_000, not the previous segment's inclusive end),
+ *  then half-open containment `[start, end)`, then a start within 2,000 ms;
+ *  non-diarized or unmatched timestamps render as plain `MM:SS` / `H:MM:SS`. */
 fun resolveTapeCitationChips(
     citedTimestampsMs: List<Long>,
     segments: List<TapeSegmentFfi>,
 ): List<TapeCitationChip> = citedTimestampsMs.map { ms ->
-    val exact = segments.firstOrNull { seg ->
-        ms in seg.startMs.toLong()..seg.endMs.toLong()
+    val byStartSecond = segments.firstOrNull { seg ->
+        seg.startMs.toLong() / 1_000L == ms / 1_000L
     }
-    val matched = exact ?: segments
+    val byContainment = segments.firstOrNull { seg ->
+        ms >= seg.startMs.toLong() && ms < seg.endMs.toLong()
+    }
+    val matched = byStartSecond ?: byContainment ?: segments
         .filter { seg -> abs(seg.startMs.toLong() - ms) <= TAPE_CITATION_SPEAKER_TOLERANCE_MS }
         .minByOrNull { seg -> abs(seg.startMs.toLong() - ms) }
     val stamp = formatMeetingTimestamp(ms)
@@ -120,34 +126,65 @@ class TapeAskController(
         scope.launch { runAsk(trimmed) }
     }
 
+    /** Instant mid-stream stop (2026-12-30 Pass 1.3): under the state
+     *  lock, flips the per-turn cancel flag, epochs out the stream, and
+     *  transitions to [TapeAskPhase.Stopped] immediately with the
+     *  partial text already in [turns] and its citation timestamps
+     *  parsed. A stop outside [TapeAskPhase.Generating] is a no-op. */
     fun stop() {
-        activeCancelFlag?.set(true)
+        synchronized(answerLock) {
+            val current = _state.value
+            if (current.phase != TapeAskPhase.Generating) return
+            activeCancelFlag?.set(true)
+            activeCancelFlag = null
+            sessionEpoch += 1
+            val nextTurns = if (current.answer.isNotBlank()) {
+                (current.turns + AskTurn(current.question, current.answer)).takeLast(maxTurns)
+            } else {
+                current.turns
+            }
+            _state.value = current.copy(
+                phase = TapeAskPhase.Stopped,
+                waitingForProcessing = false,
+                turns = nextTurns,
+                citedTimestampsMs = extractCitations(current.answer),
+            )
+        }
     }
 
     fun reset() {
-        sessionEpoch += 1
-        activeCancelFlag?.set(true)
-        activeCancelFlag = null
-        _state.value = TapeAskUiState()
+        synchronized(answerLock) {
+            sessionEpoch += 1
+            activeCancelFlag?.set(true)
+            activeCancelFlag = null
+            _state.value = TapeAskUiState()
+        }
     }
 
     suspend fun runAsk(question: String) {
         val trimmed = question.trim()
         if (trimmed.isEmpty()) return
-        val epoch = ++sessionEpoch
         val turnCancelled = AtomicBoolean(false)
-        activeCancelFlag = turnCancelled
-        _state.value = _state.value.copy(
-            phase = TapeAskPhase.Generating,
-            question = trimmed,
-            answer = "",
-            citedTimestampsMs = emptyList(),
-            waitingForProcessing = false,
-            error = null,
-        )
+        val epoch = synchronized(answerLock) {
+            val next = ++sessionEpoch
+            activeCancelFlag = turnCancelled
+            _state.value = _state.value.copy(
+                phase = TapeAskPhase.Generating,
+                question = trimmed,
+                answer = "",
+                citedTimestampsMs = emptyList(),
+                waitingForProcessing = false,
+                error = null,
+            )
+            next
+        }
         if (!backend.hasModel) {
-            _state.value = _state.value.copy(phase = TapeAskPhase.NoModel)
-            if (activeCancelFlag === turnCancelled) activeCancelFlag = null
+            synchronized(answerLock) {
+                if (epoch == sessionEpoch) {
+                    _state.value = _state.value.copy(phase = TapeAskPhase.NoModel)
+                }
+                if (activeCancelFlag === turnCancelled) activeCancelFlag = null
+            }
             return
         }
         try {
@@ -165,55 +202,64 @@ class TapeAskController(
                     userPrompt = prompt.userPrompt,
                     cancelFlag = { turnCancelled.get() },
                     onToken = { piece ->
-                        if (turnCancelled.get() || epoch != sessionEpoch) {
-                            false
-                        } else {
-                            val snapshot = synchronized(answerLock) {
+                        // Under the state lock so an instant [stop]
+                        // always wins the race against this late token.
+                        synchronized(answerLock) {
+                            if (turnCancelled.get() || epoch != sessionEpoch) {
+                                false
+                            } else {
                                 accumulated.append(piece)
-                                accumulated.toString()
+                                _state.value = _state.value.copy(answer = accumulated.toString())
+                                true
                             }
-                            _state.value = _state.value.copy(answer = snapshot)
-                            true
                         }
                     },
                     onBusyWait = { busy ->
-                        if (epoch == sessionEpoch) {
-                            _state.value = _state.value.copy(waitingForProcessing = busy)
+                        synchronized(answerLock) {
+                            if (epoch == sessionEpoch) {
+                                _state.value = _state.value.copy(waitingForProcessing = busy)
+                            }
                         }
                     },
                 )
             }
-            if (epoch != sessionEpoch) return
-            val finalAnswer = if (full.isEmpty()) {
-                synchronized(answerLock) { accumulated.toString() }
-            } else {
-                full
+            synchronized(answerLock) {
+                if (epoch != sessionEpoch) return
+                val finalAnswer = if (full.isEmpty()) {
+                    accumulated.toString()
+                } else {
+                    full
+                }
+                val nextTurns = if (finalAnswer.isNotBlank()) {
+                    (_state.value.turns + AskTurn(trimmed, finalAnswer)).takeLast(maxTurns)
+                } else {
+                    _state.value.turns
+                }
+                _state.value = _state.value.copy(
+                    phase = if (turnCancelled.get()) TapeAskPhase.Stopped else TapeAskPhase.Answered,
+                    answer = finalAnswer,
+                    citedTimestampsMs = extractCitations(finalAnswer),
+                    waitingForProcessing = false,
+                    turns = nextTurns,
+                )
             }
-            val nextTurns = if (finalAnswer.isNotBlank()) {
-                (_state.value.turns + AskTurn(trimmed, finalAnswer)).takeLast(maxTurns)
-            } else {
-                _state.value.turns
-            }
-            _state.value = _state.value.copy(
-                phase = if (turnCancelled.get()) TapeAskPhase.Stopped else TapeAskPhase.Answered,
-                answer = finalAnswer,
-                citedTimestampsMs = extractCitations(finalAnswer),
-                waitingForProcessing = false,
-                turns = nextTurns,
-            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (epoch == sessionEpoch) {
-                _state.value = _state.value.copy(
-                    phase = TapeAskPhase.Failed,
-                    error = e.message ?: "ask failed",
-                    waitingForProcessing = false,
-                )
+            synchronized(answerLock) {
+                if (epoch == sessionEpoch) {
+                    _state.value = _state.value.copy(
+                        phase = TapeAskPhase.Failed,
+                        error = e.message ?: "ask failed",
+                        waitingForProcessing = false,
+                    )
+                }
             }
         } finally {
-            if (activeCancelFlag === turnCancelled) {
-                activeCancelFlag = null
+            synchronized(answerLock) {
+                if (activeCancelFlag === turnCancelled) {
+                    activeCancelFlag = null
+                }
             }
         }
     }

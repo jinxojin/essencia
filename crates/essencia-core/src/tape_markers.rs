@@ -179,6 +179,56 @@ fn parse_marker_stamp(stamp: &str) -> Option<u64> {
     }
 }
 
+/// Rewrites the label of the first marker line whose stamp parses to
+/// `marker_ms` (ADR-0111 Invariant 1, raw marker honesty): the exact
+/// original `[MM:SS]` / `[H:MM:SS]` stamp token, every other line, and
+/// all line endings are preserved verbatim — only the text after the
+/// stamp on the matched line changes. A blank `new_label` reduces the
+/// line to the bare stamp. Returns `body` unchanged when no line
+/// matches (never fabricates a marker line).
+pub fn update_marker_label_in_body(body: &str, marker_ms: u64, new_label: &str) -> String {
+    let trimmed_label = new_label.trim();
+    let mut out = String::with_capacity(body.len());
+    let mut replaced = false;
+    for line in body.split_inclusive('\n') {
+        let (core, newline) = match line.strip_suffix('\n') {
+            Some(rest) => (rest, "\n"),
+            None => (line, ""),
+        };
+        let (content, carriage) = match core.strip_suffix('\r') {
+            Some(rest) => (rest, "\r"),
+            None => (core, ""),
+        };
+        let trimmed = content.trim();
+        if !replaced
+            && let Some(stamp) = marker_line_stamp(trimmed)
+            && parse_marker_stamp(stamp).is_some_and(|ms| ms == marker_ms)
+        {
+            let rewritten = if trimmed_label.is_empty() {
+                format!("[{stamp}]")
+            } else {
+                format!("[{stamp}] {trimmed_label}")
+            };
+            out.push_str(&rewritten);
+            out.push_str(carriage);
+            out.push_str(newline);
+            replaced = true;
+            continue;
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+/// The original stamp text (no brackets) of a trimmed `[MM:SS] label` /
+/// `[H:MM:SS] label` line, when the line starts with a valid bracketed
+/// stamp.
+fn marker_line_stamp(trimmed_line: &str) -> Option<&str> {
+    let rest = trimmed_line.strip_prefix('[')?;
+    let (stamp, _) = rest.split_once(']')?;
+    parse_marker_stamp(stamp).is_some().then_some(stamp)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,6 +302,49 @@ mod tests {
         assert_eq!(
             parse_body_marker_timestamps_ms(body),
             vec![12_000, 3_723_000]
+        );
+    }
+
+    #[test]
+    fn update_label_adds_updates_and_clears_verbatim() {
+        // Add: a blank [00:28] line gains a trimmed label.
+        assert_eq!(
+            update_marker_label_in_body("[00:28]\nplain prose\n", 28_000, "  Callback  "),
+            "[00:28] Callback\nplain prose\n"
+        );
+        // Update: H:MM:SS stamp kept verbatim; surrounding prose and the
+        // other marker line untouched.
+        assert_eq!(
+            update_marker_label_in_body(
+                "intro line\n[1:02:03] old label\n[00:28] keep me\noutro\n",
+                3_723_000,
+                "new label"
+            ),
+            "intro line\n[1:02:03] new label\n[00:28] keep me\noutro\n"
+        );
+        // Clear: a blank label reduces the line to the bare stamp.
+        assert_eq!(
+            update_marker_label_in_body("[00:28] Callback\n", 28_000, "   "),
+            "[00:28]\n"
+        );
+        // First match wins when the same stamp appears twice.
+        assert_eq!(
+            update_marker_label_in_body("[00:28] first\n[00:28] second\n", 28_000, "one"),
+            "[00:28] one\n[00:28] second\n"
+        );
+    }
+
+    #[test]
+    fn update_label_no_match_and_no_trailing_newline_stay_verbatim() {
+        let body = "prose only\n[00:28] stamp\nlast line no newline";
+        assert_eq!(update_marker_label_in_body(body, 99_000, "x"), body);
+        // Unmatched rewrite keeps the missing final newline exactly.
+        let updated = update_marker_label_in_body(body, 28_000, "renamed");
+        assert_eq!(updated, "prose only\n[00:28] renamed\nlast line no newline");
+        // CRLF endings survive on untouched lines.
+        assert_eq!(
+            update_marker_label_in_body("[00:28] old\r\nnext\r\n", 28_000, ""),
+            "[00:28]\r\nnext\r\n"
         );
     }
 }

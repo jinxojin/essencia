@@ -299,6 +299,11 @@ class CoreAskVaultBackend(
                     )
                 }
                 InferenceEngine.LLAMA_STABLE -> {
+                    // Instant-Stop gate (2026-12-30 Pass 1.3): a stop
+                    // that landed while the busy wait ran must not load
+                    // the llama.cpp context for an already-cancelled
+                    // answer.
+                    if (cancelFlag()) return ""
                     val textModelPath = registry.resolvedModelPath(ModelTask.TEXT)
                         ?: error("text model file is missing")
                     // RAM honesty (ADR-0011/0109 §4): drop the experimental
@@ -307,6 +312,9 @@ class CoreAskVaultBackend(
                     // is freed before llama.cpp allocates (idempotent no-op
                     // when nothing is resident).
                     LiteRtDriverHolder.releaseNow()
+                    // Re-checked after the release: the RAM handoff can
+                    // take long enough for a Stop to land mid-release.
+                    if (cancelFlag()) return ""
                     // Renamed local: inside the callback object an unqualified
                     // `onToken(piece)` would resolve to the member itself
                     // (members shadow the enclosing parameter) and recurse.
@@ -329,8 +337,11 @@ class CoreAskVaultBackend(
                         ),
                         callback = object : AskTokenCallback {
                             // Engine thread → the controller's lock-guarded
-                            // accumulator; never block inside.
-                            override fun onToken(piece: String): Boolean = pushToken(piece)
+                            // accumulator; never block inside. A cancelled
+                            // turn stops the stream at the next piece
+                            // instead of pushing late tokens.
+                            override fun onToken(piece: String): Boolean =
+                                if (cancelFlag()) false else pushToken(piece)
                         },
                     )
                 }

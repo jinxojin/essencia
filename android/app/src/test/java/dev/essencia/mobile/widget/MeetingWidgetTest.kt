@@ -4,10 +4,13 @@ import dev.essencia.mobile.R
 import dev.essencia.mobile.theme.EssenciaIconPack
 import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.UiIcon
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.hypot
 
 /** Pure unit tests for [MeetingWidgetProvider] rendering rules. */
 class MeetingWidgetTest {
@@ -126,5 +129,54 @@ class MeetingWidgetTest {
             EssenciaIcons.resource(EssenciaIconPack.DotMatrix, UiIcon.Pause),
             meetingWidgetGlyphResource(EssenciaIconPack.DotMatrix, MeetingWidgetGlyph.Pause),
         )
+    }
+
+    // Orthogonal dot-matrix reels (2026-12-30 Pass 1 handout): the
+    // idle-row emblem is exactly 51 dots on one uniform 3.00dp
+    // Cartesian grid inside the 72x32 viewport — two 20-dot rings
+    // centred at (18,16)/(54,16), two r=1.15 axles, and a 9-dot
+    // bridge on row 8 (y=28). The XML is parsed straight from res/
+    // (JVM test, working dir = android/app): each dot is one
+    // `M{x},{y}a{r},{r} 0 1,0 {2r},0…` arc pair whose center is
+    // (x + r, y).
+    @Test
+    fun dotMatrixReelsHave51SymmetricGridDots() {
+        val xml = File("src/main/res/drawable/widget_tape_reels_dot.xml").readText()
+        val arc = Regex("""M([-\d.]+),([-\d.]+)a([-\d.]+),""").findAll(xml)
+        val dots = arc.map { m ->
+            Triple(
+                m.groupValues[1].toFloat() + m.groupValues[3].toFloat(),
+                m.groupValues[2].toFloat(),
+                m.groupValues[3].toFloat(),
+            )
+        }.toList()
+        assertEquals(51, dots.size)
+        // Exact horizontal mirror across x=36 (left ring <-> right ring,
+        // axles and bridge symmetric about the midpoint).
+        dots.forEach { (cx, cy, _) ->
+            assertTrue(
+                "missing horizontal mirror for ($cx,$cy)",
+                dots.any { abs(it.first - (72f - cx)) < 0.01f && abs(it.second - cy) < 0.01f },
+            )
+        }
+        // Exact vertical mirror across y=16 for every dot except the
+        // 9 bridge dots, which sit on row 8 only by design.
+        dots.filterNot { (cx, cy, _) -> abs(cy - 28f) < 0.01f && cx in 23.99f..48.01f }
+            .forEach { (cx, cy, _) ->
+                assertTrue(
+                    "missing vertical mirror for ($cx,$cy)",
+                    dots.any { abs(it.first - cx) < 0.01f && abs(it.second - (32f - cy)) < 0.01f },
+                )
+            }
+        // Grid floor: no two centers closer than one 3.00dp grid step.
+        for (i in dots.indices) {
+            for (j in i + 1 until dots.size) {
+                val d = hypot(
+                    (dots[i].first - dots[j].first).toDouble(),
+                    (dots[i].second - dots[j].second).toDouble(),
+                )
+                assertTrue("dots $i and $j are $d apart", d >= 2.99)
+            }
+        }
     }
 }

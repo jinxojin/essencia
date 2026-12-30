@@ -98,7 +98,7 @@ enum class EssenciaDestination(val label: String, val icon: UiIcon) {
  *  Ask Vault mode (ADR-0109 §5, phase 5): [askMode] is owned by the
  *  scaffold's floating [SearchModeSwitcher] (the Search tab's two-pill
  *  capsule above this dock), never by a dock affordance. Ask mode swaps
- *  the field to the "Ask your vault…" question input (IME Send) and
+ *  the field to the "Ask a question…" input (IME Send) and
  *  trails one Send/Stop slot ([onSubmitAsk]/[onStopAsk], [askGenerating]
  *  selects the icon); Find mode trails only the conditional Clear slot.
  *  The dock's back arrow always concludes search in both modes. The
@@ -309,8 +309,8 @@ fun EssenciaBottomBar(
  *  conclude search.
  *
  *  Ask mode (ADR-0109 §5, phase 5): [askMode] keeps the same 64.dp row
- *  (ADR-0019) but swaps the field to the "Ask your vault…" question
- *  input (IME Send submits via [onSubmitAsk]) and replaces the clear
+ *  (ADR-0019) but swaps the field to the "Ask a question…" input
+ *  (IME Send submits via [onSubmitAsk]) and replaces the clear
  *  slot with one Send/Stop slot — Stop while [askGenerating], Send
  *  otherwise (highlightFill/highlightInk when actionable). */
 @Composable
@@ -368,7 +368,7 @@ private fun SearchDockInput(
         EssenciaTextField(
             value = query,
             onValueChange = onQueryChange,
-            placeholder = if (askMode) "Ask your vault…" else "Search captures & tasks…",
+            placeholder = if (askMode) "Ask a question\u2026" else "Find notes, tapes, or tasks\u2026",
             singleLine = true,
             // Ask mode submits through the IME send key (ADR-0109 §5);
             // Find mode keeps the plain search keyboard.
@@ -400,7 +400,7 @@ private fun SearchDockInput(
                 .focusRequester(focusRequester)
                 .focusProperties { this.canFocus = canFocus }
                 .semantics {
-                    contentDescription = if (askMode) "Ask your vault" else "Search captures and tasks"
+                    contentDescription = if (askMode) "Ask a question" else "Find notes, tapes, or tasks"
                 },
         )
         if (askMode) {
@@ -463,9 +463,10 @@ private fun SearchDockInput(
 }
 
 /** Leaf composable for the Ask-mode Send/Stop button so typing the
- *  first character or clearing the query never recomposes the field. */
+ *  first character or clearing the query never recomposes the field.
+ *  Shared with the inspector's Ask input dock (2026-12-30 Pass 1.2). */
 @Composable
-private fun AskDockActionButton(
+internal fun AskDockActionButton(
     sendEnabled: Boolean,
     askGenerating: Boolean,
     onSubmitAsk: () -> Unit,
@@ -566,36 +567,45 @@ private fun AskDockActionButton(
     }
 }
 
-/** Floating Search | Ask Vault mode switcher (2026-12-24 switcher
- *  handout): the Search tab's two-pill segmented capsule, grouped with
- *  [EssenciaBottomBar] in the scaffold's bottom-aligned Column — the
- *  `sm` top padding of the dock floats this capsule cleanly above it,
- *  and both rise together with the keyboard when the typing dock is
- *  open. Replaces the dock's hidden Ask bubble: switching modes keeps
- *  the typed query intact and never auto-submits (the user submits with
- *  Send / IME Send). Same stadium chrome as the dock: `surfaceRaised`
- *  fill + `1.dp` `dividerSubtle` hairline, zero shadow; the selected
- *  pill takes `highlightFill` + `highlightInk` with the dock's settle
- *  spring (ADR-0071 semantics, never an accent block in Light). */
+/** Two-pill segmented capsule (2026-12-30 Pass 1.2): the shared
+ *  Overview | Ask / Search | Ask Vault detent chrome. The dock variant
+ *  (`onSheet = false`) keeps the floating switcher's exact look —
+ *  `surfaceRaised` fill + `1.dp` `dividerSubtle` hairline; the sheet
+ *  variant (`onSheet = true`) blends into the sheet surface — `surface`
+ *  fill + `1.dp` `dividerStrong` hairline. Both: `xs` capsule padding,
+ *  40.dp pills, `highlightFill` + `highlightInk` selection with the
+ *  dock's settle spring (ADR-0071 semantics, never an accent block in
+ *  Light), `EssenciaHaptic.Tick` on a real switch, `Role.Tab`
+ *  semantics. Re-tapping the selected pill stays silent. */
 @Composable
-fun SearchModeSwitcher(
-    askMode: Boolean,
-    onSelectAskMode: (Boolean) -> Unit,
+fun EssenciaSegmentedCapsule(
+    firstLabel: String,
+    secondLabel: String,
+    secondSelected: Boolean,
+    onSelectSecond: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    onSheet: Boolean = false,
 ) {
     val colors = EssenciaTheme.colors
     val haptics = rememberEssenciaHaptics()
     Row(
         modifier = modifier
             .clip(CircleShape)
-            .background(colors.surfaceRaised, CircleShape)
-            .border(1.dp, colors.dividerSubtle, CircleShape)
+            .background(
+                if (onSheet) colors.surface else colors.surfaceRaised,
+                CircleShape,
+            )
+            .border(
+                1.dp,
+                if (onSheet) colors.dividerStrong else colors.dividerSubtle,
+                CircleShape,
+            )
             .padding(EssenciaSpacing.xs)
             .selectableGroup(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        for (isAsk in listOf(false, true)) {
-            val selected = isAsk == askMode
+        for (isSecond in listOf(false, true)) {
+            val selected = isSecond == secondSelected
             // Settle scale matching EssenciaBottomBar's tab pills: the
             // incoming highlight springs 0.96 -> 1.0, the outgoing eases
             // back.
@@ -605,7 +615,7 @@ fun SearchModeSwitcher(
                     dampingRatio = 0.65f,
                     stiffness = Spring.StiffnessMedium,
                 ),
-                label = "searchModeSettle",
+                label = "segmentedCapsuleSettle",
             )
             Box(
                 modifier = Modifier
@@ -625,10 +635,10 @@ fun SearchModeSwitcher(
                     .clickable {
                         // Mode detent: only a real switch fires (re-tap of
                         // the selected pill is silent).
-                        if (isAsk != askMode) {
+                        if (isSecond != secondSelected) {
                             haptics.perform(EssenciaHaptic.Tick)
                         }
-                        onSelectAskMode(isAsk)
+                        onSelectSecond(isSecond)
                     }
                     .semantics {
                         role = Role.Tab
@@ -638,7 +648,7 @@ fun SearchModeSwitcher(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = if (isAsk) "Ask Vault" else "Search",
+                    text = if (isSecond) secondLabel else firstLabel,
                     color = if (selected) colors.highlightInk else colors.textMuted,
                     fontSize = EssenciaTypeSizes.small,
                     fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
@@ -647,5 +657,26 @@ fun SearchModeSwitcher(
             }
         }
     }
+}
+
+/** Floating Search | Ask Vault mode switcher (2026-12-24 switcher
+ *  handout): the dock variant of [EssenciaSegmentedCapsule], grouped
+ *  with [EssenciaBottomBar] in the scaffold's bottom-aligned Column.
+ *  Replaces the dock's hidden Ask bubble: switching modes keeps the
+ *  typed query intact and never auto-submits (the user submits with
+ *  Send / IME Send). */
+@Composable
+fun SearchModeSwitcher(
+    askMode: Boolean,
+    onSelectAskMode: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    EssenciaSegmentedCapsule(
+        firstLabel = "Search",
+        secondLabel = "Ask Vault",
+        secondSelected = askMode,
+        onSelectSecond = onSelectAskMode,
+        modifier = modifier,
+    )
 }
 

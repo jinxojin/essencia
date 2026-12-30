@@ -175,7 +175,9 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 - **`EssenciaPill(label, selected, onClick, compact = false)`** — `CircleShape`
   filter/tag chip (`surfaceRaised` unselected, `highlightFill` selected; min
   48.dp tall), wrapped with `FlowRow` or horizontal scroll with clean bottom
-  breathing room. `EssenciaPillRow`'s content is `RowScope`-typed, so pills
+  breathing room. Optional `onLongClick` upgrades the pill to
+  `combinedClickable` (Confirm haptic on the hold; marker label sheet,
+  2026-12-30). `EssenciaPillRow`'s content is `RowScope`-typed, so pills
   can take `Modifier.weight(1f)` for equal widths (Settings theme modes,
   ADR-0029). `compact` renders the slimmer filter form (36.dp visual
   pill centered in a transparent 48.dp hit area, tighter padding, small

@@ -23,6 +23,7 @@ import com.google.ai.edge.litertlm.ThinkingConfig
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -301,10 +302,13 @@ internal class AndroidLiteRtSession(
       *  executor thread (never `close()` inside the native callback,
       *  which deadlocks litertlm-android on the next turn), waits a
       *  bounded grace window for `onDone`/`onError`, and closes the
-      *  conversation once in `finally`. Partial text is returned — a
-      *  stop is never an error, while a genuine stream failure still
-      *  throws. Sampling: [topK] > 1 steers the conversational reply;
-      *  extraction never comes through here. */
+      *  conversation once — when the native stream has finished, and if
+      *  it has not finished when the stream method returns, the close is
+      *  deferred to [closeExecutor] so a stuck native callback can never
+      *  block the caller. Partial text is returned — a stop is never an
+      *  error, while a genuine stream failure still throws. Sampling:
+      *  [topK] > 1 steers the conversational reply; extraction never
+      *  comes through here. */
     @OptIn(ExperimentalApi::class)
     override fun generateStream(
         systemPrompt: String,
@@ -320,6 +324,13 @@ internal class AndroidLiteRtSession(
         val done = CountDownLatch(1)
         val streamError = arrayOfNulls<Throwable>(1)
         val stopped = AtomicBoolean(false)
+        // Deadlock-safe close (2026-12-30 Pass 1.3): the native stream
+        // may still own the conversation callback when this method
+        // returns (a stuck cancelProcess), so `close()` is deferred to
+        // the daemon close executor once the native side finishes.
+        val nativeFinished = AtomicBoolean(false)
+        val deferClose = AtomicBoolean(false)
+        var streamStarted = false
         val deadlineNs = System.nanoTime() +
             TimeUnit.SECONDS.toNanos(LITERT_ASK_STREAM_TIMEOUT_SECONDS)
         try {
@@ -327,7 +338,13 @@ internal class AndroidLiteRtSession(
                 Contents.of(userText),
                 object : MessageCallback {
                     override fun onMessage(message: Message) {
-                        if (stopped.get()) return
+                        // Stop during prefill or mid-stream: never
+                        // accumulate or push a late chunk — the executor
+                        // thread runs cancelProcess() for the stop.
+                        if (stopped.get() || cancelFlag()) {
+                            stopped.set(true)
+                            return
+                        }
                         // End-of-turn messages carry a finishReason
                         // and no content — never tokens.
                         if (message.finishReason != null) return
@@ -335,13 +352,6 @@ internal class AndroidLiteRtSession(
                             .mapNotNull { content -> (content as? Content.Text)?.text }
                             .joinToString("")
                         if (chunk.isEmpty()) return
-                        if (cancelFlag()) {
-                            // Stop during prefill or right before this
-                            // chunk: do not append or invoke onToken;
-                            // let the executor thread run cancelProcess().
-                            stopped.set(true)
-                            return
-                        }
                         accumulated.append(chunk)
                         if (!onToken(chunk)) {
                             // Never call close() or cancelProcess() from
@@ -352,15 +362,24 @@ internal class AndroidLiteRtSession(
                     }
 
                     override fun onDone() {
+                        nativeFinished.set(true)
                         done.countDown()
+                        if (deferClose.compareAndSet(true, false)) {
+                            closeExecutor.execute { closeQuietly(conversation) }
+                        }
                     }
 
                     override fun onError(throwable: Throwable) {
                         streamError[0] = throwable
+                        nativeFinished.set(true)
                         done.countDown()
+                        if (deferClose.compareAndSet(true, false)) {
+                            closeExecutor.execute { closeQuietly(conversation) }
+                        }
                     }
                 },
             )
+            streamStarted = true
             // Poll in short slices so Stop works both mid-stream AND
             // during prefill ("Thinking…") before the first token,
             // calling cancelProcess() strictly from this executor thread.
@@ -369,13 +388,13 @@ internal class AndroidLiteRtSession(
                 if (stopped.get() || cancelFlag()) {
                     stopped.set(true)
                     runCatching { if (conversation.isAlive) conversation.cancelProcess() }
-                    done.await(LITERT_CANCEL_GRACE_SECONDS, TimeUnit.SECONDS)
+                    done.await(LITERT_CANCEL_GRACE_MS, TimeUnit.MILLISECONDS)
                     break
                 }
                 if (System.nanoTime() >= deadlineNs) {
                     timedOut = true
                     runCatching { if (conversation.isAlive) conversation.cancelProcess() }
-                    done.await(LITERT_CANCEL_GRACE_SECONDS, TimeUnit.SECONDS)
+                    done.await(LITERT_CANCEL_GRACE_MS, TimeUnit.MILLISECONDS)
                     break
                 }
             }
@@ -388,7 +407,18 @@ internal class AndroidLiteRtSession(
             // stop — the partial text stays honest, the error does not.
             streamError[0]?.let { if (!stopped.get()) throw it }
         } finally {
-            closeQuietly(conversation)
+            // Close exactly once: inline when the stream never started
+            // or the native side already finished; otherwise defer to
+            // [closeExecutor] (re-checking the finish flag so a finish
+            // racing this block still lands the close).
+            if (!streamStarted || nativeFinished.get()) {
+                closeQuietly(conversation)
+            } else {
+                deferClose.set(true)
+                if (nativeFinished.get() && deferClose.compareAndSet(true, false)) {
+                    closeQuietly(conversation)
+                }
+            }
         }
         return accumulated.toString()
     }
@@ -440,6 +470,17 @@ internal class AndroidLiteRtSession(
             runCatching { conversation.close() }
         }
     }
+
+    companion object {
+        /** Daemon single-thread executor for deferred conversation
+          *  closes (2026-12-30 Pass 1.3): a cancelled stream whose native
+          *  callback is still stuck must never block the caller's thread
+          *  in `finally` — the close runs here once the native side
+          *  finishes. Daemon so a pending close never holds the process. */
+        private val closeExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "essencia-litert-close").apply { isDaemon = true }
+        }
+    }
 }
 
 /** Longest-side cap for multimodal input (LiteRT-LM patch budget). */
@@ -471,8 +512,10 @@ internal const val LITERT_ASK_STREAM_TIMEOUT_SECONDS = 120L
 internal const val LITERT_STREAM_POLL_MS = 100L
 
 /** Bounded grace wait after `cancelProcess()` for `onDone`/`onError`
- *  before `finally` calls `conversation.close()`. */
-internal const val LITERT_CANCEL_GRACE_SECONDS = 10L
+ *  before the deferred close runs (2026-12-30 Pass 1.3: shortened from
+ *  10 s — a cancelled turn returns promptly, and any late native finish
+ *  is absorbed by the deferred-close executor). */
+internal const val LITERT_CANCEL_GRACE_MS = 1_500L
 
 /** Decode [imagePath] (extension-independent), downscale so the
  *  longest side is <= [maxDim], and return PNG bytes for

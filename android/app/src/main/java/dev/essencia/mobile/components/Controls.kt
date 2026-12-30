@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -244,6 +245,11 @@ fun EssenciaPill(
     // grid pills are exactly their visual 32.dp height (1:1 with
     // sm spacing). Default false preserves the 44.dp envelope.
     tightHeight: Boolean = false,
+    // Optional hold action (2026-12-30 marker-labeling handout): a
+    // non-null value upgrades the touch handling to combinedClickable
+    // and confirms with the Confirm detent when the hold fires; null
+    // keeps the exact previous click-only behavior for every caller.
+    onLongClick: (() -> Unit)? = null,
 ) {
     val colors = EssenciaTheme.colors
     // Press feedback (essencia-design-eng): subtle scale on the
@@ -299,13 +305,13 @@ fun EssenciaPill(
                     this.selected = selected
                 }
                 .essenciaPressScale(interaction, enabled = enabled)
-                .clickable(
+                .essenciaPillClickable(
                     enabled = enabled,
-                    interactionSource = interaction,
-                    onClick = {
-                        haptics.perform(EssenciaHaptic.Tick)
-                        onClick()
-                    },
+                    interaction = interaction,
+                    performTap = { haptics.perform(EssenciaHaptic.Tick) },
+                    performHold = { haptics.perform(EssenciaHaptic.Confirm) },
+                    onClick = onClick,
+                    onLongClick = onLongClick,
                 ),
             contentAlignment = Alignment.Center,
         ) {
@@ -352,18 +358,57 @@ fun EssenciaPill(
                     this.selected = selected
                 }
                 .essenciaPressScale(interaction, enabled = enabled)
-                .clickable(
+                .essenciaPillClickable(
                     enabled = enabled,
-                    interactionSource = interaction,
-                    onClick = {
-                        haptics.perform(EssenciaHaptic.Tick)
-                        onClick()
-                    },
+                    interaction = interaction,
+                    performTap = { haptics.perform(EssenciaHaptic.Tick) },
+                    performHold = { haptics.perform(EssenciaHaptic.Confirm) },
+                    onClick = onClick,
+                    onLongClick = onLongClick,
                 ),
             content = content,
         )
     }
 }
+
+/** Click + optional long-press wiring for [EssenciaPill] (2026-12-30
+ *  marker-labeling handout): a plain tap keeps the light Tick detent;
+ *  a non-null [onLongClick] upgrades the touch handling to
+ *  combinedClickable and fires the Confirm detent when the hold
+ *  triggers. Callers that pass no [onLongClick] keep the exact
+ *  previous click-only behavior. */
+private fun Modifier.essenciaPillClickable(
+    enabled: Boolean,
+    interaction: MutableInteractionSource,
+    performTap: () -> Unit,
+    performHold: () -> Unit,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+): Modifier = this.then(
+    if (onLongClick != null) {
+        Modifier.combinedClickable(
+            enabled = enabled,
+            interactionSource = interaction,
+            onLongClick = {
+                performHold()
+                onLongClick()
+            },
+            onClick = {
+                performTap()
+                onClick()
+            },
+        )
+    } else {
+        Modifier.clickable(
+            enabled = enabled,
+            interactionSource = interaction,
+            onClick = {
+                performTap()
+                onClick()
+            },
+        )
+    },
+)
 
 /** Token-styled text field: 6.dp radius, surface fill, hairline border.
  *  The optional color overrides exist for fields that live inside a

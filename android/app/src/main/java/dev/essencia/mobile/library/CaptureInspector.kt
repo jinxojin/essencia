@@ -14,6 +14,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,15 +22,19 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -39,6 +44,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,12 +57,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -69,13 +78,19 @@ import dev.essencia.mobile.components.AdwBoxedList
 import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AdwIconButton
 import dev.essencia.mobile.components.AdwPreferencesGroup
+import dev.essencia.mobile.components.AskDockActionButton
+import dev.essencia.mobile.components.EssenciaBanner
+import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaDivider
+import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaMotion
 import dev.essencia.mobile.components.EssenciaPill
+import dev.essencia.mobile.components.EssenciaSegmentedCapsule
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaTextField
+import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.capture.MeetingMarker
 import dev.essencia.mobile.capture.TapeSpeakerDiarizer
 import dev.essencia.mobile.capture.bodyWithoutMarkerLines
@@ -85,6 +100,9 @@ import dev.essencia.mobile.capture.parseTimestampMarkers
 import dev.essencia.mobile.home.ProcessingStage
 import dev.essencia.mobile.home.taskDueLabel
 import dev.essencia.mobile.home.taskIsOverdue
+import dev.essencia.mobile.search.AskChatTurn
+import dev.essencia.mobile.search.AskTurn
+import dev.essencia.mobile.search.TapeAskHandoff
 import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -97,6 +115,7 @@ import uniffi.essencia_core.SpeakerTurnFfi
 import uniffi.essencia_core.TapeSegmentFfi
 import uniffi.essencia_core.TaskFfi
 import uniffi.essencia_core.resolveMarkerSeekMs
+import uniffi.essencia_core.updateMarkerLabelInBody
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -255,6 +274,68 @@ internal fun inspectorUserNotes(body: String, transcript: String?, hasMarkers: B
 }
 
 /**
+ * Ask tab guard (2026-12-30 Pass 1 follow-up): one predicate gates both
+ * the pinned Overview | Ask pill bar and the Ask body branch, so the bar
+ * can never hide while its body renders (or the reverse). Pure — JVM-tested.
+ */
+internal fun shouldShowInspectorAskTab(showAskTab: Boolean, editing: Boolean, trashed: Boolean): Boolean =
+    showAskTab && !editing && !trashed
+
+/**
+ * Ask body display fragments (2026-12-30 Pass 1 follow-up): derived from
+ * the controller state so a settled answer already stored in
+ * [TapeAskUiState.turns] never renders a second copy under its turn,
+ * while the in-flight question stays visible above the streaming answer
+ * and an unrecorded failure or stop. [hasModel] (and the NoModel phase)
+ * suppress the idle hint — the no-model state owns the body instead.
+ * Pure — JVM-tested.
+ */
+internal data class TapeAskDisplayState(
+    val showEmptyHint: Boolean,
+    val inFlightQuestion: String?,
+    val standaloneAnswer: String?,
+    val showThinking: Boolean,
+)
+
+internal fun deriveTapeAskDisplayState(
+    state: TapeAskUiState,
+    hasModel: Boolean = true,
+): TapeAskDisplayState {
+    val lastTurn = state.turns.lastOrNull()
+    val answerRecordedInTurns = state.answer.isNotBlank() &&
+        lastTurn?.answer == state.answer &&
+        (state.question.isBlank() || lastTurn?.question == state.question)
+    val isGenerating = state.phase == TapeAskPhase.Generating
+    val showInFlightQuestion = state.question.isNotBlank() &&
+        (isGenerating ||
+            (state.phase == TapeAskPhase.Failed && lastTurn?.question != state.question) ||
+            // Stopped before any token (2026-12-30 Pass 1.2): the question
+            // card must survive the stop instead of vanishing blank.
+            (state.phase == TapeAskPhase.Stopped &&
+                state.answer.isBlank() &&
+                lastTurn?.question != state.question) ||
+            (state.answer.isNotBlank() && !answerRecordedInTurns))
+    val inFlightQuestion = state.question.takeIf { showInFlightQuestion }
+    val standaloneAnswer = state.answer.takeIf {
+        it.isNotBlank() && (isGenerating || !answerRecordedInTurns)
+    }
+    val showThinking = isGenerating && state.answer.isBlank() && !state.waitingForProcessing
+    val showEmptyHint = hasModel &&
+        state.phase != TapeAskPhase.NoModel &&
+        state.turns.isEmpty() &&
+        inFlightQuestion == null &&
+        standaloneAnswer == null &&
+        !isGenerating &&
+        state.error == null
+    return TapeAskDisplayState(
+        showEmptyHint = showEmptyHint,
+        inFlightQuestion = inFlightQuestion,
+        standaloneAnswer = standaloneAnswer,
+        showThinking = showThinking,
+    )
+}
+
+/**
  * Structured summary typography (2026-12-30 inspector handout): bold
  * headings, primary-ink paragraphs (1.45x), and hanging-indent bullets
  * (14.dp marker slot, 1.42x) — the summary reads as a document, not a
@@ -395,6 +476,13 @@ fun CaptureInspectorSheet(
     onInitialSeekConsumed: (() -> Unit)? = null,
     // Inline "Ask this tape" backend (ADR-0113 Slice 2).
     tapeAskBackend: TapeAskBackend? = null,
+    // Ask Vault handoff (2026-12-30 Pass 1.3): the slim right-aligned
+    // action row's "Open in Ask Vault" carries the inline tape
+    // conversation (turns, seek anchor, draft) into the vault session;
+    // null hides the row (e.g. trash-mode inspector). The NoModel CTA
+    // opens Settings > Local Models.
+    onOpenInAskVault: ((TapeAskHandoff) -> Unit)? = null,
+    onOpenLocalModels: (() -> Unit)? = null,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -449,12 +537,19 @@ fun CaptureInspectorSheet(
         targetValue = if (transcriptExpanded) 180f else 0f,
         animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
     )
-    var askExpanded by remember(note.id) { mutableStateOf(false) }
+    // Option A inspector (2026-12-30 Pass 1 handout): the Overview | Ask
+    // tab resets to Overview on every capture switch; the active marker
+    // stamp drives the seek-only pill highlight; the long-press 'Label
+    // marker' sheet keeps its marker + draft label per capture.
+    var inspectorTab by remember(note.id) { mutableStateOf(InspectorTab.Overview) }
+    // Stable body floor (2026-12-30 Pass 1.2): the tallest measured
+    // Overview height keeps the Ask tab from jumping when switching;
+    // the Ask body floors at 380.dp before Overview ever measures.
+    var stableBodyHeightPx by remember(note.id) { mutableIntStateOf(0) }
+    var activeMarkerStamp by remember(note.id) { mutableStateOf<String?>(null) }
+    var labelMarker by remember(note.id) { mutableStateOf<MeetingMarker?>(null) }
+    var labelDraft by remember(note.id) { mutableStateOf("") }
     var askDraft by remember(note.id) { mutableStateOf("") }
-    val askChevronRotation = animateFloatAsState(
-        targetValue = if (askExpanded) 180f else 0f,
-        animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
-    )
     // Tape speaker strip (ADR-0112 Slice 3): segments load per note from
     // the database; every rename/remember/merge write bumps [tapeTick] so
     // the strip re-reads immediately — no stale labels after an action.
@@ -500,6 +595,20 @@ fun CaptureInspectorSheet(
             .sortedBy { it.clusterId }
     }
     val speakerCluster = tapeClusters.firstOrNull { it.clusterId == speakerMenuCluster }
+    // Transcript gate for the body sections and the Option A tab bar
+    // (hoisted 2026-12-30: the pinned tab bar needs it before the body).
+    val transcript = liveTranscript?.takeIf { it.isNotBlank() }
+    // Option A tab bar (2026-12-30 Pass 1 handout): Tape captures with
+    // spoken content get the pinned Overview | Ask bar; it hides while
+    // editing or in trash, and the body falls back to Overview whenever
+    // the bar is hidden. The controller stays scoped to note.id, so tab
+    // switching never drops the Ask session.
+    val showAskTab = isTapeCapture(note.kind, note.tags) &&
+        (tapeSegments.isNotEmpty() || !transcript.isNullOrBlank()) &&
+        tapeAskController != null
+    // One guard for the pill bar and the Ask body (2026-12-30 follow-up):
+    // both branches read the same predicate, so they can never disagree.
+    val canShowAskTab = shouldShowInspectorAskTab(showAskTab, editing, trashed)
 
     fun renameTapeSpeaker(label: String) {
         val core = tapeSpeakerCore ?: return
@@ -634,14 +743,10 @@ fun CaptureInspectorSheet(
         // (lg horizontal / md vertical) for every sheet — the old
         // double padding put inspector content 40dp from the edge
         // while every other sheet sits at 24dp (2026-12-14 audit).
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            // No "AI PROCESSING" label (ADR-0066): while processing,
-            // the busy Process button label below carries the state;
-            // the Library card shows the orbiting yellow border.
+        // Option A (2026-12-30 Pass 1 handout): the header, the voice
+        // player, and the Overview | Ask tab bar stay pinned above the
+        // body region; only the body scrolls (weight(1f, fill = false)).
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
@@ -665,39 +770,7 @@ fun CaptureInspectorSheet(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (!editing && !trashed &&
-                inspectorShowsRestorePill(note.aiDiscardedImage, discardedImageFile) &&
-                onRestoreDiscardedImage != null
-            ) {
-                // Subtle inline notice where the image would sit: the
-                // whole pill is the one-tap restore (re-attaches the
-                // preserved blob, clears the discard flag).
-                Spacer(modifier = Modifier.height(sectionGap()))
-                EssenciaPill(
-                    label = "Screenshot hidden · Restore image",
-                    selected = false,
-                    compact = true,
-                    onSheet = true,
-                    onClick = onRestoreDiscardedImage,
-                )
-            }
-            if (bitmap != null) {
-                Spacer(modifier = Modifier.height(sectionGap()))
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = "Capture image, tap to view full screen",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(200.dp)
-                        .clip(RoundedCornerShape(ADW_CONTROL_RADIUS))
-                        .clickable { showImageViewer = true },
-                )
-            }
-            if (note.summary.isNotBlank() && note.summary != note.title) {
-                Spacer(modifier = Modifier.height(sectionGap()))
-                InspectorSummaryBody(note.summary)
-            }
+
             // Any capture with locally playable audio shows the player
             // (ADR-0052): screenshot+voice combos are kind "screenshot"
             // with attached audio — gating on kind=="voice" hid their
@@ -710,785 +783,1082 @@ fun CaptureInspectorSheet(
                     seekRequest = seekRequest,
                 )
             }
-            // Meeting highlight markers (ADR-0111 Phase 1, 2026-12-28
-            // on-device handout): one bold "Markers" label over a wrapping
-            // row of time-only pills — the boxed [MM:SS] label rows plus the
-            // body's plain marker lines were redundant mentions of the same
-            // takes. A long take wraps to as many rows as it needs instead
-            // of hiding pills off-screen. Tapping a pill jumps the player to
-            // the timestamp.
-            if (meetingMarkers.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(sectionGap()))
-                Text(
-                    text = "Markers",
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.small,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                // Exact sm x sm 1:1 grid (2026-12-30 handout): the 44.dp
-                // interactive minimum is lifted (tightHeight pills are
-                // exactly their visual 32.dp height) so wrapped rows sit
-                // 8.dp apart on both axes.
-                CompositionLocalProvider(
-                    LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
-                ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                        verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                    ) {
-                        meetingMarkers.forEach { marker ->
-                            val stamp = formatMeetingTimestamp(marker.timestampMs)
-                            EssenciaPill(
-                                label = stamp,
-                                selected = false,
-                                compact = true,
-                                onSheet = true,
-                                tightHeight = true,
-                                onClick = {
-                                    val targetMs = resolveMarkerSeekMs(
-                                        markerMs = marker.timestampMs.toULong(),
-                                        hasLabel = marker.label.isNotBlank(),
-                                        segments = tapeSegments,
-                                    ).toLong()
-                                    seekNonce++
-                                    seekRequest = targetMs to seekNonce
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-            val transcript = liveTranscript?.takeIf { it.isNotBlank() }
-            if (editing) {
-                Spacer(modifier = Modifier.height(sectionGap()))
-                EssenciaTextField(
-                    value = titleDraft,
-                    onValueChange = { titleDraft = it },
-                    placeholder = "Title",
-                    label = "Title",
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaTextField(
-                    value = bodyDraft,
-                    onValueChange = { bodyDraft = it },
-                    // Transcript present + body blank: the field adds
-                    // notes alongside the transcript, never replaces it.
-                    placeholder = if (transcript != null && note.body.isBlank()) {
-                        "Add notes"
-                    } else {
-                        "Body"
+            if (canShowAskTab) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                // Shared segmented capsule (2026-12-30 Pass 1.2): the
+                // sheet variant blends into the sheet surface.
+                EssenciaSegmentedCapsule(
+                    firstLabel = "Overview",
+                    secondLabel = "Ask",
+                    secondSelected = inspectorTab == InspectorTab.Ask,
+                    onSelectSecond = { isAsk ->
+                        inspectorTab = if (isAsk) InspectorTab.Ask else InspectorTab.Overview
                     },
-                    label = "Body",
-                    modifier = Modifier.fillMaxWidth(),
+                    onSheet = true,
                 )
-            } else {
-                // Notes + transcript, not transcript-only (2026-12-23
-                // handout): a voice capture's transcript must never hide
-                // a non-blank saved body — inspectorUserNotes strips the
-                // marker lines and the embedded transcript duplicate, so
-                // both render once. The transcript is a collapsible
-                // section (closed by default, 2026-12-30 handout): one
-                // header row + animated reveal instead of a second static
-                // wall of text under the notes.
-                val userNotes = remember(note.body, transcript, meetingMarkers) {
-                    inspectorUserNotes(note.body, transcript, meetingMarkers.isNotEmpty())
-                }
-                if (userNotes.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(sectionGap()))
-                    Text(
-                        text = userNotes,
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.body,
-                        lineHeight = EssenciaTypeSizes.body * 1.45f,
-                    )
-                }
-                // Independent sections (Desktop parity): Speakers, Ask this
-                // tape, and Show transcript each gate on their own condition.
-                if (tapeClusters.isNotEmpty() && tapeSpeakerCore != null) {
-                    Spacer(modifier = Modifier.height(sectionGap()))
-                    Text(
-                        text = "Speakers",
-                        color = colors.textPrimary,
-                        fontSize = EssenciaTypeSizes.small,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    CompositionLocalProvider(
-                        LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
-                    ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                            verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                        ) {
-                            tapeClusters.forEach { cluster ->
-                                EssenciaPill(
-                                    label = cluster.label,
-                                    selected = cluster.profileId != null,
-                                    onClick = {
-                                        speakerMenuCluster = cluster.clusterId
-                                        speakerError = null
-                                        speakerRenameDraft = cluster.label
-                                    },
-                                    compact = true,
-                                    onSheet = true,
-                                    tightHeight = true,
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                } else {
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                }
-                // Inline "Ask this tape" (ADR-0113 Slice 2): shown on
-                // Tape captures with spoken content, collapsed by default
-                // between Speakers and Show transcript.
-                val showAskThisTape = isTapeCapture(note.kind, note.tags) &&
-                    (tapeSegments.isNotEmpty() || !transcript.isNullOrBlank())
-                if (showAskThisTape && tapeAskController != null) {
-                    val askState by tapeAskController.state.collectAsState()
+            }
+            if (canShowAskTab && inspectorTab == InspectorTab.Ask) {
+                tapeAskController?.let { controller ->
+                    val askState by controller.state.collectAsState()
                     val citationChips = remember(askState.citedTimestampsMs, tapeSegments) {
                         resolveTapeCitationChips(askState.citedTimestampsMs, tapeSegments)
                     }
-                    Row(
+                    // Ask Vault parity (2026-12-30 Pass 1.2): the same honest
+                    // states as the vault — NoModel installs first, Idle invites
+                    // with example pills, then the conversation streams.
+                    val hasTapeModel = tapeAskBackend?.hasModel == true
+                    val noModel = !hasTapeModel || askState.phase == TapeAskPhase.NoModel
+                    val display = deriveTapeAskDisplayState(askState, hasTapeModel)
+                    fun submitDraft() {
+                        val question = askDraft.trim()
+                        if (question.isNotEmpty()) {
+                            askDraft = ""
+                            controller.ask(question)
+                        }
+                    }
+                    val density = LocalDensity.current
+                    val stableBodyMinHeight = with(density) { stableBodyHeightPx.toDp() }
+                        .coerceAtLeast(380.dp)
+                    // Auto-scroll-to-bottom (2026-12-30 Pass 1.3 nit): the
+                    // conversation column follows new turns, streaming
+                    // tokens, and phase changes. Idle/NoModel stay pinned
+                    // at the top (the guard skips the empty states), and
+                    // maxValue rides the keys so a taller stream keeps
+                    // scrolling to the true bottom.
+                    val askScrollState = rememberScrollState()
+                    LaunchedEffect(
+                        askState.turns.size,
+                        askState.answer.length,
+                        askState.phase,
+                        askScrollState.maxValue,
+                    ) {
+                        if (!noModel && !display.showEmptyHint) {
+                            askScrollState.scrollTo(askScrollState.maxValue)
+                        }
+                    }
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(ADW_CONTROL_RADIUS))
-                            .clickable { askExpanded = !askExpanded }
-                            .padding(vertical = EssenciaSpacing.sm),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                            // Stable body floor (2026-12-30 Pass 1.2): the
+                            // tallest Overview height, never below 380.dp, so
+                            // switching tabs never jumps the sheet.
+                            .heightIn(min = stableBodyMinHeight)
+                            .weight(1f, fill = false),
                     ) {
-                        Text(
-                            text = "Ask this tape",
-                            color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.small,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Icon(
-                            painter = EssenciaIcons.painter(UiIcon.ChevronDown),
-                            contentDescription = null,
-                            tint = colors.textMuted,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .graphicsLayer { rotationZ = askChevronRotation.value },
-                        )
-                    }
-                    AnimatedVisibility(
-                        visible = askExpanded,
-                        enter = expandVertically(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)) +
-                            fadeIn(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)),
-                        exit = shrinkVertically(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)) +
-                            fadeOut(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)),
-                    ) {
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                        // Slim right-aligned action row (2026-12-30 Pass 1.3):
+                        // optional Ghost Clear + the minimal Open in Ask Vault
+                        // handoff; the "Ask this tape" label is gone (the
+                        // pinned Overview | Ask capsule already names the tab).
+                        val hasClear = askState.turns.isNotEmpty() ||
+                            askState.answer.isNotBlank() ||
+                            askState.error != null
+                        if (hasClear || onOpenInAskVault != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(
+                                    EssenciaSpacing.sm,
+                                    Alignment.End,
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (hasClear) {
+                                    AdwButton(
+                                        label = "Clear",
+                                        variant = EssenciaButtonVariant.Ghost,
+                                        onClick = {
+                                            askDraft = ""
+                                            controller.reset()
+                                        },
+                                    )
+                                }
+                                onOpenInAskVault?.let { openInAskVault ->
+                                    // Full conversation handoff (2026-12-30
+                                    // Pass 1.3): stop any active tape stream
+                                    // first so its partial answer lands in
+                                    // the carried turns, then hand the
+                                    // snapshot (live transcript, seek anchor,
+                                    // draft) to the vault session.
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .heightIn(min = 36.dp)
+                                            .clickable {
+                                                // Safe no-op outside Generating; avoids
+                                                // reading a frame-stale askState snapshot.
+                                                controller.stop()
+                                                val snapshot = controller.state.value
+                                                val carriedTurns = buildList {
+                                                    addAll(snapshot.turns)
+                                                    val pending = AskTurn(
+                                                        snapshot.question,
+                                                        snapshot.answer,
+                                                    )
+                                                    if (snapshot.answer.isNotBlank() &&
+                                                        snapshot.turns.lastOrNull() != pending
+                                                    ) {
+                                                        add(pending)
+                                                    }
+                                                }
+                                                openInAskVault(
+                                                    TapeAskHandoff(
+                                                        capture = note.copy(transcript = liveTranscript),
+                                                        turns = carriedTurns,
+                                                        latestCitedTimestampMs = snapshot.citedTimestampsMs.firstOrNull(),
+                                                        draftQuestion = askDraft,
+                                                    ),
+                                                )
+                                            }
+                                            .padding(
+                                                horizontal = EssenciaSpacing.sm,
+                                                vertical = EssenciaSpacing.xs,
+                                            )
+                                            .semantics { contentDescription = "Open in Ask Vault" },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "Open in Ask Vault",
+                                                color = colors.textSecondary,
+                                                fontSize = EssenciaTypeSizes.caption,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                            )
+                                            Icon(
+                                                painter = EssenciaIcons.painter(UiIcon.ArrowForward),
+                                                contentDescription = null,
+                                                tint = colors.textSecondary,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = EssenciaSpacing.sm),
-                            verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                                .weight(1f)
+                                .verticalScroll(askScrollState),
                         ) {
-                            if (tapeAskBackend?.hasModel != true) {
-                                Text(
-                                    text = "Install a local text model in Settings → Local Models to ask about this tape.",
-                                    color = colors.textMuted,
-                                    fontSize = EssenciaTypeSizes.small,
-                                )
-                            } else {
-                                EssenciaTextField(
-                                    value = askDraft,
-                                    onValueChange = { askDraft = it },
-                                    placeholder = "Ask about this tape…",
-                                    singleLine = true,
-                                )
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (askState.phase == TapeAskPhase.Generating) {
-                                        AdwButton(
-                                            label = "Stop",
-                                            variant = EssenciaButtonVariant.Secondary,
-                                            onClick = { tapeAskController.stop() },
-                                        )
-                                    } else {
-                                        AdwButton(
-                                            label = "Ask",
-                                            variant = EssenciaButtonVariant.Primary,
-                                            enabled = askDraft.isNotBlank(),
-                                            onClick = {
-                                                val q = askDraft
-                                                askDraft = ""
-                                                tapeAskController.ask(q)
-                                            },
-                                        )
-                                    }
-                                    if (askState.turns.isNotEmpty() || askState.answer.isNotBlank() || askState.error != null) {
-                                        AdwButton(
-                                            label = "Clear",
-                                            variant = EssenciaButtonVariant.Ghost,
-                                            onClick = {
-                                                askDraft = ""
-                                                tapeAskController.reset()
-                                            },
-                                        )
-                                    }
-                                }
-                                if (askState.waitingForProcessing) {
-                                    Text(
-                                        text = "Waiting for capture processing…",
-                                        color = colors.textMuted,
-                                        fontSize = EssenciaTypeSizes.small,
+                            when {
+                                noModel -> {
+                                    // Honest no-model state (ADR-0109 §5
+                                    // parity): nothing installed, nothing
+                                    // generated — one tap to the install
+                                    // page. No input dock below.
+                                    TapeAskImeAwareEmptyState(
+                                        title = "No text model installed",
+                                        body = "Ask this tape answers only from this recording, on-device. Install a text model to start asking.",
+                                    )
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                    AdwButton(
+                                        label = "Open Local Models",
+                                        onClick = { onOpenLocalModels?.invoke() },
+                                        variant = EssenciaButtonVariant.Primary,
+                                        modifier = Modifier.align(Alignment.CenterHorizontally),
                                     )
                                 }
-                                if (askState.answer.isNotBlank()) {
-                                    Text(
-                                        text = askState.answer,
-                                        color = colors.textPrimary,
-                                        fontSize = EssenciaTypeSizes.small,
+                                display.showEmptyHint -> {
+                                    // Idle invitation: the example pills
+                                    // submit immediately (2026-12-30 Pass 1.2).
+                                    TapeAskImeAwareEmptyState(
+                                        title = "Ask about this recording",
+                                        body = "Answers come straight from this tape\u2019s transcript and summary \u2014 completely offline.",
                                     )
-                                }
-                                if (citationChips.isNotEmpty()) {
-                                    CompositionLocalProvider(
-                                        LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(
+                                            EssenciaSpacing.sm,
+                                            Alignment.CenterHorizontally,
+                                        ),
+                                        verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
                                     ) {
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                                            verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                                        listOf(
+                                            "Summarize the key points",
+                                            "What action items came up?",
+                                            "Who spoke the most?",
+                                        ).forEach { example ->
+                                            EssenciaPill(
+                                                label = example,
+                                                selected = false,
+                                                onClick = { controller.ask(example) },
+                                                compact = true,
+                                                onSheet = true,
+                                            )
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    // Conversation (Ask Vault parity): settled
+                                    // turns as chat bubbles, the live turn
+                                    // streaming under its in-flight question,
+                                    // the honest error banner, then the
+                                    // seek-only citation rail (single row,
+                                    // closely attached below the answer).
+                                    val hasLiveTurn = display.inFlightQuestion != null ||
+                                        display.standaloneAnswer != null
+                                    askState.turns.forEachIndexed { index, turn ->
+                                        AskChatTurn(
+                                            question = turn.question,
+                                            answer = turn.answer,
+                                            onSheet = true,
+                                        )
+                                        val attachRail = !hasLiveTurn &&
+                                            askState.error == null &&
+                                            citationChips.isNotEmpty() &&
+                                            index == askState.turns.lastIndex
+                                        Spacer(
+                                            modifier = Modifier.height(
+                                                if (attachRail) EssenciaSpacing.sm else EssenciaSpacing.lg,
+                                            ),
+                                        )
+                                    }
+                                    if (hasLiveTurn) {
+                                        AskChatTurn(
+                                            question = display.inFlightQuestion.orEmpty(),
+                                            answer = display.standaloneAnswer.orEmpty(),
+                                            // Generating (not display.showThinking):
+                                            // AskChatTurn renders waitingForProcessing
+                                            // only inside its thinking branch.
+                                            thinking = askState.phase == TapeAskPhase.Generating,
+                                            waitingForProcessing = askState.waitingForProcessing,
+                                            onSheet = true,
+                                        )
+                                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                    }
+                                    askState.error?.let { err ->
+                                        EssenciaBanner(
+                                            message = err,
+                                            tone = EssenciaBannerTone.Error,
+                                            copyText = err,
+                                        )
+                                        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                                    }
+                                    if (citationChips.isNotEmpty()) {
+                                        // Single-row horizontal citation rail
+                                        // (2026-12-30 Pass 1.3): the "Moments"
+                                        // heading is gone — the pills sit
+                                        // directly under the answer and scroll
+                                        // horizontally instead of wrapping.
+                                        CompositionLocalProvider(
+                                            LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
                                         ) {
-                                            citationChips.forEach { chip ->
-                                                EssenciaPill(
-                                                    label = chip.label,
-                                                    selected = false,
-                                                    onClick = {
-                                                        if (audioFile != null) {
-                                                            seekNonce++
-                                                            seekRequest = chip.timestampMs to seekNonce
-                                                        }
-                                                    },
-                                                    enabled = audioFile != null,
-                                                    compact = true,
-                                                    onSheet = true,
-                                                    tightHeight = true,
-                                                )
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                citationChips.forEach { chip ->
+                                                    EssenciaPill(
+                                                        label = chip.label,
+                                                        selected = false,
+                                                        onClick = {
+                                                            if (audioFile != null) {
+                                                                seekNonce++
+                                                                seekRequest = chip.timestampMs to seekNonce
+                                                            }
+                                                        },
+                                                        enabled = audioFile != null,
+                                                        compact = true,
+                                                        onSheet = true,
+                                                        tightHeight = true,
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
-                                askState.error?.let { err ->
-                                    Text(
-                                        text = err,
-                                        color = colors.error,
-                                        fontSize = EssenciaTypeSizes.small,
+                            }
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                        }
+                        // Pinned stadium input dock (2026-12-30 Pass 1.2):
+                        // Ask Vault parity chrome; NoModel hides it (nothing
+                        // to ask until a model is installed).
+                        if (!noModel) {
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(CircleShape)
+                                    .background(colors.surface, CircleShape)
+                                    .border(1.dp, colors.dividerStrong, CircleShape)
+                                    .padding(
+                                        horizontal = EssenciaSpacing.sm,
+                                        vertical = EssenciaSpacing.xs,
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                EssenciaTextField(
+                                    value = askDraft,
+                                    onValueChange = { askDraft = it },
+                                    placeholder = if (askState.turns.isEmpty()) {
+                                        "Ask about this recording\u2026"
+                                    } else {
+                                        "Ask a follow-up\u2026"
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions.Default.copy(imeAction = ImeAction.Send),
+                                    keyboardActions = KeyboardActions(onSend = { submitDraft() }),
+                                    containerColor = colors.surface,
+                                    focusedBorderColor = colors.surface,
+                                    unfocusedBorderColor = colors.surface,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(max = 56.dp)
+                                        .semantics {
+                                            contentDescription = if (askState.turns.isEmpty()) {
+                                                "Ask about this recording"
+                                            } else {
+                                                "Ask a follow-up"
+                                            }
+                                        },
+                                )
+                                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                                AskDockActionButton(
+                                    sendEnabled = askState.phase != TapeAskPhase.Generating &&
+                                        askDraft.isNotBlank(),
+                                    askGenerating = askState.phase == TapeAskPhase.Generating,
+                                    onSubmitAsk = { submitDraft() },
+                                    onStopAsk = { controller.stop() },
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        // Stable Ask-tab floor (2026-12-30 Pass 1.2): track
+                        // the tallest Overview height for the Ask body's
+                        // min-height floor.
+                        .onSizeChanged {
+                            stableBodyHeightPx = maxOf(stableBodyHeightPx, it.height)
+                        },
+                ) {
+                    // No "AI PROCESSING" label (ADR-0066): while processing,
+                    // the busy Process button label below carries the state;
+                    // the Library card shows the orbiting yellow border.
+                    if (note.summary.isNotBlank() && note.summary != note.title) {
+                        Spacer(modifier = Modifier.height(sectionGap()))
+                        InspectorSummaryBody(note.summary)
+                    }
+                    // Quiet honest fallback (2026-12-30 Pass 1 handout): the
+                    // capture claims audio but the local file is gone — no
+                    // pinned player, no fabricated playback.
+                    if (audioFile == null && !note.audioDuration.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(sectionGap()))
+                        Text(
+                            text = "Audio file unavailable",
+                            color = colors.textMuted,
+                            fontSize = EssenciaTypeSizes.caption,
+                        )
+                    }
+                    if (!editing && !trashed &&
+                        inspectorShowsRestorePill(note.aiDiscardedImage, discardedImageFile) &&
+                        onRestoreDiscardedImage != null
+                    ) {
+                        // Subtle inline notice where the image would sit: the
+                        // whole pill is the one-tap restore (re-attaches the
+                        // preserved blob, clears the discard flag).
+                        Spacer(modifier = Modifier.height(sectionGap()))
+                        EssenciaPill(
+                            label = "Screenshot hidden · Restore image",
+                            selected = false,
+                            compact = true,
+                            onSheet = true,
+                            onClick = onRestoreDiscardedImage,
+                        )
+                    }
+                    if (bitmap != null) {
+                        Spacer(modifier = Modifier.height(sectionGap()))
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = "Capture image, tap to view full screen",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(200.dp)
+                                .clip(RoundedCornerShape(ADW_CONTROL_RADIUS))
+                                .clickable { showImageViewer = true },
+                        )
+                    }
+                    // Meeting highlight markers (ADR-0111 Phase 1, 2026-12-28
+                    // on-device handout): one bold "Markers" label over a wrapping
+                    // row of time-only pills — the boxed [MM:SS] label rows plus the
+                    // body's plain marker lines were redundant mentions of the same
+                    // takes. A long take wraps to as many rows as it needs instead
+                    // of hiding pills off-screen. Tapping a pill jumps the player to
+                    // the timestamp.
+                    if (meetingMarkers.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(sectionGap()))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                        ) {
+                            Text(
+                                text = "Markers",
+                                color = colors.textPrimary,
+                                fontSize = EssenciaTypeSizes.small,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            // Subtle hold hint (2026-12-30 handout): shown
+                            // only when a long-press label can actually save.
+                            if (onSaveEdit != null && !trashed) {
+                                Text(
+                                    text = "Hold to label",
+                                    color = colors.textMuted,
+                                    fontSize = EssenciaTypeSizes.caption,
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        // Exact sm x sm 1:1 grid (2026-12-30 handout): the 44.dp
+                        // interactive minimum is lifted (tightHeight pills are
+                        // exactly their visual 32.dp height) so wrapped rows sit
+                        // 8.dp apart on both axes.
+                        CompositionLocalProvider(
+                            LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                            ) {
+                                meetingMarkers.forEach { marker ->
+                                    val stamp = formatMeetingTimestamp(marker.timestampMs)
+                                    EssenciaPill(
+                                        // Bare marker reads '00:29', labeled
+                                        // marker reads '00:29 · Callback'
+                                        // (2026-12-30 handout).
+                                        label = if (marker.label.isBlank()) {
+                                            stamp
+                                        } else {
+                                            "$stamp · ${marker.label}"
+                                        },
+                                        selected = activeMarkerStamp == stamp,
+                                        compact = true,
+                                        onSheet = true,
+                                        tightHeight = true,
+                                        // Seek-only (ADR-0111): tap highlights
+                                        // the pill and requests the player
+                                        // seek — never toggles playback.
+                                        onClick = {
+                                            activeMarkerStamp = stamp
+                                            val targetMs = resolveMarkerSeekMs(
+                                                markerMs = marker.timestampMs.toULong(),
+                                                hasLabel = marker.label.isNotBlank(),
+                                                segments = tapeSegments,
+                                            ).toLong()
+                                            seekNonce++
+                                            seekRequest = targetMs to seekNonce
+                                        },
+                                        onLongClick = if (onSaveEdit != null && !trashed) {
+                                            {
+                                                labelMarker = marker
+                                                labelDraft = marker.label
+                                            }
+                                        } else {
+                                            null
+                                        },
                                     )
                                 }
                             }
                         }
                     }
-                }
-                prevSectionHasSmBottomPad = false
-                if (transcript != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(ADW_CONTROL_RADIUS))
-                            .clickable { transcriptExpanded = !transcriptExpanded }
-                            .padding(vertical = EssenciaSpacing.sm),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = if (transcriptExpanded) "Hide transcript" else "Show transcript",
-                            color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.small,
-                            fontWeight = FontWeight.SemiBold,
+                    if (editing) {
+                        Spacer(modifier = Modifier.height(sectionGap()))
+                        EssenciaTextField(
+                            value = titleDraft,
+                            onValueChange = { titleDraft = it },
+                            placeholder = "Title",
+                            label = "Title",
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        Icon(
-                            painter = EssenciaIcons.painter(UiIcon.ChevronDown),
-                            contentDescription = null,
-                            tint = colors.textMuted,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .graphicsLayer { rotationZ = chevronRotation.value },
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        EssenciaTextField(
+                            value = bodyDraft,
+                            onValueChange = { bodyDraft = it },
+                            // Transcript present + body blank: the field adds
+                            // notes alongside the transcript, never replaces it.
+                            placeholder = if (transcript != null && note.body.isBlank()) {
+                                "Add notes"
+                            } else {
+                                "Body"
+                            },
+                            label = "Body",
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                    }
-                    AnimatedVisibility(
-                        visible = transcriptExpanded,
-                        enter = expandVertically(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)) +
-                            fadeIn(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)),
-                        exit = shrinkVertically(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)) +
-                            fadeOut(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)),
-                    ) {
-                        Column {
+                    } else {
+                        // Notes + transcript, not transcript-only (2026-12-23
+                        // handout): a voice capture's transcript must never hide
+                        // a non-blank saved body — inspectorUserNotes strips the
+                        // marker lines and the embedded transcript duplicate, so
+                        // both render once. The transcript is a collapsible
+                        // section (closed by default, 2026-12-30 handout): one
+                        // header row + animated reveal instead of a second static
+                        // wall of text under the notes.
+                        val userNotes = remember(note.body, transcript, meetingMarkers) {
+                            inspectorUserNotes(note.body, transcript, meetingMarkers.isNotEmpty())
+                        }
+                        if (userNotes.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(sectionGap()))
                             Text(
-                                text = transcript.orEmpty(),
+                                text = userNotes,
                                 color = colors.textSecondary,
                                 fontSize = EssenciaTypeSizes.body,
                                 lineHeight = EssenciaTypeSizes.body * 1.45f,
                             )
-                            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                         }
-                    }
-                    prevSectionHasSmBottomPad = true
-                }
-            }
-            // Extracted links (desktop web-capture parity): mono
-            // `domain — title` over the URL; http(s) rows open.
-            if (note.links.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(sectionGap()))
-                AdwBoxedList {
-                    note.links.forEachIndexed { index, link ->
-                        if (index > 0) EssenciaDivider()
-                        val heading = listOf(link.domain, link.title)
-                            .filter { it.isNotBlank() }
-                            .joinToString(" · ")
-                            .ifBlank { link.url }
-                        val openable = link.url.startsWith("http://") ||
-                            link.url.startsWith("https://")
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(
-                                    if (openable) {
-                                        Modifier.clickable {
-                                            try {
-                                                context.startActivity(
-                                                    Intent(
-                                                        Intent.ACTION_VIEW,
-                                                        Uri.parse(link.url),
-                                                    ),
-                                                )
-                                            } catch (e: ActivityNotFoundException) {
-                                                // No handler — row stays readable text.
-                                            }
-                                        }
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                .padding(horizontal = ADW_ROW_PAD_H, vertical = ADW_ROW_PAD_V),
-                        ) {
+                        // Independent sections (Desktop parity): Speakers and
+                        // Show transcript each gate on their own condition
+                        // (Ask lives in the Option A tab bar, 2026-12-30).
+                        if (tapeClusters.isNotEmpty() && tapeSpeakerCore != null) {
+                            Spacer(modifier = Modifier.height(sectionGap()))
                             Text(
-                                text = heading,
+                                text = "Speakers",
                                 color = colors.textPrimary,
                                 fontSize = EssenciaTypeSizes.small,
-                                fontFamily = FontFamily.Monospace,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.SemiBold,
                             )
-                            if (link.url.isNotBlank() && link.url != heading) {
-                                Text(
-                                    text = link.url,
-                                    color = colors.textSecondary,
-                                    fontSize = EssenciaTypeSizes.caption,
-                                    fontFamily = FontFamily.Monospace,
-                                    style = TextStyle(fontFeatureSettings = "tnum"),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                            CompositionLocalProvider(
+                                LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
+                            ) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                                    verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                                ) {
+                                    tapeClusters.forEach { cluster ->
+                                        EssenciaPill(
+                                            label = cluster.label,
+                                            selected = cluster.profileId != null,
+                                            onClick = {
+                                                speakerMenuCluster = cluster.clusterId
+                                                speakerError = null
+                                                speakerRenameDraft = cluster.label
+                                            },
+                                            compact = true,
+                                            onSheet = true,
+                                            tightHeight = true,
+                                        )
+                                    }
+                                }
                             }
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                         }
-                    }
-                }
-            }
-            if (note.tags.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(sectionGap()))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
-                    verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
-                ) {
-                    note.tags.take(8).forEach { tag ->
-                        // Desktop parity: tapping a tag searches it.
-                        val chipModifier = if (onTagClick != null) {
-                            Modifier
-                                .semantics { contentDescription = "Search tag $tag" }
-                                .clickable { onTagClick(tag) }
-                        } else {
-                            Modifier
-                        }
-                        EssenciaStatusChip(label = tag, modifier = chipModifier)
-                    }
-                }
-            }
-            // Tasks extracted from this capture: tap checkbox to
-            // toggle complete/reopen (live-derived due label, ADR-0069),
-            // tap row to edit due date, delete icon tombstones (ADR-0086).
-            if (tasks.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(sectionGap()))
-                // One snapshot per block: the due labels and overdue
-                // tint all derive from the same instant.
-                val now = remember(note.id, tasks) { LocalDateTime.now() }
-                AdwPreferencesGroup(title = "Tasks") {
-                    tasks.forEachIndexed { index, task ->
-                        if (index > 0) EssenciaDivider()
-                        key(task.id) {
-                            val completed = task.status == "completed"
-                            val overdue = !completed && taskIsOverdue(task, now)
-                            val dueLabel = taskDueLabel(task, now)
-                            val taskTitle = task.title.ifBlank { "(untitled task)" }
+                        if (transcript != null) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = EssenciaSpacing.xs),
+                                    .clip(RoundedCornerShape(ADW_CONTROL_RADIUS))
+                                    .clickable { transcriptExpanded = !transcriptExpanded }
+                                    .padding(vertical = EssenciaSpacing.sm),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Box(
+                                Text(
+                                    text = if (transcriptExpanded) "Hide transcript" else "Show transcript",
+                                    color = colors.textPrimary,
+                                    fontSize = EssenciaTypeSizes.small,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Icon(
+                                    painter = EssenciaIcons.painter(UiIcon.ChevronDown),
+                                    contentDescription = null,
+                                    tint = colors.textMuted,
                                     modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .semantics {
-                                            contentDescription =
-                                                (if (completed) "Reopen task: " else "Complete task: ") +
-                                                    taskTitle
-                                        }
-                                        .clickable { onToggleTask(task) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(24.dp)
-                                            .clip(RoundedCornerShape(ADW_INNER_RADIUS))
-                                            .background(
-                                                if (completed) colors.highlightFill else colors.surfaceRaised,
-                                            )
-                                            .border(
-                                                1.dp,
-                                                colors.dividerStrong,
-                                                RoundedCornerShape(ADW_INNER_RADIUS),
-                                            ),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (completed) {
-                                            Icon(
-                                                painter = EssenciaIcons.painter(UiIcon.Check),
-                                                contentDescription = null,
-                                                tint = colors.highlightInk,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                    }
+                                        .size(20.dp)
+                                        .graphicsLayer { rotationZ = chevronRotation.value },
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = transcriptExpanded,
+                                enter = expandVertically(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)) +
+                                    fadeIn(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)),
+                                exit = shrinkVertically(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)) +
+                                    fadeOut(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)),
+                            ) {
+                                Column {
+                                    Text(
+                                        text = transcript.orEmpty(),
+                                        color = colors.textSecondary,
+                                        fontSize = EssenciaTypeSizes.body,
+                                        lineHeight = EssenciaTypeSizes.body * 1.45f,
+                                    )
+                                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                                 }
+                            }
+                            prevSectionHasSmBottomPad = true
+                        }
+                    }
+                    // Extracted links (desktop web-capture parity): mono
+                    // `domain — title` over the URL; http(s) rows open.
+                    if (note.links.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(sectionGap()))
+                        AdwBoxedList {
+                            note.links.forEachIndexed { index, link ->
+                                if (index > 0) EssenciaDivider()
+                                val heading = listOf(link.domain, link.title)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" · ")
+                                    .ifBlank { link.url }
+                                val openable = link.url.startsWith("http://") ||
+                                    link.url.startsWith("https://")
                                 Column(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 52.dp)
-                                        .clip(RoundedCornerShape(ADW_CONTROL_RADIUS))
+                                        .fillMaxWidth()
                                         .then(
-                                            if (onSetTaskDue != null) {
-                                                Modifier
-                                                    .semantics {
-                                                        contentDescription =
-                                                            "Edit due date for $taskTitle"
+                                            if (openable) {
+                                                Modifier.clickable {
+                                                    try {
+                                                        context.startActivity(
+                                                            Intent(
+                                                                Intent.ACTION_VIEW,
+                                                                Uri.parse(link.url),
+                                                            ),
+                                                        )
+                                                    } catch (e: ActivityNotFoundException) {
+                                                        // No handler — row stays readable text.
                                                     }
-                                                    .clickable { dueEditTask = task }
+                                                }
                                             } else {
                                                 Modifier
                                             },
                                         )
-                                        .padding(
-                                            horizontal = EssenciaSpacing.xs,
-                                            vertical = ADW_ROW_PAD_V,
-                                        ),
-                                    verticalArrangement = Arrangement.spacedBy(
-                                        EssenciaSpacing.xs,
-                                        Alignment.CenterVertically,
-                                    ),
+                                        .padding(horizontal = ADW_ROW_PAD_H, vertical = ADW_ROW_PAD_V),
                                 ) {
                                     Text(
-                                        text = taskTitle,
-                                        color = if (completed) colors.textMuted else colors.textPrimary,
-                                        fontSize = EssenciaTypeSizes.body,
+                                        text = heading,
+                                        color = colors.textPrimary,
+                                        fontSize = EssenciaTypeSizes.small,
+                                        fontFamily = FontFamily.Monospace,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
-                                        textDecoration = if (completed) {
-                                            TextDecoration.LineThrough
-                                        } else {
-                                            TextDecoration.None
-                                        },
                                     )
-                                    if (dueLabel.isNotBlank() || onSetTaskDue != null) {
-                                        val dueTint = when {
-                                            overdue -> colors.error
-                                            dueLabel.isNotBlank() -> colors.textSecondary
-                                            else -> colors.textMuted
-                                        }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(
-                                                EssenciaSpacing.xs,
-                                            ),
-                                        ) {
-                                            Icon(
-                                                painter = EssenciaIcons.painter(UiIcon.Calendar),
-                                                contentDescription = null,
-                                                tint = dueTint,
-                                                modifier = Modifier.size(13.dp),
-                                            )
-                                            Text(
-                                                text = dueLabel.ifBlank { "Set due date" },
-                                                color = dueTint,
-                                                fontSize = EssenciaTypeSizes.caption,
-                                                fontFamily = if (dueLabel.isNotBlank()) {
-                                                    FontFamily.Monospace
-                                                } else {
-                                                    FontFamily.Default
-                                                },
-                                                style = if (dueLabel.isNotBlank()) {
-                                                    TextStyle(fontFeatureSettings = "tnum")
-                                                } else {
-                                                    TextStyle.Default
-                                                },
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
+                                    if (link.url.isNotBlank() && link.url != heading) {
+                                        Text(
+                                            text = link.url,
+                                            color = colors.textSecondary,
+                                            fontSize = EssenciaTypeSizes.caption,
+                                            fontFamily = FontFamily.Monospace,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
                                 }
-                                Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
-                                AdwIconButton(
-                                    icon = UiIcon.Delete,
-                                    contentDescription = "Delete task: $taskTitle",
-                                    onClick = { pendingDeleteTask = task },
-                                )
                             }
                         }
                     }
-                }
-            }
-            if (collections.any { it.kind != "smart" }) {
-                Spacer(modifier = Modifier.height(sectionGap()))
-                // Discoverability label (2026-12-14): the pills toggle
-                // membership directly, but nothing said so — a small
-                // muted label above them, unlike the removed DETAIL /
-                // BODY meta headers (ADR-0020).
-                Text(
-                    text = "Add to a collection",
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.small,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                // Exact sm x sm 1:1 grid — same lift as the Markers grid.
-                CompositionLocalProvider(
-                    LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
-                ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                        verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                    ) {
-                        // Manual memberships only: smart membership is
-                        // derived from rules (desktop-side) and is not
-                        // stored in collectionIds, so a chip here would
-                        // mislabel membership (ADR-0079).
-                        collections.filter { it.kind != "smart" }.forEach { collection ->
-                            val member = note.collectionIds.contains(collection.id)
-                            EssenciaPill(
-                                label = collection.name,
-                                selected = member,
-                                compact = true,
-                                onSheet = true,
-                                tightHeight = true,
-                                onClick = {
-                                    onToggleCollection(collection, member)
-                                },
-                            )
+                    if (note.tags.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(sectionGap()))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
+                            verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
+                        ) {
+                            note.tags.take(8).forEach { tag ->
+                                // Desktop parity: tapping a tag searches it.
+                                val chipModifier = if (onTagClick != null) {
+                                    Modifier
+                                        .semantics { contentDescription = "Search tag $tag" }
+                                        .clickable { onTagClick(tag) }
+                                } else {
+                                    Modifier
+                                }
+                                EssenciaStatusChip(label = tag, modifier = chipModifier)
+                            }
                         }
                     }
-                }
-            }
-            // Smart collections (ADR-0086): read-only rows with the
-            // rule and live workspace count; the capture's name is
-            // SemiBold when derived membership includes it. Counts
-            // and membership come from core `derive` over the whole
-            // workspace (inspectorContext), never a loaded page.
-            if (smartCollections.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(sectionGap()))
-                AdwBoxedList {
-                    smartCollections.forEachIndexed { index, collection ->
-                        if (index > 0) EssenciaDivider()
-                        val member = smartMembershipIds.contains(collection.id)
-                        val count = smartCounts[collection.id] ?: 0
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .padding(horizontal = ADW_ROW_PAD_H),
-                            verticalAlignment = Alignment.CenterVertically,
+                    // Tasks extracted from this capture: tap checkbox to
+                    // toggle complete/reopen (live-derived due label, ADR-0069),
+                    // tap row to edit due date, delete icon tombstones (ADR-0086).
+                    if (tasks.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(sectionGap()))
+                        // One snapshot per block: the due labels and overdue
+                        // tint all derive from the same instant.
+                        val now = remember(note.id, tasks) { LocalDateTime.now() }
+                        AdwPreferencesGroup(title = "Tasks") {
+                            tasks.forEachIndexed { index, task ->
+                                if (index > 0) EssenciaDivider()
+                                key(task.id) {
+                                    val completed = task.status == "completed"
+                                    val overdue = !completed && taskIsOverdue(task, now)
+                                    val dueLabel = taskDueLabel(task, now)
+                                    val taskTitle = task.title.ifBlank { "(untitled task)" }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = EssenciaSpacing.xs),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                                .semantics {
+                                                    contentDescription =
+                                                        (if (completed) "Reopen task: " else "Complete task: ") +
+                                                            taskTitle
+                                                }
+                                                .clickable { onToggleTask(task) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(24.dp)
+                                                    .clip(RoundedCornerShape(ADW_INNER_RADIUS))
+                                                    .background(
+                                                        if (completed) colors.highlightFill else colors.surfaceRaised,
+                                                    )
+                                                    .border(
+                                                        1.dp,
+                                                        colors.dividerStrong,
+                                                        RoundedCornerShape(ADW_INNER_RADIUS),
+                                                    ),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (completed) {
+                                                    Icon(
+                                                        painter = EssenciaIcons.painter(UiIcon.Check),
+                                                        contentDescription = null,
+                                                        tint = colors.highlightInk,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 52.dp)
+                                                .clip(RoundedCornerShape(ADW_CONTROL_RADIUS))
+                                                .then(
+                                                    if (onSetTaskDue != null) {
+                                                        Modifier
+                                                            .semantics {
+                                                                contentDescription =
+                                                                    "Edit due date for $taskTitle"
+                                                            }
+                                                            .clickable { dueEditTask = task }
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                )
+                                                .padding(
+                                                    horizontal = EssenciaSpacing.xs,
+                                                    vertical = ADW_ROW_PAD_V,
+                                                ),
+                                            verticalArrangement = Arrangement.spacedBy(
+                                                EssenciaSpacing.xs,
+                                                Alignment.CenterVertically,
+                                            ),
+                                        ) {
+                                            Text(
+                                                text = taskTitle,
+                                                color = if (completed) colors.textMuted else colors.textPrimary,
+                                                fontSize = EssenciaTypeSizes.body,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textDecoration = if (completed) {
+                                                    TextDecoration.LineThrough
+                                                } else {
+                                                    TextDecoration.None
+                                                },
+                                            )
+                                            if (dueLabel.isNotBlank() || onSetTaskDue != null) {
+                                                val dueTint = when {
+                                                    overdue -> colors.error
+                                                    dueLabel.isNotBlank() -> colors.textSecondary
+                                                    else -> colors.textMuted
+                                                }
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(
+                                                        EssenciaSpacing.xs,
+                                                    ),
+                                                ) {
+                                                    Icon(
+                                                        painter = EssenciaIcons.painter(UiIcon.Calendar),
+                                                        contentDescription = null,
+                                                        tint = dueTint,
+                                                        modifier = Modifier.size(13.dp),
+                                                    )
+                                                    Text(
+                                                        text = dueLabel.ifBlank { "Set due date" },
+                                                        color = dueTint,
+                                                        fontSize = EssenciaTypeSizes.caption,
+                                                        fontFamily = if (dueLabel.isNotBlank()) {
+                                                            FontFamily.Monospace
+                                                        } else {
+                                                            FontFamily.Default
+                                                        },
+                                                        style = if (dueLabel.isNotBlank()) {
+                                                            TextStyle(fontFeatureSettings = "tnum")
+                                                        } else {
+                                                            TextStyle.Default
+                                                        },
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
+                                        AdwIconButton(
+                                            icon = UiIcon.Delete,
+                                            contentDescription = "Delete task: $taskTitle",
+                                            onClick = { pendingDeleteTask = task },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (collections.any { it.kind != "smart" }) {
+                        Spacer(modifier = Modifier.height(sectionGap()))
+                        // Discoverability label (2026-12-14): the pills toggle
+                        // membership directly, but nothing said so — a small
+                        // muted label above them, unlike the removed DETAIL /
+                        // BODY meta headers (ADR-0020).
+                        Text(
+                            text = "Add to a collection",
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.small,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        // Exact sm x sm 1:1 grid — same lift as the Markers grid.
+                        CompositionLocalProvider(
+                            LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
                         ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                            ) {
+                                // Manual memberships only: smart membership is
+                                // derived from rules (desktop-side) and is not
+                                // stored in collectionIds, so a chip here would
+                                // mislabel membership (ADR-0079).
+                                collections.filter { it.kind != "smart" }.forEach { collection ->
+                                    val member = note.collectionIds.contains(collection.id)
+                                    EssenciaPill(
+                                        label = collection.name,
+                                        selected = member,
+                                        compact = true,
+                                        onSheet = true,
+                                        tightHeight = true,
+                                        onClick = {
+                                            onToggleCollection(collection, member)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    // Smart collections (ADR-0086): read-only rows with the
+                    // rule and live workspace count; the capture's name is
+                    // SemiBold when derived membership includes it. Counts
+                    // and membership come from core `derive` over the whole
+                    // workspace (inspectorContext), never a loaded page.
+                    if (smartCollections.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(sectionGap()))
+                        AdwBoxedList {
+                            smartCollections.forEachIndexed { index, collection ->
+                                if (index > 0) EssenciaDivider()
+                                val member = smartMembershipIds.contains(collection.id)
+                                val count = smartCounts[collection.id] ?: 0
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .padding(horizontal = ADW_ROW_PAD_H),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = collection.name,
+                                        color = colors.textPrimary,
+                                        fontSize = EssenciaTypeSizes.body,
+                                        fontWeight = if (member) {
+                                            FontWeight.SemiBold
+                                        } else {
+                                            FontWeight.Normal
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = "${collection.rule?.takeIf { it.isNotBlank() } ?: "auto"} · $count live",
+                                        color = colors.textSecondary,
+                                        fontSize = EssenciaTypeSizes.caption,
+                                        fontFamily = FontFamily.Monospace,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(sectionGap()))
+                    // Process (the sheet's single Execute) spans the full
+                    // sheet width on its own row above Share/Edit/Trash
+                    // (full-width per maintainer request, 2026-12-14):
+                    // folding the Execute into that row would overflow it
+                    // at phone widths. Shown only while processing is
+                    // needed — hidden while editing, for trashed captures,
+                    // and once processing has completed. While this capture
+                    // is queued or processing the same Execute slot becomes
+                    // "Stop processing" (2026-12-27): identical footprint, so
+                    // Stop and the revealed Process/actions never shift the
+                    // sheet layout.
+                    if (!editing && !trashed &&
+                        inspectorNeedsProcess(note.aiStatus, processing || queued)
+                    ) {
+                        // Live stage row (ADR-0111 Phase 1): stage label + window
+                        // counter while this capture runs; hidden between runs.
+                        val stage = processingStage
+                        if (processing && stage != null) {
                             Text(
-                                text = collection.name,
-                                color = colors.textPrimary,
-                                fontSize = EssenciaTypeSizes.body,
-                                fontWeight = if (member) {
-                                    FontWeight.SemiBold
-                                } else {
-                                    FontWeight.Normal
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = "${collection.rule?.takeIf { it.isNotBlank() } ?: "auto"} · $count live",
+                                text = inspectorStageLine(stage),
                                 color = colors.textSecondary,
                                 fontSize = EssenciaTypeSizes.caption,
                                 fontFamily = FontFamily.Monospace,
                                 style = TextStyle(fontFeatureSettings = "tnum"),
-                                maxLines = 1,
+                            )
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                        }
+                        val stop = stopProcessing
+                        AdwButton(
+                            label = when {
+                                stop != null && (processing || queued) -> "Stop processing"
+                                processing -> "Processing…"
+                                else -> "Process"
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            variant = EssenciaButtonVariant.Execute,
+                            enabled = (stop != null && (processing || queued)) ||
+                                (processEnabled && !processing),
+                            onClick = if (stop != null && (processing || queued)) {
+                                { stop() }
+                            } else {
+                                onProcess
+                            },
+                        )
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    }
+                    // Root button-pair rule (2026-12-14): spacedBy(md)
+                    // between whichever conditional actions render.
+                    if (editing) {
+                        // Equal-weight pair (2026-12-14), same footprint as
+                        // the Share/Edit/Trash row: Cancel/Save each take
+                        // half the sheet width across the md button-pair gap.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(
+                                EssenciaSpacing.md,
+                            ),
+                        ) {
+                            // Desktop editor actions: routine saves are
+                            // monochrome Primary, never a second Execute.
+                            AdwButton(
+                                label = "Cancel",
+                                modifier = Modifier.weight(1f),
+                                variant = EssenciaButtonVariant.Secondary,
+                                onClick = {
+                                    editing = false
+                                    titleDraft = note.title
+                                    bodyDraft = note.body
+                                },
+                            )
+                            AdwButton(
+                                label = "Save",
+                                modifier = Modifier.weight(1f),
+                                variant = EssenciaButtonVariant.Primary,
+                                onClick = {
+                                    onSaveEdit?.invoke(titleDraft.trim(), bodyDraft)
+                                    editing = false
+                                },
                             )
                         }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(sectionGap()))
-            // Process (the sheet's single Execute) spans the full
-            // sheet width on its own row above Share/Edit/Trash
-            // (full-width per maintainer request, 2026-12-14):
-            // folding the Execute into that row would overflow it
-            // at phone widths. Shown only while processing is
-            // needed — hidden while editing, for trashed captures,
-            // and once processing has completed. While this capture
-            // is queued or processing the same Execute slot becomes
-            // "Stop processing" (2026-12-27): identical footprint, so
-            // Stop and the revealed Process/actions never shift the
-            // sheet layout.
-            if (!editing && !trashed &&
-                inspectorNeedsProcess(note.aiStatus, processing || queued)
-            ) {
-                // Live stage row (ADR-0111 Phase 1): stage label + window
-                // counter while this capture runs; hidden between runs.
-                val stage = processingStage
-                if (processing && stage != null) {
-                    Text(
-                        text = inspectorStageLine(stage),
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.caption,
-                        fontFamily = FontFamily.Monospace,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                }
-                val stop = stopProcessing
-                AdwButton(
-                    label = when {
-                        stop != null && (processing || queued) -> "Stop processing"
-                        processing -> "Processing…"
-                        else -> "Process"
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Execute,
-                    enabled = (stop != null && (processing || queued)) ||
-                        (processEnabled && !processing),
-                    onClick = if (stop != null && (processing || queued)) {
-                        { stop() }
+                    } else if (trashed) {
+                        // Trash-tailored actions: restore, or delete
+                        // permanently behind the confirm sheet below.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+                        ) {
+                            if (onRestore != null) {
+                                AdwButton(
+                                    modifier = Modifier.weight(1f),
+                                    label = "Restore",
+                                    variant = EssenciaButtonVariant.Primary,
+                                    enabled = !processing,
+                                    onClick = onRestore,
+                                )
+                            }
+                            if (onDeleteForever != null) {
+                                AdwButton(
+                                    modifier = Modifier.weight(1f),
+                                    label = "Delete permanently",
+                                    variant = EssenciaButtonVariant.Destructive,
+                                    enabled = !processing,
+                                    onClick = { showDeleteForeverConfirm = true },
+                                )
+                            }
+                        }
                     } else {
-                        onProcess
-                    },
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-            }
-            // Root button-pair rule (2026-12-14): spacedBy(md)
-            // between whichever conditional actions render.
-            if (editing) {
-                // Equal-weight pair (2026-12-14), same footprint as
-                // the Share/Edit/Trash row: Cancel/Save each take
-                // half the sheet width across the md button-pair gap.
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(
-                        EssenciaSpacing.md,
-                    ),
-                ) {
-                    // Desktop editor actions: routine saves are
-                    // monochrome Primary, never a second Execute.
-                    AdwButton(
-                        label = "Cancel",
-                        modifier = Modifier.weight(1f),
-                        variant = EssenciaButtonVariant.Secondary,
-                        onClick = {
-                            editing = false
-                            titleDraft = note.title
-                            bodyDraft = note.body
-                        },
-                    )
-                    AdwButton(
-                        label = "Save",
-                        modifier = Modifier.weight(1f),
-                        variant = EssenciaButtonVariant.Primary,
-                        onClick = {
-                            onSaveEdit?.invoke(titleDraft.trim(), bodyDraft)
-                            editing = false
-                        },
-                    )
-                }
-            } else if (trashed) {
-                // Trash-tailored actions: restore, or delete
-                // permanently behind the confirm sheet below.
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
-                ) {
-                    if (onRestore != null) {
-                        AdwButton(
-                            modifier = Modifier.weight(1f),
-                            label = "Restore",
-                            variant = EssenciaButtonVariant.Primary,
-                            enabled = !processing,
-                            onClick = onRestore,
-                        )
-                    }
-                    if (onDeleteForever != null) {
-                        AdwButton(
-                            modifier = Modifier.weight(1f),
-                            label = "Delete permanently",
-                            variant = EssenciaButtonVariant.Destructive,
-                            enabled = !processing,
-                            onClick = { showDeleteForeverConfirm = true },
-                        )
-                    }
-                }
-            } else {
-                // Share / Edit / Trash side-by-side as regular
-                // buttons (2026-12-14, maintainer request — replaces
-                // the first cut's bespoke segmented component): three
-                // equal-weight Secondary AdwButtons (enclosed
-                // raised pills) separated by the root button-pair
-                // gap (md). Edit/Trash appear only when their
-                // callbacks exist; Share is hidden while editing
-                // (this branch) and for trashed captures (above).
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(
-                        EssenciaSpacing.md,
-                    ),
-                ) {
-                    AdwButton(
-                        label = "Share",
-                        modifier = Modifier.weight(1f),
-                        variant = EssenciaButtonVariant.Secondary,
-                        enabled = !processing,
-                        onClick = { showShare = true },
-                    )
-                    if (onSaveEdit != null) {
-                        AdwButton(
-                            label = "Edit",
-                            modifier = Modifier.weight(1f),
-                            variant = EssenciaButtonVariant.Secondary,
-                            enabled = !processing,
-                            onClick = { editing = true },
-                        )
-                    }
-                    if (onTrash != null) {
-                        AdwButton(
-                            label = "Trash",
-                            modifier = Modifier.weight(1f),
-                            variant = EssenciaButtonVariant.Secondary,
-                            enabled = !processing,
-                            onClick = onTrash,
-                        )
+                        // Share / Edit / Trash side-by-side as regular
+                        // buttons (2026-12-14, maintainer request — replaces
+                        // the first cut's bespoke segmented component): three
+                        // equal-weight Secondary AdwButtons (enclosed
+                        // raised pills) separated by the root button-pair
+                        // gap (md). Edit/Trash appear only when their
+                        // callbacks exist; Share is hidden while editing
+                        // (this branch) and for trashed captures (above).
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(
+                                EssenciaSpacing.md,
+                            ),
+                        ) {
+                            AdwButton(
+                                label = "Share",
+                                modifier = Modifier.weight(1f),
+                                variant = EssenciaButtonVariant.Secondary,
+                                enabled = !processing,
+                                onClick = { showShare = true },
+                            )
+                            if (onSaveEdit != null) {
+                                AdwButton(
+                                    label = "Edit",
+                                    modifier = Modifier.weight(1f),
+                                    variant = EssenciaButtonVariant.Secondary,
+                                    enabled = !processing,
+                                    onClick = { editing = true },
+                                )
+                            }
+                            if (onTrash != null) {
+                                AdwButton(
+                                    label = "Trash",
+                                    modifier = Modifier.weight(1f),
+                                    variant = EssenciaButtonVariant.Secondary,
+                                    enabled = !processing,
+                                    onClick = onTrash,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1602,24 +1972,14 @@ fun CaptureInspectorSheet(
                 },
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = cluster.label,
-                        color = colors.textPrimary,
-                        fontSize = EssenciaTypeSizes.md,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                    Text(
-                        text = "Speaker actions for this tape.",
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.small,
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    // Trimmed sheet (2026-12-30 Pass 1.2): the field's own
+                    // label carries the context — no duplicate cluster
+                    // title or subtitle above it.
                     EssenciaTextField(
                         value = speakerRenameDraft,
                         onValueChange = { speakerRenameDraft = it },
                         placeholder = "Speaker name",
-                        label = "Name for this tape",
+                        label = "Name for this speaker",
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -1637,7 +1997,7 @@ fun CaptureInspectorSheet(
                         )
                         AdwButton(
                             modifier = Modifier.weight(1f),
-                            label = "Remember this voice",
+                            label = "Save voice",
                             variant = EssenciaButtonVariant.Secondary,
                             enabled = !speakerBusy &&
                                 tapeSpeakerDiarizer != null &&
@@ -1689,18 +2049,69 @@ fun CaptureInspectorSheet(
                         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                         Text(
                             text = errorText,
-                            color = colors.accentText,
+                            color = colors.error,
                             fontSize = EssenciaTypeSizes.small,
                         )
                     }
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                    AdwButton(
-                        modifier = Modifier.fillMaxWidth(),
-                        label = "Close",
-                        variant = EssenciaButtonVariant.Ghost,
-                        enabled = !speakerBusy,
-                        onClick = { speakerMenuCluster = null },
+                }
+            }
+        }
+        // Long-press marker labeling (2026-12-30 Pass 1 handout): the
+        // stamp line is shown verbatim and Save rewrites only that
+        // marker's text through updateMarkerLabelInBody — the raw
+        // [MM:SS] token and every other body line stay untouched
+        // (ADR-0111 invariant 1).
+        labelMarker?.let { marker ->
+            EssenciaModalSheet(onDismiss = { labelMarker = null }) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "Label marker",
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.md,
+                        fontWeight = FontWeight.SemiBold,
                     )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    Text(
+                        text = "[${formatMeetingTimestamp(marker.timestampMs)}]",
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.caption,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    EssenciaTextField(
+                        value = labelDraft,
+                        onValueChange = { labelDraft = it },
+                        placeholder = "Bookmark label (leave blank to clear)",
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                    ) {
+                        AdwButton(
+                            modifier = Modifier.weight(1f),
+                            label = "Cancel",
+                            variant = EssenciaButtonVariant.Ghost,
+                            onClick = { labelMarker = null },
+                        )
+                        AdwButton(
+                            modifier = Modifier.weight(1f),
+                            label = "Save",
+                            variant = EssenciaButtonVariant.Primary,
+                            onClick = {
+                                val updatedBody = updateMarkerLabelInBody(
+                                    note.body,
+                                    marker.timestampMs.toULong(),
+                                    labelDraft,
+                                )
+                                onSaveEdit?.invoke(note.title, updatedBody)
+                                labelMarker = null
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -1716,4 +2127,33 @@ private data class TapeSpeakerCluster(
     val label: String,
     val profileId: String?,
 )
+
+/** Option A inspector body tabs (2026-12-30 Pass 1 handout): Overview
+ *  is the default and the fallback whenever the tab bar is hidden
+ *  (editing, trashed, or not a spoken tape). */
+private enum class InspectorTab {
+    Overview,
+    Ask,
+}
+
+/** IME-aware empty-state leaf (2026-12-30 Pass 1.2 Ask Vault parity):
+ *  reads the ime inset open/closed boolean in a derived leaf scope (never
+ *  per-frame inset ticks) and drops the mascot while the keyboard is up,
+ *  so the example pills / install CTA stay visible without scrolling. */
+@Composable
+private fun TapeAskImeAwareEmptyState(
+    title: String,
+    body: String,
+) {
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    val imeVisible by remember(density, ime) {
+        derivedStateOf { ime.getBottom(density) > 0 }
+    }
+    EssenciaEmptyState(
+        title = title,
+        body = body,
+        mascot = if (imeVisible) null else PicaMascotPose.Ask,
+    )
+}
 

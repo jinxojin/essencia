@@ -62,6 +62,18 @@ enum class AskVaultPhase {
 /** One prior question/answer pair of the ephemeral session (never synced). */
 data class AskTurn(val question: String, val answer: String)
 
+/** Full Tape -> Ask Vault conversation handoff (2026-12-30 Pass 1.3):
+ *  what the inspector's inline tape Q&A carries into the vault session —
+ *  the tape capture (with its live transcript), the carried turns, the
+ *  newest citation's seek offset (optional), and the inspector's draft
+ *  question (seeds the dock field, never auto-submits). */
+data class TapeAskHandoff(
+    val capture: CaptureFfi,
+    val turns: List<AskTurn>,
+    val latestCitedTimestampMs: Long? = null,
+    val draftQuestion: String = "",
+)
+
 /** One tape seek anchor behind an Ask source pill (ADR-0113): the
  *  capture the citation points at plus the audio offset its matched
  *  excerpt turn starts at, so tapping the pill seeks the inspector
@@ -311,15 +323,23 @@ class AskVaultController(
     /** Session snapshot for the Search tab (thread-safe reads). */
     val state: StateFlow<AskVaultUiState> = _state.asStateFlow()
 
-    private val stopRequested = AtomicBoolean(false)
+    /** Per-turn cancel flag ([runAsk] installs one; [stop]/[reset]/
+     *  [seedFromTapeConversation] flip and clear it) — never shared
+     *  across turns, so a stale Stop can never abort a fresh run. */
+    @Volatile
+    private var activeCancelFlag: AtomicBoolean? = null
 
-    /** Bumped by every [runAsk]/[reset]: a stream finalizing under an
-     *  older epoch writes nothing, so a reset can never be resurrected
-     *  by the turn it cancelled. */
+    /** Bumped by every [runAsk]/[reset]/[stop]/[seedFromTapeConversation]:
+     *  a stream finalizing under an older epoch writes nothing, so a reset
+     *  or a mid-stream stop can never be resurrected by the turn it
+     *  cancelled. */
     @Volatile
     private var sessionEpoch = 0
 
-    /** Lock-guarded accumulator: [onToken] fires on the engine thread. */
+    /** Lock-guarded state + accumulator: [onToken] fires on the engine
+     *  thread; [stop]/[reset]/[seedFromTapeConversation] transition the
+     *  session under the same lock, so a stop lands atomically between
+     *  tokens (never after a stale token re-renders). */
     private val answerLock = Any()
 
     /** Submits one question; ignored while blank or while a generation
@@ -331,18 +351,82 @@ class AskVaultController(
         scope.launch { runAsk(trimmed) }
     }
 
-    /** Requests a mid-stream stop: the next token boundary halts the
-     *  stream and the partial text stays as the answer ([AskVaultPhase.Stopped]). */
+    /** Instant mid-stream stop (2026-12-30 Pass 1.3): under the state
+     *  lock, flips the per-turn cancel flag, epochs out the stream, and
+     *  transitions to [AskVaultPhase.Stopped] immediately with the
+     *  partial text already in [turns] and its citations parsed — the
+     *  UI flips without waiting for a token boundary. A stop outside
+     *  [AskVaultPhase.Generating] is a no-op (never clobbers a settled
+     *  or failed turn). */
     fun stop() {
-        stopRequested.set(true)
+        synchronized(answerLock) {
+            val current = _state.value
+            if (current.phase != AskVaultPhase.Generating) return
+            activeCancelFlag?.set(true)
+            activeCancelFlag = null
+            sessionEpoch += 1
+            // Stopping before token 1 keeps the session turn-free; a
+            // partial answer becomes the turn's answer here, exactly as
+            // [runAsk]'s finalization would have.
+            val nextTurns = if (current.answer.isNotBlank()) {
+                (current.turns + AskTurn(current.question, current.answer)).takeLast(maxTurns)
+            } else {
+                current.turns
+            }
+            _state.value = current.copy(
+                phase = AskVaultPhase.Stopped,
+                waitingForProcessing = false,
+                turns = nextTurns,
+                citedIndices = parseCitedIndices(current.answer, current.captureSources.size),
+                citedTaskIndices = parseCitedTaskIndices(current.answer, current.taskSources.size),
+            )
+        }
     }
 
     /** "New question" reset: epochs out and stops any in-flight stream,
      *  then clears the whole ephemeral session (turns, sources, answer). */
     fun reset() {
-        sessionEpoch += 1
-        stopRequested.set(true)
-        _state.value = AskVaultUiState()
+        synchronized(answerLock) {
+            sessionEpoch += 1
+            activeCancelFlag?.set(true)
+            activeCancelFlag = null
+            _state.value = AskVaultUiState()
+        }
+    }
+
+    /** Full Tape -> Ask Vault conversation handoff (2026-12-30 Pass 1.3):
+     *  seeds this session from the inspector's inline tape Q&A — carried
+     *  turns, the tape as the single capture source, an optional seek
+     *  anchor from the newest citation, and citation index [1] highlighted
+     *  for the carried answer. An empty handoff resets to the fresh idle
+     *  session (nothing carried, nothing fabricated). */
+    fun seedFromTapeConversation(handoff: TapeAskHandoff) {
+        synchronized(answerLock) {
+            sessionEpoch += 1
+            activeCancelFlag?.set(true)
+            activeCancelFlag = null
+            if (handoff.turns.isEmpty()) {
+                _state.value = AskVaultUiState()
+                return
+            }
+            val seededTurns = handoff.turns.takeLast(maxTurns)
+            val lastTurn = seededTurns.last()
+            _state.value = AskVaultUiState(
+                phase = AskVaultPhase.Answered,
+                question = lastTurn.question,
+                answer = lastTurn.answer,
+                turns = seededTurns,
+                captureSources = listOf(handoff.capture),
+                taskSources = emptyList(),
+                captureAnchors = handoff.latestCitedTimestampMs?.let {
+                    listOf(AskCaptureAnchor(handoff.capture.id, it))
+                } ?: emptyList(),
+                citedIndices = listOf(1),
+                citedTaskIndices = emptyList(),
+                waitingForProcessing = false,
+                error = null,
+            )
+        }
     }
 
     /** One grounded turn: retrieve (hybrid/FTS + tasks), short-circuit an
@@ -351,50 +435,61 @@ class AskVaultController(
     suspend fun runAsk(question: String) {
         val trimmed = question.trim()
         if (trimmed.isEmpty()) return
-        val epoch = ++sessionEpoch
-        stopRequested.set(false)
-        _state.value = _state.value.copy(
-            phase = AskVaultPhase.Generating,
-            question = trimmed,
-            answer = "",
-            error = null,
-            // Review nit 6: the previous turn's sources/citations must
-            // never hang under the new question while it generates —
-            // cleared here, re-set by this turn's retrieval.
-            captureSources = emptyList(),
-            taskSources = emptyList(),
-            captureAnchors = emptyList(),
-            citedIndices = emptyList(),
-            citedTaskIndices = emptyList(),
-            waitingForProcessing = false,
-        )
+        val turnCancelled = AtomicBoolean(false)
+        val epoch = synchronized(answerLock) {
+            val next = ++sessionEpoch
+            activeCancelFlag = turnCancelled
+            _state.value = _state.value.copy(
+                phase = AskVaultPhase.Generating,
+                question = trimmed,
+                answer = "",
+                error = null,
+                // Review nit 6: the previous turn's sources/citations must
+                // never hang under the new question while it generates —
+                // cleared here, re-set by this turn's retrieval.
+                captureSources = emptyList(),
+                taskSources = emptyList(),
+                captureAnchors = emptyList(),
+                citedIndices = emptyList(),
+                citedTaskIndices = emptyList(),
+                waitingForProcessing = false,
+            )
+            next
+        }
         // Honest no-model state: nothing is retrieved or generated.
         if (!backend.hasModel) {
-            _state.value = _state.value.copy(phase = AskVaultPhase.NoModel)
+            synchronized(answerLock) {
+                if (epoch == sessionEpoch) {
+                    _state.value = _state.value.copy(phase = AskVaultPhase.NoModel)
+                }
+                if (activeCancelFlag === turnCancelled) activeCancelFlag = null
+            }
             return
         }
         try {
             val (captures, tasks) = withContext(ioDispatcher) { retrieve(trimmed) }
-            if (epoch != sessionEpoch) return
-            if (captures.isEmpty() && tasks.isEmpty()) {
-                // Empty-retrieval short-circuit: a fixed refusal, never
-                // a model call that could invent grounding.
+            synchronized(answerLock) {
+                if (epoch != sessionEpoch) return
+                if (captures.isEmpty() && tasks.isEmpty()) {
+                    // Empty-retrieval short-circuit: a fixed refusal, never
+                    // a model call that could invent grounding.
+                    _state.value = _state.value.copy(
+                        phase = AskVaultPhase.Answered,
+                        answer = ASK_NO_MATCH_ANSWER,
+                        captureSources = emptyList(),
+                        taskSources = emptyList(),
+                        captureAnchors = emptyList(),
+                        citedIndices = emptyList(),
+                        citedTaskIndices = emptyList(),
+                        waitingForProcessing = false,
+                    )
+                    return
+                }
                 _state.value = _state.value.copy(
-                    phase = AskVaultPhase.Answered,
-                    answer = ASK_NO_MATCH_ANSWER,
-                    captureSources = emptyList(),
-                    taskSources = emptyList(),
-                    captureAnchors = emptyList(),
-                    citedIndices = emptyList(),
-                    citedTaskIndices = emptyList(),
-                    waitingForProcessing = false,
+                    captureSources = captures,
+                    taskSources = tasks,
                 )
-                return
             }
-            _state.value = _state.value.copy(
-                captureSources = captures,
-                taskSources = tasks,
-            )
             // ADR-0113 tape grounding: resolve the targeted tape excerpts
             // and seek anchors on the IO worker (blocking FFI). The backend
             // swaps the head-truncated tape transcript context for the
@@ -403,8 +498,10 @@ class AskVaultController(
             val tapeResolution = withContext(ioDispatcher) {
                 backend.resolveTapeExcerpts(trimmed, captures)
             }
-            if (epoch != sessionEpoch) return
-            _state.value = _state.value.copy(captureAnchors = tapeResolution.anchors)
+            synchronized(answerLock) {
+                if (epoch != sessionEpoch) return
+                _state.value = _state.value.copy(captureAnchors = tapeResolution.anchors)
+            }
             // RAM handoff (ADR-0011/0109 §4): the embedder must not
             // co-reside with the generation engine.
             withContext(ioDispatcher) { backend.unloadEmbeddingEngine() }
@@ -416,75 +513,88 @@ class AskVaultController(
                     captures = captures,
                     tasks = tasks,
                     turns = _state.value.turns,
-                    cancelFlag = { stopRequested.get() },
+                    cancelFlag = { turnCancelled.get() },
                     onToken = { piece ->
-                        if (stopRequested.get() || epoch != sessionEpoch) {
-                            false
-                        } else {
-                            val snapshot = synchronized(answerLock) {
+                        // Under the state lock so an instant [stop]
+                        // (which bumps the epoch and flips this flag in
+                        // the same critical section) always wins the race
+                        // against this late token.
+                        synchronized(answerLock) {
+                            if (turnCancelled.get() || epoch != sessionEpoch) {
+                                false
+                            } else {
                                 accumulated.append(piece)
-                                accumulated.toString()
+                                _state.value = _state.value.copy(answer = accumulated.toString())
+                                true
                             }
-                            _state.value = _state.value.copy(answer = snapshot)
-                            true
                         }
                     },
                     // ADR-0109 §4 busy gate: the backend reports the
                     // capture-processing wait so the turn card shows the
                     // honest status line instead of a blank answer.
                     onBusyWait = { busy ->
-                        if (epoch == sessionEpoch) {
-                            _state.value = _state.value.copy(
-                                waitingForProcessing = busy,
-                            )
+                        synchronized(answerLock) {
+                            if (epoch == sessionEpoch) {
+                                _state.value = _state.value.copy(
+                                    waitingForProcessing = busy,
+                                )
+                            }
                         }
                     },
                     tapeExcerptTexts = tapeResolution.excerptTexts,
                 )
             }
-            if (epoch != sessionEpoch) return
-            // The backend's return value is authoritative; the guarded
-            // accumulator is the fallback if a backend streams but
-            // returns empty.
-            val finalAnswer = if (full.isEmpty()) {
-                synchronized(answerLock) { accumulated.toString() }
-            } else {
-                full
-            }
-            // Stopping before token 1 (prefill or busy-wait) must not
-            // leave an empty answer card in UI memory or send a blank
-            // assistant turn in future prompt history.
-            val nextTurns = if (finalAnswer.isNotBlank()) {
-                (_state.value.turns + AskTurn(trimmed, finalAnswer)).takeLast(maxTurns)
-            } else {
-                _state.value.turns
-            }
-            _state.value = _state.value.copy(
-                phase = if (stopRequested.get()) {
-                    AskVaultPhase.Stopped
+            synchronized(answerLock) {
+                if (epoch != sessionEpoch) return
+                // The backend's return value is authoritative; the guarded
+                // accumulator is the fallback if a backend streams but
+                // returns empty.
+                val finalAnswer = if (full.isEmpty()) {
+                    accumulated.toString()
                 } else {
-                    AskVaultPhase.Answered
-                },
-                answer = finalAnswer,
-                citedIndices = parseCitedIndices(finalAnswer, captures.size),
-                citedTaskIndices = parseCitedTaskIndices(finalAnswer, tasks.size),
-                waitingForProcessing = false,
-                turns = nextTurns,
-            )
+                    full
+                }
+                // Stopping before token 1 (prefill or busy-wait) must not
+                // leave an empty answer card in UI memory or send a blank
+                // assistant turn in future prompt history.
+                val nextTurns = if (finalAnswer.isNotBlank()) {
+                    (_state.value.turns + AskTurn(trimmed, finalAnswer)).takeLast(maxTurns)
+                } else {
+                    _state.value.turns
+                }
+                _state.value = _state.value.copy(
+                    phase = if (turnCancelled.get()) {
+                        AskVaultPhase.Stopped
+                    } else {
+                        AskVaultPhase.Answered
+                    },
+                    answer = finalAnswer,
+                    citedIndices = parseCitedIndices(finalAnswer, captures.size),
+                    citedTaskIndices = parseCitedTaskIndices(finalAnswer, tasks.size),
+                    waitingForProcessing = false,
+                    turns = nextTurns,
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (epoch == sessionEpoch) {
-                _state.value = _state.value.copy(
-                    phase = AskVaultPhase.Failed,
-                    error = e.message ?: "ask failed",
-                    // A wait that gave up (or any failure) must never
-                    // leave the busy line stuck under the banner.
-                    waitingForProcessing = false,
-                )
+            synchronized(answerLock) {
+                if (epoch == sessionEpoch) {
+                    _state.value = _state.value.copy(
+                        phase = AskVaultPhase.Failed,
+                        error = e.message ?: "ask failed",
+                        // A wait that gave up (or any failure) must never
+                        // leave the busy line stuck under the banner.
+                        waitingForProcessing = false,
+                    )
+                }
             }
         } finally {
-            stopRequested.set(false)
+            synchronized(answerLock) {
+                if (activeCancelFlag === turnCancelled) {
+                    activeCancelFlag = null
+                }
+            }
         }
     }
 

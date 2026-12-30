@@ -84,8 +84,8 @@ read there, never restate from memory).
 | AI field ownership on save/enrich | ADR-0005 | ADR-0005 | **Same** |
 | Smart-collection rules + related ranking | `derive` (source of policy) | Same `derive` via FFI | **Same** semantics (D2) |
 | Collections UI | Dedicated view, live counts, browse members; right-press Share (plaintext/Markdown) + delete; no rename | Manual + smart rows on the **Collections sub-tab** (list view first — collections only, no captures until one is picked; smart via core-derived `smart_collection_members`; the second toggle-pill row was removed 2026-12-22 — list rows + floating New cover it, Share pill moved to the top row, system Back walks the sub-tab) + inspector smart rows; create from the create-only New sheet (floating **New** button above the dock in list view); **rename/delete by swiping list rows** (right = rename, left = delete, snap-back + confirm sheets; `rename_collection` FFI stamped+logged like delete); **live member counts on every list row** (workspace-wide via new `collection_member_counts` FFI — manual = stored membership, smart = rule-derived, trashed excluded; refreshed on toggle/trash/restore/sync); **complete member browsing** (paging stops once loaded members match the workspace count — no page-1-only filtering, no workspace drain); **per-kind empty-state guidance** (smart: rule-driven copy, manual: toggle-from-inspector — desktop wording) | **Parity reviewed 2026-12-21** (ADR-0079/0086): counts/browsing/empty-states closed. Deliberate form differences: compact `auto` + bare count on smart rows (full rule text lives in the inspector row), mobile-only rename (desktop has none), delete always offered (mobile has no MCP-client-connected state to gate on). **Converged 2026-12-21 + share landed:** counts/browsing/empty-states closed; **Markdown Collection Share** now shipped in shared core (patch 2026-12-21): `render_collection_markdown` renders one collection text-only (smart rule subtitle, trashed excluded, linked tasks, "No due date" omitted) behind a compact Share pill → preview sheet (inline `ACTION_SEND` ≤ 64 KiB, FileProvider `.md` above, SAF Save) — desktop's plaintext variant stays desktop-only |
-| Inspector content | Links, linked tasks, related, collections, edit | Links, linked tasks, smart rows, edit; **related cut** (ADR-0086 note); **manual task due-date/time editing** (set/change/clear a linked task's due — floating-local `YYYY-MM-DDTHH:MM:SS` stamp + human label snapshot matching Local API v2 `update_task`; reminders/widget/AutoSync refresh); **structured summary typography** (bold Tape headings, hanging-indent bullets), **collapsed-by-default Show/Hide transcript toggle**, **TAPE export badge** (`tape`-tagged voice captures; legacy `meeting` read-compat), **legacy duplicate-marker display dedup** (one pill per formatted second, stored body untouched) — all 2026-12-30 | **Converged** (2026-12-21 + 2026-12-30): task dues closed the earlier gap; structured summary blocks, collapsed transcript toggle, TAPE badge, and legacy marker dedup converged across both repos 2026-12-30 |
-| Inspector form | Right panel, section headers; structured summary typography + collapsed-by-default Show/Hide transcript toggle (2026-12-30) | Bottom sheet, bare blocks (ADR-0027); flush status-bar `EssenciaModalSheet` with 0.72 black scrim, 1:1 8×8dp pill grids, structured summary typography + collapsed-by-default Show/Hide transcript toggle (2026-12-30) | **Different form** (bottom sheet ↔ right panel); both share the summary typography + transcript toggle |
+| Inspector content | Links, linked tasks, related, collections, edit | Links, linked tasks, smart rows, edit; **related cut** (ADR-0086 note); **manual task due-date/time editing** (set/change/clear a linked task's due — floating-local `YYYY-MM-DDTHH:MM:SS` stamp + human label snapshot matching Local API v2 `update_task`; reminders/widget/AutoSync refresh); **structured summary typography** (bold Tape headings, hanging-indent bullets), **collapsed-by-default Show/Hide transcript toggle**, **TAPE export badge** (`tape`-tagged voice captures; legacy `meeting` read-compat), **legacy duplicate-marker display dedup** (one pill per formatted second, stored body untouched) — all 2026-12-30; **Option A pinned player + Overview | Ask tabs**, **seek-only marker pills + long-press label sheet** (Pass 1, 2026-12-30) | **Converged** (2026-12-21 + 2026-12-30): task dues closed the earlier gap; structured summary blocks, collapsed transcript toggle, TAPE badge, and legacy marker dedup converged across both repos 2026-12-30 |
+| Inspector form | Right panel, section headers; structured summary typography + collapsed-by-default Show/Hide transcript toggle (2026-12-30) | Bottom sheet, bare blocks (ADR-0027); flush status-bar `EssenciaModalSheet` with 0.72 black scrim, 1:1 8×8dp pill grids, structured summary typography + collapsed-by-default Show/Hide transcript toggle (2026-12-30); **Option A pinned top — header + voice player + Overview | Ask tab bar above the scrolling body** (Pass 1, 2026-12-30) | **Different form** (bottom sheet ↔ right panel); both share the summary typography + transcript toggle |
 | Local AI processing cancel | Stop (Close icon) / Process (Brain icon) Local AI action in `src/ui/views/inspector.rs` gated by `ai_status`; Stop resets to `idle` immediately (HLC tick + sealed sync event), cancels the worker cooperatively via a shared `Arc<AtomicBool>`, and commits under a single guarded write checking `cancelled \|\| deleted \|\| trashed_at.is_some()` | The inspector's single Execute becomes Stop while the capture is queued or processing; it dequeues, cancels the job, halts llama.cpp decode cooperatively, discards the LiteRT-LM late reply, and commits capture + enrichment + extracted tasks under one guarded workspace lock checking `cancelled()`, `stamp.deleted`, and `trashed_at.is_some()` | **Converged** (2026-12-27) |
 | Events + Today's Schedule | Removed from For You (2026-12-16 parity rework); underlying `todays_schedule` helper retained for internal tests | **Discarded** (ADR-0070) | **Same** (removed from For You on both platforms) |
 | For You | **6** pinned superscript-count filter pills (`Overdue`, `Today`, `Tomorrow`, `Future`, `No date`, `Past`), Pending hero (`{n} pending tasks` + `{n} overdue` / `Nothing open right now.`), `OVERDUE TASKS` / `TODAY'S TASKS` / `UPCOMING TASKS` / `NO DATE` partitions + single-bucket empty states; no schedule or recent strip | Pending hero + **6** filter pills (`Overdue`, `Today`, `Tomorrow`, `Future`, `No date`, `Past`) + overdue/today/upcoming/no-date partitions; no recent strip (ADR-0017/0070) | **Same** (desktop added `No date` in `e4d7e00`) |
@@ -127,6 +127,72 @@ read there, never restate from memory).
   not edit desktop.
 
 ## Log
+
+- **2026-12-30**: Mobile Pass 1 polish landed. Inspector: Option A layout
+  — pinned header + voice player + Overview | Ask tab bar above a
+  scrolling body; the collapsible "Ask this tape" dropdown is retired;
+  the Ask tab keeps the session when tabs switch, shows a calm 3-dot
+  "Thinking…" pulse while generating with a blank answer, and seeks the
+  pinned player from citation pills without toggling playback. Player:
+  one 48.dp row ([Play/Pause] [-10s] [+10s] + seek rail + monospace
+  timer). Markers: pills are seek-only with an active highlight; a
+  long press opens the "Label marker" sheet; the shared core helper
+  `update_marker_label_in_body` rewrites only the text after the raw
+  `[MM:SS]` stamp (ADR-0111 invariant 1) and exports through UniFFI.
+  Speaker sheet: "Name for this speaker", "Save voice", error ink, no
+  redundant Close button. Widget: `widget_tape_reels_dot.xml` is now an
+  orthogonal 51-dot grid on one 3.00dp Cartesian lattice (unit-tested
+  symmetry + minimum distance). Desktop parity: inspector form stays
+  different (bottom sheet vs right panel); the marker-label helper is
+  shared core code.
+
+- **2026-12-30**: Mobile Pass 1.2 inspector polish landed. Player:
+  two-row transport. The seek rail takes the full width on top. Row
+  two centers [-10s] [Play/Pause] [+10s] and pins the monospace
+  timer right; a unit-tested offset keeps the group centered until
+  the timer overflows. Tabs: Overview | Ask now uses the shared
+  `EssenciaSegmentedCapsule`. The dock variant stays pixel-identical
+  for the floating Search | Ask Vault switcher. The sheet variant
+  blends into the sheet surface. Speaker sheet: trimmed to the name
+  field, Save name, and Save voice rows. Inspector Ask tab reaches
+  Ask Vault parity. The body holds a stable height floor (tallest
+  Overview height, min 380.dp). The header row carries Clear and an
+  "Open in Ask Vault" handoff. IME-aware empty states cover NoModel
+  (install CTA) and Idle (three example pills). Conversations render
+  Ask Vault turn cards, a live streaming card, and an error banner.
+  "Moments" pills seek only. A pinned stadium input dock holds the
+  question field. Citation fix: a boundary timestamp belongs to the
+  speaker whose segment starts in that second. Half-open containment
+  comes next, then the closest start within 2 s. Desktop parity:
+  inspector form stays different (bottom sheet vs right panel). Both
+  platforms share the start-second citation rule (Desktop updated in
+  `inspector.rs`, Mobile in `TapeAskController.kt`).
+
+- **2026-12-30**: Mobile Pass 1.3 chat UI + Stop fix landed. Stop is
+  instant and non-blocking in both Ask controllers: `stop()` flips the
+  per-turn cancel flag, bumps the session epoch, and transitions to
+  Stopped synchronously under the state lock (partial text lands in
+  `turns` with citations parsed; late tokens are epoch-guarded out).
+  `CoreAskVaultBackend` checks `cancelFlag()` before the llama.cpp RAM
+  handoff and again before `streamAskLlama`, and its token callback
+  drops late pieces. LiteRT cancel is deadlock-safe: `generateStream`
+  tracks `nativeFinished`/`deferClose`/`streamStarted` and defers
+  `conversation.close()` to a daemon single-thread close executor with
+  a 1,500 ms grace (`LITERT_CANCEL_GRACE_MS`, was 10 s); the driver and
+  backend skip engine work entirely when already cancelled. Tape -> Ask
+  Vault handoff is now full: "Open in Ask Vault" stops any active tape
+  stream and seeds the vault session (`seedFromTapeConversation`) with
+  the carried turns, the tape as capture source, citation index `[1]`,
+  the newest seek anchor, and the draft in the dock field. Chat UI:
+  `AskTurnCard` replaced by `AskChatTurn` (right-aligned user bubble,
+  frameless assistant reply, draw-phase 3-dot pulse); single-row
+  horizontal citation rails replace the Sources/Moments FlowRows; the
+  "Ask Vault"/"Sources"/"Moments"/"Ask this tape" headers are gone; a
+  right-aligned Ghost Clear button resets the session. Search/Ask
+  vocabulary expanded ("Ask anything in your library", "Find anything
+  you've saved", "Ask about this recording", dock placeholders "Ask a
+  question…" / "Find notes, tapes, or tasks…"). Desktop parity: chat
+  form and Stop semantics stay mobile-only for now; desktop mirror open.
 
 - **2026-12-30**: Desktop mirror Slice 1 plumbing landed (desktop
   ADR-0012, companion to ADR-0113): `tape_ask` re-exported via
@@ -503,3 +569,22 @@ read there, never restate from memory).
   No shared contract changed as a result: design tokens, migrations,
   and `essencia-core` wire constants are untouched, so mobile needs
   no follow-up.
+
+- **2026-12-30**: Desktop Pass 1 polish landed
+  (`task_desktop_pass1_polish_v1`), converging the mobile Pass 1 log
+  above: the collapsible "Ask this tape" dropdown is retired for the
+  Option A layout — voice player pinned below the action bar +
+  Overview | Ask tab bar (`SelectInspectorTab`, resets on capture
+  change) above the scrolling body; the Ask tab renders the turns
+  history, `Thinking…` indicator, seek-only citation chips, and a
+  pinned question bar. Marker pills are seek-only
+  (`auto_play: false` on `AudioSeekToMs` / `SelectCaptureAt` /
+  `MediaAudioPlayAt` — no auto-start/resume anywhere); a labeled
+  marker's label is a tappable button arming an inline relabel editor
+  (draft input + Save/Cancel) saving through the shared core
+  `update_marker_label_in_body` (ADR-0111 invariant 1) — inline form
+  rather than mobile's long-press sheet, same core contract. Speaker
+  sheet: "Name for this speaker" / "Save voice" / error-ink error line.
+  Player row tightened (82 px toggle, `spacing::XS`). Zero new deps or
+  migrations; `llm.rs` untouched; docs synced (`COMPONENTS.md`,
+  `PRODUCT.md`, `README.md`, desktop `TASKS.md`).

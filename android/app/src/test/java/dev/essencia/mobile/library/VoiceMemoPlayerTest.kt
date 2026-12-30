@@ -378,4 +378,19 @@ class VoiceMemoPlayerTest {
         controller.seekBy(10_000)
         assertEquals(0, controller.positionMs)
     }
+
+    @Test
+    fun transportOffsetStaysCenteredUntilTimerOverflows() {
+        // Dead center while timer + gap clear: (300-100)/2 = 100 beats
+        // the clear-region offset (300-60-8-100) = 132.
+        assertEquals(100, computeTransportOffsetX(300, 100, 60, 8))
+        // A wide timer pulls the group left of dead center: the
+        // clear-region offset (300-120-8-100) = 72 wins.
+        assertEquals(72, computeTransportOffsetX(300, 100, 120, 8))
+        // Overflow: the clear-region offset goes negative -> clamp 0
+        // (shift left, never overlap the timer).
+        assertEquals(0, computeTransportOffsetX(200, 180, 60, 8))
+        // Degenerate zero-width row never goes negative.
+        assertEquals(0, computeTransportOffsetX(0, 0, 0, 0))
+    }
 }

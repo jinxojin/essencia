@@ -1,5 +1,7 @@
 package dev.essencia.mobile.search
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -465,6 +467,111 @@ class AskVaultControllerTest {
         // sentinel (TaskDueEditor's no-due rule).
         assertEquals("", askTaskDueText(task("t1").copy(dueLabel = "No due date")))
         assertEquals("", askTaskDueText(task("t1").copy(dueLabel = "  ")))
+    }
+
+    // -- instant Stop + tape handoff (2026-12-30 Pass 1.3) ------------------
+
+    @Test
+    fun instantStopFlipsPhaseBeforeTheStreamEndsAndIgnoresLateTokens() = runBlocking {
+        val (scope, job) = testScope()
+        // Backend blocks after the first delivered chunk: stop() must
+        // land while the engine thread is parked, proving the Stopped
+        // flip is synchronous (not waiting for a token boundary).
+        val gate = CountDownLatch(1)
+        val firstToken = CountDownLatch(1)
+        val ended = CountDownLatch(1)
+        val backend = object : AskVaultBackend {
+            override val hasModel: Boolean = true
+            override fun searchCaptures(question: String, limit: Int) =
+                listOf(capture("cap-1"), capture("cap-2"))
+            override fun searchTasks(question: String, limit: Int) = emptyList<TaskFfi>()
+            override fun listUpcomingTasks(limit: Int) = emptyList<TaskFfi>()
+            override fun unloadEmbeddingEngine() = Unit
+            override fun generateStream(
+                question: String,
+                captures: List<CaptureFfi>,
+                tasks: List<TaskFfi>,
+                turns: List<AskTurn>,
+                cancelFlag: () -> Boolean,
+                onToken: (String) -> Boolean,
+                onBusyWait: (Boolean) -> Unit,
+                tapeExcerptTexts: Map<String, String>,
+            ): String {
+                val acc = StringBuilder()
+                for (chunk in listOf("Hello [1] ", "late tokens")) {
+                    if (cancelFlag()) break
+                    acc.append(chunk)
+                    if (!onToken(chunk)) break
+                    if (chunk == "Hello [1] ") {
+                        firstToken.countDown()
+                        gate.await(5, TimeUnit.SECONDS)
+                    }
+                }
+                ended.countDown()
+                return acc.toString()
+            }
+        }
+        val controller = controller(scope, backend)
+        controller.ask("hello")
+        assertTrue(firstToken.await(5, TimeUnit.SECONDS))
+        controller.stop()
+        // Synchronous flip: the state is already Stopped with the
+        // partial text in turns and its citations parsed — while the
+        // backend is still blocked on the gate.
+        val stopped = controller.state.value
+        assertEquals(AskVaultPhase.Stopped, stopped.phase)
+        assertEquals("Hello [1] ", stopped.answer)
+        assertEquals(listOf(AskTurn("hello", "Hello [1] ")), stopped.turns)
+        assertEquals(listOf(1), stopped.citedIndices)
+        assertFalse(stopped.waitingForProcessing)
+        gate.countDown()
+        assertTrue(ended.await(5, TimeUnit.SECONDS))
+        // The late tokens are ignored: the epoch guard swallows the
+        // finalization, so nothing resurrects the cancelled turn.
+        val final = controller.state.value
+        assertEquals(AskVaultPhase.Stopped, final.phase)
+        assertEquals("Hello [1] ", final.answer)
+        assertEquals(listOf(AskTurn("hello", "Hello [1] ")), final.turns)
+        job.cancel()
+    }
+
+    @Test
+    fun seedFromTapeConversationCarriesTheHandoffAndEmptyResetsToIdle() = runBlocking {
+        val (scope, job) = testScope()
+        val backend = FakeBackend(chunksFor = { question -> listOf("$question [1]") })
+        val controller = controller(scope, backend)
+        controller.seedFromTapeConversation(
+            TapeAskHandoff(
+                capture = capture("tape-9"),
+                turns = listOf(
+                    AskTurn("old question", "old answer"),
+                    AskTurn("Budget?", "Approved [1]"),
+                ),
+                latestCitedTimestampMs = 29_000L,
+                draftQuestion = "follow up",
+            ),
+        )
+        val seeded = controller.state.value
+        assertEquals(AskVaultPhase.Answered, seeded.phase)
+        assertEquals("Budget?", seeded.question)
+        assertEquals("Approved [1]", seeded.answer)
+        assertEquals(listOf("old question", "Budget?"), seeded.turns.map { it.question })
+        assertEquals(listOf("tape-9"), seeded.captureSources.map { it.id })
+        assertEquals(listOf(AskCaptureAnchor("tape-9", 29_000L)), seeded.captureAnchors)
+        assertEquals(listOf(1), seeded.citedIndices)
+        // A follow-up inherits the seeded turns (cap 3 total).
+        controller.runAsk("and the deadline?")
+        val after = controller.state.value
+        assertEquals(3, after.turns.size)
+        assertEquals("and the deadline?", after.turns.last().question)
+        // An empty handoff resets to the fresh idle session.
+        controller.seedFromTapeConversation(
+            TapeAskHandoff(capture = capture("tape-9"), turns = emptyList()),
+        )
+        assertEquals(AskVaultPhase.Idle, controller.state.value.phase)
+        assertTrue(controller.state.value.turns.isEmpty())
+        assertEquals("", controller.state.value.answer)
+        job.cancel()
     }
 
     // -- temporal-hint mirror parity ----------------------------------------

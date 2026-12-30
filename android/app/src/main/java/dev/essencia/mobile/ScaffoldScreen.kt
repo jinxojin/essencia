@@ -1087,6 +1087,13 @@ internal fun EssenciaScaffoldScreen(
                                 destination = EssenciaDestination.Settings
                                 settingsPageName = SetupPage.LocalAi.name
                             },
+                            // Session Clear (2026-12-30 Pass 1.3): the
+                            // view's right-aligned Ghost button wipes the
+                            // dock field and the ephemeral session.
+                            onClear = {
+                                searchQuery = ""
+                                askVaultController.reset()
+                            },
                         )
                     } else {
                         SearchScreen(
@@ -1321,6 +1328,27 @@ internal fun EssenciaScaffoldScreen(
                 initialSeekMs = pendingInspectorSeekMs,
                 onInitialSeekConsumed = { pendingInspectorSeekMs = null },
                 tapeAskBackend = askBackend,
+                // Ask Vault handoff (2026-12-30 Pass 1.3): seed the
+                // vault session with the tape's carried conversation
+                // (turns, seek anchor, draft); the inspector closes
+                // first (never auto-submit).
+                onOpenInAskVault = { handoff ->
+                    askVaultController.seedFromTapeConversation(handoff)
+                    pendingInspectorSeekMs = null
+                    inspectorId = null
+                    searchQuery = handoff.draftQuestion.trim()
+                    destination = EssenciaDestination.Search
+                    askMode = true
+                    searchActive = true
+                },
+                onOpenLocalModels = {
+                    // Settings > Local Models (same CTA as the vault's
+                    // no-model state, ADR-0109 §5); close the sheet first.
+                    pendingInspectorSeekMs = null
+                    inspectorId = null
+                    destination = EssenciaDestination.Settings
+                    settingsPageName = SetupPage.LocalAi.name
+                },
                 collections = session.collections,
                 onToggleCollection = { collection, member ->
                     val ids = inspectorNote.collectionIds.toMutableList()

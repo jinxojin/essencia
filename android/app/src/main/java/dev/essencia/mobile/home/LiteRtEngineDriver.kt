@@ -170,6 +170,10 @@ internal class LiteRtEngineDriver(
         if (closed) throw InferenceFfiException.Failure("LiteRT-LM engine is closed")
         return try {
             executor.submit<String> {
+                // Instant-Stop gate (2026-12-30 Pass 1.3): a cancel that
+                // landed before this task ran never initializes or
+                // streams — the honest empty partial stops the turn.
+                if (cancelFlag()) return@submit ""
                 val active = ensureReady()
                 active.generateStream(
                     systemPrompt = systemPrompt,

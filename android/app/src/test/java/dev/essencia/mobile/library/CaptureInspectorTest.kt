@@ -2,8 +2,10 @@ package dev.essencia.mobile.library
 
 import dev.essencia.mobile.capture.formatMeetingTimestamp
 import dev.essencia.mobile.home.ProcessingStage
+import dev.essencia.mobile.search.AskTurn
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -205,5 +207,145 @@ class CaptureInspectorTest {
         assertEquals("Third take", displayed[2].label)
         // The saved body keeps every line (display dedup only).
         assertEquals(5, body.lineSequence().count())
+    }
+
+    @Test
+    fun askTabGuardNeedsAskTabAndHidesWhileEditingOrTrashed() {
+        assertTrue(shouldShowInspectorAskTab(showAskTab = true, editing = false, trashed = false))
+        assertFalse(shouldShowInspectorAskTab(showAskTab = true, editing = true, trashed = false))
+        assertFalse(shouldShowInspectorAskTab(showAskTab = true, editing = false, trashed = true))
+        assertFalse(shouldShowInspectorAskTab(showAskTab = false, editing = false, trashed = false))
+    }
+
+    @Test
+    fun tapeAskIdleEmptyStateShowsHintOnly() {
+        val display = deriveTapeAskDisplayState(TapeAskUiState())
+        assertTrue(display.showEmptyHint)
+        assertNull(display.inFlightQuestion)
+        assertNull(display.standaloneAnswer)
+        assertFalse(display.showThinking)
+    }
+
+    @Test
+    fun tapeAskGeneratingBeforeFirstTokenShowsThinking() {
+        val display = deriveTapeAskDisplayState(
+            TapeAskUiState(phase = TapeAskPhase.Generating, question = "When do we ship?"),
+        )
+        assertEquals("When do we ship?", display.inFlightQuestion)
+        assertNull(display.standaloneAnswer)
+        assertTrue(display.showThinking)
+        assertFalse(display.showEmptyHint)
+    }
+
+    @Test
+    fun tapeAskWaitingForProcessingHidesThinking() {
+        val display = deriveTapeAskDisplayState(
+            TapeAskUiState(
+                phase = TapeAskPhase.Generating,
+                question = "When do we ship?",
+                waitingForProcessing = true,
+            ),
+        )
+        assertEquals("When do we ship?", display.inFlightQuestion)
+        assertFalse(display.showThinking)
+        assertFalse(display.showEmptyHint)
+    }
+
+    @Test
+    fun tapeAskStreamingKeepsQuestionAbovePartialAnswer() {
+        val display = deriveTapeAskDisplayState(
+            TapeAskUiState(
+                phase = TapeAskPhase.Generating,
+                question = "When do we ship?",
+                answer = "Ship Friday.",
+            ),
+        )
+        assertEquals("When do we ship?", display.inFlightQuestion)
+        assertEquals("Ship Friday.", display.standaloneAnswer)
+        assertFalse(display.showThinking)
+        assertFalse(display.showEmptyHint)
+    }
+
+    @Test
+    fun tapeAskSettledAnswerAlreadyInTurnsIsNotDuplicated() {
+        val turn = AskTurn(question = "When do we ship?", answer = "Ship Friday.")
+        val display = deriveTapeAskDisplayState(
+            TapeAskUiState(
+                phase = TapeAskPhase.Answered,
+                question = "When do we ship?",
+                answer = "Ship Friday.",
+                turns = listOf(turn),
+            ),
+        )
+        assertNull(display.inFlightQuestion)
+        assertNull(display.standaloneAnswer)
+        assertFalse(display.showThinking)
+        assertFalse(display.showEmptyHint)
+    }
+
+    @Test
+    fun tapeAskStoppedPartialAnswerStaysInTurns() {
+        val turn = AskTurn(question = "When do we ship?", answer = "Ship ")
+        val display = deriveTapeAskDisplayState(
+            TapeAskUiState(
+                phase = TapeAskPhase.Stopped,
+                question = "When do we ship?",
+                answer = "Ship ",
+                turns = listOf(turn),
+            ),
+        )
+        assertNull(display.inFlightQuestion)
+        assertNull(display.standaloneAnswer)
+        assertFalse(display.showEmptyHint)
+    }
+
+    @Test
+    fun tapeAskFailedKeepsQuestionAboveError() {
+        val display = deriveTapeAskDisplayState(
+            TapeAskUiState(
+                phase = TapeAskPhase.Failed,
+                question = "When do we ship?",
+                error = "Ask failed. Try again.",
+            ),
+        )
+        assertEquals("When do we ship?", display.inFlightQuestion)
+        assertNull(display.standaloneAnswer)
+        assertFalse(display.showThinking)
+        assertFalse(display.showEmptyHint)
+    }
+
+    @Test
+    fun tapeAskStoppedBlankKeepsQuestionCard() {
+        // Stopped before token 1: nothing entered turns, so the question
+        // card must survive the stop instead of vanishing blank.
+        val display = deriveTapeAskDisplayState(
+            TapeAskUiState(
+                phase = TapeAskPhase.Stopped,
+                question = "When do we ship?",
+                answer = "",
+                turns = listOf(AskTurn(question = "Older question", answer = "Older answer")),
+            ),
+        )
+        assertEquals("When do we ship?", display.inFlightQuestion)
+        assertNull(display.standaloneAnswer)
+        assertFalse(display.showThinking)
+        assertFalse(display.showEmptyHint)
+    }
+
+    @Test
+    fun tapeAskNoModelSuppressesIdleHint() {
+        // No backend model: the no-model state owns the body — the idle
+        // hint never shows (Pass 1.2 Ask Vault parity).
+        assertFalse(
+            deriveTapeAskDisplayState(TapeAskUiState(), hasModel = false).showEmptyHint,
+        )
+        // The controller's own NoModel phase suppresses it too.
+        assertFalse(
+            deriveTapeAskDisplayState(
+                TapeAskUiState(phase = TapeAskPhase.NoModel),
+            ).showEmptyHint,
+        )
+        // With a model, the idle hint still owns the empty body.
+        assertTrue(deriveTapeAskDisplayState(TapeAskUiState()).showEmptyHint)
     }
 }

@@ -188,12 +188,10 @@ fun SearchScreen(
                 // over the state, and tall content scrolls.
                 SearchStateBox {
                     EssenciaEmptyState(
-                        title = "Search captures & tasks",
+                        title = "Find anything you\u2019ve saved",
                         // Points at the switcher (2026-12-24 handout):
                         // Ask Vault is a mode of the Search tab now.
-                        body = "Type in the search bar to find notes, " +
-                            "transcripts, tags, or tasks, or switch to " +
-                            "Ask Vault.",
+                        body = "Look across notes, transcripts, tapes, tags, and tasks \u2014 or switch to Ask Vault for synthesized answers.",
                         mascot = PicaMascotPose.Search,
                     )
                 }
@@ -213,8 +211,8 @@ fun SearchScreen(
             results.isEmpty() && visibleTasks.isEmpty() -> {
                 SearchStateBox {
                     EssenciaEmptyState(
-                        title = "No matches",
-                        body = "Nothing matches \u201C$query\u201D. Try a different word.",
+                        title = "No results found",
+                        body = "Nothing in your library matches \u201C$query\u201D. Try another keyword or switch to Ask Vault.",
                         mascot = PicaMascotPose.Search,
                     )
                 }
