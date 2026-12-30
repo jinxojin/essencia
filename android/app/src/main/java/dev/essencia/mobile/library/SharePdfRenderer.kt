@@ -86,10 +86,11 @@ internal fun renderPdf(file: File, model: ShareExportModel) {
             }
         }
 
-        // Summary callout (orphan-protected with its header).
+        // Summary callout (orphan-protected with its header; structured
+        // headings bolded like the Image Card — buildSummaryLayout).
         if (model.summary.isNotBlank()) {
             val summaryInnerW = (contentWidth - 3f - 20f).toInt()
-            val summaryLayout = buildLayout(model.summary, summaryPaint, summaryInnerW, lineSpacingMult = 1.24f)
+            val summaryLayout = buildSummaryLayout(model.summary, summaryPaint, summaryInnerW)
             val boxH = summaryLayout.height + 18f
             if (shouldBreakBeforeSection(y, pageBottom, 16f, boxH)) newPage()
             current += PdfCmd.DrawSectionHeader("SUMMARY", y)

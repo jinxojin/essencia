@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -27,6 +28,7 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -95,6 +97,9 @@ fun EssenciaSectionLabel(
  * Flat bottom sheet (docs/COMPONENTS.md §2): `surfaceRaised` fill,
  * top 16.dp corners, token drag handle, zero shadow/blur. Content
  * owns its buttons; max one Execute action inside, per design rules.
+ * Flush against the status bar (2026-12-30 handout): statusBarsPadding
+ * only, no extra top gap, and a darker 0.72-alpha black scrim so the
+ * sheet reads as a distinct layer over dimmed content.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,11 +112,12 @@ fun EssenciaModalSheet(
     val colors = EssenciaTheme.colors
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        modifier = modifier,
+        modifier = modifier.statusBarsPadding(),
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         properties = ModalBottomSheetProperties(
             securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
         ),
+        scrimColor = Color.Black.copy(alpha = 0.72f),
         containerColor = colors.surfaceRaised,
         contentColor = colors.textPrimary,
         shape = RoundedCornerShape(

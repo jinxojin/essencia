@@ -86,4 +86,103 @@ class CaptureInspectorTest {
         // Tape tag but no parsed marker lines -> no rows.
         assertFalse(inspectorShowsMarkers(listOf("tape"), "plain prose", hasPlayableAudio = true))
     }
+
+    @Test
+    fun parseInspectorSummaryBlocksSplitsTapeSummary() {
+        val blocks = parseInspectorSummaryBlocks(
+            "A tape of the review.\n\n" +
+                "Key decisions:\n- Ship the beta\n- Freeze scope\n\n" +
+                "Highlights:\n- Zero regressions",
+        )
+        assertEquals(
+            listOf(
+                InspectorSummaryBlock.Paragraph("A tape of the review."),
+                InspectorSummaryBlock.Heading("Key decisions:"),
+                InspectorSummaryBlock.Bullet("Ship the beta"),
+                InspectorSummaryBlock.Bullet("Freeze scope"),
+                InspectorSummaryBlock.Heading("Highlights:"),
+                InspectorSummaryBlock.Bullet("Zero regressions"),
+            ),
+            blocks,
+        )
+    }
+
+    @Test
+    fun parseInspectorSummaryBlocksKeepsPlainAndMultiParagraphSummaries() {
+        assertEquals(
+            listOf(InspectorSummaryBlock.Paragraph("One paragraph, no structure.")),
+            parseInspectorSummaryBlocks("One paragraph, no structure."),
+        )
+        assertEquals(
+            listOf(
+                InspectorSummaryBlock.Paragraph("First para."),
+                InspectorSummaryBlock.Paragraph("Second para."),
+            ),
+            parseInspectorSummaryBlocks("First para.\n\nSecond para."),
+        )
+    }
+
+    @Test
+    fun parseInspectorSummaryBlocksIgnoresMidSentenceColonsAndBold() {
+        // A mid-sentence colon, a **bold** line, and a colon line whose
+        // next non-blank line is prose all stay plain paragraphs.
+        assertEquals(
+            listOf(
+                InspectorSummaryBlock.Paragraph("We met: discussed."),
+                InspectorSummaryBlock.Paragraph("**Bold note**"),
+                InspectorSummaryBlock.Paragraph("Still prose."),
+            ),
+            parseInspectorSummaryBlocks("We met: discussed.\n\n**Bold note**\n\nStill prose."),
+        )
+        assertEquals(
+            listOf(InspectorSummaryBlock.Paragraph("Note:\nstill prose, not bullets.")),
+            parseInspectorSummaryBlocks("Note:\nstill prose, not bullets."),
+        )
+    }
+
+    @Test
+    fun parseInspectorSummaryBlocksCustomShortHeadingBeforeBullet() {
+        assertEquals(
+            listOf(
+                InspectorSummaryBlock.Heading("Decisions:"),
+                InspectorSummaryBlock.Bullet("Ship it"),
+                InspectorSummaryBlock.Heading("More:"),
+                InspectorSummaryBlock.Bullet("Also ship"),
+            ),
+            parseInspectorSummaryBlocks("Decisions:\n- Ship it\n\nMore:\n- Also ship"),
+        )
+    }
+
+    @Test
+    fun inspectorUserNotesStripsMarkersAndEmbeddedTranscript() {
+        val notes = inspectorUserNotes(
+            "[00:12] Intro\nTalked about the plan.\n\nTranscript: Remember the headlamp.",
+            "Remember the headlamp.",
+            hasMarkers = true,
+        )
+        assertEquals("Talked about the plan.", notes)
+    }
+
+    @Test
+    fun inspectorUserNotesKeepsRegularVoiceAndTypedNotes() {
+        // Voice-only capture: body == transcript -> no duplicate body.
+        assertEquals(
+            "",
+            inspectorUserNotes("Remember the headlamp.", "Remember the headlamp.", hasMarkers = false),
+        )
+        // Typed notes stay; the embedded transcript duplicate leaves.
+        assertEquals(
+            "Check weather.",
+            inspectorUserNotes(
+                "Check weather.\n\nTranscript: Remember the headlamp.",
+                "Remember the headlamp.",
+                hasMarkers = false,
+            ),
+        )
+        // Marker lines only strip when the pill row shows them.
+        assertEquals(
+            "[00:12] Intro",
+            inspectorUserNotes("[00:12] Intro", null, hasMarkers = false),
+        )
+    }
 }

@@ -220,7 +220,11 @@ fun EssenciaButton(
  *  filter rows (ADR-0018): the visual pill centers inside a transparent
  *  44.dp hit area (maintainer-directed shorter filter bar, 2026-12-14 —
  *  a recorded exception to the 48.dp floor for these dense rows, whose
- *  sm horizontal separation keeps adjacent targets distinct). */
+ *  sm horizontal separation keeps adjacent targets distinct).
+ *  [tightHeight] (compact only) omits the outer 44.dp envelope so the
+ *  pill's outer height equals its visual 32.dp height — for dense
+ *  wrapping FlowRow grids where sm x sm spacing must read 1:1; default
+ *  callers keep the 44.dp touch envelope (ADR-0018). */
 @Composable
 fun EssenciaPill(
     label: String,
@@ -236,6 +240,10 @@ fun EssenciaPill(
     // Set true inside modal sheets (surfaceRaised container) so
     // unselected pills stay distinct with a hairline border.
     onSheet: Boolean = false,
+    // Compact-only: drop the outer 44.dp hit envelope so wrapped
+    // grid pills are exactly their visual 32.dp height (1:1 with
+    // sm spacing). Default false preserves the 44.dp envelope.
+    tightHeight: Boolean = false,
 ) {
     val colors = EssenciaTheme.colors
     // Press feedback (essencia-design-eng): subtle scale on the
@@ -282,7 +290,7 @@ fun EssenciaPill(
     if (compact) {
         Box(
             modifier = modifier
-                .heightIn(min = 44.dp)
+                .then(if (tightHeight) Modifier else Modifier.heightIn(min = 44.dp))
                 .clip(CircleShape)
                 .semantics {
                     role = Role.Button

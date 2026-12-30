@@ -23,9 +23,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -46,6 +50,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.components.EssenciaBanner
@@ -58,7 +63,10 @@ import dev.essencia.mobile.components.EssenciaSectionLabel
 import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.essenciaPressScale
 import dev.essencia.mobile.components.rememberEssenciaHaptics
+import dev.essencia.mobile.R
 import dev.essencia.mobile.home.CaptureProcessor
+import dev.essencia.mobile.theme.EssenciaIconPack
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
@@ -382,27 +390,34 @@ fun MeetingRecorderSheet(
                     )
                     // Wrapping marker row (deep-sweep fix): a FlowRow, so
                     // a long marker list wraps onto more lines instead of
-                    // scrolling sideways out of the card.
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                        verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
+                    // scrolling sideways out of the card. Exact sm x sm
+                    // 1:1 grid (2026-12-30 handout): the 44.dp interactive
+                    // minimum is lifted so every row — add pill and stamp
+                    // pills alike — is exactly 32.dp tall.
+                    CompositionLocalProvider(
+                        LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
                     ) {
-                        tapeMarkerRowSlots(markers).forEach { slot ->
-                            if (slot.isAddControl) {
-                                TapeMarkerAddPill(
-                                    enabled = canAddMarker,
-                                    onAdd = {
-                                        // Zero-lag pulse: fire the deck's
-                                        // cue glow on this frame, then let
-                                        // the service catch up.
-                                        localPulseTrigger++
-                                        MeetingRecorderController.addMarker(context, "")
-                                    },
-                                )
-                            } else {
-                                TapeMarkerPill(stamp = slot.stamp ?: "")
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            tapeMarkerRowSlots(markers).forEach { slot ->
+                                if (slot.isAddControl) {
+                                    TapeMarkerAddPill(
+                                        enabled = canAddMarker,
+                                        onAdd = {
+                                            // Zero-lag pulse: fire the deck's
+                                            // cue glow on this frame, then let
+                                            // the service catch up.
+                                            localPulseTrigger++
+                                            MeetingRecorderController.addMarker(context, "")
+                                        },
+                                    )
+                                } else {
+                                    TapeMarkerPill(stamp = slot.stamp ?: "")
+                                }
                             }
                         }
                     }
@@ -452,9 +467,11 @@ fun MeetingRecorderSheet(
 }
 
 /**
- * Slot-0 add pill (MARKERS card): a 48dp hit area around a raised
- * hairline pill carrying "+". The only marker control in the sheet —
- * TalkBack announces "Add marker", never a bare symbol.
+ * Slot-0 add pill (MARKERS card): a raised hairline pill carrying "+"
+ * at the grid's exact 32.dp row height (2026-12-30 handout — the outer
+ * 48.dp envelope is gone so sm x sm spacing reads 1:1 beside the stamp
+ * pills). The only marker control in the sheet — TalkBack announces
+ * "Add marker", never a bare symbol.
  */
 @Composable
 private fun TapeMarkerAddPill(
@@ -466,7 +483,6 @@ private fun TapeMarkerAddPill(
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .heightIn(min = EssenciaSpacing.xxl)
             .alpha(if (enabled) 1f else 0.38f)
             .clip(CircleShape)
             .semantics {
@@ -488,25 +504,28 @@ private fun TapeMarkerAddPill(
             shape = CircleShape,
             color = colors.surfaceRaised,
             border = BorderStroke(1.dp, colors.dividerStrong),
-            // Balanced pill (deep-sweep fix): a stable 44x32dp minimum so
-            // the + never shrinks to a sliver beside long marker lists.
-            modifier = Modifier
-                .widthIn(min = 44.dp)
-                .heightIn(min = 32.dp),
         ) {
+            // Balanced pill (deep-sweep fix): a stable 44x32dp minimum so
+            // the glyph never shrinks to a sliver beside long marker
+            // lists. The mark centers geometrically (2026-12-30 handout) —
+            // no text-box padding around a "+", just the pack glyph.
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.padding(
-                    horizontal = EssenciaSpacing.sm,
-                    vertical = EssenciaSpacing.xs,
-                ),
+                modifier = Modifier
+                    .widthIn(min = 44.dp)
+                    .heightIn(min = 32.dp),
             ) {
-                Text(
-                    text = "+",
-                    color = colors.textPrimary,
-                    fontSize = EssenciaTypeSizes.small,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
+                Icon(
+                    painter = painterResource(
+                        if (EssenciaIcons.pack() == EssenciaIconPack.DotMatrix) {
+                            R.drawable.widget_meeting_mark_dot
+                        } else {
+                            R.drawable.widget_meeting_mark
+                        },
+                    ),
+                    contentDescription = null,
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }

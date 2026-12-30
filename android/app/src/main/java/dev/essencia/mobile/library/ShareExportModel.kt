@@ -126,12 +126,85 @@ internal data class TagChipPlacement(
     val height: Float,
 )
 
-internal fun formatExportKindLabel(kind: String): String = when (kind.lowercase(Locale.ROOT)) {
-    "voice" -> "VOICE NOTE"
-    "screenshot" -> "SCREENSHOT"
-    "photo", "image" -> "PHOTO"
-    "web", "link" -> "WEB"
-    else -> "NOTE"
+/**
+ * Tape badge gate (ADR-0111 Phase 1, share parity): a voice capture
+ * tagged with the canonical `tape` tag (legacy `meeting` spelling stays
+ * read-compatible; trimmed, case-insensitive) badges TAPE on its share
+ * exports. Typed captures never badge as tape whatever their tags.
+ */
+internal fun isTapeCapture(kind: String, tags: List<String>): Boolean =
+    kind.equals("voice", ignoreCase = true) &&
+        tags.any {
+            val t = it.trim()
+            t.equals("tape", ignoreCase = true) || t.equals("meeting", ignoreCase = true)
+        }
+
+internal fun formatExportKindLabel(kind: String, tags: List<String> = emptyList()): String {
+    if (isTapeCapture(kind, tags)) return "TAPE"
+    return when (kind.lowercase(Locale.ROOT)) {
+        "voice" -> "VOICE NOTE"
+        "screenshot" -> "SCREENSHOT"
+        "photo", "image" -> "PHOTO"
+        "web", "link" -> "WEB"
+        else -> "NOTE"
+    }
+}
+
+/**
+ * Structured-summary heading gate (2026-12-30 share handout): the six
+ * Tape Mode headings match case-insensitively; any short 2..40-char line
+ * ending in ":" counts as a heading only when the next non-blank line is
+ * a bullet — a mid-sentence colon or a colon line followed by prose stays
+ * plain text.
+ */
+private val TAPE_SUMMARY_HEADINGS = setOf(
+    "key decisions:",
+    "key concepts:",
+    "key answers:",
+    "key points:",
+    "open items:",
+    "highlights:",
+)
+
+/** `- `, `• `, `* ` bullet lines — never `**...**` markdown-bold lines. */
+internal fun isSummaryBulletLine(trimmedLine: String): Boolean {
+    if (trimmedLine.startsWith("**")) return false
+    return trimmedLine.startsWith("- ") ||
+        trimmedLine.startsWith("• ") ||
+        trimmedLine.startsWith("* ")
+}
+
+internal fun isStructuredSummaryHeading(
+    trimmedLine: String,
+    nextNonBlankTrimmed: String?,
+): Boolean =
+    TAPE_SUMMARY_HEADINGS.any { trimmedLine.equals(it, ignoreCase = true) } ||
+        (trimmedLine.length in 2..40 &&
+            !isSummaryBulletLine(trimmedLine) &&
+            trimmedLine.endsWith(":") &&
+            nextNonBlankTrimmed != null &&
+            isSummaryBulletLine(nextNonBlankTrimmed))
+
+/**
+ * Raw character offsets of every structured-summary heading line, so the
+ * Image Card and PDF renderers bold exactly those ranges. Handles \n and
+ * \r\n endings: a range covers its heading line only, never the trailing
+ * newline (or its \r). Pure — JVM-tested without Robolectric.
+ */
+internal fun summaryBoldHeadingRanges(summary: String): List<IntRange> {
+    val rawLines = summary.split('\n')
+    val trimmedLines = rawLines.map { it.trim() }
+    val ranges = mutableListOf<IntRange>()
+    var offset = 0
+    trimmedLines.forEachIndexed { index, line ->
+        val nextNonBlank = trimmedLines.drop(index + 1).firstOrNull { it.isNotEmpty() }
+        if (isStructuredSummaryHeading(line, nextNonBlank)) {
+            val contentLength = rawLines[index].trimEnd('\r').length
+            ranges += offset until offset + contentLength
+        }
+        offset += rawLines[index].length + 1
+    }
+    return ranges
 }
 
 /** Kinds whose badge implies an attached picture; without a real image
@@ -237,7 +310,7 @@ internal fun buildShareExportModel(
     ) {
         if (exportTranscript != null) "VOICE NOTE" else "NOTE"
     } else {
-        formatExportKindLabel(note.kind)
+        formatExportKindLabel(note.kind, note.tags)
     }
     val bodyParagraphs = stripEmbeddedTranscript(note.body, note.transcript)
         .split("\n\n")

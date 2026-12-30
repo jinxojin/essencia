@@ -3,6 +3,13 @@ package dev.essencia.mobile.library
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,8 +32,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -37,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -46,6 +56,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.ADW_CONTROL_RADIUS
 import dev.essencia.mobile.components.ADW_INNER_RADIUS
@@ -58,6 +69,7 @@ import dev.essencia.mobile.components.AdwPreferencesGroup
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaModalSheet
+import dev.essencia.mobile.components.EssenciaMotion
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaTextField
@@ -155,6 +167,129 @@ internal fun inspectorStageLine(stage: ProcessingStage): String {
     }
     return if (stage.total > 0) "$base ${stage.completed}/${stage.total}" else base
 }
+
+/**
+ * One structured block of a capture summary (2026-12-30 inspector
+ * handout): Tape Mode summaries carry `Key decisions:`-style headings
+ * and `- `/`• `/`* ` bullets; plain prose summaries are paragraphs.
+ * Parsing is pure (no android.text.*) so JVM unit tests cover it
+ * directly.
+ */
+internal sealed interface InspectorSummaryBlock {
+    data class Paragraph(val text: String) : InspectorSummaryBlock
+    data class Heading(val text: String) : InspectorSummaryBlock
+    data class Bullet(val text: String) : InspectorSummaryBlock
+}
+
+internal fun parseInspectorSummaryBlocks(summary: String): List<InspectorSummaryBlock> {
+    val trimmedLines = summary.split('\n').map { it.trim() }
+    val blocks = mutableListOf<InspectorSummaryBlock>()
+    val paragraph = mutableListOf<String>()
+    fun flushParagraph() {
+        if (paragraph.isNotEmpty()) {
+            blocks += InspectorSummaryBlock.Paragraph(paragraph.joinToString("\n"))
+            paragraph.clear()
+        }
+    }
+    trimmedLines.forEachIndexed { index, line ->
+        val nextNonBlank = trimmedLines.drop(index + 1).firstOrNull { it.isNotEmpty() }
+        when {
+            line.isEmpty() -> flushParagraph()
+            isStructuredSummaryHeading(line, nextNonBlank) -> {
+                flushParagraph()
+                blocks += InspectorSummaryBlock.Heading(line)
+            }
+            isSummaryBulletLine(line) -> {
+                flushParagraph()
+                val text = when {
+                    line.startsWith("- ") -> line.removePrefix("- ")
+                    line.startsWith("• ") -> line.removePrefix("• ")
+                    line.startsWith("* ") -> line.removePrefix("* ")
+                    else -> line
+                }
+                blocks += InspectorSummaryBlock.Bullet(text)
+            }
+            else -> paragraph += line
+        }
+    }
+    flushParagraph()
+    return blocks
+}
+
+/**
+ * User notes for the inspector body block (2026-12-30): marker lines
+ * the pill row already shows are stripped (display dedup, ADR-0111
+ * invariant 1), then the embedded transcript duplicate compose_body
+ * appended is stripped so the spoken text renders once, under the
+ * collapsible transcript. Pure — JVM-tested.
+ */
+internal fun inspectorUserNotes(body: String, transcript: String?, hasMarkers: Boolean): String {
+    val withoutMarkers = if (hasMarkers) bodyWithoutMarkerLines(body) else body
+    return stripEmbeddedTranscript(withoutMarkers, transcript)
+}
+
+/**
+ * Structured summary typography (2026-12-30 inspector handout): bold
+ * headings, primary-ink paragraphs (1.45x), and hanging-indent bullets
+ * (14.dp marker slot, 1.42x) — the summary reads as a document, not a
+ * wall of muted text. A heading's trailing xs is its bullet's gap, so
+ * Heading -> Bullet never double-spaces.
+ */
+@Composable
+private fun InspectorSummaryBody(summary: String) {
+    val colors = EssenciaTheme.colors
+    val blocks = remember(summary) { parseInspectorSummaryBlocks(summary) }
+    blocks.forEachIndexed { index, block ->
+        when (block) {
+            is InspectorSummaryBlock.Paragraph -> {
+                if (index > 0) Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Text(
+                    text = block.text,
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    lineHeight = EssenciaTypeSizes.body * 1.45f,
+                )
+            }
+            is InspectorSummaryBlock.Heading -> {
+                if (index > 0) Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Text(
+                    text = block.text,
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.body,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = EssenciaTypeSizes.body * 1.4f,
+                )
+                if (index < blocks.lastIndex) Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            }
+            is InspectorSummaryBlock.Bullet -> {
+                if (index > 0 && blocks[index - 1] !is InspectorSummaryBlock.Heading) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Box(modifier = Modifier.width(14.dp)) {
+                        Text(
+                            text = "•",
+                            color = colors.textMuted,
+                            fontSize = EssenciaTypeSizes.body,
+                            lineHeight = EssenciaTypeSizes.body * 1.42f,
+                        )
+                    }
+                    Text(
+                        text = block.text,
+                        modifier = Modifier.weight(1f),
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                        lineHeight = EssenciaTypeSizes.body * 1.42f,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CaptureInspectorSheet(
@@ -250,6 +385,15 @@ fun CaptureInspectorSheet(
     // re-tap of the same marker re-seeks.
     var seekRequest by remember(note.id) { mutableStateOf<Pair<Long, Int>?>(null) }
     var seekNonce by remember(note.id) { mutableIntStateOf(0) }
+    // Collapsible transcript (2026-12-30 inspector handout): closed by
+    // default so a long transcript never crowds the summary/notes; the
+    // chevron rotates with the shared motion tokens and the rotation is
+    // read in the draw phase only (ADR-0056). Resets per note.
+    var transcriptExpanded by remember(note.id) { mutableStateOf(false) }
+    val chevronRotation = animateFloatAsState(
+        targetValue = if (transcriptExpanded) 180f else 0f,
+        animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+    )
     // Marker rows only for meeting captures whose body carries parsed
     // `[MM:SS] label` lines (the invariant marker block, §5 ADR-0111).
     // Keys cover every input of inspectorShowsMarkers — tags, body, and
@@ -261,6 +405,16 @@ fun CaptureInspectorSheet(
         } else {
             emptyList()
         }
+    }
+    // Section rhythm (2026-12-30 inspector handout): a section that ends
+    // with a small (sm) bottom pad — the transcript header — hands the
+    // next section sm so the visual gap stays an exact 16.dp; every
+    // other section gap is md.
+    var prevSectionHasSmBottomPad = false
+    fun sectionGap(): Dp {
+        val gap = if (prevSectionHasSmBottomPad) EssenciaSpacing.sm else EssenciaSpacing.md
+        prevSectionHasSmBottomPad = false
+        return gap
     }
 
     EssenciaModalSheet(onDismiss = onClose) {
@@ -306,7 +460,7 @@ fun CaptureInspectorSheet(
                 // Subtle inline notice where the image would sit: the
                 // whole pill is the one-tap restore (re-attaches the
                 // preserved blob, clears the discard flag).
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Spacer(modifier = Modifier.height(sectionGap()))
                 EssenciaPill(
                     label = "Screenshot hidden · Restore image",
                     selected = false,
@@ -316,7 +470,7 @@ fun CaptureInspectorSheet(
                 )
             }
             if (bitmap != null) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Spacer(modifier = Modifier.height(sectionGap()))
                 Image(
                     bitmap = bitmap,
                     contentDescription = "Capture image, tap to view full screen",
@@ -329,12 +483,8 @@ fun CaptureInspectorSheet(
                 )
             }
             if (note.summary.isNotBlank() && note.summary != note.title) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                Text(
-                    text = note.summary,
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.body,
-                )
+                Spacer(modifier = Modifier.height(sectionGap()))
+                InspectorSummaryBody(note.summary)
             }
             // Any capture with locally playable audio shows the player
             // (ADR-0052): screenshot+voice combos are kind "screenshot"
@@ -356,43 +506,45 @@ fun CaptureInspectorSheet(
             // of hiding pills off-screen. Tapping a pill jumps the player to
             // the timestamp.
             if (meetingMarkers.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Spacer(modifier = Modifier.height(sectionGap()))
                 Text(
                     text = "Markers",
                     color = colors.textPrimary,
                     fontSize = EssenciaTypeSizes.small,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                // Exact sm x sm 1:1 grid (2026-12-30 handout): the 44.dp
+                // interactive minimum is lifted (tightHeight pills are
+                // exactly their visual 32.dp height) so wrapped rows sit
+                // 8.dp apart on both axes.
+                CompositionLocalProvider(
+                    LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
                 ) {
-                    meetingMarkers.forEach { marker ->
-                        val stamp = formatMeetingTimestamp(marker.timestampMs)
-                        EssenciaPill(
-                            label = stamp,
-                            selected = false,
-                            compact = true,
-                            onSheet = true,
-                            onClick = {
-                                seekNonce++
-                                seekRequest = marker.timestampMs to seekNonce
-                            },
-                        )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                    ) {
+                        meetingMarkers.forEach { marker ->
+                            val stamp = formatMeetingTimestamp(marker.timestampMs)
+                            EssenciaPill(
+                                label = stamp,
+                                selected = false,
+                                compact = true,
+                                onSheet = true,
+                                tightHeight = true,
+                                onClick = {
+                                    seekNonce++
+                                    seekRequest = marker.timestampMs to seekNonce
+                                },
+                            )
+                        }
                     }
                 }
             }
             val transcript = note.transcript?.takeIf { it.isNotBlank() }
-            // Notes + transcript, not transcript-only (2026-12-23
-            // handout): a voice capture's transcript must never hide a
-            // non-blank saved body — the edit path writes note.body, so
-            // hiding it made saved notes look lost.
-            val notesPlusTranscript = note.body.isNotBlank() &&
-                transcript != null &&
-                note.body.trim() != transcript.trim()
             if (editing) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                Spacer(modifier = Modifier.height(sectionGap()))
                 EssenciaTextField(
                     value = titleDraft,
                     onValueChange = { titleDraft = it },
@@ -415,59 +567,78 @@ fun CaptureInspectorSheet(
                     label = "Body",
                     modifier = Modifier.fillMaxWidth(),
                 )
-            } else if (note.body.isNotBlank() || !transcript.isNullOrBlank()) {
-                // Tight against the voice player (2026-12-18 live pass):
-                // the player's own 48dp row already carries the breathing
-                // room, so the body sits at 0dp after it.
-                Spacer(
-                    modifier = Modifier.height(
-                        if (audioFile != null) 0.dp else EssenciaSpacing.sm,
-                    ),
-                )
-                // Body marker lines stripped when the pill row shows
-                // them (display-level dedup; saved data keeps the
-                // invariant block — ADR-0111 invariant 1).
-                val bodyForRender = if (meetingMarkers.isNotEmpty()) {
-                    bodyWithoutMarkerLines(note.body)
-                } else {
-                    note.body
+            } else {
+                // Notes + transcript, not transcript-only (2026-12-23
+                // handout): a voice capture's transcript must never hide
+                // a non-blank saved body — inspectorUserNotes strips the
+                // marker lines and the embedded transcript duplicate, so
+                // both render once. The transcript is a collapsible
+                // section (closed by default, 2026-12-30 handout): one
+                // header row + animated reveal instead of a second static
+                // wall of text under the notes.
+                val userNotes = remember(note.body, transcript, meetingMarkers) {
+                    inspectorUserNotes(note.body, transcript, meetingMarkers.isNotEmpty())
                 }
-                if (notesPlusTranscript) {
-                    // A marker-only body strips to nothing: skip the empty
-                    // body Text and its gap rather than render a blank
-                    // line above the transcript.
-                    if (bodyForRender.isNotBlank()) {
+                if (userNotes.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(sectionGap()))
+                    Text(
+                        text = userNotes,
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.body,
+                        lineHeight = EssenciaTypeSizes.body * 1.45f,
+                    )
+                }
+                if (transcript != null) {
+                    prevSectionHasSmBottomPad = false
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(ADW_CONTROL_RADIUS))
+                            .clickable { transcriptExpanded = !transcriptExpanded }
+                            .padding(vertical = EssenciaSpacing.sm),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = bodyForRender,
-                            color = colors.textSecondary,
-                            fontSize = EssenciaTypeSizes.body,
+                            text = if (transcriptExpanded) "Hide transcript" else "Show transcript",
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.small,
+                            fontWeight = FontWeight.SemiBold,
                         )
-                        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                        Icon(
+                            painter = EssenciaIcons.painter(UiIcon.ChevronDown),
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer { rotationZ = chevronRotation.value },
+                        )
                     }
-                    Text(
-                        text = "Transcript",
-                        color = colors.textPrimary,
-                        fontSize = EssenciaTypeSizes.small,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                    Text(
-                        text = transcript.orEmpty(),
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.body,
-                    )
-                } else {
-                    Text(
-                        text = bodyForRender.ifBlank { transcript.orEmpty() },
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.body,
-                    )
+                    AnimatedVisibility(
+                        visible = transcriptExpanded,
+                        enter = expandVertically(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)) +
+                            fadeIn(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)),
+                        exit = shrinkVertically(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)) +
+                            fadeOut(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)),
+                    ) {
+                        Column {
+                            Text(
+                                text = transcript.orEmpty(),
+                                color = colors.textSecondary,
+                                fontSize = EssenciaTypeSizes.body,
+                                lineHeight = EssenciaTypeSizes.body * 1.45f,
+                            )
+                            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        }
+                    }
+                    prevSectionHasSmBottomPad = true
                 }
             }
             // Extracted links (desktop web-capture parity): mono
             // `domain — title` over the URL; http(s) rows open.
             if (note.links.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Spacer(modifier = Modifier.height(sectionGap()))
                 AdwBoxedList {
                     note.links.forEachIndexed { index, link ->
                         if (index > 0) EssenciaDivider()
@@ -525,7 +696,7 @@ fun CaptureInspectorSheet(
                 }
             }
             if (note.tags.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Spacer(modifier = Modifier.height(sectionGap()))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
@@ -547,7 +718,7 @@ fun CaptureInspectorSheet(
             // toggle complete/reopen (live-derived due label, ADR-0069),
             // tap row to edit due date, delete icon tombstones (ADR-0086).
             if (tasks.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Spacer(modifier = Modifier.height(sectionGap()))
                 // One snapshot per block: the due labels and overdue
                 // tint all derive from the same instant.
                 val now = remember(note.id, tasks) { LocalDateTime.now() }
@@ -689,10 +860,7 @@ fun CaptureInspectorSheet(
                 }
             }
             if (collections.any { it.kind != "smart" }) {
-                // Grouping tuned on device (2026-12-14): generous
-                // space above the label (separates it from the tasks
-                // group), pills hug the label below it.
-                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                Spacer(modifier = Modifier.height(sectionGap()))
                 // Discoverability label (2026-12-14): the pills toggle
                 // membership directly, but nothing said so — a small
                 // muted label above them, unlike the removed DETAIL /
@@ -703,26 +871,32 @@ fun CaptureInspectorSheet(
                     fontSize = EssenciaTypeSizes.small,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
-                    verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                // Exact sm x sm 1:1 grid — same lift as the Markers grid.
+                CompositionLocalProvider(
+                    LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
                 ) {
-                    // Manual memberships only: smart membership is
-                    // derived from rules (desktop-side) and is not
-                    // stored in collectionIds, so a chip here would
-                    // mislabel membership (ADR-0079).
-                    collections.filter { it.kind != "smart" }.forEach { collection ->
-                        val member = note.collectionIds.contains(collection.id)
-                        EssenciaPill(
-                            label = collection.name,
-                            selected = member,
-                            compact = true,
-                            onSheet = true,
-                            onClick = {
-                                onToggleCollection(collection, member)
-                            },
-                        )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                    ) {
+                        // Manual memberships only: smart membership is
+                        // derived from rules (desktop-side) and is not
+                        // stored in collectionIds, so a chip here would
+                        // mislabel membership (ADR-0079).
+                        collections.filter { it.kind != "smart" }.forEach { collection ->
+                            val member = note.collectionIds.contains(collection.id)
+                            EssenciaPill(
+                                label = collection.name,
+                                selected = member,
+                                compact = true,
+                                onSheet = true,
+                                tightHeight = true,
+                                onClick = {
+                                    onToggleCollection(collection, member)
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -732,7 +906,7 @@ fun CaptureInspectorSheet(
             // and membership come from core `derive` over the whole
             // workspace (inspectorContext), never a loaded page.
             if (smartCollections.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Spacer(modifier = Modifier.height(sectionGap()))
                 AdwBoxedList {
                     smartCollections.forEachIndexed { index, collection ->
                         if (index > 0) EssenciaDivider()
@@ -770,7 +944,7 @@ fun CaptureInspectorSheet(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Spacer(modifier = Modifier.height(sectionGap()))
             // Process (the sheet's single Execute) spans the full
             // sheet width on its own row above Share/Edit/Trash
             // (full-width per maintainer request, 2026-12-14):

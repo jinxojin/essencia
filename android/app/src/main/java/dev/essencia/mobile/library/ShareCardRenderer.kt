@@ -14,9 +14,11 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.text.Layout
 import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import android.text.style.StyleSpan
 import java.io.File
 import java.util.Locale
 
@@ -85,13 +87,13 @@ internal fun makeTextPaint(
 }
 
 internal fun buildLayout(
-    text: String,
+    text: CharSequence,
     paint: TextPaint,
     widthPx: Int,
     lineSpacingMult: Float = 1.22f,
     maxLines: Int = Int.MAX_VALUE,
 ): StaticLayout = StaticLayout.Builder.obtain(
-    SpannableStringBuilder(text),
+    text,
     0,
     text.length,
     paint,
@@ -102,6 +104,32 @@ internal fun buildLayout(
     .setEllipsize(if (maxLines < Int.MAX_VALUE) TextUtils.TruncateAt.END else null)
     .setMaxLines(maxLines)
     .build()
+
+/**
+ * Summary layout with the structured-summary headings bolded
+ * (2026-12-30 share handout): Tape `Key decisions:`-style headings get a
+ * StyleSpan over their exact raw range from [summaryBoldHeadingRanges];
+ * plain summaries pass through unchanged. Both the Image Card and the
+ * PDF build their summary callout through this so the two renderers stay
+ * visually identical.
+ */
+internal fun buildSummaryLayout(
+    summary: String,
+    paint: TextPaint,
+    widthPx: Int,
+    lineSpacingMult: Float = 1.24f,
+): StaticLayout {
+    val text = SpannableStringBuilder(summary)
+    summaryBoldHeadingRanges(summary).forEach { range ->
+        text.setSpan(
+            StyleSpan(Typeface.BOLD),
+            range.first,
+            range.last + 1,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+    }
+    return buildLayout(text, paint, widthPx, lineSpacingMult = lineSpacingMult)
+}
 
 internal fun drawRoundedImageFrame(
     canvas: Canvas,
@@ -346,7 +374,7 @@ internal fun renderCardBitmap(
     val titleLayout = buildLayout(model.title, titlePaint, contentWidth.toInt(), lineSpacingMult = 1.08f)
     val summaryLayout = model.summary.takeIf { it.isNotBlank() }?.let {
         val innerW = (contentWidth - 4f * s - 40f * s).toInt()
-        buildLayout(it, summaryPaint, innerW, lineSpacingMult = 1.24f)
+        buildSummaryLayout(it, summaryPaint, innerW)
     }
     val bodyLayouts = model.bodyParagraphs.map {
         buildLayout(it, bodyPaint, contentWidth.toInt(), lineSpacingMult = 1.28f)

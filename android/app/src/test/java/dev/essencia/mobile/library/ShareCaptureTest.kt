@@ -346,4 +346,95 @@ class ShareCaptureTest {
         assertFalse(md.contains("#TRAVEL"))
         assertTrue(md.contains("#hiking"))
     }
+
+    @Test
+    fun tapeTagBadgesVoiceExportsAsTape() {
+        // Canonical tape tag on a voice capture.
+        val tape = buildShareExportModel(
+            note = sampleNote(kind = "voice", tags = listOf("tape"), transcript = "Reviewed the plan."),
+            tasks = emptyList(),
+            imageFile = null,
+        )
+        assertEquals("TAPE", tape.kindLabel)
+        // Legacy `meeting` spelling stays read-compatible.
+        val legacy = buildShareExportModel(
+            note = sampleNote(kind = "voice", tags = listOf("meeting"), transcript = "Reviewed the plan."),
+            tasks = emptyList(),
+            imageFile = null,
+        )
+        assertEquals("TAPE", legacy.kindLabel)
+        // Tag match is trimmed and case-insensitive.
+        assertTrue(isTapeCapture("voice", listOf("tape")))
+        assertTrue(isTapeCapture("VOICE", listOf("  Meeting  ")))
+        assertEquals("TAPE", formatExportKindLabel("voice", listOf("  TAPE  ")))
+        // Untagged voice stays VOICE NOTE.
+        assertEquals("VOICE NOTE", formatExportKindLabel("voice"))
+        assertEquals("VOICE NOTE", formatExportKindLabel("voice", listOf("work")))
+        assertFalse(isTapeCapture("voice", listOf("work")))
+        // Typed captures never badge as tape, whatever their tags.
+        assertFalse(isTapeCapture("note", listOf("tape")))
+        assertEquals("NOTE", formatExportKindLabel("note", listOf("tape")))
+        val typed = buildShareExportModel(
+            note = sampleNote(kind = "note", tags = listOf("tape"), transcript = null),
+            tasks = emptyList(),
+            imageFile = null,
+        )
+        assertEquals("NOTE", typed.kindLabel)
+    }
+
+    @Test
+    fun summaryBoldHeadingRangesBoldOnlyStructuredHeadings() {
+        val summary = "Overview of the tape.\n\n" +
+            "Key decisions:\n- Ship the beta\n- Freeze scope\n\n" +
+            "Key concepts:\n- Dual stamp\n\n" +
+            "Key answers:\n- Yes\n\n" +
+            "Key points:\n- One engine\n\n" +
+            "Open items:\n- Verify on device\n\n" +
+            "Highlights:\n- Zero regressions"
+        val ranges = summaryBoldHeadingRanges(summary)
+        assertEquals(6, ranges.size)
+        assertEquals(
+            listOf("Key decisions:", "Key concepts:", "Key answers:", "Key points:", "Open items:", "Highlights:"),
+            ranges.map { summary.substring(it) },
+        )
+        // Every range covers exactly its heading line — never a newline.
+        assertTrue(ranges.all { !summary.substring(it).contains('\n') })
+        // The six headings match case-insensitively.
+        assertTrue(isStructuredSummaryHeading("KEY DECISIONS:", null))
+    }
+
+    @Test
+    fun summaryBoldHeadingRangesIgnoresMidSentenceColonsAndMarkdownBold() {
+        // Mid-sentence colon, a colon line followed by prose, and a
+        // **bold** line are not headings.
+        val summary = "The plan: solid.\n\nNote:\nstill prose, not bullets.\n\n**Bold note**\n\nKey points:\n- x"
+        val ranges = summaryBoldHeadingRanges(summary)
+        assertEquals(1, ranges.size)
+        assertEquals("Key points:", summary.substring(ranges.single()))
+        assertFalse(isStructuredSummaryHeading("Note:", null))
+        assertFalse(isStructuredSummaryHeading("Note:", "prose"))
+        assertTrue(isStructuredSummaryHeading("Note:", "- bullet"))
+        assertFalse(isSummaryBulletLine("**Bold note**"))
+        assertTrue(isSummaryBulletLine("- Ship it"))
+        assertTrue(isSummaryBulletLine("• Ship it"))
+        assertTrue(isSummaryBulletLine("* Ship it"))
+        assertFalse(isSummaryBulletLine("plain"))
+    }
+
+    @Test
+    fun summaryBoldHeadingRangesHandlesCrlfAndCustomShortHeadings() {
+        // \r\n keeps exact raw offsets; "A:" followed by a non-bullet is
+        // not a custom heading.
+        val crlf = "A:\r\nKey decisions:\r\n- x\r\n"
+        val crlfRanges = summaryBoldHeadingRanges(crlf)
+        assertEquals(1, crlfRanges.size)
+        assertEquals("Key decisions:", crlf.substring(crlfRanges.single()))
+        // Custom 2..40-char heading counts when a bullet follows.
+        val custom = "Decisions:\n- Ship it"
+        val customRanges = summaryBoldHeadingRanges(custom)
+        assertEquals(1, customRanges.size)
+        assertEquals("Decisions:", custom.substring(customRanges.single()))
+        // A colon line followed by prose is not a custom heading.
+        assertEquals(emptyList<IntRange>(), summaryBoldHeadingRanges("Decisions:\nship it"))
+    }
 }
