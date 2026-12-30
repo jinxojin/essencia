@@ -28,7 +28,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
     // Host-rendered screenshot tests (ADR-0009): goldens under
     // src/test/screenshots/, record with :app:recordPaparazziDebug.
-    id("app.cash.paparazzi") version "2.0.0-alpha05"
+    id("app.cash.paparazzi") version "2.0.0-alpha06"
 }
 
 // ABI list is overridable (CI builds arm64-v8a only to fit runner disk;
@@ -200,9 +200,9 @@ configurations.all {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2025.09.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
-    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
