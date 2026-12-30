@@ -482,4 +482,28 @@ class ModelImportTest {
         ModelImport.writeHeaderAndCopy(header, stream, out)
         assertArrayEquals(payload, out.toByteArray())
     }
+
+    @Test
+    fun speakerOnnxValidationRejectsNonOnnxAndEmptyPicks() {
+        assertTrue(ModelImport.isSpeakerOnnxFile("seg.onnx"))
+        assertTrue(ModelImport.isSpeakerOnnxFile("EMB.ONNX"))
+        assertFalse(ModelImport.isSpeakerOnnxFile("model.bin"))
+        assertFalse(ModelImport.isSpeakerOnnxFile("onnx"))
+
+        assertNull(ModelImport.validateSpeakerModelFile("voice.onnx", 1024L))
+        assertNull(ModelImport.validateSpeakerModelFile("voice.ONNX", null))
+        assertEquals(
+            ModelImport.SPEAKER_ONNX_INVALID_MESSAGE,
+            ModelImport.validateSpeakerModelFile("voice.bin", 1024L),
+        )
+        assertEquals(
+            ModelImport.SPEAKER_ONNX_INVALID_MESSAGE,
+            ModelImport.validateSpeakerModelFile("voice.onnx", 0L),
+        )
+        assertEquals(
+            ModelImport.SPEAKER_ONNX_INVALID_MESSAGE,
+            ModelImport.validateSpeakerModelFile("voice.onnx", -1L),
+        )
+    }
+
 }

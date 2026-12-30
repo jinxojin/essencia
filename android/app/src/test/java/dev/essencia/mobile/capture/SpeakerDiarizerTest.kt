@@ -86,4 +86,18 @@ class SpeakerDiarizerTest {
             encodeEmbeddingBytes(List(3) { 0f })
         }
     }
+
+    @Test
+    fun speakerEmbeddingDimensionGuardRequiresCore256DimVoiceprint() {
+        assertNull(speakerEmbeddingDimensionError(256))
+        assertEquals(
+            "Custom speaker embedding model must output 256-dim vectors (got 384).",
+            speakerEmbeddingDimensionError(384),
+        )
+        assertEquals(
+            "Custom speaker embedding model must output 256-dim vectors (got 0).",
+            speakerEmbeddingDimensionError(0),
+        )
+    }
+
 }

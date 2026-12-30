@@ -726,6 +726,91 @@ class ModelsControllerTest {
     }
 
     /** Polls [condition] until true or a 5 s deadline; fails on timeout. */
+    @Test
+    fun speakerModelPathsResolveBuiltInCustomFallbackAndDeletion() {
+        val filesDir = tempDir()
+        try {
+            val registry = ModelRegistry(FakeModelsContext(filesDir))
+            val segModel = ModelCatalog.DIARIZATION_SEGMENTATION_MODEL
+            val embModel = ModelCatalog.DIARIZATION_EMBEDDING_MODEL
+            val builtinSeg = registry.diarizationSegmentationFile().apply {
+                parentFile?.mkdirs()
+            }
+            RandomAccessFile(builtinSeg, "rw").use { it.setLength(segModel.sizeBytes) }
+            val builtinEmb = registry.diarizationEmbeddingFile()
+            RandomAccessFile(builtinEmb, "rw").use { it.setLength(embModel.sizeBytes) }
+
+            assertEquals(SpeakerModelMode.BuiltIn, registry.speakerModelMode)
+            assertTrue(registry.builtinSpeakerModelsInstalled())
+            val builtin = registry.resolveSpeakerModelPaths()!!
+            assertEquals(builtinSeg.absolutePath, builtin.segmentationPath)
+            assertEquals(builtinEmb.absolutePath, builtin.embeddingPath)
+
+            // Unique import target never overwrites an existing copy.
+            val segTarget = registry.uniqueSpeakerImportFile("My Voice.onnx")
+            assertTrue(segTarget.name.endsWith(".onnx"))
+            segTarget.writeBytes(ByteArray(16))
+            val secondTarget = registry.uniqueSpeakerImportFile("My Voice.onnx")
+            assertTrue(segTarget.name != secondTarget.name)
+            assertTrue(secondTarget.name.endsWith(".onnx"))
+
+            registry.saveCustomSpeakerModel(
+                SpeakerModelSlot.Segmentation,
+                CustomSpeakerModel("My Voice.onnx", segTarget.name, 16L),
+            )
+            // BuiltIn mode still ignores custom files.
+            assertEquals(
+                builtinSeg.absolutePath,
+                registry.resolveSpeakerModelPaths()!!.segmentationPath,
+            )
+            registry.speakerModelMode = SpeakerModelMode.Custom
+            val customFallback = registry.resolveSpeakerModelPaths()!!
+            assertEquals(segTarget.absolutePath, customFallback.segmentationPath)
+            assertEquals(builtinEmb.absolutePath, customFallback.embeddingPath)
+            val snapshot = registry.speakerModelSnapshot()
+            assertEquals(SpeakerModelMode.Custom, snapshot.mode)
+            assertTrue(snapshot.customSegmentationPresent)
+            assertFalse(snapshot.customEmbeddingPresent)
+            assertTrue(snapshot.builtinInstalled)
+            assertTrue(snapshot.resolved != null)
+
+            // Missing custom copied file falls back per slot to the built-in.
+            segTarget.delete()
+            val fallback = registry.resolveSpeakerModelPaths()!!
+            assertEquals(builtinSeg.absolutePath, fallback.segmentationPath)
+            assertEquals(builtinEmb.absolutePath, fallback.embeddingPath)
+
+            // Deleting built-ins never removes custom imports, and a single
+            // custom slot cannot resolve when the other fallback is gone.
+            val customSegFile = registry.uniqueSpeakerImportFile("seg-custom.onnx")
+            customSegFile.writeBytes(ByteArray(32))
+            registry.saveCustomSpeakerModel(
+                SpeakerModelSlot.Segmentation,
+                CustomSpeakerModel("seg-custom.onnx", customSegFile.name, 32L),
+            )
+            registry.deleteDiarizationModels()
+            assertFalse(registry.builtinSpeakerModelsInstalled())
+            assertTrue(customSegFile.isFile)
+            assertNull(registry.resolveSpeakerModelPaths())
+
+            val customEmbFile = registry.uniqueSpeakerImportFile("emb-custom.onnx")
+            customEmbFile.writeBytes(ByteArray(48))
+            registry.saveCustomSpeakerModel(
+                SpeakerModelSlot.Embedding,
+                CustomSpeakerModel("emb-custom.onnx", customEmbFile.name, 48L),
+            )
+            val bothCustom = registry.resolveSpeakerModelPaths()!!
+            assertEquals(customSegFile.absolutePath, bothCustom.segmentationPath)
+            assertEquals(customEmbFile.absolutePath, bothCustom.embeddingPath)
+
+            registry.clearCustomSpeakerModel(SpeakerModelSlot.Segmentation)
+            assertNull(registry.customSpeakerModel(SpeakerModelSlot.Segmentation))
+            assertTrue(registry.customSpeakerFile(SpeakerModelSlot.Embedding) == customEmbFile)
+        } finally {
+            filesDir.deleteRecursively()
+        }
+    }
+
     private fun awaitCondition(condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5_000
         while (!condition() && System.currentTimeMillis() < deadline) {
