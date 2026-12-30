@@ -31,9 +31,9 @@ use crate::meeting::{
     MEETING_SINGLE_PASS_CHARS, MeetingMapNotes, MeetingReduceNotes, TAPE_TAG, TapeKind,
     assemble_meeting_summary, chunk_excerpt_fallback, classifier_transcript_excerpt,
     dedupe_highlights, format_chunk_with_markers, format_timestamp_ms, map_chunk_char_budget,
-    markers_for_chunks, merge_map_notes, parse_meeting_map_notes, parse_meeting_reduce_notes,
-    parse_tape_kind_reply, sanitize_tape_tasks, split_transcript_chunks, tape_tags,
-    user_body_markers, user_marker_timestamps_ms,
+    markers_for_chunks, merge_map_notes, normalize_tape_title, parse_meeting_map_notes,
+    parse_meeting_reduce_notes, parse_tape_kind_reply, sanitize_tape_tasks,
+    split_transcript_chunks, tape_tags, user_body_markers, user_marker_timestamps_ms,
 };
 pub use crate::postprocess::{collapse_repeated_list_tasks, normalize_extraction_tags};
 use crate::postprocess::{sanitize_due_text, strip_narrator_prefix};
@@ -980,7 +980,7 @@ fn run_meeting_map_reduce(
             truncate_label(sentence, 80)
         }
     } else {
-        strip_narrator_prefix(reduce.title.trim())
+        normalize_tape_title(&strip_narrator_prefix(reduce.title.trim()))
     };
     // Highlights stay clean prose: no raw marker prepending.
     let highlights = dedupe_highlights(&reduce.highlights);
@@ -1042,13 +1042,16 @@ fn meeting_reduce_user_text(source: &str, merged: &MeetingReduceNotes) -> String
             out.push('\n');
         }
         if !merged.tasks.is_empty() {
-            let titles: Vec<&str> = merged
+            let formatted: Vec<String> = merged
                 .tasks
                 .iter()
-                .map(|task| task.title.as_str())
+                .map(|task| match task.due_text.as_deref().map(str::trim) {
+                    Some(due) if !due.is_empty() => format!("{} (due: {due})", task.title),
+                    _ => task.title.clone(),
+                })
                 .collect();
             out.push_str("Tasks: ");
-            out.push_str(&titles.join("; "));
+            out.push_str(&formatted.join("; "));
         }
     }
     out

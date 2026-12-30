@@ -698,7 +698,7 @@ def tape_tags(model_tags: list[str]) -> list[str]:
         tag = "-".join(lowered.split()).strip("-")
         if not tag or is_time_or_date_tag(tag) or tag in GENERIC_TAGS:
             continue
-        if tag.lower() == MEETING_TAG:
+        if tag.lower() in {MEETING_TAG, "meetings"}:
             continue
         if tag not in normalized:
             normalized.append(tag)
@@ -781,6 +781,54 @@ def has_temporal_cue(text: str) -> bool:
     return False
 
 
+_PLACEHOLDER_EXACT = {
+    "none",
+    "n/a",
+    "na",
+    "nil",
+    "nothing",
+    "none stated",
+    "none identified",
+    "none mentioned",
+    "none explicitly stated",
+    "none raised",
+    "no open items",
+    "no unresolved questions",
+    "no highlights",
+    "no key points",
+    "no decisions",
+}
+_PLACEHOLDER_PREFIXES = (
+    "no open items",
+    "no specific open items",
+    "no other unresolved",
+    "no unresolved ",
+    "no explicit open items",
+    "no further open items",
+    "no additional open items",
+    "none explicitly stated",
+    "none identified",
+    "none mentioned",
+    "nothing unresolved",
+)
+
+
+def is_placeholder_bullet(text: str) -> bool:
+    norm = text.strip().lower().rstrip(".!;:").strip()
+    if not norm or norm in _PLACEHOLDER_EXACT:
+        return True
+    return norm.startswith(_PLACEHOLDER_PREFIXES)
+
+
+def normalize_tape_title(raw: str) -> str:
+    trimmed = raw.strip()
+    if not trimmed:
+        return ""
+    if any(ch.isupper() for ch in trimmed):
+        return trimmed
+    return trimmed[0].upper() + trimmed[1:]
+
+
 def assemble_meeting_summary(
     kind: str,
     overview: str,
@@ -811,7 +859,7 @@ def assemble_meeting_summary(
             if not trimmed or "marked moments:" in trimmed.lower():
                 continue
             cleaned = clean_summary_text(trimmed)
-            if not cleaned:
+            if not cleaned or is_placeholder_bullet(cleaned):
                 continue
             total_count += 1
             norm = normalize_for_dedup(cleaned)
@@ -914,15 +962,15 @@ def sanitize_tape_tasks(
         marker_stamps.add(formatted.strip("[]"))
 
     out: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    seen_norm: list[str] = []
+    seen_tokens: list[set[str]] = []
     for task in tasks:
         title = str(task.get("title", "")).strip()
         if not title:
             continue
-        key = title.lower()
-        if key in seen:
+        norm = normalize_for_dedup(title)
+        if not norm:
             continue
-        seen.add(key)
 
         raw_due = task.get("due_text")
         cleaned_due: str | None = None
@@ -949,6 +997,24 @@ def sanitize_tape_tasks(
                 if not drop:
                     cleaned_due = filter_due_text(due)
 
+        tokens = content_tokens(title)
+        dup_idx: int | None = None
+        if norm in seen_norm:
+            dup_idx = seen_norm.index(norm)
+        elif len(tokens) >= 3:
+            for idx, prev_tokens in enumerate(seen_tokens):
+                min_len = min(len(tokens), len(prev_tokens))
+                if min_len >= 3 and len(tokens & prev_tokens) * 5 >= min_len * 4:
+                    dup_idx = idx
+                    break
+
+        if dup_idx is not None:
+            if out[dup_idx]["due_text"] is None and cleaned_due is not None:
+                out[dup_idx]["due_text"] = cleaned_due
+            continue
+
+        seen_norm.append(norm)
+        seen_tokens.append(tokens)
         out.append({"title": title, "due_text": cleaned_due})
         if len(out) >= MAX_TAPE_TASKS:
             break
@@ -1015,7 +1081,11 @@ def meeting_reduce_user_text(source: str, merged: dict[str, Any]) -> str:
     if merged["open_items"]:
         lines.append("Open items: " + "; ".join(merged["open_items"]))
     if merged["tasks"]:
-        lines.append("Tasks: " + "; ".join(t["title"] for t in merged["tasks"]))
+        formatted = []
+        for t in merged["tasks"]:
+            due = str(t.get("due_text") or "").strip()
+            formatted.append(f"{t['title']} (due: {due})" if due else t["title"])
+        lines.append("Tasks: " + "; ".join(formatted))
     return "\n".join(lines)
 
 
@@ -1351,7 +1421,7 @@ def run_case(
             "wall_s": round(wall_s, 3),
             "parse_ok": True,
             "reduce_error": None,
-            "title": reduce_obj["title"].strip() or "Tape",
+            "title": normalize_tape_title(reduce_obj["title"]) or "Tape",
             "summary": summary,
             "tags": tape_tags(reduce_obj["tags"]),
             "tasks": sanitize_tape_tasks(reduce_obj["tasks"], transcript, marker_ms),
@@ -1630,6 +1700,42 @@ def self_test() -> int:
     assert [t["due_text"] for t in sanitized] == [
         None, None, None, None, "Friday", "2027-02-06", None, None
     ]
+
+    # Wave A assertions: due_text preserved in reduce input, placeholders dropped,
+    # "meetings" tag dropped, near-duplicate tasks merged keeping due_text,
+    # all-lowercase titles sentence-cased while mixed-case preserved.
+    wave_a_txt = meeting_reduce_user_text(
+        "overview",
+        {
+            "key_points": [],
+            "open_items": [],
+            "tasks": [
+                {"title": "Submit lab report", "due_text": "Thursday"},
+                {"title": "Read chapter 3", "due_text": None},
+            ],
+        },
+    )
+    assert "Tasks: Submit lab report (due: Thursday); Read chapter 3" in wave_a_txt
+    wa_summary, _, _ = assemble_meeting_summary(
+        "meeting",
+        "Overview.",
+        ["Ship checkout config"],
+        ["No open items identified.", "No other unresolved questions were raised"],
+        [],
+    )
+    assert "Open items:" not in wa_summary
+    assert tape_tags(["Meetings", "backend"]) == ["tape", "backend"]
+    wa_tasks = sanitize_tape_tasks(
+        [
+            {"title": "Ship CI explain check", "due_text": None},
+            {"title": "Ship CI explain check runner", "due_text": "next Wednesday"},
+        ],
+        "Ship CI explain check next Wednesday.",
+        [],
+    )
+    assert len(wa_tasks) == 1 and wa_tasks[0]["due_text"] == "next Wednesday"
+    assert normalize_tape_title("weekly student success meeting") == "Weekly student success meeting"
+    assert normalize_tape_title("iOS sync check") == "iOS sync check"
 
     cases_by_id = {c["id"]: c for c in cases}
     with tempfile.TemporaryDirectory() as tmp:
