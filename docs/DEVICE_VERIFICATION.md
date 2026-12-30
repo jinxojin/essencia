@@ -597,3 +597,26 @@ gate evidence.
 | Open in Ask Vault handoff (full conversation seed) | pass (host) | `AskVaultControllerTest.seedFromTapeConversationCarriesTheHandoffAndEmptyResetsToIdle`: turns/capture source/anchor/`citedIndices=[1]`/Answered, follow-up inherits turns, empty handoff resets to Idle. Device row: ask a tape question, tap Open in Ask Vault — vault shows carried turns + draft, citation pill seeks. |
 | Horizontal citation scroll (single-row rails) | pending (device) | Ask Vault sources + inspector citation rail are one horizontally scrolling row (no wrapping); verify pills scroll and tap-seek on device. |
 | Search/Ask vocabulary expansion | pending (device) | Strings verified in source ("Ask anything in your library", "Find anything you've saved", "No results found", "Ask about this recording", dock placeholders); verify render + TalkBack labels on device. |
+
+Pass 1.3 host gates all pass; the pending(device) rows above stay
+pending until a device is attached.
+
+### Pass 1.4 — quick visual check (2026-12-30)
+
+| Check | Verdict | Evidence / reason |
+| --- | --- | --- |
+| Balanced 3-zone player (compact/full) | pass (host) | `VoiceMemoPlayerTest.balancedTransportOffsetCentersUntilEdgeZonesOverflow` (centering, wide-zone clamps, 360dp hour rollover, zero overlap); compact flag wired from the Ask tab. Device row: overview shows 2-row symmetric player; Ask tab shows the 1-row mini-player without interrupting playback. |
+| Merged capsule + Clear + Ask Vault row | pending (device) | Single switcher row verified in source; verify no crowding at 360dp and handoff tap on device. |
+| Full-bleed citation rails | pending (device) | `horizontalBleed` + inner padding in both rails; verify pills sweep to sheet/screen edges with no mid-word clip. |
+| Soft elevated user bubble | pending (device) | `surfaceRaised` fill + soft hairline; verify Light/Dark/ExtraDark render. |
+| Animated thinking label shimmer | pending (device) | Draw-phase `drawWithContent` shimmer beside the 3 dots; verify smooth sweep for both waiting states. |
+| Desktop animated thinking + symmetric player | pending (device) | Desktop worker gates run; on-device/desktop-app visual check pending. |
+
+### Pass 1.5 micro-polish — quick visual check (2026-12-30)
+
+| Check | Verdict | Evidence / reason |
+| --- | --- | --- |
+| Edge-faded citation rails | pass (host) | `horizontalScrollEdgeFade` applied after bleed and before scroll on both rails; fade only while scrollable in that direction; draw-phase read only. Device row: scroll either rail — soft fade appears at overflowing edges and disappears at the ends. |
+| Tighter player rhythm + flush compact play | pass (host) | Full mode rail `height(22.dp)` flush on a 36dp controls row; compact play box 26x36 `CenterStart`. Device row: overview player block feels tighter; Ask mini-player ▶ aligns with title/answer left axis. |
+| Hoisted shared Overview \| Ask capsule + Clear \| Ask Vault separation | pending (device) | One capsule row above the tab branches; Clear/Ask Vault sm+divider; verify capsule spring on tab switch and that Clear is not mis-tapped while reaching for Ask Vault. |
+| Soft on-sheet bubble + calm Clear parity | pending (device) | `textPrimary` @ 0.08 fill + 0.35 hairline on sheet; Ask Vault Clear matches inspector Clear pill. Verify Light/Dark/ExtraDark and TalkBack. |

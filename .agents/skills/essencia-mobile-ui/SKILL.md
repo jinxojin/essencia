@@ -439,7 +439,35 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   locally — for ANY capture kind with playable audio, incl.
   screenshot+voice combos (ADR-0052; was gated on kind=="voice"
   and hid combo players entirely), no cue line,
-  ADR-0022/0025/0026/0027),
+   ADR-0022/0025/0026/0027), Pass 1.4 (2026-12-30): full mode is a
+   symmetrical 3-zone row — mono `MM:SS` elapsed far-left,
+   `[-10s] [Play/Pause] [+10s]` dead-center, mono `MM:SS` total
+   far-right — and the Ask tab auto-switches to the 1-row compact
+   mini-player (play/pause + weighted seek rail + `MM:SS / MM:SS`)
+   without interrupting playback; the `Overview | Ask` capsule shares
+   one row with the compact `Clear` text pill + `Ask Vault →`
+   handoff (Ask tab only), the Ask-tab title clamps to one line, and
+   the Ask tab's citation rail is full-bleed via
+   `Modifier.horizontalBleed`; Pass 1.5 (2026-12-30): the rails also
+   carry `Modifier.horizontalScrollEdgeFade` (draw-phase edge fade only
+   while scrollable), the full player tightens the seek rail to
+   22.dp flush against the 36dp controls row and the Ask-tab mini-player
+   left-aligns its play glyph on the sheet's left axis, one hoisted
+   `Overview | Ask` capsule row persists across tab switches with
+   `Clear` + `Ask Vault →` separated by `sm` + a 1.dp divider, the
+   on-sheet user bubble lifts via `textPrimary` @ 0.08 + `dividerStrong`
+   @ 0.35 hairline, and Ask Vault's `Clear` is the same calm muted text
+   pill); Pass 1.6 (2026-12-30): Ask Vault's top canvas is pure (no top
+   `Clear` row — the conversation starts at the top of the screen), a
+   floating `[New]` stadium pill (`New chat`) slides left of
+   `Search | Ask Vault` only while the Ask session holds a chat (gap
+   inside the AnimatedVisibility block, no outer `spacedBy`), quiet
+   under-answer `Copy`/`Share` icon actions (existing
+   `UiIcon.Copy`/`Check`/`ShareUpload`) sit under the newest citation
+   rail or newest settled answer and under older settled turns, the
+   inspector row renames `Clear` to `New` (`New chat`) with the same
+   `AskAnswerActions` placement, and Desktop `tape_ask_tab` matches with
+   `New` + quiet under-citation `Copy` (no Share)),
   summary text (no header, ADR-0027),
   body-or-transcript text (no header) — or, while editing
   (ADR-0086), Title/Body fields with Save (Primary) / Cancel

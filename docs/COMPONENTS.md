@@ -90,26 +90,39 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   one Send/Stop slot — Send is Essential Yellow fill + `essentialYellowInk`
   while the question is actionable (non-blank, not generating; 2026-12-22
   maintainer rule), Stop keeps the quiet `highlightFill`, blank/idle stays
-  muted chrome. The Ask Vault view carries no header buttons (2026-12-22:
-  New/Find removed). Ask source pills read `[n] Title`, plus ` · MM:SS`
+  muted chrome. The Ask Vault view has zero top chrome (2026-12-30 Pass
+  1.6): the old top-right `Clear` row is gone so the conversation starts
+  at the top of the screen; resetting the session lives in the floating
+  `[New]` pill beside the switcher (only while the session holds a turn,
+  answer, or error). Ask source pills read `[n] Title`, plus ` · MM:SS`
   when a tape excerpt anchored a seek — the tap opens the inspector player
   at that offset (ADR-0113). The floating switcher owns mode switching
   (2026-12-24): switching keeps the typed query and never auto-submits.
 
-- **`SearchModeSwitcher(askMode, onSelectAskMode, modifier)`** — Floating
-  two-pill capsule (`Search` | `Ask Vault`) above the dock on the Search
-  tab (2026-12-24 switcher handout). The scaffold groups it with
-  `EssenciaBottomBar` in one bottom-aligned Column: the dock's `sm` top
-  padding floats the capsule above the dock, and one `imePadding()` on
-  the Column rises both together when the typing dock opens. Same
-  stadium chrome as the dock: `surfaceRaised` fill, `1.dp`
-  `dividerSubtle` hairline, zero shadow. Each pill is a `40.dp`
-  `CircleShape` target (≈48dp capsule with the `xs` padding) with the
-  dock's settle spring; the selected pill takes `highlightFill` +
+- **`SearchModeSwitcher(askMode, onSelectAskMode, modifier, showNewChat = false, onNewChat = null)`**
+  — Floating two-pill capsule (`Search` | `Ask Vault`) above the dock on
+  the Search tab (2026-12-24 switcher handout, `[New]` pill Pass 1.6).
+  The scaffold groups it with `EssenciaBottomBar` in one bottom-aligned
+  Column: the dock's `sm` top padding floats the capsule above the dock,
+  and one `imePadding()` on the Column rises both together when the
+  typing dock opens. Same stadium chrome as the dock: `surfaceRaised`
+  fill, `1.dp` `dividerSubtle` hairline, zero shadow. Each pill is a
+  `40.dp` `CircleShape` target (≈48dp capsule with the `xs` padding) with
+  the dock's settle spring; the selected pill takes `highlightFill` +
   `highlightInk` (ADR-0071 semantics, `Role.Tab` + selected semantics).
-  Pure mode switch: the typed query survives, and the user submits with
-  Send / IME Send. `SearchDockInput` no longer embeds the `ic_ask`
-  bubble — the asset is deleted.
+  When `showNewChat = true && onNewChat != null`, a matching 48dp stadium
+  `[New]` pill (`contentDescription = "New chat"`, press scale 0.94, Tap
+  haptic) enters left of the capsule via
+  `fadeIn + expandHorizontally(expandFrom = Alignment.End)` and exits via
+  `fadeOut + shrinkHorizontally(shrinkTowards = Alignment.End)`; the `sm`
+  gap sits inside the animated block and the outer Row has no
+  `Arrangement.spacedBy`, so no phantom shift remains while hidden. The
+  scaffold passes `showNewChat = askMode && askHasChat` (a narrow
+  `.map { ... }.distinctUntilChanged()` flow so token streaming never
+  recomposes the dock/switcher) and resets `searchQuery` +
+  `askVaultController.reset()` on tap. Pure mode switch: the typed query
+  survives, and the user submits with Send / IME Send. `SearchDockInput`
+  no longer embeds the `ic_ask` bubble — the asset is deleted.
 
 - **Floating bottom CTA (onboarding, 2026-12-22):** the first-install tour
   (ADR-0108) renders exactly one primary action as a full-width button
@@ -278,6 +291,37 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   label competing with it. Essential Yellow stays reserved for
   Execute fills, the progress hairline, the processing orbit
   border, and the composer bar.
+- **`Modifier.horizontalBleed(bleed)`** — (`components/Surfaces.kt`,
+  2026-12-30 Pass 1.4) widens measured content by `2 * bleed` and
+  places it `bleed` left, so a horizontally scrolling rail inside an
+  inset container paints pills flush with the container's text edge
+  while overflowing pills sweep to the container edges (no clip wall);
+  the reported width stays un-bled so the parent layout never shifts.
+  Used by the Ask Vault `AskSources` rail (md bleed) and the inspector
+  Ask citation rail (lg bleed = sheet inset).
+- **`Modifier.horizontalScrollEdgeFade(scrollState, edgeWidth = 28.dp)`**
+  — (`components/Surfaces.kt`, 2026-12-30 Pass 1.5) scroll-aware
+  draw-phase `DstIn` alpha mask fading the first/last `edgeWidth` of
+  the viewport only while the rail can still scroll in that direction
+  (`canScrollBackward`/`canScrollForward` read in `drawWithContent`,
+  zero composition invalidation). Theme-agnostic; apply AFTER
+  `horizontalBleed` and BEFORE `horizontalScroll(state)` so the mask
+  covers the viewport, not the scrolled content's virtual width.
+- **`AskAnswerActions(answer, modifier)`** (`search/AskVaultView.kt`,
+  2026-12-30 Pass 1.6) — shared quiet under-answer Copy/Share icon row
+  (Copy `28x32` `CenterStart` so the glyph sits flush on the text/citation
+  axis; Share `32x32`, `xs` gap) using existing
+  `UiIcon.Copy`/`UiIcon.Check`/`UiIcon.ShareUpload` at `16.dp` with a
+  `Tap` haptic. Renders nothing for a blank answer; Copy writes the answer
+  to the clipboard and swaps to the Check glyph for 1.5 s; Share launches
+  the platform chooser defensively (`runCatching`). Hidden on Idle,
+  NoModel, and generating/streaming turns. In both Ask Vault and inspector
+  Ask it sits directly under the newest citation rail (`xs` gap, rail
+  `sm` below the answer) or directly under the newest settled answer when
+  no rail attaches; older settled turns get it under each answer (`xs`
+  then the `lg` inter-turn gap). Desktop `tape_ask_tab` mirrors the quiet
+  under-citation Copy action (`IconPack`-aware, `Copy answer` tooltip) and
+  omits Share (no OS share sheet).
 - **`Modifier.processingOrbitBorder(active, fixedPhase?)`** —
   (`components/ProcessingBorder.kt`, ADR-0066) Glowing Essential Yellow
   comet orbiting a card's border clockwise over 3s/rev, speed-warped by
@@ -294,13 +338,21 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   `progressBarRangeInfo` semantics. Pair with a literal %/byte readout;
   never drive it with invented numbers.
 - **Voice memo player (`library/VoiceMemoPlayer.kt`)** — Desktop
-  `voice_memo_player` in the inspector, below SUMMARY (ADR-0026):
-  grey (`textMuted`) play/pause icon button (`ic_play`/`ic_pause`,
-  48dp) flush at the left corner + mono `MM:SS / MM:SS` readout at
-  the right corner (`H:MM:SS` rollover at one hour — meeting
-  recordings run long), full-width seek bar in desktop geometry
-  (yellow passed rail + round yellow handle, ink outline; tap/drag
-  seeks, EOF pauses at the end). External seek arrives as
+  `voice_memo_player` in the inspector, below SUMMARY (ADR-0026).
+  Two modes (2026-12-30 Pass 1.4, tightened Pass 1.5): full mode is a
+  symmetrical 3-zone row — mono `MM:SS` elapsed far-left,
+  `[-10s] [Play/Pause] [+10s]` dead-center on a 36dp row
+  (`computeBalancedTransportOffsetX`, clamped inside the zone gaps so
+  nothing overlaps at 360dp), mono `MM:SS` total far-right (`H:MM:SS`
+  rollover at one hour), with the yellow seek rail tightened to
+  `height(22.dp)` sitting flush above it (no column gap); `compact =
+  true` collapses to a 1-row mini-player (flush-left play/pause glyph
+  in a 26x36 `CenterStart` box + weighted seek rail + `MM:SS / MM:SS`)
+  on the inspector Ask tab — the `remember(file)` controller is
+  untouched, so tab switches never interrupt playback.
+  Full-width seek bar in desktop geometry (yellow passed rail +
+  round yellow handle, ink outline; tap/drag seeks, EOF pauses at the
+  end). External seek arrives as
   `seekRequest: Pair<Long, Int>?` — a nonce pair, so a re-tap of the
   same meeting marker re-seeks (ADR-0111). No duration/status cue
   line (ADR-0025). Rendered only when a file resolves locally

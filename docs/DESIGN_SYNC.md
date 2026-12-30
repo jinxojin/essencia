@@ -588,3 +588,85 @@ read there, never restate from memory).
   Player row tightened (82 px toggle, `spacing::XS`). Zero new deps or
   migrations; `llm.rs` untouched; docs synced (`COMPONENTS.md`,
   `PRODUCT.md`, `README.md`, desktop `TASKS.md`).
+
+- **2026-12-30 (Pass 1.4)**: Inspector de-bloat + player/player/thinking
+  polish landed across both repos (`task_mobile_pass1_3_chat_ui_stop_fix_v1`
+  follow-up). Mobile: the `Overview | Ask` capsule and the `Clear` +
+  `Ask Vault →` actions merged into one switcher row (~64dp reclaimed,
+  compact caption pills, Ask-tab title clamped to one line, rhythm
+  tightened md -> smd/sm); `VoiceMemoPlayer` gained `compact = true`
+  (1-row mini-player on the Ask tab; the `remember(file)` controller is
+  untouched so tab switches never interrupt playback) and the full mode
+  became a symmetrical 3-zone row (`00:00` left, `[-10s] [▶] [+10s]`
+  true-center via `computeBalancedTransportOffsetX`, `00:49` right);
+  both citation rails (inspector Ask + `AskSources`) are full-bleed via
+  the shared `Modifier.horizontalBleed` helper (bleed = sheet/screen
+  inset, inner padding keeps the first pill flush); the user chat bubble
+  now always paints `surfaceRaised` with a `dividerSubtle`
+  (on-sheet: `dividerStrong` @ 0.45 alpha) hairline; and the waiting
+  label ("Thinking…" / "Waiting for capture processing…") shimmers via
+  a draw-phase `drawWithContent` gradient (offscreen compositing, no
+  composition-phase invalidation). Desktop: `voice_memo_player` row 2
+  mirrors the symmetrical 3-zone balance and the pinned band padding
+  tightened to `spacing::XS`; `tape_ask_tab` renders an animated
+  `thinking_indicator_text` (400 ms dot cycle + cosine pulse alpha
+  between text_muted/text_primary) while `state.tape_ask.busy`,
+  deterministic when settled. Zero new deps, zero new icons, zero
+  migrations; `prompt.rs`/`llm.rs` untouched; marker pills and
+  citation taps remain seek-only.
+
+- **2026-12-30 (Pass 1.5)**: Micro-polish landed across both repos.
+  Mobile: `Modifier.horizontalScrollEdgeFade(scrollState, edgeWidth)` in
+  `components/Surfaces.kt` adds a draw-phase `DstIn` alpha mask at the
+  viewport edges (only while `canScrollBackward`/`canScrollForward`),
+  applied after `horizontalBleed` and before `horizontalScroll` on both
+  citation rails (inspector Ask lg bleed + Ask Vault `AskSources` md
+  bleed); `VoiceMemoPlayer` full mode tightens the seek rail to
+  `height(22.dp)` flush against a 36dp controls row (Column spacing
+  Top, 36x36 play box), and the compact Ask-tab mini-player left-aligns
+  its 18dp play glyph in a 26x36 `CenterStart` box on the sheet's left
+  axis; the single `Overview | Ask` capsule is hoisted above the tab
+  branches so it persists across switches (spring settle preserved) and
+  shares one pinned row with `Clear` + `Ask Vault →` (sm gap + 1.dp
+  divider = ~17dp separation; Ask body's `stableBodyMinHeight` now
+  matches the Overview scroll body 1:1); the on-sheet user bubble uses
+  `textPrimary` @ 0.08 tint + `dividerStrong` @ 0.35 hairline (off-sheet
+  stays `surfaceRaised`/`dividerSubtle`); Ask Vault's `Clear` is the
+  same calm muted text pill as the inspector row; the thinking-label
+  shimmer guards zero width. Desktop: `voice_memo_player` tightens the
+  seek-rail-to-controls column spacing to `2.0` (was `spacing::SM`).
+  Zero new deps, zero new icons, zero migrations; `prompt.rs`/`llm.rs`
+  untouched; marker pills and citation taps remain seek-only.
+
+- **2026-12-30 (Pass 1.6)**: Pure top canvas, floating `[New]` pill,
+  under-answer Copy/Share, and full inspector parity landed across both
+  repos. Mobile: `AskVaultView` loses its top-right `Clear` row and
+  `onClear` parameter entirely so the conversation starts at the top of
+  the screen; `SearchModeSwitcher` gains defaulted `showNewChat = false`
+  + `onNewChat: (() -> Unit)? = null` and renders a matching 48dp stadium
+  `New` pill (`contentDescription = "New chat"`, press scale 0.94, Tap
+  haptic) left of `Search | Ask Vault` via
+  `fadeIn + expandHorizontally(Alignment.End)` / `fadeOut +
+  shrinkHorizontally(Alignment.End)` with the `sm` gap inside the
+  animated block (outer Row has no `Arrangement.spacedBy`); the scaffold
+  derives `askHasChat` through a narrow
+  `.map { ... }.distinctUntilChanged()` flow so token streaming never
+  recomposes the dock/switcher, passes `showNewChat = askMode &&
+  askHasChat`, and resets `searchQuery` + `askVaultController.reset()` on
+  tap. Shared `AskAnswerActions(answer, modifier)` (blank guard, Copy via
+  `ClipboardManager` + `UiIcon.Check` 1.5s feedback, defensive Share
+  chooser via `runCatching`, `UiIcon.Copy`/`UiIcon.ShareUpload` 16dp at
+  28x32/32x32, Tap haptic) renders older settled turns under the reply
+  (`xs` then `lg`), the newest settled turn under the citation rail (`xs`
+  gap) or directly under the answer (`xs`) when no rail attaches, and is
+  fully hidden on Idle/NoModel/Generating. The inspector Ask row renames
+  `Clear` to `New` (`New chat`), still hidden while empty with the capsule
+  flush-left and the `1.dp x 12.dp` divider before `Ask Vault →`; its Ask
+  tab places `AskAnswerActions` with the same gates (model present, not
+  the empty hint, not generating). Desktop `tape_ask_tab` takes
+  `IconPack`, renames `Clear` to `New` (still `ClearTapeAsk`, hidden when
+  empty), and renders a quiet pack-aware Copy icon button (`"Copy
+  answer"` tooltip, `CopyToClipboard`) under citations or each settled
+  turn with no citations, hidden while busy or blank; no Share on desktop.
+  Zero new deps, icons, assets, or migrations; `prompt.rs`/`llm.rs`
+  untouched; marker pills and citation taps remain seek-only.
