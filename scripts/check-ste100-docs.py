@@ -294,7 +294,18 @@ def scan_kotlin(root: Path) -> list[Finding]:
         for idx, raw in enumerate(lines, start=1):
             if KT_COMMENT_RE.match(raw):
                 continue
-            for literal in _kotlin_literals(raw):
+            literals = _kotlin_literals(raw)
+            if not literals:
+                continue
+            has_hatch, has_reason = hatch(raw)
+            if has_hatch:
+                if not has_reason:
+                    findings.append(
+                        Finding(str(rel), idx, "bare-hatch",
+                                "ste100-ignore needs a reason", raw)
+                    )
+                continue
+            for literal in literals:
                 findings.extend(_check_text(str(rel), idx, literal))
     return findings
 

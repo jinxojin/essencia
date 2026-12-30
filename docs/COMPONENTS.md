@@ -228,6 +228,10 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   in layout/draw — the section measures its content fresh each layout
   pass, clips the height, and fades it through a placement layer, so a
   collapsing header triggers zero recompositions per scroll frame).
+  Pass 1.7 (2026-12-30): the clip is a draw-phase `clipRect` whose
+  horizontal bounds run from `-size.width` to `size.width * 2f`, so a
+  `horizontalBleed` filter rail inside the section is never cut at the
+  column edges while the height still clips the collapse.
 - **`EssenciaTextField(value, onValueChange, placeholder, ...)`** — `6.dp`
   radius, `surface` fill, `1.dp` `dividerSubtle` (no blue `focusRing` highlight
   per ADR-0054; `focusRing` is parity-only),
@@ -307,6 +311,14 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   zero composition invalidation). Theme-agnostic; apply AFTER
   `horizontalBleed` and BEFORE `horizontalScroll(state)` so the mask
   covers the viewport, not the scrolled content's virtual width.
+  Pass 1.7 (2026-12-30): reused on the For You and Library filter pill
+  rails with a hoisted `rememberScrollState()` and the chain
+  `fillMaxWidth().horizontalBleed(EssenciaSpacing.md)
+  .horizontalScrollEdgeFade(filterScrollState)
+  .horizontalScroll(filterScrollState).padding(horizontal =
+  EssenciaSpacing.md)`. Desktop parity: `horizontal_edge_faded_rail` +
+  `filter_rail_scroll_edges` in `components/surfaces.rs`, driven by
+  `SetForYouFilterScrollEdges` / `SetLibraryFilterScrollEdges`.
 - **`AskAnswerActions(answer, modifier)`** (`search/AskVaultView.kt`,
   2026-12-30 Pass 1.6) — shared quiet under-answer Copy/Share icon row
   (Copy `28x32` `CenterStart` so the glyph sits flush on the text/citation
@@ -322,6 +334,21 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   then the `lg` inter-turn gap). Desktop `tape_ask_tab` mirrors the quiet
   under-citation Copy action (`IconPack`-aware, `Copy answer` tooltip) and
   omits Share (no OS share sheet).
+- **`SpeakerModelPickerSheet(controller, state, onImportSpeaker, onDismiss)`**
+  (`setup/LocalAiPickerSheets.kt`, 2026-12-30 Pass 1.7) — Local Models
+  speaker picker opened from `SpeakerModelsRow` (after Semantic search).
+  Two option rows: **Built-in** (`Pyannote 3.0 + WeSpeaker · 32 MB`) with
+  download progress / Ghost Cancel / installed Delete (in-sheet
+  confirmation) or Download; **Custom ONNX** (`Swap segmentation or
+  embedding · 256-dim float32`) reveals two slot blocks
+  (`Segmentation model (.onnx)` and `Embedding model (.onnx)` with
+  `256-dim float32 ONNX (WeSpeaker / ERes2Net)` caption). Each block shows
+  `originalFileName · size`, `· missing`, `Uses built-in`, or `Required`,
+  plus full-width Ghost `Import .onnx` and Remove. Imported `.onnx` files
+  copy into app-private storage; failures render in the Error
+  `EssenciaBanner` inside the sheet. Manage model files lists built-in
+  `Speaker models` and imported `SPEAKER SEG · ONNX` / `SPEAKER EMB ·
+  ONNX` rows with confirmation-gated delete/remove.
 - **`Modifier.processingOrbitBorder(active, fixedPhase?)`** —
   (`components/ProcessingBorder.kt`, ADR-0066) Glowing Essential Yellow
   comet orbiting a card's border clockwise over 3s/rev, speed-warped by
@@ -373,6 +400,19 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   that expands the full message. The record
   persists across process restarts (SharedPreferences); the live
   listener fires on the main thread only.
+
+- **`SettingsTapePage` cleanup (Pass 1.7, 2026-12-30)** — speaker-model
+  cards/download progress/delete confirmation live in Local Models now.
+  Tape keeps four groups: `Speaker separation` (`Identify speakers` switch,
+  plus a compact `Speaker models required` + Ghost `Local Models` jump row
+  when no speaker pair resolves); `Default tape type` (pills directly in
+  the group); `Your voice` (stacked full-width Secondary/Ghost buttons:
+  `Enroll from voice notes` / `Record 10s voice sample`, or
+  `Re-enroll from voice notes` / `Record 10s sample again`; no-models copy
+  `Install speaker models in Local Models.` + `Local Models`); and `Saved
+  voices` (empty copy `No saved voices yet.`). The sample sheet title reads
+  `Record 10s sample` with instruction `Read any sentence for 10 seconds
+  (minimum 6 seconds).`
 
 ## 5. Tape Mode (`capture/`, ADR-0111 Phase 1 Slice B + §9 addendum)
 

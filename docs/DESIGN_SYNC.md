@@ -670,3 +670,47 @@ read there, never restate from memory).
   turn with no citations, hidden while busy or blank; no Share on desktop.
   Zero new deps, icons, assets, or migrations; `prompt.rs`/`llm.rs`
   untouched; marker pills and citation taps remain seek-only.
+
+- **2026-12-30 (Pass 1.7)**: Edge-faded filter pills, Tape settings cleanup,
+  and Speaker models in Local Models with custom ONNX import landed across
+  Mobile and Desktop.
+  - **Filter rails**: Mobile `Modifier.horizontalScrollEdgeFade` reuses its
+    draw-phase `DstIn` mask on the For You and Library filter pill rails with
+    hoisted `filterScrollState`; `EssenciaCollapsingSection` now clips
+    vertically with `drawWithContent`/`clipRect` (`left = -size.width`,
+    `right = size.width * 2f`) so the bled rail is not cut horizontally.
+    Desktop `styles::edge_fade_style` + `surfaces::horizontal_edge_faded_rail`
+    with pure `filter_rail_scroll_edges`, state fields
+    `for_you_can_scroll_left/right` / `library_can_scroll_left/right`, and
+    scroll handlers on both rails. Zero per-frame composition invalidation.
+  - **Tape settings**: Mobile `SettingsTapePage` and Desktop
+    `settings/tape.rs` drop speaker model cards/download/delete; both keep
+    `Identify speakers` with a compact `Speaker models required` +
+    `Local Models` jump when no pair resolves, `Default tape type` pills
+    directly in their group, stacked full-width `Your voice` actions
+    (`Enroll from voice notes` / `Record 10s voice sample`, re-enroll /
+    record-again variants, no-models `Install speaker models in Local
+    Models.` + `Local Models`), and `Saved voices` empty copy
+    `No saved voices yet.`.
+  - **Speaker models**: Mobile `SpeakerModels.kt`,
+    `ModelRegistry`/`ModelsController`/`ModelImport` persist
+    Built-in/Custom mode plus imported segmentation and embedding `.onnx`
+    slots under app-private `filesDir/models/speaker-custom/`, validate
+    `.onnx`, and resolve per-slot with built-in fallback; the picker sheet
+    and Manage model files surface Ready/Downloading/Not installed/Custom
+    states, download/cancel/delete, Import `.onnx`/Remove, and 256-dim
+    voiceprint errors (`Custom speaker embedding model must output 256-dim
+    vectors (got N).`). Desktop mirrors the contract in
+    `ManagedAiConfigData`/`ManagedAiConfig` (`custom_diarization_mode`,
+    `custom_diarization_seg_model`, `custom_diarization_emb_model` persisted
+    in SQLite settings), shares `resolve_diarization_model_paths` across
+    status readiness, Tape diarization, enrollment, sample embedding, and
+    remember-voice, validates `.onnx` + `EMBEDDING_DIM = 256` in
+    `integrations/ai/diarization.rs`, and renders the Speaker models card
+    in Local Models in Built-in and External modes (native file picker
+    OnnxModel filter; Manage model files lists built-in/custom speaker files).
+  - Both apps kept `essencia-inference/src/prompt.rs` (mobile) and
+    `src/integrations/ai/llm.rs` (desktop) untouched, added zero
+    dependencies/icons/migrations/tokens, and added unit tests for
+    resolution, validation, 256-dim errors, edge-fade state, Tape cleanup,
+    and Local Models picker states.

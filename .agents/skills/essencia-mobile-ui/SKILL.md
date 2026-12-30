@@ -397,16 +397,41 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   sheet. Theme follows the system by default (persisted
   System/Light/Dark + Extra Dark choice in the Appearance detail).
 - **Models (download manager, embedded in Settings > Local Models,
-  ADR-0029; updated post-v0.6.4).** The page renders **five cards** inside the
-  detail scroll (no own back/scroll chrome): **Text/Vision model** (Lite
-  `Qwen3.5-0.8B Q6_K` on `llama.cpp` / Standard `Gemma 4 E2B` `.litertlm` on
-  `LiteRT-LM` / custom file tiers; engine derived from file extension),
-  **Speech recognition** (Whisper), **Semantic search**
-  (`multilingual-e5-small-q8`), **Engine check & diagnostics** (Run check +
-  Details + Engine configuration advanced dropdown, ADR-0084/0085), and
-  **Manage model files** (imported files list, sizes, delete). Real bytes and
-  progress bars only; ADR-0083 density rhythm (`md` pad/gaps, `sm`+hairline+`sm`
-  dividers, `smd` header→control).
+  ADR-0029; updated post-v0.6.4 and Pass 1.7).** The page renders the
+  models inside the detail scroll (no own back/scroll chrome): the Models
+  group holds **Text/Vision model** (Lite `Qwen3.5-0.8B Q6_K` on
+  `llama.cpp` / Standard `Gemma 4 E2B` `.litertlm` on `LiteRT-LM` / custom
+  file tiers; engine derived from file extension), **Speech recognition**
+  (Whisper), **Semantic search** (`multilingual-e5-small-q8`), and
+  **Speaker models** (Pyannote 3.0 + WeSpeaker ~32 MB built-in pair, or
+  Custom ONNX: picker sheet with Built-in download/progress/cancel/delete
+  and segmentation/embedding slots showing filename+size / Uses built-in /
+  Required, `Import .onnx`, Remove, and the 256-dim float32 embedding
+  caption). Then **Engine check & diagnostics** (Run check + Details +
+  Engine configuration advanced dropdown, ADR-0084/0085), and **Manage
+  model files** (imported and built-in files list, sizes,
+  confirmation-gated delete). Real bytes and progress bars only; ADR-0083
+  density rhythm (`md` pad/gaps, `sm`+hairline+`sm` dividers, `smd`
+  header→control).
+- **Settings > Tape (Pass 1.7).** Four compact groups: `Speaker
+  separation` (`Identify speakers`; when no speaker pair resolves, a
+  compact `Speaker models required` + Ghost `Local Models` jump), `Default
+  tape type` (pills directly in the group), `Your voice` (stacked
+  full-width Secondary/Ghost buttons: `Enroll from voice notes` / `Record
+  10s voice sample`, or re-enroll / `Record 10s sample again`; no-models
+  `Install speaker models in Local Models.` + `Local Models`), and `Saved
+  voices` (`No saved voices yet.` when empty). The sample sheet title is
+  `Record 10s sample` with instruction `Read any sentence for 10 seconds
+  (minimum 6 seconds).`. Speaker model download/import lives only in Local
+  Models.
+- **Filter pill rails (Pass 1.7).** For You and Library filter pills sit in
+  a hoisted `rememberScrollState()` rail with
+  `horizontalBleed(EssenciaSpacing.md)` →
+  `horizontalScrollEdgeFade(filterScrollState)` →
+  `horizontalScroll(filterScrollState)` → horizontal padding; the fade
+  reads scroll state only in the draw phase. `EssenciaCollapsingSection`
+  clips vertically with `clipRect` (horizontal bounds overscan) so the
+  bled rail is never cut at the column edges.
 - **Pairing (wizard; full-screen swap from Settings > Sync,
   ADR-0035).** Settings back header (`EssenciaBackHeader`, "SYNC") +
   section cards: SHOW CODE (centered QR + fingerprint badge +
