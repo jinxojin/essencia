@@ -323,19 +323,27 @@ internal class AudioPlaybackController(
     }
 }
 
-/** Horizontal offset of the transport group inside the transport row
- *  (2026-12-30 Pass 1.2): dead-center while the right-edge timer plus
- *  the `sm` gap stay clear, shifting left only on overflow so the
- *  group never overlaps the timer. Pure — JVM-tested. */
-internal fun computeTransportOffsetX(
+/** Horizontal offset of the transport group inside the balanced
+ *  3-zone transport row (2026-12-30 Pass 1.4, replacing Pass 1.2's
+ *  right-timer-only clamp): dead-center while both the left elapsed
+ *  and right total zones plus the `sm` gaps stay clear, then clamped
+ *  inside `[left + gap, total - right - gap - transport]` (coerced to
+ *  0 on overflow) so elapsed, transport, and total never overlap even
+ *  on hour-long recordings at 360dp. Pure — JVM-tested. */
+internal fun computeBalancedTransportOffsetX(
     totalWidthPx: Int,
+    leftWidthPx: Int,
     transportWidthPx: Int,
-    timerWidthPx: Int,
+    rightWidthPx: Int,
     gapPx: Int,
-): Int = minOf(
-    ((totalWidthPx - transportWidthPx) / 2).coerceAtLeast(0),
-    (totalWidthPx - timerWidthPx - gapPx - transportWidthPx).coerceAtLeast(0),
-)
+): Int {
+    val lower = (leftWidthPx + gapPx).coerceAtLeast(0)
+    val upper = (totalWidthPx - rightWidthPx - gapPx - transportWidthPx).coerceAtLeast(0)
+    // Over-constrained (zones + gap wider than the row): keep dead
+    // center, floored — `coerceIn` would throw on an empty range.
+    if (upper < lower) return ((totalWidthPx - transportWidthPx) / 2).coerceAtLeast(0)
+    return ((totalWidthPx - transportWidthPx) / 2).coerceIn(lower, upper)
+}
 
 /**
  * Inline voice memo player (desktop `voice_memo_player`, mobile form,
@@ -368,6 +376,10 @@ internal fun VoiceMemoPlayer(
     // Pre-prepare taps queue in the controller and apply on prepare;
     // the error gate still ignores them.
     seekRequest: Pair<Long, Int>? = null,
+    // Auto-compact 1-row mini-player (2026-12-30 Pass 1.4): the
+    // controller stays remember(file)-scoped above, so Overview <-> Ask
+    // never interrupts playback or resets the seek position.
+    compact: Boolean = false,
 ) {
     val colors = EssenciaTheme.colors
     var uiTick by remember(file) { mutableIntStateOf(0) }
@@ -414,36 +426,94 @@ internal fun VoiceMemoPlayer(
         scrubFraction = null
     }
 
-    // Two-row transport (2026-12-30 Pass 1.2): row 1 is the full-width
-    // seek rail (34.dp hit height); row 2 centers [-10s] [Play/Pause
-    // 40x44, 24.dp glyph] [+10s] via [computeTransportOffsetX] — dead
-    // center while the right-edge timer + sm gap clear, shifting left
-    // only on overflow — and pins the monospace MM:SS / MM:SS timer at
-    // the far right (maxLines = 1). No overlap hacks: the custom Layout
-    // measures both children loose and places them deterministically.
     val skipEnabled = controller?.prepared == true && durationMs > 0 && !errored
     val skipLabelColor = if (skipEnabled) colors.textSecondary else colors.textMuted
+    val playTint = if (skipEnabled) colors.textPrimary else colors.textMuted
+    val elapsedLabel = formatAudioClock(positionMs.toLong())
     val density = LocalDensity.current
-    val gapPx = with(density) { EssenciaSpacing.sm.roundToPx() }
+    if (compact) {
+        // Auto-compact 1-row mini-player (2026-12-30 Pass 1.4): play/pause
+        // left, full-width seek rail center, mono `MM:SS / MM:SS` right.
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .heightIn(min = 36.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+        ) {
+            Box(
+                // Flush-left glyph (2026-12-30 Pass 1.5): the 18dp play
+                // icon aligns on the sheet's left axis with the title,
+                // capsule, reply text, citation pill, and input dock.
+                modifier = Modifier
+                    .size(width = 26.dp, height = 36.dp)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription =
+                            if (playing) "Pause voice memo" else "Play voice memo"
+                    }
+                    .clickable { controller?.togglePlay() },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Icon(
+                    painter = EssenciaIcons.painter(
+                        if (playing) UiIcon.Pause else UiIcon.Play,
+                    ),
+                    contentDescription = null,
+                    tint = playTint,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            VoiceSeekBar(
+                fraction = sliderValue,
+                positionLabel = elapsedLabel,
+                totalLabel = totalLabel,
+                enabled = durationMs > 0 && !errored,
+                onScrub = { scrubFraction = it },
+                onCommit = { commitScrub(it) },
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 28.dp),
+            )
+            Text(
+                text = "$elapsedLabel / $totalLabel",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.caption,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+            )
+        }
+        return
+    }
+    // Full two-row transport (2026-12-30 Pass 1.4 symmetrical layout,
+    // Pass 1.5 tighter rhythm): row 1 is the full-width 22dp seek rail
+    // sitting flush on row 2 (no column gap) — row 2 balances [-10s]
+    // [Play/Pause 36x36, 22.dp glyph] [+10s] at true center via
+    // [computeBalancedTransportOffsetX] with the mono elapsed at the
+    // far left and the mono total at the far right (maxLines = 1). No
+    // overlap hacks: the custom Layout measures all children loose and
+    // places them deterministically.
+    val gapPx = with(density) { EssenciaSpacing.xs.roundToPx() }
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
+        verticalArrangement = Arrangement.Top,
     ) {
         VoiceSeekBar(
             fraction = sliderValue,
-            positionLabel = formatAudioClock(positionMs.toLong()),
+            positionLabel = elapsedLabel,
             totalLabel = totalLabel,
             enabled = durationMs > 0 && !errored,
             onScrub = { scrubFraction = it },
             onCommit = { commitScrub(it) },
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 34.dp),
+                .height(22.dp),
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp),
+                .heightIn(min = 36.dp),
         ) {
             Layout(
                 content = {
@@ -451,7 +521,7 @@ internal fun VoiceMemoPlayer(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .heightIn(min = 44.dp)
+                                .heightIn(min = 36.dp)
                                 .clickable(enabled = skipEnabled) { controller?.seekBy(-10_000) }
                                 .padding(horizontal = EssenciaSpacing.xs, vertical = EssenciaSpacing.xs)
                                 .semantics {
@@ -471,7 +541,7 @@ internal fun VoiceMemoPlayer(
                         }
                         Box(
                             modifier = Modifier
-                                .size(width = 40.dp, height = 44.dp)
+                                .size(width = 36.dp, height = 36.dp)
                                 .semantics {
                                     role = Role.Button
                                     contentDescription =
@@ -485,14 +555,14 @@ internal fun VoiceMemoPlayer(
                                     if (playing) UiIcon.Pause else UiIcon.Play,
                                 ),
                                 contentDescription = null,
-                                tint = if (skipEnabled) colors.textPrimary else colors.textMuted,
-                                modifier = Modifier.size(24.dp),
+                                tint = playTint,
+                                modifier = Modifier.size(22.dp),
                             )
                         }
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .heightIn(min = 44.dp)
+                                .heightIn(min = 36.dp)
                                 .clickable(enabled = skipEnabled) { controller?.seekBy(10_000) }
                                 .padding(horizontal = EssenciaSpacing.xs, vertical = EssenciaSpacing.xs)
                                 .semantics {
@@ -512,34 +582,46 @@ internal fun VoiceMemoPlayer(
                         }
                     }
                     Text(
-                        text = "${formatAudioClock(positionMs.toLong())} / $totalLabel",
+                        text = elapsedLabel,
                         color = colors.textSecondary,
                         fontSize = EssenciaTypeSizes.caption,
                         fontFamily = FontFamily.Monospace,
                         style = TextStyle(fontFeatureSettings = "tnum"),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.semantics {
-                            contentDescription =
-                                "Position ${formatAudioClock(positionMs.toLong())} of $totalLabel"
+                            contentDescription = "Position $elapsedLabel"
+                        },
+                    )
+                    Text(
+                        text = totalLabel,
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.caption,
+                        fontFamily = FontFamily.Monospace,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Total $totalLabel"
                         },
                     )
                 },
             ) { measurables, constraints ->
                 val loose = constraints.copy(minWidth = 0, minHeight = 0)
                 val transport = measurables[0].measure(loose)
-                val timer = measurables[1].measure(loose)
+                val elapsed = measurables[1].measure(loose)
+                val total = measurables[2].measure(loose)
                 val width = constraints.maxWidth
-                val offsetX = computeTransportOffsetX(
+                val offsetX = computeBalancedTransportOffsetX(
                     totalWidthPx = width,
+                    leftWidthPx = elapsed.width,
                     transportWidthPx = transport.width,
-                    timerWidthPx = timer.width,
+                    rightWidthPx = total.width,
                     gapPx = gapPx,
                 )
-                val height = maxOf(constraints.minHeight, transport.height, timer.height)
+                val height = maxOf(constraints.minHeight, transport.height, elapsed.height, total.height)
                 layout(width, height) {
+                    elapsed.place(0, (height - elapsed.height) / 2)
+                    total.place(width - total.width, (height - total.height) / 2)
                     transport.place(offsetX, (height - transport.height) / 2)
-                    timer.place(width - timer.width, (height - timer.height) / 2)
                 }
             }
         }

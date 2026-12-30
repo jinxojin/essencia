@@ -7,10 +7,12 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,11 +23,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -659,24 +663,91 @@ fun EssenciaSegmentedCapsule(
     }
 }
 
+/** Shared `New` vocabulary (2026-12-30 Pass 1.6): the floating Search
+ *  `[New]` pill and the inspector Ask row use the same compact verb, so
+ *  resetting a chat is never called "Clear" anywhere. */
+internal const val NEW_CHAT_LABEL = "New"
+internal const val NEW_CHAT_CONTENT_DESCRIPTION = "New chat"
+
+/** Pure gate for the floating `[New]` pill (2026-12-30 Pass 1.6):
+ *  visible only when a chat exists AND the caller wired the reset. */
+internal fun showNewChatPill(showNewChat: Boolean, onNewChat: (() -> Unit)?): Boolean =
+    showNewChat && onNewChat != null
+
 /** Floating Search | Ask Vault mode switcher (2026-12-24 switcher
- *  handout): the dock variant of [EssenciaSegmentedCapsule], grouped
- *  with [EssenciaBottomBar] in the scaffold's bottom-aligned Column.
- *  Replaces the dock's hidden Ask bubble: switching modes keeps the
- *  typed query intact and never auto-submits (the user submits with
- *  Send / IME Send). */
+ *  handout, `[New]` pill Pass 1.6): the dock variant of
+ *  [EssenciaSegmentedCapsule], grouped with [EssenciaBottomBar] in the
+ *  scaffold's bottom-aligned Column. When the Ask session holds a chat,
+ *  a matching stadium `[New]` pill floats to the left of the capsule and
+ *  resets the session; it animates horizontally from the capsule's end
+ *  edge with the inter-pill gap inside the animated block, so no
+ *  phantom shift remains while hidden. Switching modes keeps the typed
+ *  query intact and never auto-submits (the user submits with Send /
+ *  IME Send). */
 @Composable
 fun SearchModeSwitcher(
     askMode: Boolean,
     onSelectAskMode: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    showNewChat: Boolean = false,
+    onNewChat: (() -> Unit)? = null,
 ) {
-    EssenciaSegmentedCapsule(
-        firstLabel = "Search",
-        secondLabel = "Ask Vault",
-        secondSelected = askMode,
-        onSelectSecond = onSelectAskMode,
+    val colors = EssenciaTheme.colors
+    val haptics = rememberEssenciaHaptics()
+    val newInteraction = remember { MutableInteractionSource() }
+    Row(
         modifier = modifier,
-    )
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AnimatedVisibility(
+            visible = showNewChatPill(showNewChat, onNewChat),
+            enter = fadeIn(tween(150, easing = EssenciaMotion.EaseOut)) +
+                expandHorizontally(
+                    animationSpec = tween(170, easing = EssenciaMotion.EaseOut),
+                    expandFrom = Alignment.End,
+                ),
+            exit = fadeOut(tween(110)) +
+                shrinkHorizontally(
+                    animationSpec = tween(130),
+                    shrinkTowards = Alignment.End,
+                ),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        // Matches the capsule's 40.dp pill + xs padding.
+                        .heightIn(min = 48.dp)
+                        .essenciaPressScale(newInteraction, pressedScale = 0.94f)
+                        .clip(CircleShape)
+                        .background(colors.surfaceRaised, CircleShape)
+                        .border(1.dp, colors.dividerSubtle, CircleShape)
+                        .clickable(interactionSource = newInteraction) {
+                            haptics.perform(EssenciaHaptic.Tap)
+                            onNewChat?.invoke()
+                        }
+                        .semantics { contentDescription = NEW_CHAT_CONTENT_DESCRIPTION }
+                        .padding(horizontal = EssenciaSpacing.md),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = NEW_CHAT_LABEL,
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.small,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+                // Inside the animated block so the gap disappears cleanly
+                // when the pill is hidden (no outer spacedBy shift).
+                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+            }
+        }
+        EssenciaSegmentedCapsule(
+            firstLabel = "Search",
+            secondLabel = "Ask Vault",
+            secondSelected = askMode,
+            onSelectSecond = onSelectAskMode,
+        )
+    }
 }
 

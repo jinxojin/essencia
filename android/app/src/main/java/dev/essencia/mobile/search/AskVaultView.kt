@@ -1,12 +1,18 @@
 package dev.essencia.mobile.search
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +36,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -38,12 +45,21 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -54,11 +70,18 @@ import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaEmptyState
+import dev.essencia.mobile.components.EssenciaHaptic
 import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.PicaMascotPose
+import dev.essencia.mobile.components.horizontalBleed
+import dev.essencia.mobile.components.horizontalScrollEdgeFade
+import dev.essencia.mobile.components.rememberEssenciaHaptics
+import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
+import dev.essencia.mobile.theme.UiIcon
+import kotlinx.coroutines.delay
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.TaskFfi
 
@@ -113,33 +136,12 @@ fun AskVaultView(
     onOpenSourceTask: (TaskFfi) -> Unit,
     /** NoModel CTA: Settings > Local Models. */
     onOpenLocalModels: () -> Unit,
-    /** Optional session Clear (2026-12-30 Pass 1.3): renders one
-      *  right-aligned Ghost button while the session holds anything;
-      *  null hides the affordance entirely. */
-    onClear: (() -> Unit)? = null,
 ) {
+    // Pure top canvas (2026-12-30 Pass 1.6): the old top-right Clear row
+    // is gone. Resetting the session now lives in the floating [New]
+    // pill beside Search | Ask Vault, so the conversation starts at the
+    // top of the screen with zero chrome.
     Column(modifier = Modifier.fillMaxSize()) {
-        // Clear row (2026-12-30 Pass 1.3): only while the session holds
-        // something worth clearing — never a decorative control.
-        if (onClear != null &&
-            (state.turns.isNotEmpty() || state.answer.isNotBlank() || state.error != null)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = EssenciaSpacing.xs),
-                horizontalArrangement = Arrangement.spacedBy(
-                    EssenciaSpacing.sm,
-                    Alignment.End,
-                ),
-            ) {
-                AdwButton(
-                    label = "Clear",
-                    variant = EssenciaButtonVariant.Ghost,
-                    onClick = onClear,
-                )
-            }
-        }
         when (state.phase) {
             // Honest no-model state: nothing retrieved, nothing
             // generated — one tap to the install page.
@@ -219,6 +221,120 @@ fun AskVaultView(
 }
 
 /**
+ * Under-answer Copy / Share action row (2026-12-30 Pass 1.6): shared by
+ * the Ask Vault conversation and the inspector's Ask tab so both surfaces
+ * offer identical quiet icon actions. Renders nothing for a blank answer
+ * (never on empty/thinking/streaming turns). Copy writes the answer text
+ * to the clipboard and swaps to `UiIcon.Check` for 1.5 s with a Tap
+ * haptic; Share opens the platform chooser defensively (a device with no
+ * handler must not crash).
+ */
+@Composable
+internal fun AskAnswerActions(
+    answer: String,
+    modifier: Modifier = Modifier,
+) {
+    if (answer.isBlank()) return
+    val colors = EssenciaTheme.colors
+    val haptics = rememberEssenciaHaptics()
+    val context = LocalContext.current
+    var copied by remember(answer) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1_500L)
+            copied = false
+        }
+    }
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 28.dp, height = 32.dp)
+                .clip(CircleShape)
+                .clickable {
+                    val clipboard =
+                        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(
+                        ClipData.newPlainText("Essencia answer", answer),
+                    )
+                    haptics.perform(EssenciaHaptic.Tap)
+                    copied = true
+                }
+                .semantics { contentDescription = "Copy answer" },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Icon(
+                painter = EssenciaIcons.painter(if (copied) UiIcon.Check else UiIcon.Copy),
+                contentDescription = null,
+                tint = if (copied) colors.textPrimary else colors.textMuted,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .clickable {
+                    haptics.perform(EssenciaHaptic.Tap)
+                    try {
+                        context.startActivity(
+                            Intent.createChooser(
+                                Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, answer)
+                                },
+                                null,
+                            ),
+                        )
+                    } catch (_: Exception) {
+                        // No share handler on this device: never crash.
+                    }
+                }
+                .semantics { contentDescription = "Share answer" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = EssenciaIcons.painter(UiIcon.ShareUpload),
+                contentDescription = null,
+                tint = colors.textMuted,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Answer-action gate (2026-12-30 Pass 1.6): never shown on Idle, NoModel,
+ * or a streaming/thinking turn. Pure — JVM-tested.
+ */
+internal fun askAnswerActionsAllowed(phase: AskVaultPhase): Boolean =
+    phase != AskVaultPhase.Idle &&
+        phase != AskVaultPhase.NoModel &&
+        phase != AskVaultPhase.Generating
+
+/**
+ * Newest settled answer eligible for under-citation Copy/Share
+ * (2026-12-30 Pass 1.6): null while generating (never on a streaming
+ * turn), otherwise the live-card answer when the live card owns the
+ * newest turn, else the newest remembered turn's answer. Blank answers
+ * never yield actions. Pure — JVM-tested.
+ */
+internal fun askVaultLatestSettledAnswer(
+    state: AskVaultUiState,
+    showLiveCard: Boolean,
+): String? {
+    if (!askAnswerActionsAllowed(state.phase)) return null
+    return if (showLiveCard) {
+        state.answer.takeIf { it.isNotBlank() }
+    } else {
+        state.turns.lastOrNull()?.answer?.takeIf { it.isNotBlank() }
+    }
+}
+
+/**
  * Isolated IME-aware empty-state wrapper for Ask Vault. Reads
  * `WindowInsets.ime` in a leaf scope via `derivedStateOf` so only
  * the open/closed boolean transition triggers recomposition (never
@@ -273,6 +389,8 @@ private fun AskConversation(
                 it.question == state.question && it.answer == state.answer
             } != true)
     val hasTrailingRail = state.captureSources.isNotEmpty() || state.taskSources.isNotEmpty()
+    val latestSettledAnswer = askVaultLatestSettledAnswer(state, showLiveCard)
+    val actionsAllowed = askAnswerActionsAllowed(state.phase)
     val listState = rememberLazyListState()
     // Review nit 5: follow the stream — keep the newest card, its
     // growing tokens, and any trailing rail/Failed banner in view.
@@ -299,15 +417,34 @@ private fun AskConversation(
         // repeated question/answer pair would collide on a content key.
         itemsIndexed(state.turns) { index, turn ->
             AskChatTurn(question = turn.question, answer = turn.answer)
-            val attachRail = !showLiveCard &&
-                hasTrailingRail &&
+            // While the live card owns the newest reply, every remembered
+            // turn is an older settled turn (never the rail owner).
+            val isNewestTurn = !showLiveCard && index == state.turns.lastIndex
+            val attachRail = hasTrailingRail &&
                 !(state.phase == AskVaultPhase.Failed && state.error != null) &&
-                index == state.turns.lastIndex
-            Spacer(
-                modifier = Modifier.height(
-                    if (attachRail) EssenciaSpacing.sm else EssenciaSpacing.lg,
-                ),
-            )
+                isNewestTurn
+            if (!isNewestTurn) {
+                // Older settled turns (2026-12-30 Pass 1.6): quiet
+                // Copy/Share directly under the reply, then the lg
+                // inter-turn gap.
+                if (actionsAllowed && turn.answer.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    AskAnswerActions(answer = turn.answer)
+                }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            } else if (attachRail) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            } else {
+                // Newest settled turn with no citation rail: Copy/Share
+                // directly under the answer (xs). With a rail present the
+                // actions render under the citation strip below.
+                val settled = latestSettledAnswer
+                if (!showLiveCard && settled != null && !hasTrailingRail) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    AskAnswerActions(answer = settled)
+                }
+                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+            }
         }
         if (showLiveCard) {
             item(key = "live_turn") {
@@ -317,6 +454,11 @@ private fun AskConversation(
                     thinking = state.phase == AskVaultPhase.Generating,
                     waitingForProcessing = state.waitingForProcessing,
                 )
+                val settled = latestSettledAnswer
+                if (settled != null && !hasTrailingRail) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    AskAnswerActions(answer = settled)
+                }
                 Spacer(
                     modifier = Modifier.height(
                         if (hasTrailingRail) EssenciaSpacing.sm else EssenciaSpacing.lg,
@@ -342,6 +484,11 @@ private fun AskConversation(
                     onOpenSourceCapture = onOpenSourceCapture,
                     onOpenSourceTask = onOpenSourceTask,
                 )
+                val settled = latestSettledAnswer
+                if (settled != null) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    AskAnswerActions(answer = settled)
+                }
             }
         }
     }
@@ -385,12 +532,19 @@ internal fun AskChatTurn(
                         .widthIn(max = 290.dp)
                         .clip(bubbleShape)
                         .background(
-                            if (onSheet) colors.surface else colors.surfaceRaised,
+                            // Elevated on-sheet bubble (2026-12-30 Pass 1.5):
+                            // the modal sheet container is already
+                            // surfaceRaised, so a textPrimary 8% tint lifts
+                            // the bubble in every palette; off-sheet keeps
+                            // the solid raised tier.
+                            if (onSheet) colors.textPrimary.copy(alpha = 0.08f) else colors.surfaceRaised,
                             bubbleShape,
                         )
                         .border(
                             1.dp,
-                            if (onSheet) colors.dividerStrong else colors.dividerSubtle,
+                            // Soft hairline (2026-12-30 Pass 1.5): lighter
+                            // dividerStrong tint on the sheet.
+                            if (onSheet) colors.dividerStrong.copy(alpha = 0.35f) else colors.dividerSubtle,
                             bubbleShape,
                         )
                         .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -416,19 +570,65 @@ internal fun AskChatTurn(
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
             ) {
                 AskThinkingDots()
-                Text(
+                AnimatedThinkingLabel(
                     text = if (waitingForProcessing) {
                         "Waiting for capture processing…"
                     } else {
                         "Thinking…"
                     },
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.small,
-                    fontFamily = FontFamily.Monospace,
                 )
             }
         }
     }
+}
+
+/** Draw-phase shimmer on the waiting label (2026-12-30 Pass 1.4): a
+ *  textMuted -> textPrimary -> textMuted band sweeps across the text on
+ *  an offscreen compositing layer while models prefill or the capture
+ *  queue drains. The animated progress is read strictly in the draw
+ *  phase (`drawWithContent`), never in composition (frame-rate
+ *  invariant shared with [AskThinkingDots]). */
+@Composable
+private fun AnimatedThinkingLabel(text: String) {
+    val colors = EssenciaTheme.colors
+    val transition = rememberInfiniteTransition(label = "askThinkingLabelShimmer")
+    val shimmerProgress = transition.animateFloat(
+        initialValue = -0.4f,
+        targetValue = 1.4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "askThinkingShimmer",
+    )
+    Text(
+        text = text,
+        color = colors.textSecondary,
+        fontSize = EssenciaTypeSizes.small,
+        fontFamily = FontFamily.Monospace,
+        modifier = Modifier
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .drawWithContent {
+                drawContent()
+                if (size.width <= 0f) return@drawWithContent
+                val p = shimmerProgress.value
+                val band = size.width * 0.45f
+                val startX = (p * size.width) - band
+                val endX = startX + (band * 2f)
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            colors.textMuted,
+                            colors.textPrimary,
+                            colors.textMuted,
+                        ),
+                        startX = startX,
+                        endX = endX,
+                    ),
+                    blendMode = BlendMode.SrcIn,
+                )
+            },
+    )
 }
 
 /** Calm animated 3-dot pulse for a generating answer (2026-12-30 Pass
@@ -465,9 +665,12 @@ private fun AskThinkingDots() {
     }
 }
 
-/** Single-row horizontal citation rail (2026-12-30 Pass 1.3): `[n]`
- *  capture and `[Tn]` task citations of the newest answer scroll
- *  horizontally instead of wrapping. Cited indices highlight the pill
+/** Single-row horizontal citation rail (2026-12-30 Pass 1.3, full-bleed
+ *  Pass 1.4): `[n]` capture and `[Tn]` task citations of the newest
+ *  answer scroll horizontally instead of wrapping. The bleed (the
+ *  scaffold's md horizontal inset) lets overflowing pills sweep to the
+ *  screen edges edge-to-edge; the inner md padding keeps the first pill
+ *  flush with the answer text. Cited indices highlight the pill
  *  (selected = highlightFill); tapping opens the source's capture — a
  *  tape capture also carries its matched seek offset (ADR-0113). The
  *  "Sources" heading is gone: the rail attaches directly below the
@@ -478,13 +681,19 @@ private fun AskSources(
     onOpenSourceCapture: (CaptureFfi, Long?) -> Unit,
     onOpenSourceTask: (TaskFfi) -> Unit,
 ) {
+    // Scroll-aware edge fade (2026-12-30 Pass 1.5): the fade sits after
+    // the bleed and before the scroll so its mask covers the viewport.
+    val citationScrollState = rememberScrollState()
     CompositionLocalProvider(
         LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .horizontalBleed(EssenciaSpacing.md)
+                .horizontalScrollEdgeFade(citationScrollState)
+                .horizontalScroll(citationScrollState)
+                .padding(horizontal = EssenciaSpacing.md),
             horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {

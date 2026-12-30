@@ -90,6 +90,10 @@ import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaSegmentedCapsule
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaTextField
+import dev.essencia.mobile.components.NEW_CHAT_CONTENT_DESCRIPTION
+import dev.essencia.mobile.components.NEW_CHAT_LABEL
+import dev.essencia.mobile.components.horizontalBleed
+import dev.essencia.mobile.components.horizontalScrollEdgeFade
 import dev.essencia.mobile.components.PicaMascotPose
 import dev.essencia.mobile.capture.MeetingMarker
 import dev.essencia.mobile.capture.TapeSpeakerDiarizer
@@ -100,6 +104,7 @@ import dev.essencia.mobile.capture.parseTimestampMarkers
 import dev.essencia.mobile.home.ProcessingStage
 import dev.essencia.mobile.home.taskDueLabel
 import dev.essencia.mobile.home.taskIsOverdue
+import dev.essencia.mobile.search.AskAnswerActions
 import dev.essencia.mobile.search.AskChatTurn
 import dev.essencia.mobile.search.AskTurn
 import dev.essencia.mobile.search.TapeAskHandoff
@@ -333,6 +338,53 @@ internal fun deriveTapeAskDisplayState(
         standaloneAnswer = standaloneAnswer,
         showThinking = showThinking,
     )
+}
+
+/**
+ * Session-non-empty gate for the inspector row's `New` pill (2026-12-30
+ * Pass 1.6): hidden until a turn, answer, or error exists. Pure — JVM-tested.
+ */
+internal fun tapeAskHasChat(state: TapeAskUiState): Boolean =
+    state.turns.isNotEmpty() || state.answer.isNotBlank() || state.error != null
+
+/**
+ * Under-answer action gate for the inspector Ask tab (2026-12-30 Pass
+ * 1.6): completely hidden when no model is installed, on the important
+ * idle hint, or while a turn streams/thinks. Pure — JVM-tested.
+ */
+internal fun tapeAskAnswerActionsAllowed(
+    state: TapeAskUiState,
+    display: TapeAskDisplayState,
+    hasModel: Boolean,
+): Boolean = hasModel &&
+    state.phase != TapeAskPhase.NoModel &&
+    state.phase != TapeAskPhase.Idle &&
+    state.phase != TapeAskPhase.Generating &&
+    !display.showEmptyHint
+
+/**
+ * Newest settled answer eligible for under-citation Copy/Share in the
+ * inspector Ask tab (2026-12-30 Pass 1.6): null while generating (never
+ * on a streaming turn), otherwise the live card's standalone answer when
+ * a live turn owns the newest card, else the newest remembered turn's
+ * answer. Blank answers never yield actions. Pure — JVM-tested.
+ */
+internal fun tapeAskLatestSettledAnswer(
+    state: TapeAskUiState,
+    display: TapeAskDisplayState,
+): String? {
+    if (state.phase == TapeAskPhase.Idle ||
+        state.phase == TapeAskPhase.NoModel ||
+        state.phase == TapeAskPhase.Generating
+    ) {
+        return null
+    }
+    val hasLiveTurn = display.inFlightQuestion != null || display.standaloneAnswer != null
+    return if (hasLiveTurn) {
+        display.standaloneAnswer?.takeIf { it.isNotBlank() }
+    } else {
+        state.turns.lastOrNull()?.answer?.takeIf { it.isNotBlank() }
+    }
 }
 
 /**
@@ -758,6 +810,15 @@ fun CaptureInspectorSheet(
                     color = colors.textPrimary,
                     fontSize = EssenciaTypeSizes.md,
                     fontWeight = FontWeight.SemiBold,
+                    // Ask-tab clamp (2026-12-30 Pass 1.4): a long Tape
+                    // title never pushes the chat down while typing;
+                    // Overview keeps the full multi-line title.
+                    maxLines = if (canShowAskTab && inspectorTab == InspectorTab.Ask) {
+                        1
+                    } else {
+                        Int.MAX_VALUE
+                    },
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = captureMetaDate(note.createdAt, note.hlc),
@@ -776,30 +837,177 @@ fun CaptureInspectorSheet(
             // with attached audio — gating on kind=="voice" hid their
             // player entirely.
             if (audioFile != null) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
                 VoiceMemoPlayer(
                     file = audioFile,
                     fallbackDurationLabel = note.audioDuration,
                     seekRequest = seekRequest,
+                    // Auto-compact mini-player on the Ask tab (2026-12-30
+                    // Pass 1.4): the controller is remember(file)-scoped
+                    // inside the player, so switching Overview <-> Ask
+                    // never interrupts playback or resets the seek.
+                    compact = canShowAskTab && inspectorTab == InspectorTab.Ask,
                 )
+            }
+            // Hoisted session state (2026-12-30 Pass 1.5): read once above
+            // the shared capsule row so the switcher and the Ask action
+            // pills live on one persistent row.
+            val askState = if (canShowAskTab) {
+                tapeAskController?.state?.collectAsState()?.value
+            } else {
+                null
             }
             if (canShowAskTab) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                // Shared segmented capsule (2026-12-30 Pass 1.2): the
-                // sheet variant blends into the sheet surface.
-                EssenciaSegmentedCapsule(
-                    firstLabel = "Overview",
-                    secondLabel = "Ask",
-                    secondSelected = inspectorTab == InspectorTab.Ask,
-                    onSelectSecond = { isAsk ->
-                        inspectorTab = if (isAsk) InspectorTab.Ask else InspectorTab.Overview
-                    },
-                    onSheet = true,
+                // Tightened rhythm (2026-12-30 Pass 1.4): sm on the Ask
+                // tab (the chat owns the height), smd elsewhere.
+                Spacer(
+                    modifier = Modifier.height(
+                        if (inspectorTab == InspectorTab.Ask) {
+                            EssenciaSpacing.sm
+                        } else {
+                            EssenciaSpacing.smd
+                        },
+                    ),
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // ONE shared capsule (2026-12-30 Pass 1.5): hoisted
+                    // out of the per-tab branches so switching Overview
+                    // <-> Ask keeps the same node and its spring settle,
+                    // and the Ask action pills share this row.
+                    EssenciaSegmentedCapsule(
+                        firstLabel = "Overview",
+                        secondLabel = "Ask",
+                        secondSelected = inspectorTab == InspectorTab.Ask,
+                        onSelectSecond = { isAsk ->
+                            inspectorTab = if (isAsk) InspectorTab.Ask else InspectorTab.Overview
+                        },
+                        onSheet = true,
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (inspectorTab == InspectorTab.Ask && askState != null) {
+                        tapeAskController?.let { controller ->
+                            val hasChat = tapeAskHasChat(askState)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (hasChat) {
+                                    // Compact text pill (Pass 1.4), unified
+                                    // to "New" (2026-12-30 Pass 1.6) so
+                                    // both Ask Vault and the inspector reset
+                                    // a chat with the same verb; hidden
+                                    // while the session is empty.
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .heightIn(min = 36.dp)
+                                            .clickable {
+                                                askDraft = ""
+                                                controller.reset()
+                                            }
+                                            .padding(horizontal = EssenciaSpacing.xs)
+                                            .semantics {
+                                                contentDescription = NEW_CHAT_CONTENT_DESCRIPTION
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = NEW_CHAT_LABEL,
+                                            color = colors.textSecondary,
+                                            fontSize = EssenciaTypeSizes.caption,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                if (hasChat && onOpenInAskVault != null) {
+                                    // Subtle divider (Pass 1.5): with the
+                                    // sm arrangement it makes ~17.dp
+                                    // between New and Ask Vault so a reach
+                                    // for the handoff never clears the
+                                    // session by accident.
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.dp)
+                                            .height(12.dp)
+                                            .background(colors.dividerStrong.copy(alpha = 0.6f)),
+                                    )
+                                }
+                                onOpenInAskVault?.let { openInAskVault ->
+                                    // Full conversation handoff (2026-12-30
+                                    // Pass 1.3): stop any active tape stream
+                                    // first so its partial answer lands in
+                                    // the carried turns, then hand the
+                                    // snapshot (live transcript, seek anchor,
+                                    // draft) to the vault session.
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .heightIn(min = 36.dp)
+                                            .clickable {
+                                                // Safe no-op outside Generating; avoids
+                                                // reading a frame-stale askState snapshot.
+                                                controller.stop()
+                                                val snapshot = controller.state.value
+                                                val carriedTurns = buildList {
+                                                    addAll(snapshot.turns)
+                                                    val pending = AskTurn(
+                                                        snapshot.question,
+                                                        snapshot.answer,
+                                                    )
+                                                    if (snapshot.answer.isNotBlank() &&
+                                                        snapshot.turns.lastOrNull() != pending
+                                                    ) {
+                                                        add(pending)
+                                                    }
+                                                }
+                                                openInAskVault(
+                                                    TapeAskHandoff(
+                                                        capture = note.copy(transcript = liveTranscript),
+                                                        turns = carriedTurns,
+                                                        latestCitedTimestampMs = snapshot.citedTimestampsMs.firstOrNull(),
+                                                        draftQuestion = askDraft,
+                                                    ),
+                                                )
+                                            }
+                                            .padding(horizontal = EssenciaSpacing.xs)
+                                            .semantics { contentDescription = "Open in Ask Vault" },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "Ask Vault",
+                                                color = colors.textSecondary,
+                                                fontSize = EssenciaTypeSizes.caption,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                            )
+                                            Icon(
+                                                painter = EssenciaIcons.painter(UiIcon.ArrowForward),
+                                                contentDescription = null,
+                                                tint = colors.textSecondary,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if (inspectorTab == InspectorTab.Ask) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+                }
             }
-            if (canShowAskTab && inspectorTab == InspectorTab.Ask) {
+            if (canShowAskTab && inspectorTab == InspectorTab.Ask && askState != null) {
                 tapeAskController?.let { controller ->
-                    val askState by controller.state.collectAsState()
                     val citationChips = remember(askState.citedTimestampsMs, tapeSegments) {
                         resolveTapeCitationChips(askState.citedTimestampsMs, tapeSegments)
                     }
@@ -845,100 +1053,6 @@ fun CaptureInspectorSheet(
                             .heightIn(min = stableBodyMinHeight)
                             .weight(1f, fill = false),
                     ) {
-                        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                        // Slim right-aligned action row (2026-12-30 Pass 1.3):
-                        // optional Ghost Clear + the minimal Open in Ask Vault
-                        // handoff; the "Ask this tape" label is gone (the
-                        // pinned Overview | Ask capsule already names the tab).
-                        val hasClear = askState.turns.isNotEmpty() ||
-                            askState.answer.isNotBlank() ||
-                            askState.error != null
-                        if (hasClear || onOpenInAskVault != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(
-                                    EssenciaSpacing.sm,
-                                    Alignment.End,
-                                ),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (hasClear) {
-                                    AdwButton(
-                                        label = "Clear",
-                                        variant = EssenciaButtonVariant.Ghost,
-                                        onClick = {
-                                            askDraft = ""
-                                            controller.reset()
-                                        },
-                                    )
-                                }
-                                onOpenInAskVault?.let { openInAskVault ->
-                                    // Full conversation handoff (2026-12-30
-                                    // Pass 1.3): stop any active tape stream
-                                    // first so its partial answer lands in
-                                    // the carried turns, then hand the
-                                    // snapshot (live transcript, seek anchor,
-                                    // draft) to the vault session.
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .heightIn(min = 36.dp)
-                                            .clickable {
-                                                // Safe no-op outside Generating; avoids
-                                                // reading a frame-stale askState snapshot.
-                                                controller.stop()
-                                                val snapshot = controller.state.value
-                                                val carriedTurns = buildList {
-                                                    addAll(snapshot.turns)
-                                                    val pending = AskTurn(
-                                                        snapshot.question,
-                                                        snapshot.answer,
-                                                    )
-                                                    if (snapshot.answer.isNotBlank() &&
-                                                        snapshot.turns.lastOrNull() != pending
-                                                    ) {
-                                                        add(pending)
-                                                    }
-                                                }
-                                                openInAskVault(
-                                                    TapeAskHandoff(
-                                                        capture = note.copy(transcript = liveTranscript),
-                                                        turns = carriedTurns,
-                                                        latestCitedTimestampMs = snapshot.citedTimestampsMs.firstOrNull(),
-                                                        draftQuestion = askDraft,
-                                                    ),
-                                                )
-                                            }
-                                            .padding(
-                                                horizontal = EssenciaSpacing.sm,
-                                                vertical = EssenciaSpacing.xs,
-                                            )
-                                            .semantics { contentDescription = "Open in Ask Vault" },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.xs),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = "Open in Ask Vault",
-                                                color = colors.textSecondary,
-                                                fontSize = EssenciaTypeSizes.caption,
-                                                fontWeight = FontWeight.Medium,
-                                                maxLines = 1,
-                                            )
-                                            Icon(
-                                                painter = EssenciaIcons.painter(UiIcon.ArrowForward),
-                                                contentDescription = null,
-                                                tint = colors.textSecondary,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1003,21 +1117,58 @@ fun CaptureInspectorSheet(
                                     // closely attached below the answer).
                                     val hasLiveTurn = display.inFlightQuestion != null ||
                                         display.standaloneAnswer != null
+                                    val showAnswerActions = tapeAskAnswerActionsAllowed(
+                                        state = askState,
+                                        display = display,
+                                        hasModel = hasTapeModel,
+                                    )
+                                    val latestSettledAnswer = tapeAskLatestSettledAnswer(
+                                        state = askState,
+                                        display = display,
+                                    )
                                     askState.turns.forEachIndexed { index, turn ->
                                         AskChatTurn(
                                             question = turn.question,
                                             answer = turn.answer,
                                             onSheet = true,
                                         )
-                                        val attachRail = !hasLiveTurn &&
-                                            askState.error == null &&
-                                            citationChips.isNotEmpty() &&
+                                        // While a live card owns the newest
+                                        // reply, every remembered turn is
+                                        // an older settled turn.
+                                        val isNewestTurn = !hasLiveTurn &&
                                             index == askState.turns.lastIndex
-                                        Spacer(
-                                            modifier = Modifier.height(
-                                                if (attachRail) EssenciaSpacing.sm else EssenciaSpacing.lg,
-                                            ),
-                                        )
+                                        val attachRail = askState.error == null &&
+                                            citationChips.isNotEmpty() &&
+                                            isNewestTurn
+                                        if (!isNewestTurn) {
+                                            // Older settled turns (2026-12-30
+                                            // Pass 1.6): quiet Copy/Share
+                                            // directly under the reply, then
+                                            // the lg inter-turn gap.
+                                            if (showAnswerActions && turn.answer.isNotBlank()) {
+                                                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                                                AskAnswerActions(answer = turn.answer)
+                                            }
+                                            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                                        } else if (attachRail) {
+                                            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                                        } else {
+                                            // Newest settled turn with no
+                                            // citation rail: Copy/Share
+                                            // directly under the answer.
+                                            // With a rail the actions render
+                                            // under the citation strip below.
+                                            val settled = latestSettledAnswer
+                                            if (!hasLiveTurn &&
+                                                citationChips.isEmpty() &&
+                                                showAnswerActions &&
+                                                settled != null
+                                            ) {
+                                                Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                                                AskAnswerActions(answer = settled)
+                                            }
+                                            Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
+                                        }
                                     }
                                     if (hasLiveTurn) {
                                         AskChatTurn(
@@ -1030,6 +1181,14 @@ fun CaptureInspectorSheet(
                                             waitingForProcessing = askState.waitingForProcessing,
                                             onSheet = true,
                                         )
+                                        val settled = latestSettledAnswer
+                                        if (showAnswerActions &&
+                                            settled != null &&
+                                            citationChips.isEmpty()
+                                        ) {
+                                            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                                            AskAnswerActions(answer = settled)
+                                        }
                                         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                                     }
                                     askState.error?.let { err ->
@@ -1042,17 +1201,31 @@ fun CaptureInspectorSheet(
                                     }
                                     if (citationChips.isNotEmpty()) {
                                         // Single-row horizontal citation rail
-                                        // (2026-12-30 Pass 1.3): the "Moments"
-                                        // heading is gone — the pills sit
-                                        // directly under the answer and scroll
-                                        // horizontally instead of wrapping.
+                                        // (2026-12-30 Pass 1.3, full-bleed
+                                        // Pass 1.4, scroll-aware edge fade
+                                        // Pass 1.5): no "Moments" heading —
+                                        // the pills sit directly under the
+                                        // answer; the bleed (sheet's lg
+                                        // horizontal inset) lets overflowing
+                                        // pills sweep to the sheet edges with
+                                        // zero mid-word clip wall, while the
+                                        // inner padding keeps the first pill
+                                        // flush with the reply text. The
+                                        // fade sits after the bleed and
+                                        // before the scroll so its mask
+                                        // covers the viewport, not the
+                                        // scrolled content's virtual width.
+                                        val citationScrollState = rememberScrollState()
                                         CompositionLocalProvider(
                                             LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
                                         ) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .horizontalScroll(rememberScrollState()),
+                                                    .horizontalBleed(EssenciaSpacing.lg)
+                                                    .horizontalScrollEdgeFade(citationScrollState)
+                                                    .horizontalScroll(citationScrollState)
+                                                    .padding(horizontal = EssenciaSpacing.lg),
                                                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
@@ -1073,6 +1246,14 @@ fun CaptureInspectorSheet(
                                                     )
                                                 }
                                             }
+                                        }
+                                        // Under-citation Copy/Share
+                                        // (2026-12-30 Pass 1.6): directly
+                                        // beneath the citation strip.
+                                        val settled = latestSettledAnswer
+                                        if (showAnswerActions && settled != null) {
+                                            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                                            AskAnswerActions(answer = settled)
                                         }
                                     }
                                 }

@@ -499,6 +499,14 @@ internal fun EssenciaScaffoldScreen(
             .map { it.phase == AskVaultPhase.Generating }
             .distinctUntilChanged()
     }.collectAsState(initial = false)
+    // New-chat pill gate (2026-12-30 Pass 1.6): a second narrow derived
+    // boolean so token streaming never recomposes the dock or switcher;
+    // membership changes only when a session becomes non-empty or resets.
+    val askHasChat by remember(askVaultController) {
+        askVaultController.state
+            .map { it.turns.isNotEmpty() || it.answer.isNotBlank() || it.error != null }
+            .distinctUntilChanged()
+    }.collectAsState(initial = false)
 
     // Inspector Stop targets (2026-12-27): queue membership only — the
     // active-run flag is `processor.processingNoteId` (Compose state read
@@ -1087,13 +1095,6 @@ internal fun EssenciaScaffoldScreen(
                                 destination = EssenciaDestination.Settings
                                 settingsPageName = SetupPage.LocalAi.name
                             },
-                            // Session Clear (2026-12-30 Pass 1.3): the
-                            // view's right-aligned Ghost button wipes the
-                            // dock field and the ephemeral session.
-                            onClear = {
-                                searchQuery = ""
-                                askVaultController.reset()
-                            },
                         )
                     } else {
                         SearchScreen(
@@ -1478,6 +1479,14 @@ internal fun EssenciaScaffoldScreen(
                     // Pure mode switch (2026-12-24 handout): the typed
                     // query survives the switch, never auto-submitted.
                     onSelectAskMode = { targetAsk -> askMode = targetAsk },
+                    // Floating [New] pill (2026-12-30 Pass 1.6): only while
+                    // Ask Vault holds a chat; wipes the dock field and the
+                    // ephemeral session.
+                    showNewChat = askMode && askHasChat,
+                    onNewChat = {
+                        searchQuery = ""
+                        askVaultController.reset()
+                    },
                 )
             }
             EssenciaBottomBar(
