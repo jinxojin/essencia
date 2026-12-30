@@ -241,6 +241,159 @@ pub fn transcribe_wav_chunked(
     Ok(crate::meeting::format_chunked_transcript(&blocks))
 }
 
+/// Additive Tape Mode diarization path (ADR-0112 Slice 2): transcribes 16 kHz
+/// mono f32 samples and returns segment-level timestamps in milliseconds.
+/// whisper.cpp timestamps are in centiseconds (`* 10` for `ms`).
+pub fn transcribe_samples_timed(
+    model_path: &str,
+    samples: &[f32],
+    threads: u32,
+    initial_prompt: Option<&str>,
+) -> Result<Vec<essencia_core::diarization::TimedTranscriptSegment>, InferenceError> {
+    if !Path::new(model_path).is_file() {
+        return Err(unavailable(format!(
+            "speech model file not found: {model_path}"
+        )));
+    }
+    if samples.is_empty() {
+        return Err(InferenceError::Io(
+            "no audio samples to transcribe".to_owned(),
+        ));
+    }
+    let ctx = cached_whisper(model_path)?;
+
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+    params.set_n_threads(i32::try_from(threads.clamp(1, 16)).unwrap_or(4));
+    params.set_print_progress(false);
+    params.set_print_realtime(false);
+    params.set_print_timestamps(false);
+    params.set_no_context(true);
+    if let Some(hint) = initial_prompt.filter(|_| audio_has_speech_energy(samples)) {
+        params.set_initial_prompt(hint);
+    }
+
+    let mut state = ctx
+        .create_state()
+        .map_err(|err| unavailable(format!("whisper state failed: {err}")))?;
+    state
+        .full(params, samples)
+        .map_err(|err| unavailable(format!("whisper transcription failed: {err}")))?;
+
+    let mut segments = Vec::new();
+    for segment in state.as_iter() {
+        let text = segment.to_string();
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let start_ms = u64::try_from(segment.start_timestamp().max(0))
+            .unwrap_or(0)
+            .saturating_mul(10);
+        let raw_end_ms = u64::try_from(segment.end_timestamp().max(0))
+            .unwrap_or(0)
+            .saturating_mul(10);
+        segments.push(essencia_core::diarization::TimedTranscriptSegment {
+            start_ms,
+            end_ms: raw_end_ms.max(start_ms),
+            text: trimmed.to_owned(),
+        });
+    }
+    Ok(segments)
+}
+
+/// Additive chunked timed transcription (ADR-0112 Slice 2): runs the same
+/// 30 s / 2 s overlap [`crate::wav::WavChunkReader`] loop as
+/// [`transcribe_wav_chunked`], offsets each segment by the window's `start_ms`,
+/// and strips 2 s seam repeats via [`crate::meeting::dedupe_window_segments`].
+pub fn transcribe_wav_chunked_timed(
+    model_path: &str,
+    wav_path: &str,
+    threads: u32,
+    initial_prompt: Option<&str>,
+    is_cancelled: &dyn Fn() -> bool,
+    mut on_window: Option<&mut dyn FnMut(u64, u64)>,
+) -> Result<Vec<essencia_core::diarization::TimedTranscriptSegment>, InferenceError> {
+    if !Path::new(model_path).is_file() {
+        return Err(unavailable(format!(
+            "speech model file not found: {model_path}"
+        )));
+    }
+    let mut reader = crate::wav::WavChunkReader::open(wav_path)?;
+    let info = reader.info();
+    let total_samples_16k = u64::try_from(
+        (info.frame_count as u128).saturating_mul(u128::from(crate::wav::TARGET_RATE))
+            / u128::from(info.sample_rate),
+    )
+    .unwrap_or(u64::MAX);
+    let total_windows = total_samples_16k.saturating_add(crate::wav::CHUNK_STEP_SAMPLES as u64 - 1)
+        / crate::wav::CHUNK_STEP_SAMPLES as u64;
+    let mut out: Vec<essencia_core::diarization::TimedTranscriptSegment> = Vec::new();
+    let mut previous_tail = String::new();
+    let mut previous_raw = String::new();
+    let mut prev_skipped = false;
+    let mut windows_done: u64 = 0;
+    loop {
+        if is_cancelled() {
+            return Err(InferenceError::Cancelled(
+                "transcription cancelled".to_owned(),
+            ));
+        }
+        let Some((start_ms, samples)) = reader.next_chunk()? else {
+            break;
+        };
+        windows_done = windows_done.saturating_add(1);
+        if let Some(report) = on_window.as_mut() {
+            report(windows_done, total_windows);
+        }
+        if !audio_has_speech_energy(&samples) {
+            prev_skipped = true;
+            continue;
+        }
+        let hint = if previous_tail.is_empty() {
+            initial_prompt
+        } else {
+            Some(previous_tail.as_str())
+        };
+        let window_segments = transcribe_samples_timed(model_path, &samples, threads, hint)?;
+        let raw_joined = window_segments
+            .iter()
+            .map(|seg| seg.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let raw_trimmed = raw_joined.trim();
+        if raw_trimmed.is_empty() {
+            prev_skipped = true;
+            continue;
+        }
+        let offset_segments: Vec<_> = window_segments
+            .into_iter()
+            .map(|seg| essencia_core::diarization::TimedTranscriptSegment {
+                start_ms: start_ms.saturating_add(seg.start_ms),
+                end_ms: start_ms.saturating_add(seg.end_ms),
+                text: seg.text,
+            })
+            .collect();
+        let deduped = if previous_raw.is_empty() || prev_skipped {
+            offset_segments
+        } else {
+            crate::meeting::dedupe_window_segments(&previous_raw, offset_segments)
+        };
+        out.extend(deduped);
+        previous_raw = raw_trimmed.to_owned();
+        prev_skipped = false;
+        let tail: String = raw_trimmed
+            .chars()
+            .rev()
+            .take(CHUNK_HINT_TAIL_CHARS)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
+        previous_tail = tail;
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod spike_tests {
     use super::*;

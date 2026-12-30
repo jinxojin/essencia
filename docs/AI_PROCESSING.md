@@ -108,6 +108,25 @@ failed chunk degrades to a raw excerpt instead of doubling decode cost.
 Cancellation is cooperative: the observer is checked before every chunk and
 LLM call, and Stop lands between units, never mid-write.
 
+## Tape-Aware Ask Grounding (ADR-0113 Slice 1)
+
+Ask Vault grounds tape questions on the turns that answer them. The pure
+`essencia_core::tape_ask` module scores speaker-attributed `tape_segments`
+turns against the question (exact token +3, prefix hit +1, speaker-label
+word +4, or +6 with a content hit), renders the top 3 ±1-turn windows under
+the summary header, and builds the prompt with `TAPE_ASK_SYSTEM_PROMPT`:
+answer only from the tape context, cite inline `[MM:SS]`, name the speaker,
+abstain plainly when the tape lacks the answer. The full verbatim transcript
+stays when it fits `max_context_chars`, else up to 6 windows with `...`
+between disjoint windows; the last 2 prior session turns ride along. Honesty
+rule: an excerpt claims a seek anchor or speaker only when a real turn scored
+above zero — unmatched tapes fall back to summary plus leading turns with
+`None` anchors. `extract_cited_timestamps_ms` parses reply citations (unique,
+first-appearance order; `[1]`, `[T2]`, `[99:99]` rejected). The Mobile Ask
+Vault swaps the head-truncated tape transcript context for the excerpt and
+taps `[n] Title · MM:SS` pills to seek the inspector player. Tape Prompt
+v3.3, Guards A–C, and migrations `0009`/`0010` untouched; zero new deps.
+
 ## Deterministic fallback (no model needed)
 
 Title from the first non-blank line with reminder prefixes stripped

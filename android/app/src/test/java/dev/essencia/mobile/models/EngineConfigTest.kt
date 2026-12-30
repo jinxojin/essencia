@@ -23,6 +23,39 @@ class EngineConfigTest {
         // llama.cpp stays the default engine (zero-regression rule).
         assertEquals(InferenceEngine.LLAMA_STABLE, config.engine)
         assertEquals(InferenceEngine.LLAMA_STABLE, EngineConfig.DEFAULT_ENGINE)
+        assertEquals(TapeKindPreference.Auto, config.tapeKindDefault)
+    }
+
+    @Test
+    fun tapeKindDefaultPersistsRoundTripAndFallsBackToAuto() {
+        val context = FakeEngineConfigContext()
+        assertEquals(TapeKindPreference.Auto, EngineConfigStore.loadTapeKindDefault(context))
+        assertEquals(TapeKindPreference.Auto, TapeKindPreference.fromStorageKey(null))
+        assertEquals(TapeKindPreference.Auto, TapeKindPreference.fromStorageKey("unknown"))
+
+        EngineConfigStore.saveTapeKindDefault(context, TapeKindPreference.Interview)
+        assertEquals(TapeKindPreference.Interview, EngineConfigStore.loadTapeKindDefault(context))
+        assertEquals(TapeKindPreference.Interview, EngineConfigStore.load(context).tapeKindDefault)
+
+        EngineConfigStore.save(
+            context,
+            EngineConfigStore.load(context).copy(tapeKindDefault = TapeKindPreference.Lecture),
+        )
+        assertEquals(TapeKindPreference.Lecture, EngineConfigStore.loadTapeKindDefault(context))
+    }
+
+    @Test
+    fun tapeDiarizationToggleDefaultsOffAndPersists() {
+        val context = FakeEngineConfigContext()
+        assertFalse(EngineConfigStore.loadTapeDiarizationEnabled(context))
+        EngineConfigStore.saveTapeDiarizationEnabled(context, true)
+        assertTrue(EngineConfigStore.loadTapeDiarizationEnabled(context))
+        assertTrue(EngineConfigStore.load(context).tapeDiarizationEnabled)
+        EngineConfigStore.save(
+            context,
+            EngineConfigStore.load(context).copy(tapeDiarizationEnabled = false),
+        )
+        assertFalse(EngineConfigStore.loadTapeDiarizationEnabled(context))
     }
 
     @Test

@@ -62,6 +62,12 @@ enum class AskVaultPhase {
 /** One prior question/answer pair of the ephemeral session (never synced). */
 data class AskTurn(val question: String, val answer: String)
 
+/** One tape seek anchor behind an Ask source pill (ADR-0113): the
+ *  capture the citation points at plus the audio offset its matched
+ *  excerpt turn starts at, so tapping the pill seeks the inspector
+ *  player. Only real scored turns anchor a seek — never invented. */
+data class AskCaptureAnchor(val captureId: String, val seekMs: Long)
+
 /** Immutable snapshot of the Ask Vault session for the Search tab UI. */
 data class AskVaultUiState(
     val phase: AskVaultPhase = AskVaultPhase.Idle,
@@ -72,6 +78,10 @@ data class AskVaultUiState(
     /** Retrieved sources behind the current answer (Sources chips). */
     val captureSources: List<CaptureFfi> = emptyList(),
     val taskSources: List<TaskFfi> = emptyList(),
+    /** Tape seek anchors per capture (ADR-0113): captures whose matched
+     *  excerpt turn scores above zero, driving the "[n] Title · MM:SS"
+     *  pills and the inspector audio seek on tap. */
+    val captureAnchors: List<AskCaptureAnchor> = emptyList(),
     /** Inline `[n]` citations in [answer], unique ascending, in range. */
     val citedIndices: List<Int> = emptyList(),
     /** Inline `[Tn]` task citations in [answer], unique ascending. */
@@ -218,6 +228,15 @@ internal fun parseCitedTaskIndices(answer: String, maxIndex: Int): List<Int> =
         .toSortedSet()
         .toList()
 
+/** Targeted tape excerpts resolved for one Ask turn (ADR-0113):
+ *  seek anchors for the source pills plus per-capture excerpt texts
+ *  handed directly to [AskVaultBackend.generateStream] without mutable
+ *  shared state. */
+data class TapeExcerptsResolution(
+    val anchors: List<AskCaptureAnchor> = emptyList(),
+    val excerptTexts: Map<String, String> = emptyMap(),
+)
+
 /**
  * The narrow engine + store surface [AskVaultController] drives. Every
  * method is blocking and runs on the controller's IO dispatcher; the
@@ -244,6 +263,17 @@ interface AskVaultBackend {
      *  generation loads the text engine. Never fails. */
     fun unloadEmbeddingEngine()
 
+    /** Targeted tape excerpts for the turn's tape captures (ADR-0113):
+      *  resolve one seek anchor per capture whose matched excerpt turn
+      *  scored above zero, and swap the head-truncated tape transcript
+      *  context for the excerpt inside [generateStream]. Runs on the
+      *  controller's IO dispatcher (blocking FFI). Default: no anchors
+      *  and no context swap. */
+    fun resolveTapeExcerpts(
+        question: String,
+        captures: List<CaptureFfi>,
+    ): TapeExcerptsResolution = TapeExcerptsResolution()
+
     /** One grounded streaming turn. The backend renders the prompt from
      *  the retrieved items + [turns] and pushes each decoded chunk
      *  through [onToken]; a `false` return or a true [cancelFlag] stops
@@ -259,6 +289,7 @@ interface AskVaultBackend {
         cancelFlag: () -> Boolean,
         onToken: (String) -> Boolean,
         onBusyWait: (Boolean) -> Unit = {},
+        tapeExcerptTexts: Map<String, String> = emptyMap(),
     ): String
 }
 
@@ -332,6 +363,7 @@ class AskVaultController(
             // cleared here, re-set by this turn's retrieval.
             captureSources = emptyList(),
             taskSources = emptyList(),
+            captureAnchors = emptyList(),
             citedIndices = emptyList(),
             citedTaskIndices = emptyList(),
             waitingForProcessing = false,
@@ -352,6 +384,7 @@ class AskVaultController(
                     answer = ASK_NO_MATCH_ANSWER,
                     captureSources = emptyList(),
                     taskSources = emptyList(),
+                    captureAnchors = emptyList(),
                     citedIndices = emptyList(),
                     citedTaskIndices = emptyList(),
                     waitingForProcessing = false,
@@ -362,6 +395,16 @@ class AskVaultController(
                 captureSources = captures,
                 taskSources = tasks,
             )
+            // ADR-0113 tape grounding: resolve the targeted tape excerpts
+            // and seek anchors on the IO worker (blocking FFI). The backend
+            // swaps the head-truncated tape transcript context for the
+            // excerpt inside generateStream; the anchors drive the
+            // "[n] Title · MM:SS" pills.
+            val tapeResolution = withContext(ioDispatcher) {
+                backend.resolveTapeExcerpts(trimmed, captures)
+            }
+            if (epoch != sessionEpoch) return
+            _state.value = _state.value.copy(captureAnchors = tapeResolution.anchors)
             // RAM handoff (ADR-0011/0109 §4): the embedder must not
             // co-reside with the generation engine.
             withContext(ioDispatcher) { backend.unloadEmbeddingEngine() }
@@ -396,6 +439,7 @@ class AskVaultController(
                             )
                         }
                     },
+                    tapeExcerptTexts = tapeResolution.excerptTexts,
                 )
             }
             if (epoch != sessionEpoch) return

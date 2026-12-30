@@ -119,6 +119,12 @@ dynamically on Android, and Gradle packages `libc++_shared.so`
 | Jetpack Compose BOM (ui, ui-graphics, material3, ui-tooling-preview) | 2025.09.00 | Apache-2.0 | Compose UI libraries |
 | kotlinx-coroutines-android | 1.11.0 | Apache-2.0 | Coroutines (forced by `resolutionStrategy` under Kotlin 2.4.21) |
 | LiteRT-LM (`com.google.ai.edge.litertlm:litertlm-android`) | 0.21.0 | Apache-2.0 | Experimental on-device engine for Gemma 4 E2B `.litertlm` bundles (ADR-0104) |
+| sherpa-onnx (`sherpa-onnx-2.0.4.aar`, SHA-256 verified at build time) | 2.0.4 | Apache-2.0 | Offline speaker diarization and voice embedding extraction (`OfflineSpeakerDiarization` + `SpeakerEmbeddingExtractor`, ADR-0112); bundles ONNX Runtime (MIT) |
+
+Optional speaker models (user-downloaded, never bundled in APK):
+`sherpa-onnx-pyannote-segmentation-3-0.onnx` (MIT) and
+`wespeaker_en_voxceleb_resnet34_LM.onnx` (Apache-2.0), SHA-256 verified
+in `ModelCatalog.kt` (ADR-0112).
 
 ## Fonts, assets, references
 

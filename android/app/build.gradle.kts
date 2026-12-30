@@ -1,4 +1,6 @@
 import java.io.File
+import java.net.URI
+import java.security.MessageDigest
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -29,6 +31,70 @@ plugins {
     id("app.cash.paparazzi") version "2.0.0-alpha05"
 }
 
+// ABI list is overridable (CI builds arm64-v8a only to fit runner disk;
+// local default also covers x86_64 for emulators):
+//   ./gradlew :app:assembleDebug -PessenciaAbis=arm64-v8a
+val essenciaAbis: List<String> = (findProperty("essenciaAbis") as? String)
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    ?: listOf("arm64-v8a", "x86_64")
+
+// Official sherpa-onnx 2.0.4 Android AAR (ADR-0112 Slice 2): cached in
+// .gradle/sherpa-onnx/ (gitignored, survives clean) and verified against the
+// pinned upstream size and SHA-256 before wiring into dependencies.
+val sherpaOnnxAarVersion = "2.0.4"
+val sherpaOnnxAarSizeBytes = 58_117_176L
+val sherpaOnnxAarSha256 = "1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc"
+val sherpaOnnxAarUrl =
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$sherpaOnnxAarVersion/sherpa-onnx-$sherpaOnnxAarVersion.aar"
+val sherpaOnnxAarFile: File = File(
+    rootProject.projectDir,
+    ".gradle/sherpa-onnx/sherpa-onnx-$sherpaOnnxAarVersion.aar",
+)
+
+fun sha256HexOf(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buf = ByteArray(128 * 1024)
+        while (true) {
+            val read = input.read(buf)
+            if (read < 0) break
+            digest.update(buf, 0, read)
+        }
+    }
+    return digest.digest().joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
+}
+
+fun ensureSherpaOnnxAar(): File {
+    val valid = sherpaOnnxAarFile.isFile &&
+        sherpaOnnxAarFile.length() == sherpaOnnxAarSizeBytes &&
+        sha256HexOf(sherpaOnnxAarFile).equals(sherpaOnnxAarSha256, ignoreCase = true)
+    if (!valid) {
+        sherpaOnnxAarFile.parentFile?.mkdirs()
+        val part = File(sherpaOnnxAarFile.parentFile, sherpaOnnxAarFile.name + ".part")
+        URI(sherpaOnnxAarUrl).toURL().openStream().use { input ->
+            part.outputStream().use { output -> input.copyTo(output) }
+        }
+        val actualSize = part.length()
+        val actualSha = sha256HexOf(part)
+        if (actualSize != sherpaOnnxAarSizeBytes ||
+            !actualSha.equals(sherpaOnnxAarSha256, ignoreCase = true)
+        ) {
+            part.delete()
+            error(
+                "sherpa-onnx AAR verification failed (size=$actualSize, sha256=$actualSha)",
+            )
+        }
+        if (sherpaOnnxAarFile.exists()) sherpaOnnxAarFile.delete()
+        if (!part.renameTo(sherpaOnnxAarFile)) {
+            part.copyTo(sherpaOnnxAarFile, overwrite = true)
+            part.delete()
+        }
+    }
+    return sherpaOnnxAarFile
+}
+
 android {
     namespace = "dev.essencia.mobile"
     compileSdk = 36
@@ -45,7 +111,7 @@ android {
         buildConfigField("long", "ESSENCIA_BUILD_TIME_MS", "${System.currentTimeMillis()}L")
 
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += essenciaAbis
         }
     }
 
@@ -158,6 +224,9 @@ dependencies {
     // Kotlin 2.4.21 metadata. Fallback 0.20.1 if 0.21.0 trips a
     // manifest merge error (both ship the format-1.9 loader).
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
+    // On-device speaker diarization & voice embeddings (ADR-0112 Slice 2, Apache-2.0).
+    // Verified by size + SHA-256 into gitignored .gradle/sherpa-onnx/.
+    implementation(files(ensureSherpaOnnxAar()))
     debugImplementation("androidx.compose.ui:ui-tooling")
     // Test-only (Rollout #1 parity suite): no runtime footprint.
     testImplementation("junit:junit:4.13.2")
@@ -216,15 +285,6 @@ fun removeDepCdylibs() {
             .forEach { File(dir, it).delete() }
     }
 }
-
-// ABI list is overridable (CI builds arm64-v8a only to fit runner disk;
-// local default also covers x86_64 for emulators):
-//   ./gradlew :app:assembleDebug -PessenciaAbis=arm64-v8a
-val essenciaAbis: List<String> = (findProperty("essenciaAbis") as? String)
-    ?.split(",")
-    ?.map { it.trim() }
-    ?.filter { it.isNotEmpty() }
-    ?: listOf("arm64-v8a", "x86_64")
 
 // GPU-backend spike opt-ins (2026-12-15): -PessenciaVulkan=true or
 // -PessenciaOpencl=true adds the matching bridge feature (OpenCL

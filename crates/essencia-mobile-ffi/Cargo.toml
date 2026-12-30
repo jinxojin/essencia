@@ -27,6 +27,7 @@ essencia-inference = { path = "../essencia-inference" }
 essencia-local-api = { path = "../essencia-local-api" }
 getrandom.workspace = true
 libc.workspace = true
+serde_json.workspace = true
 iroh.workspace = true
 essencia-transport = { path = "../essencia-transport", features = ["iroh", "lan-discovery"] }
 tokio.workspace = true

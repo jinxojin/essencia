@@ -16,7 +16,8 @@
                     └────────────────┘
 
 essencia-core (this repo, M0)
-  domain ──▶ hlc ──▶ crypto ──▶ sync ──▶ store
+  diarization (pure, unconditional)
+  domain ──▶ hlc ──▶ crypto ──▶ sync ──▶ store (+ store_speakers)
                                      └─▶ ffi
 ```
 
@@ -39,7 +40,8 @@ implementation, sharing the core `Workspace` (lock-per-operation) with
 | `domain` | ids, hlc | crypto, store, network |
 | `crypto` | ids | domain, store, network |
 | `sync` | domain, crypto, hlc, ids | store, network |
-| `store` | domain, sync, rusqlite | ffi, network |
+| `diarization` | std, serde, thiserror | store, ffi, network |
+| `store` / `store_speakers` | domain, sync, diarization, rusqlite | ffi, network |
 | `ffi` | crypto, ids, pairing, store, engine, sync | rusqlite types leaking out |
 
 The FFI module is a *leaf*: it is allowed to call downward, nothing calls into
@@ -50,14 +52,13 @@ it.
 The desktop owns a SQLx pool; the core owns a `rusqlite` connection. They share
 one schema textually:
 
-* `migrations/0001..0008` — byte-for-byte copies of the desktop files
+* `migrations/0001..0010` — byte-for-byte copies of the desktop files
   (`0001_initial`, `0002_timestamps`, `0003_capture_media_and_ai`,
   `0004_capture_tags`, `0005_drop_seeded_demo_events`, `0006_capture_trash`,
-  `0007_drop_seeded_smart_collections`, and the additive sync migration
-  `0008_sync_columns.sql`). Re-copy, never edit.
-* `migrations/0009_local_search_index.sql` — mobile-only additive local search
-  index (expanded `captures_fts` + `capture_embeddings`, ADR-0109; deliberately
-  deferred on desktop until its FTS queries migrate).
+  `0007_drop_seeded_smart_collections`, `0008_sync_columns.sql`,
+  `0009_local_search_index.sql` [ADR-0109 expanded `captures_fts` +
+  `capture_embeddings`], and `0010_tape_speakers.sql` [ADR-0112 local
+  `speaker_profiles` + `tape_segments`]). Re-copy, never edit.
 
 `PRAGMA user_version` records the applied migration. WAL and
 `foreign_keys = ON` are set on every open.

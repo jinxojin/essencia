@@ -48,6 +48,29 @@ class ModelCatalogTest {
     }
 
     @Test
+    fun diarizationModelsAreStandaloneAndVerified() {
+        val models = ModelCatalog.DIARIZATION_MODELS
+        assertEquals(2, models.size)
+        for (model in models) {
+            assertEquals(ModelTask.DIARIZATION, model.task)
+            assertTrue(model.downloadUrl.startsWith("https://"))
+            assertTrue(model.sha256.matches(Regex("[0-9a-f]{64}")))
+            assertTrue(model.sizeBytes > 0L)
+            assertEquals(model, ModelCatalog.modelById(model.id))
+            assertEquals(null, ModelCatalog.packIdForModel(model.id))
+        }
+        assertEquals(
+            "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+            ModelCatalog.DIARIZATION_SEGMENTATION_MODEL.sha256,
+        )
+        assertEquals(
+            "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b",
+            ModelCatalog.DIARIZATION_EMBEDDING_MODEL.sha256,
+        )
+        assertEquals(32_523_502L, ModelCatalog.DIARIZATION_TOTAL_BYTES)
+    }
+
+    @Test
     fun packTotalsMatchSumOfFiles() {
         for (pack in ModelCatalog.PACKS) {
             assertEquals(pack.models.sumOf { it.sizeBytes }, pack.totalSizeBytes)

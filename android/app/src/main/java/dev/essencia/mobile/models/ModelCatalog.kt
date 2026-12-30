@@ -20,7 +20,7 @@ package dev.essencia.mobile.models
  * guessed. Files download from the model's public host at user
  * request; no model bytes ship inside our APK or releases.
  */
-enum class ModelTask { TEXT, SPEECH, VISION, EMBEDDING }
+enum class ModelTask { TEXT, SPEECH, VISION, EMBEDDING, DIARIZATION }
 
 data class CatalogModel(
     val id: String,
@@ -71,6 +71,42 @@ object ModelCatalog {
 
     /** Vector width of [EMBEDDING_MODEL] (pinned to the GGUF's output). */
     const val EMBEDDING_DIMS = 384
+
+    /** Standalone opt-in speaker diarization models (ADR-0112) — never
+     *  part of [PACKS] or [ModelPreset] slots. Metadata verified against
+     *  live upstream bytes on 2026-12-30. */
+    val DIARIZATION_SEGMENTATION_MODEL = CatalogModel(
+        id = "diarization-pyannote-seg-3",
+        task = ModelTask.DIARIZATION,
+        displayName = "Pyannote Segmentation 3.0 (ONNX)",
+        downloadUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0" +
+            "/resolve/main/model.onnx",
+        sourceUrl = "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0",
+        sha256 = "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+        sizeBytes = 5_992_913L,
+        licenseLabel = "MIT",
+        fileName = "sherpa-onnx-pyannote-segmentation-3-0.onnx",
+    )
+
+    val DIARIZATION_EMBEDDING_MODEL = CatalogModel(
+        id = "diarization-wespeaker-resnet34",
+        task = ModelTask.DIARIZATION,
+        displayName = "WeSpeaker ResNet34-LM (ONNX)",
+        downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download" +
+            "/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
+        sourceUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models",
+        sha256 = "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b",
+        sizeBytes = 26_530_589L,
+        licenseLabel = "Apache-2.0",
+        fileName = "wespeaker_en_voxceleb_resnet34_LM.onnx",
+    )
+
+    val DIARIZATION_MODELS: List<CatalogModel> = listOf(
+        DIARIZATION_SEGMENTATION_MODEL,
+        DIARIZATION_EMBEDDING_MODEL,
+    )
+
+    val DIARIZATION_TOTAL_BYTES: Long = DIARIZATION_MODELS.sumOf { it.sizeBytes }
 
     // Desktop Lite preset's Whisper model (Lite pack only).
     private val whisperBaseQ5 = CatalogModel(
@@ -167,12 +203,13 @@ object ModelCatalog {
 
     fun packById(id: String): ModelPack? = PACKS.firstOrNull { it.id == id }
 
-    /** Catalog model by id — pack ingredients plus the standalone
-      *  [EMBEDDING_MODEL] (ADR-0109 phase 3; not a pack member). */
+    /** Catalog model by id — pack ingredients plus standalone opt-in
+      *  [EMBEDDING_MODEL] (ADR-0109) and [DIARIZATION_MODELS] (ADR-0112). */
     fun modelById(id: String): CatalogModel? =
         PACKS.asSequence().flatMap { it.models.asSequence() }
             .firstOrNull { it.id == id }
             ?: EMBEDDING_MODEL.takeIf { it.id == id }
+            ?: DIARIZATION_MODELS.firstOrNull { it.id == id }
 
     /** Pack owning [modelId], or null — the text/vision pairing key:
      *  a pack's projector only matches that pack's text model. */

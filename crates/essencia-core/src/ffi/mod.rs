@@ -69,6 +69,7 @@ pub mod records;
 pub mod vault;
 
 pub use handle::CoreHandle;
+pub use handle::extract_cited_timestamps_ms;
 pub use identity::*;
 pub use records::*;
 pub use vault::*;

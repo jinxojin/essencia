@@ -226,7 +226,9 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   holds the one shared query field (ADR-0016; scaffold-owned, live filtering
   over title/body/summary/transcript/tags plus semantic/Ask Vault when the
   embedding model is installed); recent captures when the query is
-  empty, result rows when querying; tap → inspector. Rows mirror the
+  empty, result rows when querying; tap → inspector. Ask source pills add
+  ` · MM:SS` when a tape excerpt anchored a seek — the tap opens the
+  inspector player at that moment (ADR-0113). Rows mirror the
   Library card anatomy (ADR-0030): body SemiBold `textPrimary` title with
   the time-within-24h/date stamp mono at the title's right, no kind
   prefix (ADR-0023), preview below hugging content, truncated to

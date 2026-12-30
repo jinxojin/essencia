@@ -45,6 +45,7 @@ import androidx.core.content.ContextCompat
 import dev.essencia.mobile.capture.MeetingRecorderController
 import dev.essencia.mobile.capture.MeetingRecorderService
 import dev.essencia.mobile.capture.MeetingRecorderSheet
+import dev.essencia.mobile.capture.SherpaOnnxSpeakerDiarizer
 import dev.essencia.mobile.capture.StreamingWavWriter
 import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AdwHeaderBar
@@ -204,6 +205,10 @@ internal fun EssenciaScaffoldScreen(
         mutableStateOf(AppIconManager.currentAppIcon(context))
     }
     var inspectorId by remember { mutableStateOf<String?>(null) }
+    // ADR-0113: a pending Ask-citation tape seek — set when a source pill
+    // tap opens the inspector, consumed once by the sheet's first audio
+    // load so a later open never re-seeks.
+    var pendingInspectorSeekMs by remember { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(Unit) {
         session.openWorkspace()
@@ -305,6 +310,7 @@ internal fun EssenciaScaffoldScreen(
             showPairing = false
             showTrash = false
             showOnboarding = false
+            pendingInspectorSeekMs = null
             inspectorId = null
             showMeetingSheet = true
         },
@@ -427,16 +433,19 @@ internal fun EssenciaScaffoldScreen(
     }
 
     val askHandle by rememberUpdatedState(handle)
-    val askVaultController = remember(scope) {
+    val askBackend = remember(context, processor) {
+        CoreAskVaultBackend(
+            context = context,
+            getHandle = { askHandle },
+            processor = processor,
+            indexer = { askIndexerHolder.indexer },
+            getTrashedCaptureIds = { session.trashedCaptureIds },
+        )
+    }
+    val askVaultController = remember(scope, askBackend) {
         AskVaultController(
             scope = scope,
-            backend = CoreAskVaultBackend(
-                context = context,
-                getHandle = { askHandle },
-                processor = processor,
-                indexer = { askIndexerHolder.indexer },
-                getTrashedCaptureIds = { session.trashedCaptureIds },
-            ),
+            backend = askBackend,
             // FFI-backed temporal detector: the Rust word-boundary
             // mirror (pure on every build), not the Kotlin fallback.
             temporalHint = { question -> hasTemporalHint(question) },
@@ -968,6 +977,7 @@ internal fun EssenciaScaffoldScreen(
                             // May name a capture beyond the loaded
                             // Library pages; the inspector resolves it
                             // by id below (ADR-0076).
+                            pendingInspectorSeekMs = null
                             inspectorId = captureId
                         },
                         // Standalone task management (2026-12-23
@@ -995,7 +1005,10 @@ internal fun EssenciaScaffoldScreen(
                     LibraryScreen(
                         notes = notes,
                         processor = processor,
-                        onOpenNote = { inspectorId = it.id },
+                        onOpenNote = {
+                            pendingInspectorSeekMs = null
+                            inspectorId = it.id
+                        },
                         collections = session.collections,
                         smartMembers = session.smartCollectionMembers,
                         collectionCounts = session.collectionCounts,
@@ -1052,12 +1065,15 @@ internal fun EssenciaScaffoldScreen(
                             onExampleQuestion = { question ->
                                 askVaultController.ask(question)
                             },
-                            onOpenSourceCapture = { capture ->
+                            onOpenSourceCapture = { capture, seekMs ->
+                                pendingInspectorSeekMs = seekMs
                                 inspectorId = capture.id
                             },
                             onOpenSourceTask = { task ->
                                 // Tasks have no inspector of their own:
-                                // open the capture the task came from.
+                                // open the capture the task came from
+                                // (no tape seek rides a task citation).
+                                pendingInspectorSeekMs = null
                                 task.captureId?.let { inspectorId = it }
                             },
                             onOpenLocalModels = {
@@ -1075,7 +1091,10 @@ internal fun EssenciaScaffoldScreen(
                     } else {
                         SearchScreen(
                             notes = notes,
-                            onOpenNote = { inspectorId = it.id },
+                            onOpenNote = {
+                                pendingInspectorSeekMs = null
+                                inspectorId = it.id
+                            },
                             query = searchQuery,
                             // Hybrid search (ADR-0109 phase 3): semantic RRF
                             // fusion when the embedding model is installed
@@ -1096,7 +1115,10 @@ internal fun EssenciaScaffoldScreen(
                             onToggleTask = { task, beatMs ->
                                 session.toggleTask(task, processor, beatDelayMs = beatMs)
                             },
-                            onOpenCaptureId = { inspectorId = it },
+                            onOpenCaptureId = {
+                                pendingInspectorSeekMs = null
+                                inspectorId = it
+                            },
                         )
                     }
                 }
@@ -1183,6 +1205,9 @@ internal fun EssenciaScaffoldScreen(
         // effects are the composition hooks.
         LaunchedEffect(inspectorId, notes, handle, inspectorState) {
             inspectorState.resolveNote(inspectorId, notes, handle)
+            if (inspectorState.fetchedNote?.takeIf { it.id == inspectorId } == null) {
+                pendingInspectorSeekMs = null
+            }
         }
         LaunchedEffect(inspectorId, handle, inspectorState) {
             inspectorState.loadInspectorContext(inspectorId, handle)
@@ -1234,6 +1259,7 @@ internal fun EssenciaScaffoldScreen(
                     // path the Trash screen uses.
                     val trashedNote = inspectorNote
                     processor.trashNote(trashedNote)
+                    pendingInspectorSeekMs = null
                     inspectorId = null
                     AppToasts.notify(
                         context = context,
@@ -1253,6 +1279,7 @@ internal fun EssenciaScaffoldScreen(
                 },
                 onRestore = {
                     processor.restoreNote(inspectorNote)
+                    pendingInspectorSeekMs = null
                     inspectorId = null
                     AppToasts.notify(
                         context = context,
@@ -1262,9 +1289,13 @@ internal fun EssenciaScaffoldScreen(
                 },
                 onDeleteForever = {
                     processor.deleteCaptureForever(inspectorNote)
+                    pendingInspectorSeekMs = null
                     inspectorId = null
                 },
-                onClose = { inspectorId = null },
+                onClose = {
+                    pendingInspectorSeekMs = null
+                    inspectorId = null
+                },
                 shareMarkdown = {
                     handle?.let { current ->
                         runCatching {
@@ -1272,6 +1303,24 @@ internal fun EssenciaScaffoldScreen(
                         }.getOrNull()
                     }
                 },
+                // Tape speaker chips (ADR-0112 Slice 3): the inspector
+                // owns rename/remember/merge over the same handle and the
+                // shared sherpa extractor for "Remember this voice".
+                tapeSpeakerCore = handle,
+                tapeSpeakerDiarizer = remember { SherpaOnnxSpeakerDiarizer() },
+                tapeEmbeddingModelFile = File(
+                    context.filesDir,
+                    "models/" + ModelCatalog.DIARIZATION_EMBEDDING_MODEL.fileName,
+                ),
+                onTapeTranscriptUpdated = { updated ->
+                    inspectorState.onTranscriptUpdated(inspectorNote.id, updated)
+                },
+                // ADR-0113: an Ask-citation tap seeks the player once on
+                // audio load; the sheet hands the offset back so reopening
+                // from Library/Search never re-seeks.
+                initialSeekMs = pendingInspectorSeekMs,
+                onInitialSeekConsumed = { pendingInspectorSeekMs = null },
+                tapeAskBackend = askBackend,
                 collections = session.collections,
                 onToggleCollection = { collection, member ->
                     val ids = inspectorNote.collectionIds.toMutableList()
@@ -1322,11 +1371,15 @@ internal fun EssenciaScaffoldScreen(
                         inspectorState.reloadInspectorContext(inspectorNote.id)
                     }
                 },
-                onOpenCapture = { inspectorId = it },
+                onOpenCapture = {
+                    pendingInspectorSeekMs = null
+                    inspectorId = it
+                },
                 onSaveEdit = { title, body ->
                     inspectorState.saveEdit(inspectorNote, title, body, handle)
                 },
                 onTagClick = { tag ->
+                    pendingInspectorSeekMs = null
                     inspectorId = null
                     searchQuery = tag
                     destination = EssenciaDestination.Search
@@ -1356,6 +1409,7 @@ internal fun EssenciaScaffoldScreen(
                 onDismiss = { showMeetingSheet = false },
                 onSaved = { savedId ->
                     showMeetingSheet = false
+                    pendingInspectorSeekMs = null
                     inspectorId = savedId
                 },
             )
@@ -1445,7 +1499,10 @@ internal fun EssenciaScaffoldScreen(
                         handle = handle,
                         processor = processor,
                         draft = draft,
-                        onSaved = { savedId -> inspectorId = savedId },
+                        onSaved = { savedId ->
+                            pendingInspectorSeekMs = null
+                            inspectorId = savedId
+                        },
                     )
                 }
                 orphanDrafts = emptyList()

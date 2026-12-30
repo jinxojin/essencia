@@ -265,6 +265,10 @@ pub struct CapturePipelineInput {
     /// transcript and the speech backend is never called for it;
     /// `None`/blank keeps the normal audio path.
     pub existing_transcript: Option<String>,
+    /// Optional `Default tape type` override from `Settings > Tape`
+    /// (ADR-0112). When `Some(kind)`, skips `TAPE_CLASSIFY_PROMPT` and
+    /// routes straight into that kind's Map/Reduce prompts.
+    pub tape_kind_override: Option<TapeKind>,
 }
 
 /// Live progress of one pipeline run, polled by the shell while a long
@@ -806,12 +810,16 @@ fn run_meeting_map_reduce(
         return None;
     }
 
-    // Classify before Map (Tape Mode slice 1): the kind picks the Map/
-    // Reduce prompt variant and the summary heading. Marker-agnostic
-    // input; fail-open to General on any error.
-    observer.on_progress("classify", 0, 1);
-    let (kind, classify_failed_open) = run_tape_classify(backend, &transcript);
-    observer.on_progress("classify", 1, 1);
+    // Classify before Map unless Settings > Tape pins a fixed tape type
+    // (ADR-0112). Marker-agnostic input; fail-open to General on any error.
+    let (kind, classify_failed_open) = if let Some(forced) = input.tape_kind_override {
+        (forced, false)
+    } else {
+        observer.on_progress("classify", 0, 1);
+        let result = run_tape_classify(backend, &transcript);
+        observer.on_progress("classify", 1, 1);
+        result
+    };
 
     // Record classify telemetry metadata (secret-free).
     if let Ok(mut slot) = LAST_PIPELINE_RUN.lock()

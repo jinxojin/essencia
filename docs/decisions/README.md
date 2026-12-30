@@ -37,6 +37,13 @@ Reading guidance:
   transcription and Map-Reduce notes (pipeline + additive C ABI +
   streaming save); the §8 fast-entry and §9 Tape Mode addenda record the
   mobile slices 1–7 follow-ups.
+- `0112` — Tape Speaker Diarization, Local Voice ID, and Settings > Tape
+  (shared `0010_tape_speakers.sql`, pure `essencia_core::diarization`,
+  `TapeKindPreference`, and live `Settings > Tape`; Slice 1 zero new deps).
+- `0113` — Tape-Aware Ask Vault & Ask This Tape (pure
+  `essencia_core::tape_ask` excerpt selection + tape prompt + `[MM:SS]`
+  citation parser, additive UniFFI, and the Mobile Ask Vault seek
+  citations; Slice 1 = Steps 0–4 + 6, Step 5 open).
 
 | ADR | Title | Status |
 | --- | --- | --- |
@@ -151,3 +158,5 @@ Reading guidance:
 | [0109](0109-hybrid-semantic-search-and-ask-vault.md) | Local-only hybrid semantic search (`0009_local_search_index.sql`, expanded FTS5 + `capture_embeddings`, optional GGUF embedder via `llama.cpp`, RRF) & Search-tab grounded Ask Vault | accepted (2026-12-22) |
 | [0110](0110-vault-key-recovery-and-rotation.md) | Vault-key recovery envelope (ESSAKEY1) + rotation UX — Argon2id KDF (`argon2` 0.6, the one crate this adds), XChaCha20-Poly1305 sealing, hard invariants, Step 2b plan | accepted (2026-12-28); core codec + FFI shipped (Step 2b-1), Settings → Sync UI and the desktop shared-vector run open |
 | [0111](0111-meeting-mode-phase-1.md) | Meeting/Tape Mode Phase 1 Slice A — streaming chunked WAV reader, Map-Reduce pipeline, additive chunked whisper C ABI (cancel/progress callbacks), streaming blob ingest + `save_meeting_note`; §8 mobile fast entries, §9 Tape Mode (canonical `tape` tag + `meeting` read-compat, marker-agnostic `TapeKind` classifier, four Map/Reduce variants on one `key_points` schema, pure-timestamp marker emphasis, retained Android IDs); zero new deps, zero migrations, zero wire changes | accepted (2026-12-28); slices 1 and 3 shipped on mobile, desktop mirror (Slice C) open |
+| [0112](0112-tape-speaker-diarization-voice-id.md) | Tape Speaker Diarization, Local Voice ID, and Settings > Tape — shared `0010_tape_speakers.sql`, pure `essencia_core::diarization`, CRUD stores + UniFFI, `TapeKindPreference`, live `Settings > Tape` (`Default tape type` + `Saved voices`); `sherpa-onnx` + WeSpeaker ResNet34-LM selected for Slice 2 (`CAM++` rejected); zero new deps, zero wire changes | accepted (2026-12-30); Slice 1 implemented |
+| [0113](0113-tape-aware-ask-vault-and-ask-this-tape.md) | Tape-Aware Ask Vault & Ask This Tape — pure `essencia_core::tape_ask` (excerpt scoring/selection, `TAPE_ASK_SYSTEM_PROMPT`, `[MM:SS]` citation parser), additive UniFFI (`selectTapeExcerptForAsk`/`buildTapeAskPrompt`/`extractCitedTimestampsMs`), and the Mobile Ask Vault upgrade (targeted tape excerpts + `[n] Title · MM:SS` seek citations); Prompt v3.3, Guards A–C, and migrations untouched | accepted (2026-12-30); Slice 1 (Steps 0–4 + 6) implemented, Step 5 + desktop mirror open |

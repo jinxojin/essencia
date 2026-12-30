@@ -29,7 +29,8 @@ pub use records::{
     ProcessOutcomeFfi, SyncOutcomeFfi, SyncStatusFfi,
 };
 pub use transport::{
-    TransportHandle, endpoint_id_from_secret, generate_endpoint_secret, new_transport_handle,
+    TransportHandle, endpoint_id_from_secret, format_plain_timed_transcript,
+    generate_endpoint_secret, new_transport_handle,
 };
 
 /// Bridges an internal failure onto the shared `CoreError` surface:

@@ -180,6 +180,54 @@ pub unsafe extern "C" fn essencia_whisper_transcribe_chunked(
     }
 }
 
+/// Additive Tape Mode diarization entry (ADR-0112 Slice 2): runs chunked
+/// whisper transcription with segment timestamps and returns a JSON array
+/// (`[{"start_ms":...,"end_ms":...,"text":"..."}]`) owned by the caller
+/// (freed with `essencia_whisper_free_string`), or null on failure/cancel.
+///
+/// # Safety
+/// Same contract as `essencia_whisper_transcribe_chunked`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn essencia_whisper_transcribe_chunked_timed(
+    model_path: *const c_char,
+    wav_path: *const c_char,
+    threads: u32,
+    initial_prompt: *const c_char,
+    cancel_cb: CancelFn,
+    progress_cb: ProgressFn,
+    user_data: *mut std::ffi::c_void,
+) -> *mut c_char {
+    let run = AssertUnwindSafe(|| {
+        let model = c_str_to_string(model_path)?;
+        let wav = c_str_to_string(wav_path)?;
+        if model.is_empty() || wav.is_empty() {
+            return None;
+        }
+        let segments = essencia_inference::native_whisper::transcribe_wav_chunked_timed(
+            &model,
+            &wav,
+            threads,
+            c_str_to_string(initial_prompt).as_deref(),
+            &|| match cancel_cb {
+                Some(cb) => unsafe { cb(user_data) },
+                None => false,
+            },
+            Some(&mut |completed: u64, total: u64| {
+                if let Some(cb) = progress_cb {
+                    unsafe { cb(user_data, completed, total) };
+                }
+            }),
+        )
+        .ok()?;
+        let json = serde_json::to_string(&segments).ok()?;
+        CString::new(json).ok()
+    });
+    match catch_unwind(run) {
+        Ok(Some(json)) => json.into_raw(),
+        _ => std::ptr::null_mut(),
+    }
+}
+
 /// Pre-warms the resident whisper model (ADR-0011). Returns 1 on
 /// success, 0 on any failure. Additive symbol: bridges that only know
 /// version 1 keep working (they simply never call it).
@@ -274,6 +322,30 @@ mod tests {
         assert!(result.is_null());
         let result = unsafe {
             essencia_whisper_transcribe_chunked(
+                empty.as_ptr(),
+                empty.as_ptr(),
+                4,
+                empty.as_ptr(),
+                None,
+                None,
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(result.is_null(), "empty paths must fail cleanly");
+        let result = unsafe {
+            essencia_whisper_transcribe_chunked_timed(
+                std::ptr::null(),
+                std::ptr::null(),
+                4,
+                std::ptr::null(),
+                None,
+                None,
+                std::ptr::null_mut(),
+            )
+        };
+        assert!(result.is_null());
+        let result = unsafe {
+            essencia_whisper_transcribe_chunked_timed(
                 empty.as_ptr(),
                 empty.as_ptr(),
                 4,

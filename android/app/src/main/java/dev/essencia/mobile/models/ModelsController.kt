@@ -139,6 +139,8 @@ internal fun engineDetailsStatusLabel(context: Context): String {
     val tuningCustomised = config != EngineConfig(
         engine = config.engine,
         activeLiteRtPresetId = config.activeLiteRtPresetId,
+        tapeKindDefault = config.tapeKindDefault,
+        tapeDiarizationEnabled = config.tapeDiarizationEnabled,
     )
     return if (tuningCustomised) "Customised" else "Advanced"
 }
@@ -193,6 +195,12 @@ data class ModelsUiState(
     val embeddingProgress: Float = 0f,
     val embeddingIndexedCount: Long? = null,
     val embeddingTotalCount: Long? = null,
+    /** Standalone opt-in speaker diarization models (ADR-0112). */
+    val diarizationInstalled: Boolean = false,
+    val diarizationDownloading: Boolean = false,
+    val diarizationProgress: Float = 0f,
+    val diarizationError: String? = null,
+    val tapeDiarizationEnabled: Boolean = false,
     /** Open two-part GGUF companion prompt (2026-12-23): the page
      *  renders it as the pairing sheet; null when none is open. */
     val pendingGgufPairPrompt: PendingGgufPairPrompt? = null,
@@ -220,18 +228,20 @@ data class ModelsUiState(
         get() = when {
             litertDownloading -> litertProgress
             embeddingDownloading -> embeddingProgress
+            diarizationDownloading -> diarizationProgress
             downloadingId != null -> downloadProgress
             else -> null
         }
 
     /** Display name of whatever [activeDownloadProgress] tracks (the
-     *  LiteRT bundle label, the embedding model's display name, then
-     *  the catalog display name with the raw id fallback); null when
-     *  nothing downloads. */
+     *  LiteRT bundle label, the embedding model's display name, speaker
+     *  models, then the catalog display name with the raw id fallback);
+     *  null when nothing downloads. */
     val activeDownloadLabel: String?
         get() = when {
             litertDownloading -> LiteRtPreset.LABEL
             embeddingDownloading -> ModelCatalog.EMBEDDING_MODEL.displayName
+            diarizationDownloading -> "Speaker models"
             downloadingId != null ->
                 ModelCatalog.modelById(downloadingId)?.displayName ?: downloadingId
             else -> null
@@ -304,6 +314,7 @@ class ModelsController(
             },
             activeEmbeddingRef = registry.activeEmbeddingRef
                 ?: ModelCatalog.EMBEDDING_MODEL.id,
+            tapeDiarizationEnabled = EngineConfigStore.loadTapeDiarizationEnabled(appContext),
         ),
     )
     val state: StateFlow<ModelsUiState> = _state.asStateFlow()
@@ -388,6 +399,21 @@ class ModelsController(
             val endpoint = withContext(ioDispatcher) {
                 CustomEndpointStore.load(appContext) to CustomEndpointStore.hasApiKey(appContext)
             }
+            val diarization = withContext(ioDispatcher) {
+                val installed = ModelCatalog.DIARIZATION_MODELS.all {
+                    ModelsDiskProbe.isInstalled(it, modelsDir)
+                }
+                val persistedEnabled = EngineConfigStore.loadTapeDiarizationEnabled(appContext)
+                // Honesty rule (ADR-0112): missing models always turn
+                // Identify speakers OFF.
+                val effectiveEnabled = if (!installed && persistedEnabled) {
+                    EngineConfigStore.saveTapeDiarizationEnabled(appContext, false)
+                    false
+                } else {
+                    persistedEnabled
+                }
+                installed to effectiveEnabled
+            }
             val activeKey = currentTextModelKey()
             val textReady = if (activeKey == "endpoint") {
                 endpoint.first.isConfigured
@@ -410,6 +436,8 @@ class ModelsController(
                     embeddingInstalled = embedding.first.third,
                     embeddingIndexedCount = embedding.second?.indexedCount,
                     embeddingTotalCount = embedding.second?.totalActiveCount,
+                    diarizationInstalled = diarization.first,
+                    tapeDiarizationEnabled = diarization.second,
                     activeSpeechRef = litert.third,
                     activeSpeechModelName = litert.third?.let {
                         slotDisplayName(it, registry.customs())
@@ -1064,6 +1092,145 @@ class ModelsController(
                 it.copy(embeddingIndexedCount = null, embeddingTotalCount = null)
             }
             setMessage("Deleted ${model.displayName}.")
+            refreshInstalledModels()
+        }
+    }
+
+    /** Toggle `Identify speakers` (ADR-0112): enabling without installed
+     *  models downloads the verified ~32 MB pack and enables ON only after
+     *  SHA-256 verification succeeds. */
+    fun setTapeDiarizationEnabled(enabled: Boolean) {
+        if (enabled && !_state.value.diarizationInstalled) {
+            downloadDiarizationModels(enableOnSuccess = true)
+            return
+        }
+        scope.launch {
+            withContext(ioDispatcher) {
+                EngineConfigStore.saveTapeDiarizationEnabled(appContext, enabled)
+            }
+            _state.update {
+                it.copy(
+                    tapeDiarizationEnabled = enabled,
+                    diarizationError = null,
+                )
+            }
+        }
+    }
+
+    /** Download the standalone ~32 MB speaker model pack sequentially
+     *  with combined byte progress and shared cancel support (ADR-0112). */
+    fun downloadDiarizationModels(enableOnSuccess: Boolean = false) {
+        if (_state.value.diarizationDownloading || _state.value.embeddingDownloading ||
+            _state.value.downloadingId != null || _state.value.litertDownloading
+        ) {
+            return
+        }
+        val models = ModelCatalog.DIARIZATION_MODELS
+        val totalPackBytes = ModelCatalog.DIARIZATION_TOTAL_BYTES.coerceAtLeast(1L)
+        cancelFlag.set(false)
+        _state.update {
+            it.copy(
+                diarizationDownloading = true,
+                diarizationProgress = 0f,
+                diarizationError = null,
+            )
+        }
+        scope.launch {
+            try {
+                val needed = withContext(ioDispatcher) {
+                    models.sumOf { model ->
+                        if (ModelsDiskProbe.isInstalled(model, modelsDir)) {
+                            0L
+                        } else {
+                            (
+                                model.sizeBytes -
+                                    File(modelsDir, model.fileName + ".part").length()
+                                ).coerceAtLeast(0L)
+                        }
+                    }
+                }
+                val usable = withContext(ioDispatcher) {
+                    ModelsDiskProbe.availableStorageBytes(modelsDir)
+                }
+                if (usable < needed + 50_000_000L) {
+                    _state.update {
+                        it.copy(
+                            diarizationError =
+                                "Not enough free space for speaker models. " +
+                                    "Free at least 85 MB, then tap Download.",
+                        )
+                    }
+                    return@launch
+                }
+                withContext(ioDispatcher) {
+                    var completedBytes = 0L
+                    for (model in models) {
+                        val dest = File(modelsDir, model.fileName)
+                        if (ModelsDiskProbe.isInstalled(model, modelsDir)) {
+                            completedBytes += model.sizeBytes
+                            val fraction =
+                                (completedBytes.toFloat() / totalPackBytes.toFloat())
+                                    .coerceIn(0f, 1f)
+                            _state.update { it.copy(diarizationProgress = fraction) }
+                            continue
+                        }
+                        val baseBytes = completedBytes
+                        ModelDownloader.download(
+                            url = model.downloadUrl,
+                            dest = dest,
+                            expectedSha256 = model.sha256,
+                            expectedSizeBytes = model.sizeBytes,
+                            isCancelled = { cancelFlag.get() },
+                            onProgress = { downloadedBytes, _ ->
+                                val fraction =
+                                    ((baseBytes + downloadedBytes).toFloat() /
+                                        totalPackBytes.toFloat()).coerceIn(0f, 1f)
+                                _state.update { it.copy(diarizationProgress = fraction) }
+                            },
+                        )
+                        completedBytes += model.sizeBytes
+                    }
+                }
+                if (enableOnSuccess) {
+                    withContext(ioDispatcher) {
+                        EngineConfigStore.saveTapeDiarizationEnabled(appContext, true)
+                    }
+                    _state.update { it.copy(tapeDiarizationEnabled = true) }
+                }
+                setMessage("Installed speaker models.")
+            } catch (e: CancellationException) {
+                setMessage("Download cancelled.")
+            } catch (e: Exception) {
+                val reason = e.message ?: "network error"
+                _state.update {
+                    it.copy(
+                        diarizationError =
+                            "Speaker model download failed ($reason). Check your network, then tap Download.",
+                    )
+                }
+            } finally {
+                _state.update { it.copy(diarizationDownloading = false) }
+                refreshInstalledModels()
+            }
+        }
+    }
+
+    /** Delete both speaker diarization ONNX files and flip
+     *  `Identify speakers` OFF (Honesty Rule, ADR-0112). */
+    fun deleteDiarizationModels() {
+        scope.launch {
+            withContext(ioDispatcher) {
+                registry.deleteDiarizationModels()
+                EngineConfigStore.saveTapeDiarizationEnabled(appContext, false)
+            }
+            _state.update {
+                it.copy(
+                    diarizationInstalled = false,
+                    tapeDiarizationEnabled = false,
+                    diarizationError = null,
+                )
+            }
+            setMessage("Deleted speaker models.")
             refreshInstalledModels()
         }
     }

@@ -209,6 +209,31 @@ internal fun ManageModelFilesGroup(
                     )
                 }
             }
+            if (state.diarizationInstalled) {
+                fileDivider()
+                AdwRowContainer {
+                    ManagedModelFileRow(
+                        name = "Speaker models",
+                        meta = "Pyannote 3.0 + WeSpeaker · " +
+                            "${formatModelSize(ModelCatalog.DIARIZATION_TOTAL_BYTES)} · " +
+                            "MIT / Apache-2.0",
+                        deleteDescription = "Delete speaker models",
+                        onRemove = {
+                            onRequestDelete(
+                                PendingModelDelete(
+                                    title = "Delete speaker models?",
+                                    detail = "Delete speaker models " +
+                                        "(${formatModelSize(ModelCatalog.DIARIZATION_TOTAL_BYTES)}) " +
+                                        "from this device? Identify speakers turns off " +
+                                        "until you download them again.",
+                                    confirmLabel = "Delete",
+                                    onConfirm = { controller.deleteDiarizationModels() },
+                                ),
+                            )
+                        },
+                    )
+                }
+            }
             state.customs.forEach { custom ->
                 fileDivider()
                 AdwRowContainer {

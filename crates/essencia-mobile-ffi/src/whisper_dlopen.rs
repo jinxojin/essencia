@@ -35,6 +35,9 @@ struct WhisperFacade {
     // facades, in which case long recordings fall back to the whole-file
     // legacy entry (no windowed cancel/progress).
     transcribe_chunked: Option<WhisperTranscribeChunkedFn>,
+    // Optional (additive ADR-0112 Slice 2 symbol): absent in older facades,
+    // in which case diarization fails open to untimed transcription.
+    transcribe_chunked_timed: Option<WhisperTranscribeChunkedFn>,
     free: WhisperFreeFn,
     // Optional (additive ADR-0011 symbols): absent in older facades.
     warm: Option<WhisperWarmFn>,
@@ -83,12 +86,15 @@ fn whisper_facade() -> Result<&'static WhisperFacade, essencia_inference::Infere
             });
         let transcribe_chunked = symbol(c"essencia_whisper_transcribe_chunked")
             .map(|ptr| std::mem::transmute::<*mut libc::c_void, WhisperTranscribeChunkedFn>(ptr));
+        let transcribe_chunked_timed = symbol(c"essencia_whisper_transcribe_chunked_timed")
+            .map(|ptr| std::mem::transmute::<*mut libc::c_void, WhisperTranscribeChunkedFn>(ptr));
         Some(WhisperFacade {
             transcribe: std::mem::transmute::<*mut libc::c_void, WhisperTranscribeFn>(
                 transcribe_ptr,
             ),
             transcribe_with_prompt,
             transcribe_chunked,
+            transcribe_chunked_timed,
             free: std::mem::transmute::<*mut libc::c_void, WhisperFreeFn>(free_ptr),
             warm,
             unload,
@@ -302,6 +308,72 @@ pub(crate) fn whisper_facade_transcribe_chunked(
         ));
     }
     Ok(text)
+}
+
+/// Additive timed chunked transcription via the facade (ADR-0112 Slice 2).
+/// Returns `Err(Unavailable)` when an older `.so` lacks the symbol so callers
+/// fail open cleanly to standard untimed transcription.
+pub(crate) fn whisper_facade_transcribe_chunked_timed(
+    model_path: &str,
+    wav_path: &str,
+    threads: u32,
+    initial_prompt: Option<&str>,
+    observer: &mut dyn essencia_inference::PipelineObserver,
+) -> Result<
+    Vec<essencia_core::diarization::TimedTranscriptSegment>,
+    essencia_inference::InferenceError,
+> {
+    use essencia_inference::InferenceError;
+    let facade = whisper_facade()?;
+    let chunked_timed = facade.transcribe_chunked_timed.ok_or_else(|| {
+        InferenceError::Unavailable("timed transcription symbol unavailable".to_owned())
+    })?;
+    let c_model = std::ffi::CString::new(model_path)
+        .map_err(|_| InferenceError::Unavailable("speech model path invalid".to_owned()))?;
+    let c_wav = std::ffi::CString::new(wav_path)
+        .map_err(|_| InferenceError::Io("audio path invalid".to_owned()))?;
+    let c_prompt =
+        match initial_prompt {
+            Some(prompt) => Some(std::ffi::CString::new(prompt).map_err(|_| {
+                InferenceError::Unavailable("speech prompt hint invalid".to_owned())
+            })?),
+            None => None,
+        };
+    let guard = ChunkObserverGuard::new(observer);
+    let raw = unsafe {
+        chunked_timed(
+            c_model.as_ptr(),
+            c_wav.as_ptr(),
+            threads.max(1),
+            c_prompt
+                .as_ref()
+                .map_or(std::ptr::null(), |prompt| prompt.as_ptr()),
+            Some(chunk_cancel_trampoline),
+            Some(chunk_progress_trampoline),
+            std::ptr::null_mut(),
+        )
+    };
+    drop(guard);
+    if raw.is_null() {
+        if observer.is_cancelled() {
+            return Err(InferenceError::Cancelled(
+                "transcription cancelled".to_owned(),
+            ));
+        }
+        return Err(InferenceError::Unavailable(
+            "timed speech transcription failed".to_owned(),
+        ));
+    }
+    let json = unsafe { std::ffi::CStr::from_ptr(raw) }
+        .to_str()
+        .map(ToOwned::to_owned)
+        .unwrap_or_default();
+    unsafe { (facade.free)(raw) };
+    let segments: Vec<essencia_core::diarization::TimedTranscriptSegment> =
+        serde_json::from_str(&json).map_err(|err| {
+            InferenceError::Parse(format!("invalid timed transcript JSON: {err}"))
+        })?;
+    Ok(segments)
 }
 
 /// Best-effort speech-model warm via the facade (ADR-0011): false when

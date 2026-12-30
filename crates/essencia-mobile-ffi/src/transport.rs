@@ -604,6 +604,72 @@ impl TransportHandle {
             self.process_and_apply_inner(request, Box::new(backend), &|| cancel.cancelled())
         })
     }
+
+    /// Additive Tape Mode diarization step (ADR-0112 Slice 2): runs chunked
+    /// whisper transcription with segment timestamps over the whisper facade
+    /// while reporting `"transcribe"` progress and honoring `cancel_processing_engine()`.
+    pub fn transcribe_wav_chunked_timed(
+        &self,
+        capture_id: String,
+        speech_model_path: String,
+        wav_path: String,
+        threads: u32,
+        initial_prompt: Option<String>,
+    ) -> Result<Vec<essencia_core::ffi::TimedSegmentFfi>, CoreError> {
+        if speech_model_path.trim().is_empty() {
+            return Err(failure("no speech model selected"));
+        }
+        guard_engine_call(|| {
+            let _progress_guard = crate::inference::ProcessingProgressGuard;
+            let cancel = EngineCancel::snapshot();
+            let cancelled = || cancel.cancelled();
+            let mut observer = ShellObserver {
+                capture_id,
+                cancelled: &cancelled,
+            };
+            let segments = crate::whisper_dlopen::whisper_facade_transcribe_chunked_timed(
+                &speech_model_path,
+                &wav_path,
+                threads.max(1),
+                initial_prompt.as_deref(),
+                &mut observer,
+            )
+            .map_err(|err| failure(&err.to_string()))?;
+            Ok(segments
+                .into_iter()
+                .map(|s| essencia_core::ffi::TimedSegmentFfi {
+                    start_ms: s.start_ms,
+                    end_ms: s.end_ms,
+                    text: s.text,
+                })
+                .collect())
+        })
+    }
+}
+
+/// Formats already-deduped timed Whisper segments into the standard `[MM:SS]`
+/// transcript (Kotlin fail-open fallback when diarization fails or finds 0 turns).
+#[uniffi::export]
+pub fn format_plain_timed_transcript(segments: Vec<essencia_core::ffi::TimedSegmentFfi>) -> String {
+    format_plain_timed_transcript_with_markers(segments, Vec::new())
+}
+
+/// Formats already-deduped timed Whisper segments into `[MM:SS]` lines,
+/// forcing inline anchors near each user marker timestamp.
+#[uniffi::export]
+pub fn format_plain_timed_transcript_with_markers(
+    segments: Vec<essencia_core::ffi::TimedSegmentFfi>,
+    marker_ms: Vec<u64>,
+) -> String {
+    let mapped: Vec<essencia_core::diarization::TimedTranscriptSegment> = segments
+        .into_iter()
+        .map(|s| essencia_core::diarization::TimedTranscriptSegment {
+            start_ms: s.start_ms,
+            end_ms: s.end_ms,
+            text: s.text,
+        })
+        .collect();
+    essencia_inference::meeting::format_plain_timed_segments_with_markers(&mapped, &marker_ms)
 }
 
 /// Whisper STT thread count for the driver bridge: full prefill cores
@@ -667,6 +733,7 @@ impl TransportHandle {
             capture_id,
             blob_dir,
             engine_config,
+            precomputed_transcript,
             ..
         } = request;
         use essencia_core::domain::{CaptureKind, SyncStamp, Task};
@@ -716,11 +783,15 @@ impl TransportHandle {
             enable_reasoning: engine_config.enable_reasoning,
             is_meeting,
             context_window_tokens: engine_config.n_ctx,
-            // Transcript-fed runs (debug harness tape bench): a
-            // transcript already stored on the capture rides straight
-            // into the pipeline and skips the speech backend. Fresh
-            // captures carry `None` and transcribe normally.
-            existing_transcript: capture.transcript.clone(),
+            // Transcript-fed runs (debug harness tape bench or Slice 2
+            // speaker diarization): a precomputed or stored transcript rides
+            // straight into the pipeline and skips the speech backend.
+            existing_transcript: precomputed_transcript
+                .filter(|t| !t.trim().is_empty())
+                .or_else(|| capture.transcript.clone()),
+            tape_kind_override: essencia_inference::parse_tape_kind_preference(
+                &engine_config.tape_kind_default,
+            ),
         };
         let _progress_guard = crate::inference::ProcessingProgressGuard;
         let mut observer = ShellObserver {

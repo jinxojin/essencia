@@ -26,6 +26,7 @@
 pub mod backup;
 pub mod crypto;
 pub mod derive;
+pub mod diarization;
 pub mod domain;
 #[cfg(feature = "store")]
 pub mod engine;
@@ -39,7 +40,11 @@ pub mod search_hybrid;
 pub mod store;
 #[cfg(feature = "store")]
 pub mod store_embeddings;
+#[cfg(feature = "store")]
+pub mod store_speakers;
 pub mod sync;
+pub mod tape_ask;
+pub mod tape_markers;
 pub mod vault_envelope;
 #[cfg(feature = "store")]
 pub mod workspace;

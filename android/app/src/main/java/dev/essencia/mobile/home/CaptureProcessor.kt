@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -64,9 +65,12 @@ import uniffi.essencia_mobile.ProcessCaptureRequestFfi
 import uniffi.essencia_mobile.TransportHandle
 import uniffi.essencia_mobile.cancelProcessingEngine
 import uniffi.essencia_mobile.currentProcessingProgress
+import uniffi.essencia_mobile.formatPlainTimedTranscriptWithMarkers
 import uniffi.essencia_mobile.lastDebugRunTelemetry
 import uniffi.essencia_mobile.setPrefixCacheDir
 import uniffi.essencia_mobile.unloadEmbeddingEngine
+import dev.essencia.mobile.capture.SherpaOnnxSpeakerDiarizer
+import dev.essencia.mobile.capture.TapeSpeakerDiarizer
 import java.util.concurrent.atomic.AtomicReference
 
 /** Recording timer label, e.g. "1:05" (minutes not wrapped). */
@@ -124,6 +128,7 @@ class CaptureProcessor(
     private val getNotes: () -> List<CaptureFfi>,
     private val setNotes: (List<CaptureFfi>) -> Unit,
     private val onTrashed: () -> Unit = {},
+    private val speakerDiarizer: TapeSpeakerDiarizer = SherpaOnnxSpeakerDiarizer(),
 ) {
     var processingNoteId by mutableStateOf<String?>(null)
     var notice by mutableStateOf<String?>(null)
@@ -138,6 +143,9 @@ class CaptureProcessor(
     val processingStage: StateFlow<ProcessingStage?> = _processingStage.asStateFlow()
 
     private val progressPollJob = AtomicReference<Job?>(null)
+    // Kotlin-owned stage override (e.g. "diarize" while sherpa-onnx runs)
+    // so the 250 ms native progress poller never clears it to null.
+    private val kotlinStageOverride = AtomicReference<ProcessingStage?>(null)
 
     private fun startProgressPolling() {
         // A re-process replaces the previous loop: its identity check on
@@ -147,9 +155,14 @@ class CaptureProcessor(
         val job = scope.launch {
             while (processingNoteId != null) {
                 val id = processingNoteId
-                val progress = runCatching { currentProcessingProgress() }.getOrNull()
+                val override = kotlinStageOverride.get()?.takeIf { it.captureId == id }
+                val progress = if (override == null) {
+                    runCatching { currentProcessingProgress() }.getOrNull()
+                } else {
+                    null
+                }
                 _processingStage.value =
-                    if (progress != null && progress.captureId == id) {
+                    override ?: if (progress != null && progress.captureId == id) {
                         ProcessingStage(
                             captureId = progress.captureId,
                             stage = progress.stage,
@@ -732,6 +745,112 @@ class CaptureProcessor(
                     // drop the resident embedding engine before native
                     // inference loads its model (no-op in pure builds).
                     unloadEmbeddingEngine()
+                    // Optional Tape speaker diarization (ADR-0112 Slice 2):
+                    // fail-open to standard timestamped Whisper whenever
+                    // models are absent, toggle is off, or sherpa-onnx returns
+                    // an error / 0 turns.
+                    val isTape = note.tags.any {
+                        it.equals("tape", ignoreCase = true) ||
+                            it.equals("meeting", ignoreCase = true)
+                    }
+                    val audioFilePath = note.audioPath?.takeIf { File(it).isFile }
+                        ?: note.audioAsset?.let { hash ->
+                            File(blobDir, hash).takeIf { it.isFile }?.absolutePath
+                        }
+                    val registry = ModelRegistry(context)
+                    var precomputedTranscript: String? = null
+                    if (isTape && audioFilePath != null &&
+                        note.transcript.isNullOrBlank() &&
+                        selection.engineConfig.tapeDiarizationEnabled &&
+                        registry.diarizationModelsInstalled() &&
+                        selection.speechModelPath.isNotEmpty()
+                    ) {
+                        val sttThreads = selection.textThreadsBatch
+                            .coerceAtLeast(selection.textThreads)
+                            .coerceAtLeast(1)
+                            .toUInt()
+                        val timedResult = runCatching {
+                            currentTransport.transcribeWavChunkedTimed(
+                                captureId = note.id,
+                                speechModelPath = selection.speechModelPath,
+                                wavPath = audioFilePath,
+                                threads = sttThreads,
+                                initialPrompt = null,
+                            )
+                        }
+                        if (entry.cancelled.get()) {
+                            throw CancellationException("capture processing cancelled")
+                        }
+                        val timedSegments = timedResult.getOrNull()
+                        if (timedResult.isFailure) {
+                            val errClass = timedResult.exceptionOrNull()?.javaClass?.simpleName
+                                ?: "unknown"
+                            Log.w(
+                                "CaptureProcessor",
+                                "timed whisper failed ($errClass); falling back to standard transcribe",
+                            )
+                        } else if (!timedSegments.isNullOrEmpty()) {
+                            val diarizeStage = ProcessingStage(note.id, "diarize", 0, 0)
+                            kotlinStageOverride.set(diarizeStage)
+                            _processingStage.value = diarizeStage
+                            val diarizeResult = try {
+                                runCatching {
+                                    speakerDiarizer.diarize(
+                                        segModelPath =
+                                            registry.diarizationSegmentationFile().absolutePath,
+                                        embModelPath =
+                                            registry.diarizationEmbeddingFile().absolutePath,
+                                        wavPath = audioFilePath,
+                                    )
+                                }
+                            } finally {
+                                kotlinStageOverride.set(null)
+                            }
+                            if (entry.cancelled.get()) {
+                                throw CancellationException("capture processing cancelled")
+                            }
+                            val diarized = diarizeResult.getOrNull()
+                            val currentCore = getHandle()
+                            if (diarized != null && diarized.turns.isNotEmpty() &&
+                                currentCore != null
+                            ) {
+                                val alignedResult = runCatching {
+                                    currentCore.alignAndStoreTapeSpeakers(
+                                        captureId = note.id,
+                                        timedSegments = timedSegments,
+                                        turns = diarized.turns,
+                                        clusters = diarized.clusters,
+                                    )
+                                }
+                                precomputedTranscript = alignedResult.getOrNull()
+                                    ?.takeIf { it.isNotBlank() }
+                                if (precomputedTranscript == null) {
+                                    Log.w(
+                                        "CaptureProcessor",
+                                        "speaker alignment fallback (${alignedResult.exceptionOrNull()?.javaClass?.simpleName ?: "empty"})",
+                                    )
+                                    precomputedTranscript =
+                                        formatPlainTimedTranscriptWithMarkers(
+                                            timedSegments,
+                                            dev.essencia.mobile.capture.parseTimestampMarkers(note.body)
+                                                .map { it.timestampMs.toULong() },
+                                        )
+                                }
+                            } else {
+                                val reason = diarizeResult.exceptionOrNull()?.javaClass?.simpleName
+                                    ?: "turns=0"
+                                Log.w(
+                                    "CaptureProcessor",
+                                    "speaker diarization fallback ($reason)",
+                                )
+                                precomputedTranscript = formatPlainTimedTranscriptWithMarkers(
+                                    timedSegments,
+                                    dev.essencia.mobile.capture.parseTimestampMarkers(note.body)
+                                        .map { it.timestampMs.toULong() },
+                                )
+                            }
+                        }
+                    }
                     val request = ProcessCaptureRequestFfi(
                         captureId = note.id,
                         blobDir = blobDir,
@@ -754,7 +873,10 @@ class CaptureProcessor(
                                 enableReasoning = effectiveReasoning,
                                 autoDiscardScreenshots =
                                     selection.engineConfig.autoDiscardScreenshots,
+                                tapeKindDefault =
+                                    selection.engineConfig.tapeKindDefault.storageKey,
                             ),
+                        precomputedTranscript = precomputedTranscript,
                     )
                     if (useLiteRt) {
                         liteRtAttempted = true

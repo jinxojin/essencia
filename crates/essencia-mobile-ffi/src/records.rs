@@ -65,6 +65,9 @@ pub struct EngineConfigFfi {
     /// one-tap restore. When `false`, the discard decision is
     /// suppressed entirely and the image stays attached.
     pub auto_discard_screenshots: bool,
+    /// `Default tape type` setting from `Settings > Tape` (ADR-0112):
+    /// `"auto"` runs the classifier; fixed kinds skip classification.
+    pub tape_kind_default: String,
 }
 
 impl Default for EngineConfigFfi {
@@ -77,6 +80,7 @@ impl Default for EngineConfigFfi {
             enable_reasoning: false,
             // The feature default is ON (hide, never delete).
             auto_discard_screenshots: true,
+            tape_kind_default: "auto".to_owned(),
         }
     }
 }
@@ -96,6 +100,10 @@ pub struct ProcessCaptureRequestFfi {
     pub speech_model_path: String,
     pub vision_projector_path: String,
     pub engine_config: EngineConfigFfi,
+    /// Optional transcript already computed ahead of processing (e.g.,
+    /// speaker-attributed `[MM:SS] Label: text` from Slice 2 diarization).
+    /// When non-blank, skips Whisper transcription inside the pipeline.
+    pub precomputed_transcript: Option<String>,
 }
 
 /// Outcome of one on-device processing run (ADR-0008).

@@ -75,7 +75,7 @@ read there, never restate from memory).
 
 | Area | Desktop | Mobile | Rule |
 |---|---|---|---|
-| Domain records, schema, migrations | Owner (`0001`–`0009`, allocates numbers) | Byte copies (`0001`–`0009`); desktop adopted `0009_local_search_index.sql` 2026-12-28 (`JOIN captures` FTS5 + `capture_embeddings`) | **Same** `0001`–`0009` (PRINCIPLES §4) |
+| Domain records, schema, migrations | Owner (`0001`–`0010`, allocates numbers) | Byte copies (`0001`–`0010`); desktop adopted `0009_local_search_index.sql` 2026-12-28 (`JOIN captures` FTS5 + `capture_embeddings`) and owns `0010_tape_speakers.sql` (2026-12-30, `speaker_profiles` + `tape_segments`) | **Same** `0001`–`0010` (PRINCIPLES §4) |
 | HLC, dual stamps, tag/link group ownership | ADR-0005 | ADR-0005 | **Same** |
 | Sync protocol, pairing, sealing, tombstones | Peer sync (Phase A/B) | Peer sync | **Same** wire; UI placement differs |
 | Backup format (`backup.json` + Markdown files, core-rendered) | Export (records-only) | Export via SAF + **import merge** (mobile-only, ADR-0075) + optional **`media/<hash>` sidecar** (default on, ADR-0096) | **Same JSON schema**; converged — desktop adopted media sidecar + import-merge in Phase 6b (`8217833`) |
@@ -90,6 +90,7 @@ read there, never restate from memory).
 | Events + Today's Schedule | Removed from For You (2026-12-16 parity rework); underlying `todays_schedule` helper retained for internal tests | **Discarded** (ADR-0070) | **Same** (removed from For You on both platforms) |
 | For You | **6** pinned superscript-count filter pills (`Overdue`, `Today`, `Tomorrow`, `Future`, `No date`, `Past`), Pending hero (`{n} pending tasks` + `{n} overdue` / `Nothing open right now.`), `OVERDUE TASKS` / `TODAY'S TASKS` / `UPCOMING TASKS` / `NO DATE` partitions + single-bucket empty states; no schedule or recent strip | Pending hero + **6** filter pills (`Overdue`, `Today`, `Tomorrow`, `Future`, `No date`, `Past`) + overdue/today/upcoming/no-date partitions; no recent strip (ADR-0017/0070) | **Same** (desktop added `No date` in `e4d7e00`) |
 | Search | Captures **+ tasks** (Spotlight) | Captures **+ tasks** (FTS + loaded-page transcript/tags + core `search_tasks` over active tasks, rendered under `TASKS` above `CAPTURES` using `DueTaskRow`) | **Same** (task hits landed 2026-12-21) |
+| Ask Vault tape grounding (ADR-0113) | Slice 1 plumbing landed (desktop ADR-0012, 2026-12-30): `tape_ask` re-exported through Layer 5, `CaptureMessage::SelectCaptureAt` citation seek (marker-open path, no audio-startup race), `build_tape_ask_prompt` store delegation over real `tape_segments`; UI excerpt upgrade open | Targeted tape excerpts replace the head-truncated transcript context in the Ask prompt; `[n] Title · MM:SS` source pills seek the inspector player on tap (Slice 1, 2026-12-30) | **Mobile-ahead**; desktop Slice 1 plumbing landed, UI excerpt upgrade + Step 5 "Ask This Tape" entry open |
 | Capture entry | Hotkeys, `--trigger` CLI, in-app modal | Essential Key/volume/assistant/share/QS; **no in-app capture** (ADR-0017) | **Different form** (platform) |
 | Hold-to-talk | Hold = voice (hotkey) | Hold-to-submit latch (ADR-0065) | Same job, mobile form |
 | Local AI delivery | Managed localhost servers, auto-installed binaries, External mode, GPU/CPU target, hardware probe + presets (`Lite` Qwen 3.5 0.8B Q6_K, `Standard`/`Balanced` Qwen 3.5 2B Q4_K_M on `llama.cpp` GPU, `Quality` Qwen 3.5 4B Q4_K_M) | Embedded engines, `Lite` (`llama.cpp` CPU, Qwen 3.5 0.8B Q6_K) / `Standard` (`LiteRT-LM` GPU + MTP, Gemma 4 E2B), custom imports/presets, CPU engine-check, Engine configuration; **mobile-only** invisible 3-tier `SYSTEM_PROMPT` prefix cache (RAM snapshot → disk `cacheDir/prefix_cache/<key>.bin` → cold prefill; survives process death + RAM-only 120 s idle unload; `prefix_cache_source` telemetry) | **Intentional GPU split** — desktop runs `llama.cpp` GPU effectively; mobile uses `LiteRT-LM` (GPU + MTP) for Standard while keeping `llama.cpp` CPU for Lite |
@@ -100,7 +101,7 @@ read there, never restate from memory).
 | Pairing payload format | ESSA2 compact binary via shared core (v1 decode retained, Phase 6b) | ESSA2 compact binary via shared core; v1 decode retained (ADR-0091) | **Same codec** (core-owned); converged — desktop ships ESSA2 encode + QR |
 | Vault adoption on conflict | Merge / two-step erase offer (ADR-0090, Phase 6b) | Merge (core `rewrap_vault` re-seals phone log to peer vault) or erase-phone choice (ADR-0090) | **Same** (converged 2026-12-16: desktop ships the mirror merge/erase offer) |
 | Vault-key recovery envelope (ESSAKEY1) | Desktop Phase 6c 2026-12-28: `tests/vault_recovery_vectors.rs`, `src/services/peer_sync.rs`, `src/platform/file_picker.rs`, `src/ui/views/settings/peer_sync.rs` | **Core codec shipped 2026-12-28** (Step 2b-1: `essencia_core::vault_envelope` + the three FFI functions) + **Settings/onboarding UI shipped 2026-12-28** (Step 2b-2: `setup/VaultKeyBackup.kt` — Settings > Sync "Vault key backup" group (export passphrase sheet with live entropy meter + SAF `.essencia-key`, restore with ADR-0090 merge/erase choice, rotate with caveat + re-seal + paired-device removal) and the onboarding Step 3 restore entry) | **Converged** (2026-12-28): same format, both repos run the shared golden vector (ADR-0110 §3/§5.6/§6.4); HANDOFF D12 closed |
-| Settings IA | Drill-down tabs (Appearance/Local AI/Hotkeys/Storage/Peer Sync/About — 6 tabs) | Drill-down pages (Appearance/Local Models/Capture/Storage/Sync/Local API/About — 7 pages) | **Different form**; groups mirror jobs |
+| Settings IA | Drill-down tabs (Appearance/Local AI/Hotkeys/Tape/Storage/Peer Sync/About — 7 tabs) | Drill-down pages (Appearance/Local Models/Capture/Tape/Storage/Sync/Local API/About — 8 pages) | **Different form**; groups mirror jobs |
 | App self-update | None (package-manager updates) | Settings → About: manual check of public GitHub releases, checksum-verified PackageInstaller handoff (ADR-0092) | **Mobile-only platform feature**; repo made public 2026-12-14 to serve it; needs CI signing secrets for the production chain |
 | Homescreen widgets | — | 2×2 next-task (live vault read; flush 17sp sans-serif-medium title, succinct Doto-Medium due hero via `widgetTaskDueLabel` tinted by color resource; tap morphs open/return from widget bounds via `CLEAR_TASK` fresh launch) + 2×2 Text/Voice quick-capture pill buttons via trampoline (own `taskAffinity` — full app never opens) into the standalone composer no-screenshot branch, bottom-glide only, glyphs follow the icon pack + 2×2 Tape widget (ADR-0111 fast entry, label reads **Tape**, 16dp grid: TAPE dot title, centered 72×32 pack-aware twin-reel emblem, RECORD dot pill; persistent `widget_status_dot` tinted Signal Red live / `widget_muted` paused + 24sp Doto timer readout + combined status/marker dot strip + centered 58×26 active twin-reel emblem + Add marker/Pause/Stop glyph pills, with a screen-gated 1 Hz partial tick; resource-only colors); long-press app shortcuts Text/Voice/Sync/Tape via the same trampoline (Sync runs in background via SyncService cold-open). Widget readouts render through `widget/WidgetDotTextRenderer.kt` (Doto Medium, monospace fallback, white on transparent, proportional 0.60 auto-fit floor, optically centered colon). Theming is resource-based and device-matched (dark card = mobile-only `widgetSurface #1B1B1B` token, `widget_muted` `#525252` Light / `#8E8E8E` Dark); shortcut icons: Light transparent black glyphs, Dark adaptive icons (`#1B1B1B` background fills the circle, white glyphs at Light proportions) (ADR-0097) | **Mobile-only platform feature** |
 | Due-task reminders | Opt-in (default off) T−30 lead + 15m grace window, `(task_id, due_at)` dedup, Settings → Appearance switch, global toast + cross-OS notifications (`notify-send` Linux / `osascript` macOS / WinRT toast Windows) | Opt-in (default off) exact-alarm notification 30 min before a timed due task; single-chain scheduler, deduped per task@due, vault-fresh reads (ADR-0099) | **Same semantics**, different form (OS notification mechanism) |
@@ -126,6 +127,83 @@ read there, never restate from memory).
   not edit desktop.
 
 ## Log
+
+- **2026-12-30**: Desktop mirror Slice 1 plumbing landed (desktop
+  ADR-0012, companion to ADR-0113): `tape_ask` re-exported via
+  `services::core` (boundary gate intact, zero rusqlite/uniffi),
+  `CaptureMessage::SelectCaptureAt` selects + lazy-loads `tape_segments`
+  + lands playback on `seek_ms` through the marker-open path (no
+  audio-startup race), and `SpaceStore::build_tape_ask_prompt` delegates
+  to the pure core contract over real tape turns. The desktop Ask Vault
+  UI excerpt upgrade and the Step 5 "Ask This Tape" entry stay open.
+
+- **2026-12-30**: Tape-Aware Ask Vault Slice 1 landed (ADR-0113): pure
+  `essencia_core::tape_ask` (turn scoring + top-3 ±1 window selection,
+  `TAPE_ASK_SYSTEM_PROMPT` with inline `[MM:SS]` citations + speaker
+  names + honest abstention, `extract_cited_timestamps_ms` parser),
+  additive UniFFI (`TapeAskAnchorFfi`/`TapeAskExcerptFfi`/
+  `TapeAskPriorTurnFfi`/`TapeAskPromptFfi`,
+  `selectTapeExcerptForAsk`, `buildTapeAskPrompt`,
+  `extractCitedTimestampsMs`), and the Mobile Ask Vault upgrade —
+  targeted tape excerpts replace the head-truncated transcript context,
+  source pills read `[n] Title · MM:SS` and tap-seek the inspector
+  player through the existing marker-seek path. Zero-match tapes stay
+  anchor-free (honesty rule). Prompt v3.3, Guards A–C, and migrations
+  `0009`/`0010` untouched; zero new deps. **Open gap for desktop**:
+  mirror the `tape_ask` module and the Ask excerpt path; the Step 5
+  "Ask This Tape" inspector entry stays open on both platforms.
+
+- **2026-12-30**: Tape speaker diarization Slice 3 landed (ADR-0112):
+  multi-turn proportional alignment splitter in
+  `essencia_core::diarization::align_transcript_with_turns` (a coarse
+  Whisper segment spanning >= 2 distinct turns with >= 250 ms overlap each
+  splits per turn, sentence/word units proportional to overlap; the
+  single-turn + 1500 ms nearest-fallback path is unchanged), enrollment
+  medoid consensus `select_enrollment_centroid` (L2-normalized candidates,
+  medoid, >= 0.55 inlier cosine, >= 2 inliers, normalized mean, honest
+  skipped counts), and transactional `merge_tape_speakers` +
+  `remember_speaker_voice` stores (tape_segments + re-materialized
+  `captures.transcript` + `0009` FTS5 in one transaction; running-average
+  voiceprint merge) exported over UniFFI (`mergeTapeSpeakers`,
+  `rememberSpeakerVoice`, `selectEnrollmentCentroid` + enrollment
+  records). Android: `extractClusterEmbedding`/`encodeEmbeddingBytes` on
+  the diarizer seam, `Settings > Tape > Your voice` card (enroll from up
+  to 8 voice notes >= 5 s with truthful "Enrolled from X of Y" counts,
+  10 s capture modal with RMS meter and 6 s minimum, confirmation-gated
+  Forget), interactive speaker chips + rename/remember/merge sheet in
+  `CaptureInspector`, and the `widget_tape_reels` XOR-notch fix (three
+  independent paths, no evenOdd). Zero new dependencies, zero migrations,
+  prompt v3.3 unchanged; core stays pure under `--no-default-features`.
+- **2026-12-30**: Tape speaker diarization Slice 2 landed at parity
+  across both repos (Desktop ADR-0011, Mobile ADR-0112): verified ~32 MB
+  standalone ONNX speaker pack (`sherpa-onnx-pyannote-segmentation-3-0.onnx`
+  `5,992,913` bytes MIT + `wespeaker_en_voxceleb_resnet34_LM.onnx`
+  `26,530,589` bytes Apache-2.0, exact SHA-256 digests pinned identically
+  in `ModelCatalog.kt` and `catalog.rs`, excluded from presets/packs);
+  additive timed Whisper segments (`transcribe_wav_chunked_timed` /
+  `essencia_whisper_transcribe_chunked_timed` + desktop `verbose_json`
+  with plain-JSON fallback); native `sherpa-onnx` 2.0.4 engines (Rust
+  crate in Desktop Layer 4 `src/integrations/ai/diarization.rs`,
+  SHA-256-verified `sherpa-onnx-2.0.4.aar` on Android routing matching,
+  alignment, and `[MM:SS] Label: text` formatting through
+  `essencia_core::diarization` over UniFFI); fail-open Tape pipeline
+  wiring (`"diarize"` stage); and live `Speaker separation` controls in
+  `Settings > Tape` (toggle without models downloads first; delete resets
+  toggle OFF). Prompt v3.3 and `0010_tape_speakers.sql` stay unchanged.
+- **2026-12-30**: Tape speaker diarization Slice 1 landed at parity
+  (ADR-0112 / Desktop ADR-0011): shared byte-identical migration
+  `0010_tape_speakers.sql` (`speaker_profiles` + `tape_segments`, zeroed
+  voiceprint blobs on delete), pure unconditional
+  `essencia_core::diarization` (encoding, cosine similarity, running
+  average, greedy 1-to-1 matching, turn alignment, rename/merge,
+  transcript formatting), CRUD stores plus UniFFI exports (`rename_tape_speaker`
+  re-materializes `captures.transcript` and rebuilds the `0009` FTS5 row
+  in one transaction), `TapeKindPreference` (`Auto` / `Meeting` /
+  `Lecture` / `Interview` / `General` — non-`Auto` skips
+  `TAPE_CLASSIFY_PROMPT`), and live `Settings > Tape` (`Default tape type`
+  + `Saved voices`, no unwired controls). **Converged:** zero new
+  dependencies, zero wire-format changes; `sherpa-onnx` engine integration
+  and enrollment land in Slices 2 & 3.
 
 - **2026-12-30**: Inspector parity, TAPE share badge, legacy marker
   dedup, and notification/widget routing landed (commits `2ea37f9`,
@@ -372,6 +450,31 @@ read there, never restate from memory).
   change. **Open gap for desktop**: mirror the codec and run the shared
   golden vector (HANDOFF D12) before either platform ships recovery UI —
   row added above, item tracked in `TASKS.md`.
+
+- **2026-12-30**: Tape Ask Slice 2.1 sweep & baked-in bidirectional Tape
+  markers (ADR-0111 / ADR-0113 / Desktop ADR-0012): added pure shared
+  `essencia_core::tape_markers` (zero toggles, raw stored markers untouched)
+  handling bidirectional `[-12s, +10s]` chunk assignment, inline marker anchors
+  for non-diarized timed transcripts, `+1` salience tie-breaking in `tape_ask`
+  (only when `score > 0`), and turn-snapped marker seek (`resolve_marker_seek_ms`).
+  Fixed Desktop `reset_inspector_disclosure` cancellation, Mobile
+  `TapeAskController` per-turn cancel flag, single-window neighbor overflow
+  guard in `tape_ask`, Mobile `Speakers`/`Ask this tape` unnesting and
+  `onSaveOrphanDrafts` seek reset, and Desktop `Ghost` Clear / `tokens.error`.
+  Added `-10s` / `+10s` player skip controls on both apps.
+
+- **2026-12-30**: Tape Ask Slice 1.1 & Slice 2 parity (ADR-0113 / Desktop
+  ADR-0012): `essencia_core::tape_ask` now preserves raw transcripts on
+  non-diarized Tapes, packs turn windows priority-first within budget with
+  `abs_diff <= 1` merging, boosts `"You"` and contiguous `"Speaker N"` labels,
+  and rejects malformed stamps like `[16:9]`. Mobile removed the mutable
+  `@Volatile tapeExcerptTexts` race and `pendingInspectorSeekMs` leak, and
+  Desktop truncated Tape Ask prompt dates to `YYYY-MM-DD` and clamped/resumed
+  `SelectCaptureAt` on loaded players. Both apps now ship collapsible inline
+  **"Ask this tape"** Q&A inside the Tape Inspector (between `Speakers` and
+  `Show transcript`) with ephemeral 3-turn sessions and clickable
+  `[Speaker · MM:SS]` citation seek chips (Desktop completion helper lives in
+  `src/integrations/ai/ask.rs`, keeping `prompt.rs` and `llm.rs` frozen).
 
 - **2026-12-27**: Closed the Desktop Stop button gap in `essencia-desktop`
   (`src/ui/views/inspector.rs`: Stop/Process gated by `ai_status`,

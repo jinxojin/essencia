@@ -1339,4 +1339,385 @@ impl CoreHandle {
             })
             .collect())
     }
+
+    // ---- Tape speaker profiles & attributed segments (ADR-0112) ----
+
+    /// Active (`deleted = 0`) saved voice profiles, self first then by name.
+    pub fn list_speaker_profiles(&self) -> Result<Vec<SpeakerProfileFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_speaker_profiles()?
+            .into_iter()
+            .map(|p| SpeakerProfileFfi {
+                id: p.id,
+                display_name: p.display_name,
+                is_self: p.is_self,
+                sample_count: p.sample_count,
+                updated_at: p.updated_at,
+            })
+            .collect())
+    }
+
+    /// Inserts or updates a saved voice profile. Clears any prior `is_self`
+    /// profile in the same transaction when `is_self` is true.
+    pub fn upsert_speaker_profile(
+        &self,
+        id: String,
+        display_name: String,
+        is_self: bool,
+        embedding_bytes: Vec<u8>,
+        sample_count: u32,
+        now: String,
+    ) -> Result<(), CoreError> {
+        let mut inner = self.lock()?;
+        inner.db.upsert_speaker_profile(
+            &id,
+            &display_name,
+            is_self,
+            &embedding_bytes,
+            sample_count,
+            &now,
+        )?;
+        Ok(())
+    }
+
+    /// Trims and updates an active speaker profile's display name.
+    pub fn rename_speaker_profile(
+        &self,
+        id: String,
+        new_display_name: String,
+        now: String,
+    ) -> Result<(), CoreError> {
+        let mut inner = self.lock()?;
+        inner
+            .db
+            .rename_speaker_profile(&id, &new_display_name, &now)?;
+        Ok(())
+    }
+
+    /// Soft-deletes a speaker profile and zeroes its voiceprint bytes (`X''`).
+    pub fn delete_speaker_profile(&self, id: String, now: String) -> Result<(), CoreError> {
+        let mut inner = self.lock()?;
+        inner.db.delete_speaker_profile(&id, &now)?;
+        Ok(())
+    }
+
+    /// Replaces all attributed segments for one capture transactionally.
+    pub fn replace_tape_segments(
+        &self,
+        capture_id: String,
+        segments: Vec<TapeSegmentFfi>,
+    ) -> Result<(), CoreError> {
+        let mapped: Vec<crate::diarization::AttributedSegment> = segments
+            .into_iter()
+            .map(|s| crate::diarization::AttributedSegment {
+                seq: s.seq,
+                start_ms: s.start_ms,
+                end_ms: s.end_ms,
+                cluster_id: s.cluster_id,
+                speaker_profile_id: s.speaker_profile_id,
+                speaker_label: s.speaker_label,
+                text: s.text,
+            })
+            .collect();
+        let mut inner = self.lock()?;
+        inner.db.replace_tape_segments(&capture_id, &mapped)?;
+        Ok(())
+    }
+
+    /// Lists attributed segments for one capture ordered by `seq ASC`.
+    pub fn list_tape_segments(&self, capture_id: String) -> Result<Vec<TapeSegmentFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .list_tape_segments(&capture_id)?
+            .into_iter()
+            .map(|s| TapeSegmentFfi {
+                seq: s.seq,
+                start_ms: s.start_ms,
+                end_ms: s.end_ms,
+                cluster_id: s.cluster_id,
+                speaker_profile_id: s.speaker_profile_id,
+                speaker_label: s.speaker_label,
+                text: s.text,
+            })
+            .collect())
+    }
+
+    /// Renames a speaker cluster on one capture, re-materializes
+    /// `captures.transcript`, and updates the capture's `0009` FTS5 row.
+    pub fn rename_tape_speaker(
+        &self,
+        capture_id: String,
+        cluster_id: u32,
+        new_label: String,
+        profile_id: Option<String>,
+    ) -> Result<String, CoreError> {
+        let mut inner = self.lock()?;
+        Ok(inner.db.rename_tape_speaker(
+            &capture_id,
+            cluster_id,
+            &new_label,
+            profile_id.as_deref(),
+        )?)
+    }
+
+    /// Merges one speaker cluster on one capture into another (ADR-0112
+    /// Slice 3): source segments take the target's cluster, label, and
+    /// profile; `tape_segments`, `captures.transcript`, and the `0009` FTS5
+    /// row update in one transaction. Returns the new transcript.
+    pub fn merge_tape_speakers(
+        &self,
+        capture_id: String,
+        source_cluster_id: u32,
+        target_cluster_id: u32,
+    ) -> Result<String, CoreError> {
+        let mut inner = self.lock()?;
+        Ok(inner
+            .db
+            .merge_tape_speakers(&capture_id, source_cluster_id, target_cluster_id)?)
+    }
+
+    /// Enrolls one voice sample into a speaker profile (ADR-0112 Slice 3).
+    /// When `existing_profile_id` names an active profile, the sample merges
+    /// into its voiceprint with a running average; otherwise a fresh profile
+    /// is created. Returns the profile id.
+    pub fn remember_speaker_voice(
+        &self,
+        existing_profile_id: Option<String>,
+        display_name: String,
+        is_self: bool,
+        embedding_bytes: Vec<u8>,
+        now: String,
+    ) -> Result<String, CoreError> {
+        let mut inner = self.lock()?;
+        Ok(inner.db.remember_speaker_voice(
+            existing_profile_id.as_deref(),
+            &display_name,
+            is_self,
+            &embedding_bytes,
+            &now,
+        )?)
+    }
+
+    /// Medoid consensus over enrollment voice samples (ADR-0112 Slice 3):
+    /// the L2-normalized centroid plus honest inlier/skipped counts. Pure
+    /// computation — no database access.
+    pub fn select_enrollment_centroid(
+        &self,
+        candidates: Vec<EnrollmentCandidateFfi>,
+        inlier_threshold: Option<f32>,
+    ) -> Result<Option<EnrollmentConsensusFfi>, CoreError> {
+        let mapped: Vec<crate::diarization::EnrollmentCandidate> = candidates
+            .into_iter()
+            .map(|c| crate::diarization::EnrollmentCandidate {
+                embedding: c.embedding,
+                capture_id: c.capture_id,
+            })
+            .collect();
+        Ok(
+            crate::diarization::select_enrollment_centroid(&mapped, inlier_threshold).map(|c| {
+                EnrollmentConsensusFfi {
+                    centroid: c.centroid,
+                    inlier_count: c.inlier_count as u32,
+                    skipped_count: c.skipped_count as u32,
+                }
+            }),
+        )
+    }
+
+    /// Matches speaker clusters to active saved voice profiles, aligns timed
+    /// Whisper segments to diarization turns, stores `tape_segments`, and
+    /// returns the formatted `[MM:SS] Label: text` transcript (ADR-0112 Slice 2).
+    pub fn align_and_store_tape_speakers(
+        &self,
+        capture_id: String,
+        timed_segments: Vec<TimedSegmentFfi>,
+        turns: Vec<SpeakerTurnFfi>,
+        clusters: Vec<ClusterEmbeddingFfi>,
+    ) -> Result<String, CoreError> {
+        let mapped_segments: Vec<crate::diarization::TimedTranscriptSegment> = timed_segments
+            .into_iter()
+            .map(|s| crate::diarization::TimedTranscriptSegment {
+                start_ms: s.start_ms,
+                end_ms: s.end_ms,
+                text: s.text,
+            })
+            .collect();
+        let mapped_turns: Vec<crate::diarization::SpeakerTurn> = turns
+            .into_iter()
+            .map(|t| crate::diarization::SpeakerTurn {
+                start_ms: t.start_ms,
+                end_ms: t.end_ms,
+                cluster_id: t.cluster_id,
+            })
+            .collect();
+        let mapped_clusters: Vec<crate::diarization::ClusterEmbedding> = clusters
+            .into_iter()
+            .map(|c| crate::diarization::ClusterEmbedding {
+                cluster_id: c.cluster_id,
+                embedding: c.embedding,
+                speech_ms: c.speech_ms,
+            })
+            .collect();
+
+        let mut inner = self.lock()?;
+        let profiles = inner.db.list_speaker_profiles()?;
+        let profile_refs: Vec<crate::diarization::SpeakerProfileRef> = profiles
+            .into_iter()
+            .filter_map(|p| {
+                let embedding = crate::diarization::decode_embedding(&p.embedding_blob).ok()?;
+                Some(crate::diarization::SpeakerProfileRef {
+                    id: p.id,
+                    display_name: p.display_name,
+                    is_self: p.is_self,
+                    embedding,
+                    sample_count: p.sample_count,
+                })
+            })
+            .collect();
+        let matches = crate::diarization::match_clusters_to_profiles(
+            &mapped_clusters,
+            &profile_refs,
+            crate::diarization::DEFAULT_VOICE_MATCH_THRESHOLD,
+        );
+        let attributed = crate::diarization::align_transcript_with_turns(
+            &mapped_segments,
+            &mapped_turns,
+            &matches,
+        );
+        inner.db.replace_tape_segments(&capture_id, &attributed)?;
+        Ok(crate::diarization::format_attributed_transcript(
+            &attributed,
+        ))
+    }
+
+    /// Targeted tape excerpt for one Ask question (ADR-0113): scores the
+    /// stored `tape_segments` turns against the question and renders the
+    /// summary plus the best matching turn windows. Honesty rule:
+    /// `best_timestamp_ms`/`best_speaker` stay `None` when no turn
+    /// scored — the excerpt never invents a seek anchor.
+    pub fn select_tape_excerpt_for_ask(
+        &self,
+        capture_id: String,
+        question: String,
+        max_chars: u32,
+    ) -> Result<TapeAskExcerptFfi, CoreError> {
+        let entity = EntityId::parse(&capture_id)?;
+        let inner = self.lock()?;
+        let capture = inner
+            .db
+            .capture(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        let segments = inner.db.list_tape_segments(&capture_id)?;
+        let excerpt = crate::tape_ask::select_tape_excerpt_for_ask(
+            &question,
+            &capture.summary,
+            &capture.body,
+            capture.transcript.as_deref(),
+            &segments,
+            max_chars as usize,
+        );
+        Ok(TapeAskExcerptFfi {
+            text: excerpt.text,
+            best_timestamp_ms: excerpt.best_timestamp_ms,
+            best_speaker: excerpt.best_speaker,
+            matched_anchors: excerpt
+                .matched_anchors
+                .into_iter()
+                .map(|anchor| TapeAskAnchorFfi {
+                    start_ms: anchor.start_ms,
+                    speaker_label: anchor.speaker_label,
+                })
+                .collect(),
+        })
+    }
+
+    /// Tape-grounded Ask prompt for one capture (ADR-0113): the full
+    /// verbatim transcript when it fits `max_context_chars`, else up to 6
+    /// relevant turn windows, plus the last 2 prior session turns.
+    pub fn build_tape_ask_prompt(
+        &self,
+        capture_id: String,
+        question: String,
+        turns: Vec<TapeAskPriorTurnFfi>,
+        max_context_chars: u32,
+    ) -> Result<TapeAskPromptFfi, CoreError> {
+        let entity = EntityId::parse(&capture_id)?;
+        let inner = self.lock()?;
+        let capture = inner
+            .db
+            .capture(&entity)?
+            .ok_or_else(|| failure("capture not found"))?;
+        let segments = inner.db.list_tape_segments(&capture_id)?;
+        let mapped_turns: Vec<crate::tape_ask::TapeAskTurn> = turns
+            .into_iter()
+            .map(|turn| crate::tape_ask::TapeAskTurn {
+                question: turn.question,
+                answer: turn.answer,
+            })
+            .collect();
+        // Date-only stamp, matching the vault Ask prompter's `(date)`
+        // parenthetical.
+        let date = capture
+            .created_at
+            .as_deref()
+            .map(|stamp| stamp.chars().take(10).collect::<String>());
+        let prompt = crate::tape_ask::build_tape_ask_prompt(
+            &question,
+            &capture.title,
+            date.as_deref(),
+            &capture.summary,
+            &capture.body,
+            capture.transcript.as_deref(),
+            &segments,
+            &mapped_turns,
+            max_context_chars as usize,
+        );
+        Ok(TapeAskPromptFfi {
+            system_prompt: prompt.system_prompt,
+            user_prompt: prompt.user_prompt,
+            included_anchors: prompt
+                .included_anchors
+                .into_iter()
+                .map(|anchor| TapeAskAnchorFfi {
+                    start_ms: anchor.start_ms,
+                    speaker_label: anchor.speaker_label,
+                })
+                .collect(),
+        })
+    }
+}
+
+/// Inline `[MM:SS]` / `[H:MM:SS]` tape citations of one Ask reply
+/// (ADR-0113): unique, in first-appearance order; item (`[1]`), task
+/// (`[T2]`), and out-of-range (`[99:99]`) brackets never enter the list.
+#[uniffi::export]
+pub fn extract_cited_timestamps_ms(reply: String) -> Vec<u64> {
+    crate::tape_ask::extract_cited_timestamps_ms(&reply)
+}
+
+/// Resolves the playback seek target for a marker pill tap (ADR-0111 /
+/// ADR-0113): labeled bookmarks and non-diarized Tapes return `marker_ms`
+/// verbatim; bare quick-taps snap to the active/just-ended/imminent turn.
+#[uniffi::export]
+pub fn resolve_marker_seek_ms(
+    marker_ms: u64,
+    has_label: bool,
+    segments: Vec<TapeSegmentFfi>,
+) -> u64 {
+    let mapped: Vec<crate::diarization::AttributedSegment> = segments
+        .into_iter()
+        .map(|s| crate::diarization::AttributedSegment {
+            seq: s.seq,
+            start_ms: s.start_ms,
+            end_ms: s.end_ms,
+            cluster_id: s.cluster_id,
+            speaker_profile_id: s.speaker_profile_id,
+            speaker_label: s.speaker_label,
+            text: s.text,
+        })
+        .collect();
+    crate::tape_markers::resolve_marker_seek_ms(marker_ms, has_label, &mapped)
 }

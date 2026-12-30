@@ -47,6 +47,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (8, include_str!("../migrations/0008_sync_columns.sql")),
     (9, include_str!("../migrations/0009_local_search_index.sql")),
+    (10, include_str!("../migrations/0010_tape_speakers.sql")),
 ];
 
 /// A paired peer device (public addressing only — never key material).
@@ -1501,6 +1502,9 @@ pub enum StoreError {
     /// JSON encoding of an event payload failed.
     #[error("failed to encode event payload")]
     Encoding,
+    /// Caller supplied invalid data (e.g. blank speaker name or id).
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
 }
 
 #[cfg(test)]

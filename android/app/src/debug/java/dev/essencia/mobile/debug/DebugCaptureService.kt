@@ -266,6 +266,7 @@ class DebugCaptureService : Service() {
                         // search, never a capture slot — the override
                         // resolves to a file that routes nowhere.
                         ModelTask.EMBEDDING -> Unit
+                        ModelTask.DIARIZATION -> Unit
                     }
                     overrideResolved = true
                     overrideRoutingName = catalog.fileName
@@ -455,7 +456,9 @@ class DebugCaptureService : Service() {
                     enableReasoning = selection.engineConfig.enableReasoning &&
                         selection.reasoningAllowed,
                     autoDiscardScreenshots = selection.engineConfig.autoDiscardScreenshots,
+                    tapeKindDefault = selection.engineConfig.tapeKindDefault.storageKey,
                 ),
+                precomputedTranscript = null,
             )
             val started = System.nanoTime()
             val outcome = if (engine == InferenceEngine.LITERT_EXPERIMENTAL) {

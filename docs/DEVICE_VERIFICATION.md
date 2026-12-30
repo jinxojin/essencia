@@ -14,6 +14,39 @@ the maintainer's eyeball/ear verdict, dated, against a build
 
 > **Automated headless pipeline checks:** For repeatable on-device AI/pipeline regression sweeps (vision gate, `ocr_seeded_whisper`, `SYSTEM_PROMPT` prefix-cache hits — including the `disk_prefix_cold` → `am force-stop` → `disk_prefix_warm_after_kill` persistence pair, cross-capture leakage checks), use the debug-only `adb` harness in [`tools/device_bench/README.md`](../tools/device_bench/README.md): `python3 tools/device_bench/run_fixtures.py` for the llama.cpp suite, `--suite litert` for the LiteRT-LM (Gemma 4 E2B) suite, `--suite tape` for the transcript-fed Map-Reduce suite (committed `fixtures/transcripts/tape_*.txt` files, no audio). Verified 2026-12-21 on Nothing Phone 3a (A059, Android 17) at `c0ffd62`: llama.cpp suite 7/7 and LiteRT-LM suite 6/6, every Stage 2 case `stage2_attempts=1` (disk-tier persistence pair passes — see the Results log row for `c0ffd62`). The checklists below cover the physical-only checks that still require a human finger, ear, or hardware key press.
 
+## Pending Verification Backlog (2026-12-30 — away from desk / no speakers)
+
+Recorded per ADR-0078 while the maintainer is away from the desk with no
+speakers available for multi-take recordings. Run each row on the Nothing
+Phone 3a at the next connected pass and move the verdict into the
+Results log.
+
+- [ ] **Tape-aware Ask Vault seek (ADR-0113)**: ask a tape question in
+  Ask Vault. Expected: the grounded answer cites `[MM:SS]`, the source
+  pill reads `[n] Title · MM:SS`, and the tap opens the inspector with
+  the player sought to the exact `MM:SS` ready to play (matching
+  marker-pill taps).
+- [ ] **Marker turn-snap & `-10s` / `+10s` skip (2026-12-30)**: tap a
+  bare marker pill on a diarized tape (snaps to the active/just-ended
+  turn start, capped at 10 s rewind) and a labeled bookmark (seeks
+  exact `MM:SS`), then tap `-10s` / `+10s` on the inline player.
+- [ ] **Chunked Whisper live gate (Option A, 2026-12-29)**: record ~90 s
+  of real speech. Expected: per-window transcribe progress, restamped
+  transcript blocks, and the honest mid-run cancel fallback.
+- [ ] **Speaker diarization live run (ADR-0112 Slices 2–3)**: needs a
+  second speaker. Record a multi-speaker tape. Expected: the ~32 MB
+  sherpa pack downloads, speaker chips render, and rename/remember/merge
+  land on device.
+- [ ] **Voice enrollment (ADR-0112 Slice 3)**: Settings > Tape > Your
+  voice. Enroll from voice notes ≥ 5 s. Expected: truthful "Enrolled
+  from X of Y" counts and the 6 s minimum gate.
+- [ ] **Quick Settings tile + Tape widget morph (2026-12-28 pending
+  rows)**: add/tap the QS tile; place the 2×2 widget. Expected: the
+  idle→live morph and Light/Dark theming.
+- [ ] **LAN gate pairing + sync convergence (ADR-0003 §5)**: real
+  phone↔desktop pairing on one LAN. Expected: a tape capture (audio
+  blob, transcript, `tape` tag) converges both directions.
+
 ## Capture gestures & composer
 
 - [x] **Essential Key hold → speak → release submits** (hold-to-talk,

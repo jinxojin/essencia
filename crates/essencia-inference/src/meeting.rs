@@ -108,6 +108,19 @@ pub fn parse_tape_kind(raw: &str) -> TapeKind {
     }
 }
 
+/// Parses the user's `Default tape type` setting (`"auto"` / `"meeting"` /
+/// `"lecture"` / `"interview"` / `"general"`). Returns `None` for `"auto"` or
+/// any unknown/blank value so the classifier runs automatically.
+pub fn parse_tape_kind_preference(raw: &str) -> Option<TapeKind> {
+    match raw.trim().to_lowercase().as_str() {
+        "meeting" => Some(TapeKind::Meeting),
+        "lecture" => Some(TapeKind::Lecture),
+        "interview" => Some(TapeKind::Interview),
+        "general" => Some(TapeKind::General),
+        _ => None,
+    }
+}
+
 /// The classifier JSON reply shape: one `kind` word.
 #[derive(Deserialize)]
 struct TapeClassifyReply {
@@ -335,6 +348,117 @@ pub fn format_chunked_transcript(blocks: &[TranscriptBlock]) -> String {
             last_stamped_ms = Some(block.start_ms);
         }
         out.push_str(&text);
+    }
+    out
+}
+
+/// Drops repeated 2 s seam words at the front of a contiguous window's timed
+/// segments while keeping timestamps on every surviving segment.
+pub fn dedupe_window_segments(
+    previous_raw: &str,
+    segments: Vec<essencia_core::diarization::TimedTranscriptSegment>,
+) -> Vec<essencia_core::diarization::TimedTranscriptSegment> {
+    if previous_raw.trim().is_empty() || segments.is_empty() {
+        return segments;
+    }
+    let joined = segments
+        .iter()
+        .map(|seg| seg.text.trim())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let joined_words: Vec<&str> = joined.split_whitespace().collect();
+    let stripped = strip_overlap_prefix(previous_raw, &joined);
+    let stripped_words: Vec<&str> = stripped.split_whitespace().collect();
+    let mut words_to_drop = joined_words.len().saturating_sub(stripped_words.len());
+    if words_to_drop == 0 {
+        return segments;
+    }
+    let mut out = Vec::with_capacity(segments.len());
+    for seg in segments {
+        if words_to_drop == 0 {
+            out.push(seg);
+            continue;
+        }
+        let words: Vec<&str> = seg.text.split_whitespace().collect();
+        if words.len() <= words_to_drop {
+            words_to_drop -= words.len();
+            continue;
+        }
+        let kept = words[words_to_drop..].join(" ");
+        words_to_drop = 0;
+        if !kept.is_empty() {
+            out.push(essencia_core::diarization::TimedTranscriptSegment {
+                start_ms: seg.start_ms,
+                end_ms: seg.end_ms,
+                text: kept,
+            });
+        }
+    }
+    out
+}
+
+/// Formats already-deduped timed Whisper segments into the standard `[MM:SS]`
+/// transcript (fail-open fallback when diarization fails or finds 0 turns).
+pub fn format_plain_timed_segments(
+    segments: &[essencia_core::diarization::TimedTranscriptSegment],
+) -> String {
+    format_plain_timed_segments_with_markers(segments, &[])
+}
+
+/// Formats timed Whisper segments into `[MM:SS]` lines, forcing an extra inline
+/// timestamp anchor near each user marker so small models can tie marked
+/// moments directly to the spoken sentence even without diarization.
+pub fn format_plain_timed_segments_with_markers(
+    segments: &[essencia_core::diarization::TimedTranscriptSegment],
+    marker_ms: &[u64],
+) -> String {
+    use std::collections::BTreeSet;
+    let mut marker_anchors: BTreeSet<usize> = BTreeSet::new();
+    let window_before = essencia_core::tape_markers::MARKER_WINDOW_BEFORE_MS;
+    for &m in marker_ms {
+        let hit = segments
+            .iter()
+            .enumerate()
+            .find(|(_, seg)| {
+                !seg.text.trim().is_empty()
+                    && seg.end_ms >= m.saturating_sub(window_before)
+                    && seg.start_ms <= m
+            })
+            .map(|(idx, _)| idx)
+            .or_else(|| {
+                segments
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, seg)| !seg.text.trim().is_empty())
+                    .min_by_key(|(_, seg)| seg.start_ms.abs_diff(m))
+                    .map(|(idx, _)| idx)
+            });
+        if let Some(idx) = hit {
+            marker_anchors.insert(idx);
+        }
+    }
+    let mut out = String::new();
+    let mut last_stamped_ms: Option<u64> = None;
+    for (idx, seg) in segments.iter().enumerate() {
+        let text = seg.text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let stamp = out.is_empty()
+            || marker_anchors.contains(&idx)
+            || last_stamped_ms.is_none_or(|last| {
+                seg.start_ms.saturating_sub(last) >= MEETING_TIMESTAMP_INTERVAL_MS
+            });
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        if stamp {
+            out.push_str(&format_timestamp_ms(seg.start_ms));
+            out.push(' ');
+            last_stamped_ms = Some(seg.start_ms);
+        }
+        out.push_str(text);
     }
     out
 }
@@ -1429,44 +1553,14 @@ fn chunk_first_stamp_ms(chunk: &str) -> Option<u64> {
     None
 }
 
-/// Assigns each user marker timestamp to a transcript chunk (Tape Mode
-/// slice 1 marker emphasis). A chunk's first inline stamp is its start; a
-/// marker belongs to the last chunk whose start is at most
-/// [`MARKER_CHUNK_TOLERANCE_MS`] after the marker moment. A single chunk,
-/// no stamps anywhere, or no markers yields everything in chunk 0. The
-/// result has one entry per chunk, in chunk order.
+/// Assigns each user marker timestamp bidirectionally to every chunk span
+/// overlapping `[moment - 12s, moment + 10s]` via `essencia_core::tape_markers`.
 pub fn markers_for_chunks(marker_ms: &[u64], chunks: &[String]) -> Vec<Vec<u64>> {
-    let mut assigned: Vec<Vec<u64>> = vec![Vec::new(); chunks.len()];
-    if marker_ms.is_empty() || chunks.is_empty() {
-        return assigned;
-    }
-    if chunks.len() == 1 {
-        assigned[0] = marker_ms.to_vec();
-        return assigned;
-    }
     let starts: Vec<Option<u64>> = chunks
         .iter()
         .map(|chunk| chunk_first_stamp_ms(chunk))
         .collect();
-    let stamped: Vec<(usize, u64)> = starts
-        .iter()
-        .enumerate()
-        .filter_map(|(index, start)| start.map(|start| (index, start)))
-        .collect();
-    if stamped.is_empty() {
-        assigned[0] = marker_ms.to_vec();
-        return assigned;
-    }
-    for &moment in marker_ms {
-        let index = stamped
-            .iter()
-            .take_while(|(_, start)| *start <= moment.saturating_add(MARKER_CHUNK_TOLERANCE_MS))
-            .last()
-            .map(|(index, _)| *index)
-            .unwrap_or(0);
-        assigned[index].push(moment);
-    }
-    assigned
+    essencia_core::tape_markers::assign_markers_to_chunk_spans(marker_ms, &starts)
 }
 
 /// Renders one chunk for the Map/Reduce stage with its user markers:
@@ -2553,17 +2647,21 @@ mod tests {
             markers_for_chunks(&[41_000], &unstamped),
             vec![vec![41_000], Vec::new()]
         );
-        // Stamped chunks: a marker follows the last chunk whose first
-        // stamp starts within 15 s after it (tolerance covers markers
-        // placed just inside a chunk edge).
+        // Stamped chunks: bidirectional [-12s, +10s] window attaches seam
+        // taps (01:04 late, 00:56 proactive) to both adjacent chunks while
+        // mid-chunk taps stay in their single chunk.
         let chunks = vec![
             "[00:00] opening words".to_owned(),
             "[01:00] middle words".to_owned(),
             "[02:00] closing words".to_owned(),
         ];
         assert_eq!(
-            markers_for_chunks(&[10_000, 65_000, 100_000, 121_000], &chunks),
-            vec![vec![10_000], vec![65_000, 100_000], vec![121_000]]
+            markers_for_chunks(&[30_000, 56_000, 64_000, 100_000, 121_000], &chunks),
+            vec![
+                vec![30_000, 56_000, 64_000],
+                vec![56_000, 64_000, 100_000, 121_000],
+                vec![121_000],
+            ]
         );
         // A marker before the first stamp defaults to chunk 0.
         assert_eq!(
@@ -2785,5 +2883,28 @@ mod tests {
             "Weekly student success meeting"
         );
         assert_eq!(normalize_tape_title("iOS sync check"), "iOS sync check");
+    }
+
+    #[test]
+    fn dedupe_window_segments_strips_seam_words_and_preserves_timestamps() {
+        use essencia_core::diarization::TimedTranscriptSegment;
+        let segs = vec![
+            TimedTranscriptSegment {
+                start_ms: 28_000,
+                end_ms: 29_500,
+                text: "one two three".to_owned(),
+            },
+            TimedTranscriptSegment {
+                start_ms: 29_500,
+                end_ms: 32_000,
+                text: "four five six".to_owned(),
+            },
+        ];
+        let deduped = dedupe_window_segments("alpha one two three four", segs);
+        assert_eq!(deduped.len(), 1);
+        assert_eq!(deduped[0].start_ms, 29_500);
+        assert_eq!(deduped[0].end_ms, 32_000);
+        assert_eq!(deduped[0].text, "five six");
+        assert_eq!(format_plain_timed_segments(&deduped), "[00:29] five six");
     }
 }

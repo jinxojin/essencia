@@ -70,6 +70,7 @@ class AskVaultControllerTest {
         val chunksFor: (String) -> List<String> = { listOf("ok [1]") },
         override val hasModel: Boolean = true,
         val generateFails: Boolean = false,
+        val tapeAnchors: List<AskCaptureAnchor> = emptyList(),
     ) : AskVaultBackend {
         val events = mutableListOf<String>()
         val generatedCaptures = mutableListOf<List<CaptureFfi>>()
@@ -108,6 +109,14 @@ class AskVaultControllerTest {
             events += "unloadEmbeddingEngine"
         }
 
+        override fun resolveTapeExcerpts(
+            question: String,
+            captures: List<CaptureFfi>,
+        ): TapeExcerptsResolution {
+            events += "resolveTapeExcerpts:${captures.size}"
+            return TapeExcerptsResolution(anchors = tapeAnchors)
+        }
+
         override fun generateStream(
             question: String,
             captures: List<CaptureFfi>,
@@ -116,6 +125,7 @@ class AskVaultControllerTest {
             cancelFlag: () -> Boolean,
             onToken: (String) -> Boolean,
             onBusyWait: (Boolean) -> Unit,
+            tapeExcerptTexts: Map<String, String>,
         ): String {
             events += "generateStream"
             generatedCaptures += captures
@@ -243,10 +253,17 @@ class AskVaultControllerTest {
         val backend = FakeBackend()
         val controller = controller(scope, backend)
         controller.runAsk("what did I note?")
-        // ADR-0011/0109 §4 ordering: retrieval first, then the RAM
-        // handoff, then generation — never the other way round.
+        // ADR-0011/0109 §4 ordering: retrieval first, then the tape
+        // excerpt resolution, then the RAM handoff, then generation —
+        // never the other way round.
         assertEquals(
-            listOf("searchCaptures:5", "searchTasks:5", "unloadEmbeddingEngine", "generateStream"),
+            listOf(
+                "searchCaptures:5",
+                "searchTasks:5",
+                "resolveTapeExcerpts:1",
+                "unloadEmbeddingEngine",
+                "generateStream",
+            ),
             backend.events,
         )
         job.cancel()
@@ -322,6 +339,7 @@ class AskVaultControllerTest {
                 cancelFlag: () -> Boolean,
                 onToken: (String) -> Boolean,
                 onBusyWait: (Boolean) -> Unit,
+                tapeExcerptTexts: Map<String, String>,
             ): String {
                 seenTurns += turns
                 stopOnGenerate?.invoke()
@@ -474,5 +492,58 @@ class AskVaultControllerTest {
         assertFalse(hasTemporalHint("validate the form"))
         assertFalse(hasTemporalHint("update the schedule doc"))
         assertFalse(hasTemporalHint("what did I note about bridges"))
+    }
+
+    // -- ADR-0113 tape anchors ------------------------------------------------
+
+    @Test
+    fun tapeAnchorsFromTheBackendReachTheSessionState() = runBlocking {
+        val (scope, job) = testScope()
+        val backend = FakeBackend(
+            tapeAnchors = listOf(AskCaptureAnchor("cap-1", 42_000)),
+        )
+        val controller = controller(scope, backend)
+        controller.runAsk("what did the tape say?")
+        val state = controller.state.value
+        assertEquals(AskVaultPhase.Answered, state.phase)
+        assertEquals(listOf(AskCaptureAnchor("cap-1", 42_000)), state.captureAnchors)
+        job.cancel()
+    }
+
+    @Test
+    fun defaultResolveTapeExcerptsReturnsNoAnchors() = runBlocking {
+        val (scope, job) = testScope()
+        // A backend that never overrides resolveTapeExcerpts: the default
+        // keeps the session anchor-free (honesty rule — no invented seek).
+        val backend = object : AskVaultBackend {
+            override val hasModel = true
+            override fun searchCaptures(question: String, limit: Int) = listOf(capture("cap-1"))
+            override fun searchTasks(question: String, limit: Int) = emptyList<TaskFfi>()
+            override fun listUpcomingTasks(limit: Int) = emptyList<TaskFfi>()
+            override fun unloadEmbeddingEngine() = Unit
+            override fun generateStream(
+                question: String,
+                captures: List<CaptureFfi>,
+                tasks: List<TaskFfi>,
+                turns: List<AskTurn>,
+                cancelFlag: () -> Boolean,
+                onToken: (String) -> Boolean,
+                onBusyWait: (Boolean) -> Unit,
+                tapeExcerptTexts: Map<String, String>,
+            ): String = "ok [1]"
+        }
+        val controller = controller(scope, backend)
+        controller.runAsk("what did the tape say?")
+        assertEquals(AskVaultPhase.Answered, controller.state.value.phase)
+        assertEquals(emptyList<AskCaptureAnchor>(), controller.state.value.captureAnchors)
+        job.cancel()
+    }
+
+    @Test
+    fun sourceLabelAddsSeekStampOnlyWhenAnchored() {
+        assertEquals("[1] Team tape", askCaptureSourceLabel(0, "Team tape", null))
+        assertEquals("[2] Team tape · 00:42", askCaptureSourceLabel(1, "Team tape", 42_000))
+        assertEquals("[1] Team tape · 1:02:03", askCaptureSourceLabel(0, "Team tape", 3_723_000))
+        assertEquals("[1] (untitled) · 00:05", askCaptureSourceLabel(0, "", 5_000))
     }
 }

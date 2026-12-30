@@ -28,7 +28,7 @@ internal fun askModeAfterLeavingSearch(
 internal fun AskVaultTab(
     controller: AskVaultController,
     onExampleQuestion: (String) -> Unit,
-    onOpenSourceCapture: (uniffi.essencia_core.CaptureFfi) -> Unit,
+    onOpenSourceCapture: (uniffi.essencia_core.CaptureFfi, Long?) -> Unit,
     onOpenSourceTask: (uniffi.essencia_core.TaskFfi) -> Unit,
     onOpenLocalModels: () -> Unit,
 ) {

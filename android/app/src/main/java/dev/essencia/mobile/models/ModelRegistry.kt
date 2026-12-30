@@ -34,6 +34,7 @@ data class ModelPreset(
         // embedding model is a standalone opt-in download, never a
         // preset selection.
         ModelTask.EMBEDDING -> null
+        ModelTask.DIARIZATION -> null
     }
 
     fun withRef(task: ModelTask, ref: String?): ModelPreset = when (task) {
@@ -45,6 +46,8 @@ data class ModelPreset(
         // silently dropped write.
         ModelTask.EMBEDDING ->
             throw IllegalArgumentException("presets have no embedding slot")
+        ModelTask.DIARIZATION ->
+            throw IllegalArgumentException("presets have no diarization slot")
     }
 }
 
@@ -90,6 +93,29 @@ class ModelRegistry(context: Context) {
     fun modelsDir(): java.io.File = java.io.File(appFilesDir, "models")
 
     fun customDir(): java.io.File = java.io.File(modelsDir(), "custom")
+
+    // -- Speaker diarization models (ADR-0112, standalone opt-in) --------
+
+    fun diarizationSegmentationFile(): java.io.File =
+        java.io.File(modelsDir(), ModelCatalog.DIARIZATION_SEGMENTATION_MODEL.fileName)
+
+    fun diarizationEmbeddingFile(): java.io.File =
+        java.io.File(modelsDir(), ModelCatalog.DIARIZATION_EMBEDDING_MODEL.fileName)
+
+    fun diarizationModelsInstalled(): Boolean =
+        ModelCatalog.DIARIZATION_MODELS.all { model ->
+            val file = java.io.File(modelsDir(), model.fileName)
+            file.isFile && file.length() == model.sizeBytes
+        }
+
+    fun deleteDiarizationModels() {
+        for (model in ModelCatalog.DIARIZATION_MODELS) {
+            val file = java.io.File(modelsDir(), model.fileName)
+            if (file.isFile) file.delete()
+            val part = java.io.File(modelsDir(), model.fileName + ".part")
+            if (part.isFile) part.delete()
+        }
+    }
 
     // -- Active configuration -------------------------------------------
 
@@ -230,6 +256,7 @@ class ModelRegistry(context: Context) {
         // preset/pack lookup, so catalog E5 and custom GGUF imports
         // resolve through the same path.
         if (task == ModelTask.EMBEDDING) return activeEmbeddingRef
+        if (task == ModelTask.DIARIZATION) return null
         // Standalone speech choice (including explicit null when the
         // last speech model is deleted) wins over preset/pack lookup
         // while keeping backwards compatibility when unset.
@@ -520,6 +547,7 @@ class ModelRegistry(context: Context) {
             // Legacy per-task overrides predate embeddings (ADR-0109);
             // the migration map simply carries no embedding override.
             ModelTask.EMBEDDING -> null
+            ModelTask.DIARIZATION -> null
         }
 
         /** Trims, collapses line breaks/unit separators, caps length. */

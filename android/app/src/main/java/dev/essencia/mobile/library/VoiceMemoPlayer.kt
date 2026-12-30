@@ -6,8 +6,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -299,6 +302,13 @@ internal class AudioPlaybackController(
         onStateChanged()
     }
 
+    /** Relative seek (e.g. `-10_000` / `+10_000`), clamped to `0..durationMs`.
+     *  No-op before prepare, after error, or with unknown duration. */
+    fun seekBy(deltaMs: Int) {
+        if (!prepared || errored || durationMs <= 0) return
+        seekTo((positionMs + deltaMs).coerceIn(0, durationMs))
+    }
+
     /** Poll the live cursor (the 250 ms ticker); a throwing or
      *  negative framework readout keeps the last honest position. */
     fun refreshPosition() {
@@ -403,8 +413,10 @@ internal fun VoiceMemoPlayer(
     // portion; the glyph itself stays fully tappable.
     var timerWidthPx by remember(file) { mutableIntStateOf(0) }
     val density = LocalDensity.current
+    val skipEnabled = controller?.prepared == true && durationMs > 0 && !errored
+    Column(modifier = modifier.fillMaxWidth()) {
     Box(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp),
     ) {
@@ -466,6 +478,53 @@ internal fun VoiceMemoPlayer(
                         EssenciaSpacing.sm,
                 ),
         )
+    }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val skipLabelColor = if (skipEnabled) colors.textSecondary else colors.textMuted
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(enabled = skipEnabled) { controller?.seekBy(-10_000) }
+                .padding(horizontal = EssenciaSpacing.sm, vertical = EssenciaSpacing.xs)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "Rewind 10 seconds"
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "-10s",
+                color = skipLabelColor,
+                fontSize = EssenciaTypeSizes.caption,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(enabled = skipEnabled) { controller?.seekBy(10_000) }
+                .padding(horizontal = EssenciaSpacing.sm, vertical = EssenciaSpacing.xs)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "Forward 10 seconds"
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "+10s",
+                color = skipLabelColor,
+                fontSize = EssenciaTypeSizes.caption,
+                fontFamily = FontFamily.Monospace,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+            )
+        }
+    }
     }
 }
 

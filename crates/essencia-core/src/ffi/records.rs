@@ -488,6 +488,108 @@ pub struct EmbeddingStatsFfi {
     pub total_active_count: i64,
 }
 
+/// Active local voice profile metadata crossing the UniFFI boundary (ADR-0112).
+/// Raw voiceprint embeddings stay inside SQLite and never cross to UI lists.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SpeakerProfileFfi {
+    pub id: String,
+    pub display_name: String,
+    pub is_self: bool,
+    pub sample_count: u32,
+    pub updated_at: String,
+}
+
+/// One speaker-attributed transcript segment crossing the UniFFI boundary.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TapeSegmentFfi {
+    pub seq: u32,
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub cluster_id: u32,
+    pub speaker_profile_id: Option<String>,
+    pub speaker_label: String,
+    pub text: String,
+}
+
+/// One timestamped Whisper segment crossing the UniFFI boundary (ADR-0112 Slice 2).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TimedSegmentFfi {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub text: String,
+}
+
+/// One diarized speaker turn produced by `sherpa-onnx` on Android.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SpeakerTurnFfi {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub cluster_id: u32,
+}
+
+/// One L2-normalized speaker cluster centroid extracted on Android.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct ClusterEmbeddingFfi {
+    pub cluster_id: u32,
+    pub embedding: Vec<f32>,
+    pub speech_ms: u64,
+}
+
+/// One enrollment voice sample crossing the UniFFI boundary (ADR-0112 Slice
+/// 3): a 256-dim voiceprint plus the voice capture it came from.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct EnrollmentCandidateFfi {
+    pub embedding: Vec<f32>,
+    pub capture_id: String,
+}
+
+/// Enrollment consensus outcome crossing the UniFFI boundary: the
+/// L2-normalized centroid plus honest inlier/skipped counts for the UI.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct EnrollmentConsensusFfi {
+    pub centroid: Vec<f32>,
+    pub inlier_count: u32,
+    pub skipped_count: u32,
+}
+
+/// One matched tape turn anchor crossing the UniFFI boundary (ADR-0113):
+/// a real `tape_segments` turn start plus its speaker label — never an
+/// invented seek offset.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TapeAskAnchorFfi {
+    pub start_ms: u64,
+    pub speaker_label: String,
+}
+
+/// One targeted tape excerpt for the Ask Vault (ADR-0113): rendered
+/// summary + relevant turn lines, the best real anchor when any turn
+/// matched, and the top matched anchors for the seek pills.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TapeAskExcerptFfi {
+    pub text: String,
+    pub best_timestamp_ms: Option<u64>,
+    pub best_speaker: Option<String>,
+    pub matched_anchors: Vec<TapeAskAnchorFfi>,
+}
+
+/// One prior question/answer pair of the Ask Vault session crossing the
+/// boundary for the tape prompt builder (ADR-0113).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TapeAskPriorTurnFfi {
+    pub question: String,
+    pub answer: String,
+}
+
+/// The rendered tape-grounded Ask prompt (ADR-0113): system grounding
+/// rules with inline `[MM:SS]` citations plus the budgeted user turn and
+/// its anchors.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TapeAskPromptFfi {
+    pub system_prompt: String,
+    pub user_prompt: String,
+    pub included_anchors: Vec<TapeAskAnchorFfi>,
+}
+
 pub(crate) fn failure(message: &str) -> CoreError {
     CoreError::Failure {
         text: message.to_string(),

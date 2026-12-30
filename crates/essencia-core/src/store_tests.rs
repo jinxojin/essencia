@@ -57,7 +57,7 @@ fn capture_round_trips_links_collections_trash_and_ai_stamp() {
 #[test]
 fn migrations_apply_to_latest_version_and_are_idempotent() {
     let db = db();
-    assert_eq!(db.schema_version().unwrap(), 9);
+    assert_eq!(db.schema_version().unwrap(), 10);
     assert!(db.meta("device_id").unwrap().is_none());
 }
 
@@ -269,7 +269,7 @@ fn v8_migration_backfills_expanded_fts_and_is_idempotent() {
     .unwrap();
 
     let db = Database::from_connection(conn).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 9);
+    assert_eq!(db.schema_version().unwrap(), 10);
     // Backfill covers active captures only: trashed/tombstoned stay out.
     let indexed: Vec<String> = {
         let mut stmt = db
@@ -309,7 +309,7 @@ fn v8_migration_backfills_expanded_fts_and_is_idempotent() {
     db.conn.execute_batch(migration9).unwrap();
     assert_eq!(fts_row_count(&db), 1);
     let db = Database::from_connection(db.conn).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 9);
+    assert_eq!(db.schema_version().unwrap(), 10);
     assert_eq!(fts_row_count(&db), 1);
     assert_eq!(db.search("espresso", 10).unwrap().len(), 1);
 }

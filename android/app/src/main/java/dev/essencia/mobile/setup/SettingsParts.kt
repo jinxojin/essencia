@@ -117,6 +117,11 @@ internal enum class SetupPage(
         "Essential Key & shortcuts",
         UiIcon.Capture,
     ),
+    Tape(
+        "Tape",
+        "Default type & saved voices",
+        UiIcon.Microphone,
+    ),
     Storage(
         "Storage",
         "Usage, backup & trash",

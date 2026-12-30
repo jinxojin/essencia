@@ -1256,3 +1256,374 @@ fn ffi_vault_recovery_envelope_round_trips() {
     assert!(estimate_passphrase_entropy_bits(passphrase.to_string()) >= 60);
     assert!(estimate_passphrase_entropy_bits("password".to_string()) < 60);
 }
+
+#[test]
+fn ffi_speaker_profiles_and_tape_segments_round_trip() {
+    let device = generate_device_identity();
+    let vault = generate_vault_key();
+    let handle = CoreHandle::open_in_memory(device.device_id, vault).unwrap();
+    let cap = handle
+        .save_note("Tape".to_string(), "[00:05]".to_string(), None)
+        .unwrap();
+
+    handle
+        .upsert_speaker_profile(
+            "p-self".to_string(),
+            "You".to_string(),
+            true,
+            vec![1_u8; crate::diarization::EMBEDDING_BYTES],
+            1,
+            "2026-12-30T10:00:00".to_string(),
+        )
+        .unwrap();
+    handle
+        .upsert_speaker_profile(
+            "p-2".to_string(),
+            "Bob".to_string(),
+            false,
+            vec![2_u8; crate::diarization::EMBEDDING_BYTES],
+            2,
+            "2026-12-30T10:01:00".to_string(),
+        )
+        .unwrap();
+
+    let profiles = handle.list_speaker_profiles().unwrap();
+    assert_eq!(profiles.len(), 2);
+    assert_eq!(profiles[0].display_name, "You");
+    assert!(profiles[0].is_self);
+
+    handle
+        .rename_speaker_profile(
+            "p-2".to_string(),
+            "  Robert  ".to_string(),
+            "2026-12-30T10:02:00".to_string(),
+        )
+        .unwrap();
+    assert_eq!(
+        handle.list_speaker_profiles().unwrap()[1].display_name,
+        "Robert"
+    );
+
+    let segments = vec![TapeSegmentFfi {
+        seq: 0,
+        start_ms: 0,
+        end_ms: 4_000,
+        cluster_id: 1,
+        speaker_profile_id: None,
+        speaker_label: "Speaker 1".to_string(),
+        text: "Launch plan.".to_string(),
+    }];
+    handle
+        .replace_tape_segments(cap.id.clone(), segments.clone())
+        .unwrap();
+    assert_eq!(handle.list_tape_segments(cap.id.clone()).unwrap(), segments);
+
+    let materialized = handle
+        .rename_tape_speaker(
+            cap.id.clone(),
+            1,
+            "Robert".to_string(),
+            Some("p-2".to_string()),
+        )
+        .unwrap();
+    assert_eq!(materialized, "[00:00] Robert: Launch plan.");
+    assert_eq!(
+        handle
+            .search_captures("Robert".to_string(), 10)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Slice 3: merge cluster 2 into cluster 1 (Robert) transactionally.
+    handle
+        .replace_tape_segments(
+            cap.id.clone(),
+            vec![
+                TapeSegmentFfi {
+                    seq: 0,
+                    start_ms: 0,
+                    end_ms: 4_000,
+                    cluster_id: 1,
+                    speaker_profile_id: Some("p-2".to_string()),
+                    speaker_label: "Robert".to_string(),
+                    text: "Launch plan.".to_string(),
+                },
+                TapeSegmentFfi {
+                    seq: 1,
+                    start_ms: 5_000,
+                    end_ms: 8_000,
+                    cluster_id: 2,
+                    speaker_profile_id: None,
+                    speaker_label: "Speaker 2".to_string(),
+                    text: "Budget update.".to_string(),
+                },
+            ],
+        )
+        .unwrap();
+    let merged = handle.merge_tape_speakers(cap.id.clone(), 2, 1).unwrap();
+    assert_eq!(merged, "[00:00] Robert: Launch plan. Budget update.");
+    let merged_segments = handle.list_tape_segments(cap.id.clone()).unwrap();
+    assert_eq!(merged_segments.len(), 1);
+    assert_eq!(merged_segments[0].speaker_label, "Robert");
+    assert_eq!(
+        merged_segments[0].speaker_profile_id.as_deref(),
+        Some("p-2")
+    );
+
+    // remember_speaker_voice creates a fresh self profile from raw bytes.
+    let mut voice = vec![0.0f32; crate::diarization::EMBEDDING_DIM];
+    voice[0] = 0.6;
+    voice[1] = 0.8;
+    let blob = crate::diarization::encode_embedding(&voice).unwrap();
+    let new_id = handle
+        .remember_speaker_voice(
+            None,
+            "My voice".to_string(),
+            true,
+            blob.clone(),
+            "2026-12-30T10:04:00".to_string(),
+        )
+        .unwrap();
+    let after = handle.list_speaker_profiles().unwrap();
+    // p-self + Robert (p-2) + the new self profile.
+    assert_eq!(after.len(), 3);
+    let enrolled = after.iter().find(|p| p.id == new_id).unwrap();
+    assert_eq!(enrolled.sample_count, 1);
+    assert!(enrolled.is_self);
+
+    // Merging into the existing profile grows the sample count.
+    let again = handle
+        .remember_speaker_voice(
+            Some(new_id.clone()),
+            "My voice".to_string(),
+            true,
+            blob,
+            "2026-12-30T10:05:00".to_string(),
+        )
+        .unwrap();
+    assert_eq!(again, new_id);
+    let profile = handle
+        .list_speaker_profiles()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id == new_id)
+        .unwrap();
+    assert_eq!(profile.sample_count, 2);
+
+    // Consensus round trip: two identical inliers + one distant outlier
+    // (cosine 0 with the voice vector).
+    let mut outlier = vec![0.0f32; crate::diarization::EMBEDDING_DIM];
+    outlier[2] = 1.0;
+    let consensus = handle
+        .select_enrollment_centroid(
+            vec![
+                EnrollmentCandidateFfi {
+                    embedding: voice.clone(),
+                    capture_id: "c1".to_string(),
+                },
+                EnrollmentCandidateFfi {
+                    embedding: voice.clone(),
+                    capture_id: "c2".to_string(),
+                },
+                EnrollmentCandidateFfi {
+                    embedding: outlier,
+                    capture_id: "c3".to_string(),
+                },
+            ],
+            None,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(consensus.inlier_count, 2);
+    assert_eq!(consensus.skipped_count, 1);
+    assert!((consensus.centroid[0] - 0.6).abs() < 1e-6);
+    assert!((consensus.centroid[1] - 0.8).abs() < 1e-6);
+
+    handle
+        .delete_speaker_profile("p-2".to_string(), "2026-12-30T10:03:00".to_string())
+        .unwrap();
+    // p-self + "My voice" remain active.
+    assert_eq!(handle.list_speaker_profiles().unwrap().len(), 2);
+}
+
+#[test]
+fn align_and_store_tape_speakers_matches_saved_profile_and_persists_segments() {
+    let (handle, _device_id, _) = handle();
+    let cap = handle
+        .save_meeting_note(
+            "Tape".into(),
+            String::new(),
+            "/data/audio/tape-align.wav".into(),
+            12_000,
+            String::new(),
+        )
+        .unwrap();
+    let mut vec_a = vec![0.0f32; crate::diarization::EMBEDDING_DIM];
+    vec_a[0] = 1.0;
+    let blob_a = crate::diarization::encode_embedding(&vec_a).unwrap();
+    handle
+        .upsert_speaker_profile(
+            "self-1".to_string(),
+            "You".to_string(),
+            true,
+            blob_a,
+            2,
+            "2026-12-30T10:00:00".to_string(),
+        )
+        .unwrap();
+    let transcript = handle
+        .align_and_store_tape_speakers(
+            cap.id.clone(),
+            vec![
+                TimedSegmentFfi {
+                    start_ms: 0,
+                    end_ms: 3_000,
+                    text: "Let's start.".to_string(),
+                },
+                TimedSegmentFfi {
+                    start_ms: 3_500,
+                    end_ms: 7_000,
+                    text: "Sounds good.".to_string(),
+                },
+            ],
+            vec![
+                SpeakerTurnFfi {
+                    start_ms: 0,
+                    end_ms: 3_200,
+                    cluster_id: 0,
+                },
+                SpeakerTurnFfi {
+                    start_ms: 3_300,
+                    end_ms: 7_200,
+                    cluster_id: 1,
+                },
+            ],
+            vec![ClusterEmbeddingFfi {
+                cluster_id: 0,
+                embedding: vec_a,
+                speech_ms: 3_200,
+            }],
+        )
+        .unwrap();
+    assert!(
+        transcript.contains("[00:00] You: Let's start."),
+        "{transcript}"
+    );
+    assert!(
+        transcript.contains("[00:03] Speaker 2: Sounds good."),
+        "{transcript}"
+    );
+    let stored = handle.list_tape_segments(cap.id).unwrap();
+    assert_eq!(stored.len(), 2);
+    assert_eq!(stored[0].speaker_profile_id.as_deref(), Some("self-1"));
+    assert_eq!(stored[1].speaker_profile_id, None);
+}
+
+/// ADR-0113: the tape-aware Ask surface — renamed-speaker FTS5 hit,
+/// anchored excerpt, budgeted prompt, and the top-level citation parser.
+#[test]
+fn ffi_tape_ask_excerpt_prompt_and_renamed_speaker_search() {
+    let (handle, _device_id, _vault) = handle();
+    let cap = handle
+        .save_note(
+            "Team tape".to_string(),
+            "Budget sync notes.".to_string(),
+            None,
+        )
+        .unwrap();
+    handle
+        .replace_tape_segments(
+            cap.id.clone(),
+            vec![
+                TapeSegmentFfi {
+                    seq: 0,
+                    start_ms: 0,
+                    end_ms: 4_000,
+                    cluster_id: 1,
+                    speaker_profile_id: None,
+                    speaker_label: "Speaker 1".to_string(),
+                    text: "Launch plan.".to_string(),
+                },
+                TapeSegmentFfi {
+                    seq: 1,
+                    start_ms: 5_000,
+                    end_ms: 9_000,
+                    cluster_id: 2,
+                    speaker_profile_id: None,
+                    speaker_label: "Speaker 2".to_string(),
+                    text: "Budget update.".to_string(),
+                },
+            ],
+        )
+        .unwrap();
+
+    // Rename speaker 2 to "Norman": the transcript and the 0009 FTS5 row
+    // rebuild in one transaction, so the renamed label is searchable.
+    let transcript = handle
+        .rename_tape_speaker(cap.id.clone(), 2, "Norman".to_string(), None)
+        .unwrap();
+    assert!(transcript.contains("Norman"));
+    assert_eq!(
+        handle
+            .search_captures("Norman".to_string(), 10)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let question = "What did Norman say about the budget?".to_string();
+    let excerpt = handle
+        .select_tape_excerpt_for_ask(cap.id.clone(), question.clone(), 1_200)
+        .unwrap();
+    assert_eq!(excerpt.best_timestamp_ms, Some(5_000));
+    assert_eq!(excerpt.best_speaker.as_deref(), Some("Norman"));
+    assert_eq!(excerpt.matched_anchors.len(), 1);
+    assert_eq!(excerpt.matched_anchors[0].speaker_label, "Norman");
+    assert!(
+        excerpt.text.contains("[00:05] Norman: Budget update."),
+        "{excerpt:?}"
+    );
+    // The ±1 window keeps the adjacent turn in the excerpt.
+    assert!(
+        excerpt.text.contains("[00:00] Speaker 1: Launch plan."),
+        "{excerpt:?}"
+    );
+
+    let prompt = handle
+        .build_tape_ask_prompt(
+            cap.id.clone(),
+            question,
+            vec![
+                TapeAskPriorTurnFfi {
+                    question: "q1".to_string(),
+                    answer: "a1".to_string(),
+                },
+                TapeAskPriorTurnFfi {
+                    question: "q2".to_string(),
+                    answer: "a2".to_string(),
+                },
+                TapeAskPriorTurnFfi {
+                    question: "q3".to_string(),
+                    answer: "a3".to_string(),
+                },
+            ],
+            4_000,
+        )
+        .unwrap();
+    assert!(prompt.user_prompt.contains("Norman: Budget update."));
+    assert!(prompt.user_prompt.contains("Question: What did Norman say"));
+    // Only the last 2 prior turns survive the prompt budget.
+    assert!(!prompt.user_prompt.contains("Q: q1"));
+    assert!(prompt.user_prompt.contains("Q: q2"));
+    assert!(prompt.user_prompt.contains("Q: q3"));
+    assert_eq!(prompt.included_anchors.len(), 1);
+    assert_eq!(prompt.included_anchors[0].start_ms, 5_000);
+
+    // Top-level citation parser: unique, first-appearance order, invalid
+    // stamps ignored.
+    assert_eq!(
+        extract_cited_timestamps_ms("see [00:05] and [1:02:03] then [99:99] [1] [T2]".to_string()),
+        vec![5_000, 3_723_000]
+    );
+}

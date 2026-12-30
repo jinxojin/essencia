@@ -385,6 +385,7 @@ private val ModelTask.rowLabel: String
         ModelTask.SPEECH -> "Speech"
         ModelTask.VISION -> "Vision"
         ModelTask.EMBEDDING -> "Embedding"
+        ModelTask.DIARIZATION -> "Speaker models"
     }
 
 /** One detected or missing model role for imported custom files. */

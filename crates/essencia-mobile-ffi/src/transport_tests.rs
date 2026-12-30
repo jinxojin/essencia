@@ -85,6 +85,7 @@ fn driver_stt_threads_use_prefill_cores_not_decode_threads() {
         speech_model_path: String::new(),
         vision_projector_path: String::new(),
         engine_config: EngineConfigFfi::default(),
+        precomputed_transcript: None,
     };
     assert_eq!(driver_stt_threads(&request), 4);
     request.text_threads = 4;
@@ -351,6 +352,7 @@ fn process_and_apply_without_engine_uses_deterministic_fallback() {
             speech_model_path: String::new(),
             vision_projector_path: String::new(),
             engine_config: EngineConfigFfi::default(),
+            precomputed_transcript: None,
         })
         .unwrap();
     assert_eq!(outcome.mode, "text");
@@ -398,6 +400,7 @@ fn process_resolves_synced_audio_asset_from_blob_dir() {
             speech_model_path: String::new(),
             vision_projector_path: String::new(),
             engine_config: EngineConfigFfi::default(),
+            precomputed_transcript: None,
         })
         .unwrap();
     assert_eq!(outcome.mode, "voice");
@@ -425,6 +428,7 @@ fn process_and_apply_capture_dedupes_existing_tasks_on_reprocess() {
         speech_model_path: String::new(),
         vision_projector_path: String::new(),
         engine_config: EngineConfigFfi::default(),
+        precomputed_transcript: None,
     };
 
     let first = handle.process_and_apply_capture(request()).unwrap();
@@ -519,6 +523,7 @@ fn screenshot_request(
             auto_discard_screenshots: auto_discard,
             ..EngineConfigFfi::default()
         },
+        precomputed_transcript: None,
     }
 }
 
@@ -595,6 +600,7 @@ fn cancelled_run_commits_nothing() {
         speech_model_path: String::new(),
         vision_projector_path: String::new(),
         engine_config: EngineConfigFfi::default(),
+        precomputed_transcript: None,
     };
 
     let err = handle
@@ -646,6 +652,7 @@ fn process_and_apply_skips_soft_trashed_capture() {
         speech_model_path: String::new(),
         vision_projector_path: String::new(),
         engine_config: EngineConfigFfi::default(),
+        precomputed_transcript: None,
     };
 
     let err = handle

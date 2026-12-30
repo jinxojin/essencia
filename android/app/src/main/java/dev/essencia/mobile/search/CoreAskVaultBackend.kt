@@ -15,6 +15,9 @@ import dev.essencia.mobile.models.NativeCpuGate
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CoreHandle
 import uniffi.essencia_core.TaskFfi
+import dev.essencia.mobile.library.TapeAskBackend
+import uniffi.essencia_core.TapeAskPriorTurnFfi
+import uniffi.essencia_core.TapeAskPromptFfi
 import uniffi.essencia_mobile.AskCaptureContextFfi
 import uniffi.essencia_mobile.AskRuntimeConfigFfi
 import uniffi.essencia_mobile.AskTaskContextFfi
@@ -67,7 +70,7 @@ class CoreAskVaultBackend(
       *  scaffold wires the live session set; snapshot reads are
       *  thread-safe, like the indexer's busy gates). */
     private val getTrashedCaptureIds: () -> Set<String>,
-) : AskVaultBackend {
+) : AskVaultBackend, TapeAskBackend {
 
     private val modelsDir: File get() = File(context.filesDir, "models")
 
@@ -140,6 +143,52 @@ class CoreAskVaultBackend(
         uniffi.essencia_mobile.unloadEmbeddingEngine()
     }
 
+    /** ADR-0113: resolve one seek anchor per tape capture whose matched
+      *  excerpt turn scored above zero, and return the excerpt texts so
+      *  [generateStream] grounds each tape from its relevant turns
+      *  without mutable shared state. Non-tape captures and unmatched
+      *  tapes contribute nothing (the honesty rule). */
+    override fun resolveTapeExcerpts(
+        question: String,
+        captures: List<CaptureFfi>,
+    ): TapeExcerptsResolution {
+        val handle = getHandle() ?: return TapeExcerptsResolution()
+        val anchors = mutableListOf<AskCaptureAnchor>()
+        val texts = mutableMapOf<String, String>()
+        for (capture in captures) {
+            if (!isTapeCapture(capture)) continue
+            val excerpt = runCatching {
+                handle.selectTapeExcerptForAsk(capture.id, question, 1_200u)
+            }.getOrNull() ?: continue
+            if (excerpt.text.isBlank()) continue
+            texts[capture.id] = excerpt.text
+            // u64 -> Long at the FFI boundary (repo convention); tape
+            // offsets are milliseconds from the recording head, never
+            // near the Long range.
+            val seekMs = excerpt.bestTimestampMs
+                ?: excerpt.matchedAnchors.firstOrNull()?.startMs
+            if (seekMs != null) anchors += AskCaptureAnchor(capture.id, seekMs.toLong())
+        }
+        return TapeExcerptsResolution(anchors = anchors, excerptTexts = texts)
+    }
+
+    override fun buildPrompt(
+        captureId: String,
+        question: String,
+        turns: List<AskTurn>,
+    ): TapeAskPromptFfi {
+        val registry = ModelRegistry(context)
+        val engineConfig = EngineConfigStore.load(context)
+        return requireNotNull(getHandle()) { "workspace is not open" }.buildTapeAskPrompt(
+            captureId = captureId,
+            question = question,
+            turns = turns.map { turn ->
+                TapeAskPriorTurnFfi(question = turn.question, answer = turn.answer)
+            },
+            maxContextChars = askContextBudget(engineConfig, registry).toUInt(),
+        )
+    }
+
     override fun generateStream(
         question: String,
         captures: List<CaptureFfi>,
@@ -148,6 +197,7 @@ class CoreAskVaultBackend(
         cancelFlag: () -> Boolean,
         onToken: (String) -> Boolean,
         onBusyWait: (Boolean) -> Unit,
+        tapeExcerptTexts: Map<String, String>,
     ): String {
         val registry = ModelRegistry(context)
         val engineConfig = EngineConfigStore.load(context)
@@ -162,7 +212,11 @@ class CoreAskVaultBackend(
                     // Full distinct summary/body/transcript/caption text
                     // (Rust caps each block inside build_ask_prompt) so
                     // dates/times/details aren't dropped behind summary.
-                    text = askCaptureContextText(capture),
+                    // ADR-0113: a resolved tape excerpt (relevant turns +
+                    // summary) replaces the head-truncated transcript for
+                    // tape captures; other captures keep the joined text.
+                    text = tapeExcerptTexts[capture.id]
+                        ?: askCaptureContextText(capture),
                 )
             },
             tasks = tasks.map { task ->
@@ -179,6 +233,28 @@ class CoreAskVaultBackend(
             },
             maxContextChars = askContextBudget(engineConfig, registry).toUInt(),
         )
+        return streamPrompt(
+            systemPrompt = prompt.systemPrompt,
+            userPrompt = prompt.userPrompt,
+            cancelFlag = cancelFlag,
+            onToken = onToken,
+            onBusyWait = onBusyWait,
+        )
+    }
+
+    /** Shared single-prompt streaming seam used by both Ask Vault and
+     *  inline Ask This Tape (ADR-0109 §4 / ADR-0113): waits behind any
+     *  in-flight capture processing, holds `beginAskTurn()`/`endAskTurn()`,
+     *  and dispatches to the active engine. */
+    override fun streamPrompt(
+        systemPrompt: String,
+        userPrompt: String,
+        cancelFlag: () -> Boolean,
+        onToken: (String) -> Boolean,
+        onBusyWait: (Boolean) -> Unit,
+    ): String {
+        val registry = ModelRegistry(context)
+        val engineConfig = EngineConfigStore.load(context)
         // One engine at a time (ADR-0109 §4, review bug 4): a capture
         // process owns the llama.cpp engines while it runs — wait it out
         // honestly (bounded + cancellable; the turn card shows the busy
@@ -195,8 +271,8 @@ class CoreAskVaultBackend(
                     // Experimental engine: the process-scoped LiteRT-LM driver
                     // (self-contained RAM handoff inside the processor).
                     processor.streamAskTurn(
-                        systemPrompt = prompt.systemPrompt,
-                        userText = prompt.userPrompt,
+                        systemPrompt = systemPrompt,
+                        userText = userPrompt,
                         maxTokens = engineConfig.maxTokens,
                         temperature = engineConfig.temperature,
                         // llama.cpp's default sampling top-k: the driver enables
@@ -214,8 +290,8 @@ class CoreAskVaultBackend(
                     }
                     val apiKey = CustomEndpointStore.loadApiKey(context)
                     CustomEndpointDriver(endpointConfig, apiKey).generateStream(
-                        systemPrompt = prompt.systemPrompt,
-                        userText = prompt.userPrompt,
+                        systemPrompt = systemPrompt,
+                        userText = userPrompt,
                         maxTokens = engineConfig.maxTokens,
                         temperature = engineConfig.temperature,
                         cancelFlag = cancelFlag,
@@ -237,8 +313,8 @@ class CoreAskVaultBackend(
                     val pushToken: (String) -> Boolean = onToken
                     streamAskLlama(
                         modelPath = textModelPath,
-                        systemPrompt = prompt.systemPrompt,
-                        userPrompt = prompt.userPrompt,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
                         config = AskRuntimeConfigFfi(
                             // Bench-calibrated thread counts (0 falls back to
                             // the engine defaults inside Rust).
@@ -319,3 +395,11 @@ class CoreAskVaultBackend(
         else -> ASK_CONTEXT_CHARS_STANDARD
     }
 }
+
+/** Tape capture check (ADR-0112/0113): the canonical `tape` tag with
+ *  the legacy `meeting` spelling — the same read-compat rule the
+ *  Library filter and inspector badges apply. */
+private fun isTapeCapture(capture: CaptureFfi): Boolean =
+    capture.tags.any {
+        it.equals("tape", ignoreCase = true) || it.equals("meeting", ignoreCase = true)
+    }

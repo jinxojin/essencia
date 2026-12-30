@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import dev.essencia.mobile.capture.formatMeetingTimestamp
 import dev.essencia.mobile.components.AdwBoxedList
 import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AdwRowContainer
@@ -54,6 +55,14 @@ private val ASK_EXAMPLE_QUESTIONS = listOf(
     "Summarize my latest voice memo",
 )
 
+/** Source pill label (ADR-0113): "[n] Title", plus " · MM:SS" when a
+ *  matched tape excerpt anchored a seek offset for this capture. Pure
+ *  function — JVM-tested without Compose. */
+internal fun askCaptureSourceLabel(index: Int, title: String, seekMs: Long?): String {
+    val base = "[${index + 1}] ${title.ifBlank { "(untitled)" }}"
+    return if (seekMs == null) base else "$base · ${formatMeetingTimestamp(seekMs)}"
+}
+
 /** Bottom clearance for the floating dock overlay (ADR-0015) plus the
  *  Search | Ask Vault switcher above it, shared by idle, no-model, and
  *  active conversation states so content always clears the capsule. */
@@ -77,8 +86,10 @@ fun AskVaultView(
     state: AskVaultUiState,
     /** Example pill tap: submits the example as the next question. */
     onExampleQuestion: (String) -> Unit,
-    /** Capture citation pill tap: opens that capture's inspector. */
-    onOpenSourceCapture: (CaptureFfi) -> Unit,
+    /** Capture citation pill tap: opens that capture's inspector, with
+      *  the tape seek offset when a matched excerpt anchored one
+      *  (ADR-0113; null = no seek). */
+    onOpenSourceCapture: (CaptureFfi, Long?) -> Unit,
     /** Task citation pill tap: opens the task's linked capture when it
       *  has one (tasks have no inspector of their own). */
     onOpenSourceTask: (TaskFfi) -> Unit,
@@ -208,7 +219,7 @@ private fun ImeAwareAskEmptyState(
 @Composable
 private fun AskConversation(
     state: AskVaultUiState,
-    onOpenSourceCapture: (CaptureFfi) -> Unit,
+    onOpenSourceCapture: (CaptureFfi, Long?) -> Unit,
     onOpenSourceTask: (TaskFfi) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -338,11 +349,12 @@ private fun AskTurnCard(
 
 /** Tappable Sources chips (ADR-0109 §5): `[n]` capture and `[Tn]` task
  *  citations of the newest answer. Cited indices highlight the pill
- *  (selected = highlightFill); tapping opens the source's capture. */
+ *  (selected = highlightFill); tapping opens the source's capture — a
+ *  tape capture also carries its matched seek offset (ADR-0113). */
 @Composable
 private fun AskSources(
     state: AskVaultUiState,
-    onOpenSourceCapture: (CaptureFfi) -> Unit,
+    onOpenSourceCapture: (CaptureFfi, Long?) -> Unit,
     onOpenSourceTask: (TaskFfi) -> Unit,
 ) {
     Text(
@@ -358,10 +370,13 @@ private fun AskSources(
         verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
     ) {
         state.captureSources.forEachIndexed { index, capture ->
+            val seekMs = state.captureAnchors
+                .firstOrNull { it.captureId == capture.id }
+                ?.seekMs
             EssenciaPill(
-                label = "[${index + 1}] ${capture.title.ifBlank { "(untitled)" }}",
+                label = askCaptureSourceLabel(index, capture.title, seekMs),
                 selected = (index + 1) in state.citedIndices,
-                onClick = { onOpenSourceCapture(capture) },
+                onClick = { onOpenSourceCapture(capture, seekMs) },
                 // Dense metadata row: the compact filter-pill form
                 // (44.dp hit area, sm spacing keeps targets distinct),
                 // the same pattern as the Library/For You filter rows.

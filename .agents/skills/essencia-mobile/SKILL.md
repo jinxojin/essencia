@@ -75,7 +75,11 @@ Loaded for Rust core, transport, FFI, and Android platform work in
     transcript + markers intact. Whisper cancel crosses the dlopen
     boundary only via the chunked symbol's `cancel_cb` (the facade has its
     own process state); keep `catch_unwind` on every new C ABI symbol and
-    never edit the legacy `essencia_whisper_transcribe*` signatures.
+    never edit the legacy `essencia_whisper_transcribe*` signatures. Tape
+    Ask grounding (ADR-0113) is separate and pure: `essencia_core::tape_ask`
+    scores tape turns and builds `TAPE_ASK_SYSTEM_PROMPT` with inline
+    `[MM:SS]` citations — it never touches the Map-Reduce pipeline above,
+    and an unmatched tape never claims a seek anchor.
 11. **Verify before claiming done (all applicable gates, 0 warnings):**
     ```sh
     cargo fmt --check

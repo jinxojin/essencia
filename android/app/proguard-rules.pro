@@ -28,6 +28,9 @@
 # MTP chunk counting in the Engine check.
 -keep class com.google.ai.edge.litertlm.** { *; }
 -dontwarn com.google.ai.edge.litertlm.**
+# sherpa-onnx 2.0.4 AAR (ADR-0112 Slice 2): keep JNI-invoked classes/fields.
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**
 # Coroutine/generic signatures must survive for exception and state
 # machinery; ZXing's embedded scanner is reached by name from its
 # own activity/fragment classes.

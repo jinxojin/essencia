@@ -91,7 +91,9 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   while the question is actionable (non-blank, not generating; 2026-12-22
   maintainer rule), Stop keeps the quiet `highlightFill`, blank/idle stays
   muted chrome. The Ask Vault view carries no header buttons (2026-12-22:
-  New/Find removed). The floating switcher owns mode switching
+  New/Find removed). Ask source pills read `[n] Title`, plus ` · MM:SS`
+  when a tape excerpt anchored a seek — the tap opens the inspector player
+  at that offset (ADR-0113). The floating switcher owns mode switching
   (2026-12-24): switching keeps the typed query and never auto-submits.
 
 - **`SearchModeSwitcher(askMode, onSelectAskMode, modifier)`** — Floating

@@ -41,6 +41,7 @@ import dev.essencia.mobile.capture.EngineAlwaysOn
 import dev.essencia.mobile.capture.GesturePrewarm
 import dev.essencia.mobile.home.LiteRtProbeResult
 import dev.essencia.mobile.localapi.LocalApiStateHolder
+import dev.essencia.mobile.models.EngineConfigStore
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
 import dev.essencia.mobile.models.ModelsController
@@ -166,6 +167,9 @@ fun SettingsScreen(
     var engineAlwaysOn by remember {
         mutableStateOf(EngineAlwaysOn.isEnabled(context))
     }
+    var tapeKindDefault by remember {
+        mutableStateOf(EngineConfigStore.loadTapeKindDefault(context))
+    }
     val settingsScope = rememberCoroutineScope()
 
     // Turning "always on" on warms right now (same selection + gate
@@ -260,6 +264,7 @@ fun SettingsScreen(
     // the scroll position per page.
     key(page) {
         if (page == null) {
+            val modelsState by modelsController.state.collectAsState()
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -274,6 +279,11 @@ fun SettingsScreen(
                     },
                     SetupPage.LocalAi to if (autoProcess) "Auto" else "Manual",
                     SetupPage.Capture to if (accessibilityOn) "On" else "Off",
+                    SetupPage.Tape to if (modelsState.tapeDiarizationEnabled) {
+                        "${tapeKindDefault.label} · Speakers"
+                    } else {
+                        tapeKindDefault.label
+                    },
                     SetupPage.Storage to (storage?.let {
                         formatBytes(it.totalBytes)
                     } ?: "Measuring"),
@@ -290,6 +300,7 @@ fun SettingsScreen(
                         SetupPage.Appearance,
                         SetupPage.LocalAi,
                         SetupPage.Capture,
+                        SetupPage.Tape,
                     ),
                     "Device & data" to listOf(
                         SetupPage.Storage,
@@ -389,6 +400,15 @@ fun SettingsScreen(
                             },
                             assistAction = assistAction,
                             onAssistActionChange = { assistAction = it },
+                        )
+                        SetupPage.Tape -> SettingsTapePage(
+                            core = core,
+                            modelsController = modelsController,
+                            tapeKindDefault = tapeKindDefault,
+                            onTapeKindDefaultChange = { preference ->
+                                tapeKindDefault = preference
+                                EngineConfigStore.saveTapeKindDefault(context, preference)
+                            },
                         )
                         SetupPage.Storage -> SettingsStoragePage(
                             storage = storage,

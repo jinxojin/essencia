@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-const SHARED: [&str; 7] = [
+const SHARED: [&str; 10] = [
     "0001_initial.sql",
     "0002_timestamps.sql",
     "0003_capture_media_and_ai.sql",
@@ -17,6 +17,9 @@ const SHARED: [&str; 7] = [
     "0005_drop_seeded_demo_events.sql",
     "0006_capture_trash.sql",
     "0007_drop_seeded_smart_collections.sql",
+    "0008_sync_columns.sql",
+    "0009_local_search_index.sql",
+    "0010_tape_speakers.sql",
 ];
 
 fn desktop_migrations() -> Option<PathBuf> {

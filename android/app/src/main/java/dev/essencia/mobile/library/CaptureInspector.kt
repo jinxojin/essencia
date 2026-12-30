@@ -36,12 +36,15 @@ import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,7 +77,9 @@ import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.capture.MeetingMarker
+import dev.essencia.mobile.capture.TapeSpeakerDiarizer
 import dev.essencia.mobile.capture.bodyWithoutMarkerLines
+import dev.essencia.mobile.capture.encodeEmbeddingBytes
 import dev.essencia.mobile.capture.formatMeetingTimestamp
 import dev.essencia.mobile.capture.parseTimestampMarkers
 import dev.essencia.mobile.home.ProcessingStage
@@ -87,11 +92,19 @@ import dev.essencia.mobile.theme.EssenciaTypeSizes
 import dev.essencia.mobile.theme.UiIcon
 import uniffi.essencia_core.CaptureFfi
 import uniffi.essencia_core.CollectionFfi
+import uniffi.essencia_core.CoreHandle
+import uniffi.essencia_core.SpeakerTurnFfi
+import uniffi.essencia_core.TapeSegmentFfi
 import uniffi.essencia_core.TaskFfi
+import uniffi.essencia_core.resolveMarkerSeekMs
 import java.io.File
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Capture inspector sheet (desktop `inspector.rs`, mobile form):
@@ -172,6 +185,7 @@ internal fun inspectorDisplayMarkers(body: String): List<MeetingMarker> =
 internal fun inspectorStageLine(stage: ProcessingStage): String {
     val base = when (stage.stage) {
         "transcribe" -> "Transcribing"
+        "diarize" -> "Separating speakers…"
         "classify" -> "Classifying"
         "map" -> "Summarizing sections"
         "reduce" -> "Assembling summary"
@@ -362,6 +376,25 @@ fun CaptureInspectorSheet(
     // `renderCaptureMarkdown` via the scaffold); null disables
     // the Markdown tile's core rendering (fallback in sheet).
     shareMarkdown: (() -> String?)? = null,
+    // Tape speaker chips (ADR-0112 Slice 3): the core handle for
+    // rename/remember/merge writes, the cluster extractor for
+    // "Remember this voice", and the embedding model file. Null
+    // core hides the strip entirely (non-tape captures).
+    tapeSpeakerCore: CoreHandle? = null,
+    tapeSpeakerDiarizer: TapeSpeakerDiarizer? = null,
+    tapeEmbeddingModelFile: File? = null,
+    // Live transcript callback (ADR-0112 Slice 3.1): fired after
+    // rename/remember/merge writes so the scaffold updates its note copy
+    // and refreshes Library/Search immediately.
+    onTapeTranscriptUpdated: ((String) -> Unit)? = null,
+    // Tape-aware Ask seek (ADR-0113): a "[n] Title · MM:SS" citation tap
+    // opens this sheet with a pending seek offset. The first audio load
+    // applies it through the existing marker-seek path and hands it back
+    // via [onInitialSeekConsumed] so a later open never re-seeks.
+    initialSeekMs: Long? = null,
+    onInitialSeekConsumed: (() -> Unit)? = null,
+    // Inline "Ask this tape" backend (ADR-0113 Slice 2).
+    tapeAskBackend: TapeAskBackend? = null,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
@@ -397,6 +430,16 @@ fun CaptureInspectorSheet(
     // re-tap of the same marker re-seeks.
     var seekRequest by remember(note.id) { mutableStateOf<Pair<Long, Int>?>(null) }
     var seekNonce by remember(note.id) { mutableIntStateOf(0) }
+    // ADR-0113: apply a pending Ask-citation seek once per open (the
+    // scaffold hands it back through [onInitialSeekConsumed]); a capture
+    // without audio simply consumes it.
+    LaunchedEffect(note.id, initialSeekMs) {
+        val seekMs = initialSeekMs ?: return@LaunchedEffect
+        onInitialSeekConsumed?.invoke()
+        if (audioFile == null) return@LaunchedEffect
+        seekNonce++
+        seekRequest = seekMs to seekNonce
+    }
     // Collapsible transcript (2026-12-30 inspector handout): closed by
     // default so a long transcript never crowds the summary/notes; the
     // chevron rotates with the shared motion tokens and the rotation is
@@ -406,6 +449,163 @@ fun CaptureInspectorSheet(
         targetValue = if (transcriptExpanded) 180f else 0f,
         animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
     )
+    var askExpanded by remember(note.id) { mutableStateOf(false) }
+    var askDraft by remember(note.id) { mutableStateOf("") }
+    val askChevronRotation = animateFloatAsState(
+        targetValue = if (askExpanded) 180f else 0f,
+        animationSpec = tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut),
+    )
+    // Tape speaker strip (ADR-0112 Slice 3): segments load per note from
+    // the database; every rename/remember/merge write bumps [tapeTick] so
+    // the strip re-reads immediately — no stale labels after an action.
+    val tapeScope = rememberCoroutineScope()
+    val tapeAskController = remember(note.id, tapeAskBackend) {
+        tapeAskBackend?.let { backend ->
+            TapeAskController(scope = tapeScope, captureId = note.id, backend = backend)
+        }
+    }
+    DisposableEffect(note.id, tapeAskController) {
+        onDispose { tapeAskController?.reset() }
+    }
+    var tapeSegments by remember(note.id) { mutableStateOf<List<TapeSegmentFfi>>(emptyList()) }
+    var tapeTick by remember(note.id) { mutableIntStateOf(0) }
+    var speakerMenuCluster by remember(note.id) { mutableStateOf<UInt?>(null) }
+    var speakerBusy by remember(note.id) { mutableStateOf(false) }
+    var speakerError by remember(note.id) { mutableStateOf<String?>(null) }
+    var speakerRenameDraft by remember(note.id) { mutableStateOf("") }
+    // Live transcript synced with the capture prop so speaker edits update
+    // "Show transcript", userNotes deduplication, and Share immediately
+    // without closing the sheet (ADR-0112 Slice 3.1).
+    var liveTranscript by remember(note.id) { mutableStateOf(note.transcript) }
+    LaunchedEffect(note.id, note.transcript) {
+        liveTranscript = note.transcript
+    }
+
+    LaunchedEffect(tapeSpeakerCore, note.id, tapeTick) {
+        tapeSegments = withContext(Dispatchers.IO) {
+            runCatching { tapeSpeakerCore?.listTapeSegments(note.id).orEmpty() }
+                .getOrDefault(emptyList())
+        }
+    }
+
+    val tapeClusters = remember(tapeSegments) {
+        tapeSegments.groupBy { it.clusterId }
+            .map { (clusterId, segs) ->
+                TapeSpeakerCluster(
+                    clusterId = clusterId,
+                    label = segs.first().speakerLabel,
+                    profileId = segs.first().speakerProfileId,
+                )
+            }
+            .sortedBy { it.clusterId }
+    }
+    val speakerCluster = tapeClusters.firstOrNull { it.clusterId == speakerMenuCluster }
+
+    fun renameTapeSpeaker(label: String) {
+        val core = tapeSpeakerCore ?: return
+        val cluster = speakerCluster ?: return
+        val trimmed = label.trim()
+        if (trimmed.isEmpty()) return
+        speakerBusy = true
+        speakerError = null
+        tapeScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    core.renameTapeSpeaker(note.id, cluster.clusterId, trimmed, null)
+                }
+            }
+            speakerBusy = false
+            result.fold(
+                onSuccess = { updated ->
+                    liveTranscript = updated
+                    speakerMenuCluster = null
+                    tapeTick++
+                    onTapeTranscriptUpdated?.invoke(updated)
+                },
+                onFailure = {
+                    speakerError = "Rename failed. Try again."
+                },
+            )
+        }
+    }
+
+    fun rememberTapeVoice() {
+        val core = tapeSpeakerCore ?: return
+        val diarizer = tapeSpeakerDiarizer ?: return
+        val modelFile = tapeEmbeddingModelFile ?: return
+        val audio = audioFile ?: return
+        val cluster = speakerCluster ?: return
+        val targetName = speakerRenameDraft.trim().ifBlank { cluster.label }
+        speakerBusy = true
+        speakerError = null
+        tapeScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val turns = tapeSegments
+                        .filter { it.clusterId == cluster.clusterId }
+                        .map { seg ->
+                            SpeakerTurnFfi(
+                                startMs = seg.startMs,
+                                endMs = seg.endMs,
+                                clusterId = seg.clusterId,
+                            )
+                        }
+                    val vector = diarizer.extractClusterEmbedding(
+                        modelFile.absolutePath,
+                        audio.absolutePath,
+                        turns,
+                        Runtime.getRuntime().availableProcessors().coerceIn(1, 4),
+                    )
+                    val profileId = core.rememberSpeakerVoice(
+                        existingProfileId = cluster.profileId,
+                        displayName = targetName,
+                        isSelf = false,
+                        embeddingBytes = encodeEmbeddingBytes(vector.toList()),
+                        now = Instant.now().toString(),
+                    )
+                    core.renameTapeSpeaker(note.id, cluster.clusterId, targetName, profileId)
+                }
+            }
+            speakerBusy = false
+            result.fold(
+                onSuccess = { updated ->
+                    liveTranscript = updated
+                    speakerMenuCluster = null
+                    tapeTick++
+                    onTapeTranscriptUpdated?.invoke(updated)
+                },
+                onFailure = {
+                    speakerError = "Could not save this voice. Try again."
+                },
+            )
+        }
+    }
+
+    fun mergeTapeSpeaker(targetClusterId: UInt) {
+        val core = tapeSpeakerCore ?: return
+        val cluster = speakerCluster ?: return
+        speakerBusy = true
+        speakerError = null
+        tapeScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    core.mergeTapeSpeakers(note.id, cluster.clusterId, targetClusterId)
+                }
+            }
+            speakerBusy = false
+            result.fold(
+                onSuccess = { updated ->
+                    liveTranscript = updated
+                    speakerMenuCluster = null
+                    tapeTick++
+                    onTapeTranscriptUpdated?.invoke(updated)
+                },
+                onFailure = {
+                    speakerError = "Merge failed. Try again."
+                },
+            )
+        }
+    }
     // Marker rows only for meeting captures whose body carries parsed
     // `[MM:SS] label` lines (the invariant marker block, §5 ADR-0111).
     // Keys cover every input of inspectorShowsMarkers — tags, body, and
@@ -546,15 +746,20 @@ fun CaptureInspectorSheet(
                                 onSheet = true,
                                 tightHeight = true,
                                 onClick = {
+                                    val targetMs = resolveMarkerSeekMs(
+                                        markerMs = marker.timestampMs.toULong(),
+                                        hasLabel = marker.label.isNotBlank(),
+                                        segments = tapeSegments,
+                                    ).toLong()
                                     seekNonce++
-                                    seekRequest = marker.timestampMs to seekNonce
+                                    seekRequest = targetMs to seekNonce
                                 },
                             )
                         }
                     }
                 }
             }
-            val transcript = note.transcript?.takeIf { it.isNotBlank() }
+            val transcript = liveTranscript?.takeIf { it.isNotBlank() }
             if (editing) {
                 Spacer(modifier = Modifier.height(sectionGap()))
                 EssenciaTextField(
@@ -600,9 +805,191 @@ fun CaptureInspectorSheet(
                         lineHeight = EssenciaTypeSizes.body * 1.45f,
                     )
                 }
-                if (transcript != null) {
-                    prevSectionHasSmBottomPad = false
+                // Independent sections (Desktop parity): Speakers, Ask this
+                // tape, and Show transcript each gate on their own condition.
+                if (tapeClusters.isNotEmpty() && tapeSpeakerCore != null) {
+                    Spacer(modifier = Modifier.height(sectionGap()))
+                    Text(
+                        text = "Speakers",
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.small,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    CompositionLocalProvider(
+                        LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                        ) {
+                            tapeClusters.forEach { cluster ->
+                                EssenciaPill(
+                                    label = cluster.label,
+                                    selected = cluster.profileId != null,
+                                    onClick = {
+                                        speakerMenuCluster = cluster.clusterId
+                                        speakerError = null
+                                        speakerRenameDraft = cluster.label
+                                    },
+                                    compact = true,
+                                    onSheet = true,
+                                    tightHeight = true,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                } else {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                }
+                // Inline "Ask this tape" (ADR-0113 Slice 2): shown on
+                // Tape captures with spoken content, collapsed by default
+                // between Speakers and Show transcript.
+                val showAskThisTape = isTapeCapture(note.kind, note.tags) &&
+                    (tapeSegments.isNotEmpty() || !transcript.isNullOrBlank())
+                if (showAskThisTape && tapeAskController != null) {
+                    val askState by tapeAskController.state.collectAsState()
+                    val citationChips = remember(askState.citedTimestampsMs, tapeSegments) {
+                        resolveTapeCitationChips(askState.citedTimestampsMs, tapeSegments)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(ADW_CONTROL_RADIUS))
+                            .clickable { askExpanded = !askExpanded }
+                            .padding(vertical = EssenciaSpacing.sm),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Ask this tape",
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.small,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Icon(
+                            painter = EssenciaIcons.painter(UiIcon.ChevronDown),
+                            contentDescription = null,
+                            tint = colors.textMuted,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer { rotationZ = askChevronRotation.value },
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = askExpanded,
+                        enter = expandVertically(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)) +
+                            fadeIn(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)),
+                        exit = shrinkVertically(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)) +
+                            fadeOut(tween(EssenciaMotion.MORPH_MS, easing = EssenciaMotion.EaseOut)),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = EssenciaSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                        ) {
+                            if (tapeAskBackend?.hasModel != true) {
+                                Text(
+                                    text = "Install a local text model in Settings → Local Models to ask about this tape.",
+                                    color = colors.textMuted,
+                                    fontSize = EssenciaTypeSizes.small,
+                                )
+                            } else {
+                                EssenciaTextField(
+                                    value = askDraft,
+                                    onValueChange = { askDraft = it },
+                                    placeholder = "Ask about this tape…",
+                                    singleLine = true,
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (askState.phase == TapeAskPhase.Generating) {
+                                        AdwButton(
+                                            label = "Stop",
+                                            variant = EssenciaButtonVariant.Secondary,
+                                            onClick = { tapeAskController.stop() },
+                                        )
+                                    } else {
+                                        AdwButton(
+                                            label = "Ask",
+                                            variant = EssenciaButtonVariant.Primary,
+                                            enabled = askDraft.isNotBlank(),
+                                            onClick = {
+                                                val q = askDraft
+                                                askDraft = ""
+                                                tapeAskController.ask(q)
+                                            },
+                                        )
+                                    }
+                                    if (askState.turns.isNotEmpty() || askState.answer.isNotBlank() || askState.error != null) {
+                                        AdwButton(
+                                            label = "Clear",
+                                            variant = EssenciaButtonVariant.Ghost,
+                                            onClick = {
+                                                askDraft = ""
+                                                tapeAskController.reset()
+                                            },
+                                        )
+                                    }
+                                }
+                                if (askState.waitingForProcessing) {
+                                    Text(
+                                        text = "Waiting for capture processing…",
+                                        color = colors.textMuted,
+                                        fontSize = EssenciaTypeSizes.small,
+                                    )
+                                }
+                                if (askState.answer.isNotBlank()) {
+                                    Text(
+                                        text = askState.answer,
+                                        color = colors.textPrimary,
+                                        fontSize = EssenciaTypeSizes.small,
+                                    )
+                                }
+                                if (citationChips.isNotEmpty()) {
+                                    CompositionLocalProvider(
+                                        LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
+                                    ) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                                            verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                                        ) {
+                                            citationChips.forEach { chip ->
+                                                EssenciaPill(
+                                                    label = chip.label,
+                                                    selected = false,
+                                                    onClick = {
+                                                        if (audioFile != null) {
+                                                            seekNonce++
+                                                            seekRequest = chip.timestampMs to seekNonce
+                                                        }
+                                                    },
+                                                    enabled = audioFile != null,
+                                                    compact = true,
+                                                    onSheet = true,
+                                                    tightHeight = true,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                askState.error?.let { err ->
+                                    Text(
+                                        text = err,
+                                        color = colors.error,
+                                        fontSize = EssenciaTypeSizes.small,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                prevSectionHasSmBottomPad = false
+                if (transcript != null) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1186,7 +1573,7 @@ fun CaptureInspectorSheet(
         }
         if (showShare) {
             CaptureShareSheet(
-                note = note,
+                note = note.copy(transcript = liveTranscript),
                 tasks = tasks,
                 imageFile = imageFile,
                 markdown = { shareMarkdown?.invoke() },
@@ -1208,9 +1595,125 @@ fun CaptureInspectorSheet(
                 },
             )
         }
+        speakerCluster?.let { cluster ->
+            EssenciaModalSheet(
+                onDismiss = {
+                    if (!speakerBusy) speakerMenuCluster = null
+                },
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = cluster.label,
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.md,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                    Text(
+                        text = "Speaker actions for this tape.",
+                        color = colors.textSecondary,
+                        fontSize = EssenciaTypeSizes.small,
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    EssenciaTextField(
+                        value = speakerRenameDraft,
+                        onValueChange = { speakerRenameDraft = it },
+                        placeholder = "Speaker name",
+                        label = "Name for this tape",
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                    ) {
+                        AdwButton(
+                            modifier = Modifier.weight(1f),
+                            label = "Save name",
+                            variant = EssenciaButtonVariant.Primary,
+                            enabled = !speakerBusy,
+                            onClick = { renameTapeSpeaker(speakerRenameDraft) },
+                        )
+                        AdwButton(
+                            modifier = Modifier.weight(1f),
+                            label = "Remember this voice",
+                            variant = EssenciaButtonVariant.Secondary,
+                            enabled = !speakerBusy &&
+                                tapeSpeakerDiarizer != null &&
+                                tapeEmbeddingModelFile?.isFile == true &&
+                                audioFile != null,
+                            onClick = { rememberTapeVoice() },
+                        )
+                    }
+                    if (speakerBusy) {
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        Text(
+                            text = "Working…",
+                            color = colors.textSecondary,
+                            fontSize = EssenciaTypeSizes.small,
+                        )
+                    }
+                    val otherClusters = tapeClusters.filter { it.clusterId != cluster.clusterId }
+                    if (otherClusters.size >= 1) {
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                        Text(
+                            text = "Merge with another speaker",
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.small,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        CompositionLocalProvider(
+                            LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                            ) {
+                                otherClusters.forEach { other ->
+                                    EssenciaPill(
+                                        label = other.label,
+                                        selected = false,
+                                        onClick = { mergeTapeSpeaker(other.clusterId) },
+                                        enabled = !speakerBusy,
+                                        compact = true,
+                                        onSheet = true,
+                                        tightHeight = true,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    speakerError?.let { errorText ->
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        Text(
+                            text = errorText,
+                            color = colors.accentText,
+                            fontSize = EssenciaTypeSizes.small,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                    AdwButton(
+                        modifier = Modifier.fillMaxWidth(),
+                        label = "Close",
+                        variant = EssenciaButtonVariant.Ghost,
+                        enabled = !speakerBusy,
+                        onClick = { speakerMenuCluster = null },
+                    )
+                }
+            }
+        }
         if (showImageViewer) {
             CaptureImageViewer(imageFile) { showImageViewer = false }
         }
     }
 }
+
+/** One diarized speaker on a tape (ADR-0112 Slice 3 inspector chips). */
+private data class TapeSpeakerCluster(
+    val clusterId: UInt,
+    val label: String,
+    val profileId: String?,
+)
 

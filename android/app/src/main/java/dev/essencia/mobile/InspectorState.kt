@@ -164,6 +164,18 @@ internal class InspectorState(
         }
     }
 
+    /** Live transcript update from Tape speaker actions (rename, remember,
+     *  merge) so reopening or searching reflects the rewritten transcript. */
+    fun onTranscriptUpdated(captureId: String, transcript: String) {
+        fetchedNote = fetchedNote
+            ?.takeIf { it.id == captureId }
+            ?.copy(transcript = transcript)
+            ?: fetchedNote
+        scope.launch {
+            processor.refreshNotes()
+        }
+    }
+
     /** Inspector edit save: write title/body, refresh the library and
      *  the parity context, and debounce a silent LAN auto-sync. */
     fun saveEdit(note: CaptureFfi, title: String, body: String, handle: CoreHandle?) {

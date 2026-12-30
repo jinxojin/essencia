@@ -357,4 +357,25 @@ class VoiceMemoPlayerTest {
         assertEquals(0, fake.seekCalls.size)
         assertEquals(0, controller.positionMs)
     }
+
+    @Test
+    fun seekByClampsAndRespectsPreparedAndErrorGates() {
+        val fake = FakePlaybackTransport()
+        val controller = openPlaybackController(File("memo.wav")) { fake }!!
+        // Pre-prepare: no-op.
+        controller.seekBy(10_000)
+        assertEquals(0, fake.seekCalls.size)
+
+        fake.firePrepared(25_000)
+        controller.seekBy(10_000)
+        assertEquals(10_000, controller.positionMs)
+        controller.seekBy(30_000)
+        assertEquals(25_000, controller.positionMs)
+        controller.seekBy(-40_000)
+        assertEquals(0, controller.positionMs)
+
+        fake.fireError()
+        controller.seekBy(10_000)
+        assertEquals(0, controller.positionMs)
+    }
 }

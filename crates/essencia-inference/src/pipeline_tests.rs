@@ -23,6 +23,7 @@ fn input(text: &str) -> CapturePipelineInput {
         is_meeting: false,
         context_window_tokens: 0,
         existing_transcript: None,
+        tape_kind_override: None,
     }
 }
 
@@ -1687,6 +1688,37 @@ fn tape_lecture_routing_uses_key_concepts_heading() {
     );
     assert!(!out.summary.contains("Key decisions:"));
     assert_eq!(out.tags, vec!["tape".to_owned(), "biology".to_owned()]);
+}
+
+#[test]
+fn tape_kind_override_skips_classifier_and_routes_directly() {
+    let mut backend = FakeBackend::new(vec![Ok(
+        r#"{"title":"Photosynthesis lecture","overview":"Plant cells.","key_points":["Chloroplasts capture light"],"highlights":[],"open_items":[],"tags":["Biology"],"tasks":[]}"#
+            .to_owned(),
+    )]);
+    backend.transcript = Some("quick lecture, nothing blocked".to_owned());
+    let mut input = meeting_input("");
+    input.tape_kind_override = Some(TapeKind::Lecture);
+    let mut observer = RecordingObserver::new();
+    let out = process_capture_with_hooks(&input, &mut backend, fixed_now(), &mut observer);
+    assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    assert_eq!(
+        backend.system_prompts.len(),
+        1,
+        "fixed tape_kind_override skips classifier call"
+    );
+    assert!(
+        backend
+            .system_prompts
+            .iter()
+            .all(|p| !p.contains("Classify one recording transcript")),
+        "classifier prompt must not be sent when overridden"
+    );
+    assert_eq!(
+        backend.system_prompts[0],
+        crate::prompt::tape_reduce_prompt(TapeKind::Lecture)
+    );
+    assert!(out.summary.contains("Key concepts:"));
 }
 
 #[test]

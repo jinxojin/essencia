@@ -239,6 +239,32 @@ fun storageDirForEngine(modelsDir: File, engine: InferenceEngine): File = when (
  * JSON contract) — never a replacement for it (ADR-0081: prompts
  * are identical for every model).
  */
+/**
+ * User-configurable `Default tape type` setting from `Settings > Tape`
+ * (ADR-0112). `Auto` invokes `TAPE_CLASSIFY_PROMPT`; fixed kinds skip
+ * classification and route straight into that kind's Map/Reduce prompts.
+ */
+enum class TapeKindPreference(
+    val storageKey: String,
+    val label: String,
+) {
+    Auto("auto", "Auto"),
+    Meeting("meeting", "Meeting"),
+    Lecture("lecture", "Lecture"),
+    Interview("interview", "Interview"),
+    General("general", "General"),
+    ;
+
+    companion object {
+        fun fromStorageKey(raw: String?): TapeKindPreference =
+            entries.firstOrNull { it.storageKey.equals(raw?.trim(), ignoreCase = true) }
+                ?: Auto
+    }
+}
+
+/**
+ * SharedPreferences-backed [EngineConfig] persistence.
+ */
 data class EngineConfig(
     val extraInstructions: String = "",
     val contextTokens: Int = DEFAULT_CONTEXT_TOKENS,
@@ -255,6 +281,10 @@ data class EngineConfig(
      *  E2B bundle, or an imported `.litertlm` file name. Ignored under
      *  llama.cpp (Stable). */
     val activeLiteRtPresetId: String = LiteRtPreset.ID,
+    /** `Default tape type` override from `Settings > Tape` (ADR-0112). */
+    val tapeKindDefault: TapeKindPreference = TapeKindPreference.Auto,
+    /** On-device speaker separation toggle from `Settings > Tape` (ADR-0112). */
+    val tapeDiarizationEnabled: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_CONTEXT_TOKENS = 4096
@@ -334,6 +364,8 @@ object EngineConfigStore {
     private const val KEY_LITERT_CAPTURE_USE_GPU = "litert_capture_use_gpu"
     private const val KEY_INFERENCE_ENGINE = "inference_engine"
     private const val KEY_ACTIVE_LITERT = "active_litert_preset"
+    private const val KEY_TAPE_KIND_DEFAULT = "tape_kind_default"
+    private const val KEY_TAPE_DIARIZATION_ENABLED = "tape_diarization_enabled"
 
     fun load(context: Context): EngineConfig {
         val prefs = prefs(context)
@@ -370,6 +402,10 @@ object EngineConfigStore {
             activeLiteRtPresetId = LiteRtImport.sanitizeActivePresetId(
                 prefs.getString(KEY_ACTIVE_LITERT, null),
             ),
+            tapeKindDefault = TapeKindPreference.fromStorageKey(
+                prefs.getString(KEY_TAPE_KIND_DEFAULT, null),
+            ),
+            tapeDiarizationEnabled = prefs.getBoolean(KEY_TAPE_DIARIZATION_ENABLED, false),
         )
     }
 
@@ -390,6 +426,26 @@ object EngineConfigStore {
                 KEY_ACTIVE_LITERT,
                 LiteRtImport.sanitizeActivePresetId(config.activeLiteRtPresetId),
             )
+            .putString(KEY_TAPE_KIND_DEFAULT, config.tapeKindDefault.storageKey)
+            .putBoolean(KEY_TAPE_DIARIZATION_ENABLED, config.tapeDiarizationEnabled)
+            .commit()
+    }
+
+    fun loadTapeKindDefault(context: Context): TapeKindPreference =
+        TapeKindPreference.fromStorageKey(prefs(context).getString(KEY_TAPE_KIND_DEFAULT, null))
+
+    fun saveTapeKindDefault(context: Context, preference: TapeKindPreference) {
+        prefs(context).edit()
+            .putString(KEY_TAPE_KIND_DEFAULT, preference.storageKey)
+            .commit()
+    }
+
+    fun loadTapeDiarizationEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_TAPE_DIARIZATION_ENABLED, false)
+
+    fun saveTapeDiarizationEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit()
+            .putBoolean(KEY_TAPE_DIARIZATION_ENABLED, enabled)
             .commit()
     }
 
