@@ -496,6 +496,19 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   (A059, Android 17) at `c0ffd62`: llama.cpp 7/7 (`runs/20261221-152931`)
   + LiteRT-LM 6/6 (`runs/20261221-153721`) + Local API v2 re-verification
   9/9 + UI smoke, 0 app FATAL/ANR/token leaks — `docs/DEVICE_VERIFICATION.md`.
+- [ ] Desktop mirror of the 2026-12-31 mobile settings cleanup (speaker
+  models picker + Tape page parity): mobile `SpeakerModelPickerSheet`
+  is pure selection now (delete/confirmation + inline download chrome
+  retired; Built-in tap selects and downloads; deletion lives only in
+  Manage model files, which show missing custom slots with a `· missing`
+  meta), and the Tape page keeps one `Local Models` jump (Speaker
+  separation) while `Your voice` owns the self profile and `Saved
+  voices` excludes it. Desktop `settings/tape.rs` still carries the
+  no-models `Install speaker models in Local Models.` copy (observed
+  2026-12-31; its checkout had in-flight `local_ai.rs` merge conflicts,
+  so its picker state is unverified). Mirror through the
+  `docs/PRINCIPLES.md` coordination protocol; see the 2026-12-31 entry
+  in `docs/DESIGN_SYNC.md`.
 
 ## Release — v1.0 blockers
 

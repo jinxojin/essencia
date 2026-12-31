@@ -404,23 +404,30 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   file tiers; engine derived from file extension), **Speech recognition**
   (Whisper), **Semantic search** (`multilingual-e5-small-q8`), and
   **Speaker models** (Pyannote 3.0 + WeSpeaker ~32 MB built-in pair, or
-  Custom ONNX: picker sheet with Built-in download/progress/cancel/delete
-  and segmentation/embedding slots showing filename+size / Uses built-in /
-  Required, `Import .onnx`, Remove, and the 256-dim float32 embedding
-  caption). Then **Engine check & diagnostics** (Run check + Details +
+  Custom ONNX: pure-selection picker sheet — the Built-in row selects on
+  tap and downloads the pair when missing, Custom ONNX selects and stays
+  open over segmentation/embedding slots showing filename+size / ·
+  missing / Uses built-in / Required with `Import .onnx`
+  (dismiss-then-hoisted-SAF); all delete/remove chrome lives only in
+  Manage model files, 2026-12-31 cleanup). Then **Engine check &
+  diagnostics** (Run check + Details +
   Engine configuration advanced dropdown, ADR-0084/0085), and **Manage
   model files** (imported and built-in files list, sizes,
   confirmation-gated delete). Real bytes and progress bars only; ADR-0083
   density rhythm (`md` pad/gaps, `sm`+hairline+`sm` dividers, `smd`
   header→control).
-- **Settings > Tape (Pass 1.7).** Four compact groups: `Speaker
-  separation` (`Identify speakers`; when no speaker pair resolves, a
-  compact `Speaker models required` + Ghost `Local Models` jump), `Default
-  tape type` (pills directly in the group), `Your voice` (stacked
-  full-width Secondary/Ghost buttons: `Enroll from voice notes` / `Record
-  10s voice sample`, or re-enroll / `Record 10s sample again`; no-models
-  `Install speaker models in Local Models.` + `Local Models`), and `Saved
-  voices` (`No saved voices yet.` when empty). The sample sheet title is
+- **Settings > Tape (Pass 1.7; dedup 2026-12-31).** Four compact groups:
+  `Speaker separation` (`Identify speakers`; when no speaker pair
+  resolves, the page's only compact `Speaker models required` + Ghost
+  `Local Models` jump), `Default tape type` (pills directly in the
+  group), `Your voice` (owns the self profile: `displayName · N sample(s)`
+  header with Rename/Forget, then stacked full-width Secondary/Ghost
+  buttons `Enroll from voice notes` / `Record 10s voice sample`, or
+  re-enroll / `Record 10s sample again`; missing models show quiet
+  captions `Requires speaker models.` / `Install speaker models to
+  re-enroll.`, never a second Local Models button), and `Saved voices`
+  (non-self profiles only, no You pill; `No saved voices yet.` /
+  `No other saved voices yet.` when empty). The sample sheet title is
   `Record 10s sample` with instruction `Read any sentence for 10 seconds
   (minimum 6 seconds).`. Speaker model download/import lives only in Local
   Models.

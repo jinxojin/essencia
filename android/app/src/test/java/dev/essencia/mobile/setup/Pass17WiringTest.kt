@@ -5,8 +5,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** Pass 1.7 mechanical wiring guards: draw-phase-only filter-rail edge fades,
- *  cleaned Tape settings copy, and Speaker models in Local Models. */
+/** Pass 1.7 + 2026-12-31 settings-cleanup mechanical wiring guards:
+ *  draw-phase-only filter-rail edge fades, cleaned Tape settings copy
+ *  (single Local Models jump, self-profile ownership), and the pure
+ *  speaker picker / files-group contract in Local Models. */
 class Pass17WiringTest {
 
     private fun locate(relativePath: String): String {
@@ -31,6 +33,15 @@ class Pass17WiringTest {
             assertTrue("expected '$part' after index $index", next > index)
             index = next
         }
+    }
+
+    /** Text between two markers (inclusive of start, exclusive of end). */
+    private fun section(source: String, start: String, end: String): String {
+        val from = source.indexOf(start)
+        assertTrue("missing '$start'", from >= 0)
+        val to = source.indexOf(end, startIndex = from + start.length)
+        assertTrue("missing '$end' after '$start'", to > from)
+        return source.substring(from, to)
     }
 
     @Test
@@ -70,11 +81,17 @@ class Pass17WiringTest {
         assertTrue(tape.contains("Record 10s voice sample"))
         assertTrue(tape.contains("Record 10s sample again"))
         assertTrue(tape.contains("No saved voices yet."))
-        assertTrue(tape.contains("Install speaker models in Local Models."))
+        assertTrue(tape.contains("Requires speaker models."))
+        assertTrue(tape.contains("Install speaker models to re-enroll."))
+        // The NO_MODELS enrollment status keeps its honest copy; the
+        // duplicated Your-voice BUTTON is retired (counted below).
         assertTrue(tape.contains("Local Models"))
         assertFalse(tape.contains("Teach Essencia your voice"))
         val setup = locate("setup/SetupScreen.kt")
         assertTrue(setup.contains("SetupPage.LocalAi.name"))
+        // 2026-12-31 cleanup: the Tape hub row is a single clean value.
+        assertTrue(setup.contains("SetupPage.Tape to tapeKindDefault.label"))
+        assertFalse(setup.contains("· Speakers"))
     }
 
     @Test
@@ -82,16 +99,110 @@ class Pass17WiringTest {
         val page = locate("setup/SettingsLocalAiPage.kt")
         assertTrue(page.contains("SpeakerModelsRow"))
         assertTrue(page.contains("Speaker models"))
-        assertTrue(page.contains("Custom ONNX · Ready"))
-        assertTrue(page.contains("Custom (missing model)"))
+        assertTrue(page.contains("BUILT-IN · "))
+        assertTrue(page.contains("CUSTOM · ONNX"))
+        assertTrue(page.contains("CUSTOM · missing model"))
+        assertTrue(page.contains("No speaker model selected"))
         val sheets = locate("setup/LocalAiPickerSheets.kt")
         assertTrue(sheets.contains("SpeakerModelPickerSheet"))
-        assertTrue(sheets.contains("\"Built-in\""))
+        assertTrue(sheets.contains("\"Pyannote 3.0 + WeSpeaker\""))
         assertTrue(sheets.contains("Custom ONNX"))
         assertTrue(sheets.contains("256-dim float32 ONNX (WeSpeaker / ERes2Net)"))
         assertTrue(sheets.contains("Import .onnx"))
         val files = locate("setup/SettingsLocalAiFilesGroup.kt")
         assertTrue(files.contains("SPEAKER SEG · ONNX"))
         assertTrue(files.contains("SPEAKER EMB · ONNX"))
+    }
+
+    @Test
+    fun speakerPickerIsPureSelectionAndDownloadsOnTap() {
+        val sheets = locate("setup/LocalAiPickerSheets.kt")
+        val sheet = section(
+            sheets,
+            "internal fun SpeakerModelPickerSheet(",
+            "private fun SpeakerCustomSlotBlock(",
+        )
+        // Pickers never delete: no confirmation state, no Delete/Remove
+        // buttons, no inline download chrome (2026-12-31 cleanup).
+        assertFalse(sheet.contains("confirmDeleteBuiltin"))
+        assertFalse(sheet.contains("Delete speaker models?"))
+        assertFalse(sheet.contains("label = \"Delete\""))
+        assertFalse(sheet.contains("label = \"Remove\""))
+        assertFalse(sheet.contains("label = \"Download\""))
+        assertFalse(sheet.contains("DownloadProgressRow"))
+        // Built-in tap selects, downloads when missing, dismisses.
+        assertTrue(sheet.contains("useSpeakerModelMode(SpeakerModelMode.BuiltIn)"))
+        assertTrue(sheet.contains("downloadDiarizationModels()"))
+        assertInOrder(
+            sheet,
+            "useSpeakerModelMode(SpeakerModelMode.BuiltIn)",
+            "downloadDiarizationModels()",
+            "onDismiss()",
+        )
+        // Custom tap selects and stays open for slot imports.
+        assertTrue(sheet.contains("useSpeakerModelMode(SpeakerModelMode.Custom)"))
+        // Import dismisses before the page-hoisted SAF launcher runs.
+        assertInOrder(sheet, "onDismiss()", "onImportSpeaker(SpeakerModelSlot.Segmentation)")
+        assertInOrder(sheet, "onDismiss()", "onImportSpeaker(SpeakerModelSlot.Embedding)")
+        // The honest error banner stays inside the sheet.
+        assertTrue(sheet.contains("diarizationError"))
+        // Every picker treats a diarization download as busy.
+        for ((start, end) in listOf(
+            "internal fun TextModelPickerSheet(" to "internal fun SpeechModelPickerSheet(",
+            "internal fun SpeechModelPickerSheet(" to "internal fun SemanticModelPickerSheet(",
+            "internal fun SemanticModelPickerSheet(" to "internal fun SpeakerModelPickerSheet(",
+            "internal fun SpeakerModelPickerSheet(" to "private fun SpeakerCustomSlotBlock(",
+        )) {
+            val body = section(sheets, start, end)
+            assertTrue(
+                "$start must include diarizationDownloading in busy",
+                body.contains("state.diarizationDownloading"),
+            )
+        }
+        // The slot block keeps title/caption/status/Import but no Remove.
+        val slotBlock = sheets.substringAfter("private fun SpeakerCustomSlotBlock(")
+        assertFalse(slotBlock.contains("onRemove"))
+        assertFalse(slotBlock.contains("label = \"Remove\""))
+        assertTrue(slotBlock.contains("label = \"Import .onnx\""))
+    }
+
+    @Test
+    fun filesGroupShowsMissingCustomSpeakerOnnx() {
+        val files = locate("setup/SettingsLocalAiFilesGroup.kt")
+        // A missing slot file still renders (no takeIf-present filter).
+        assertFalse(files.contains("takeIf"))
+        assertTrue(files.contains("state.customSpeakerSegmentation?.let"))
+        assertTrue(files.contains("state.customSpeakerEmbedding?.let"))
+        // Both slots count in installedCount whenever metadata exists.
+        assertTrue(files.contains("state.customSpeakerSegmentation != null"))
+        assertTrue(files.contains("state.customSpeakerEmbedding != null"))
+        // Honest meta: size when present, "missing" when the file is gone.
+        assertTrue(files.contains("SPEAKER SEG · ONNX · "))
+        assertTrue(files.contains("SPEAKER EMB · ONNX · "))
+        assertTrue(files.contains("\"missing\""))
+        // Remove stays confirmation-gated through the controller.
+        assertTrue(files.contains("controller.removeSpeakerModel("))
+        assertTrue(files.contains("PendingModelDelete("))
+    }
+
+    @Test
+    fun tapePageDeduplicatesSelfProfileAndLocalModels() {
+        val tape = locate("setup/SettingsTapePage.kt")
+        // Exactly one Local Models jump, in Speaker separation.
+        val localModelsButtons = tape.split("label = \"Local Models\"").size - 1
+        assertTrue(
+            "expected exactly one Local Models button, found $localModelsButtons",
+            localModelsButtons == 1,
+        )
+        // Your voice owns the self profile: name + count + Rename/Forget.
+        assertTrue(tape.contains("otherProfiles = profiles.filter { !it.isSelf }"))
+        assertTrue(tape.contains("\${selfProfile.sampleCount} sample(s)"))
+        assertTrue(tape.contains("renameTarget = selfProfile"))
+        assertTrue(tape.contains("forgetTarget = selfProfile"))
+        // Saved voices lists only the others and drops the You pill.
+        assertTrue(tape.contains("otherProfiles.forEachIndexed"))
+        assertFalse(tape.contains("if (profile.isSelf)"))
+        assertFalse(tape.contains("text = \"You\""))
+        assertTrue(tape.contains("No other saved voices yet."))
     }
 }

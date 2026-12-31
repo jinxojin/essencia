@@ -264,7 +264,6 @@ fun SettingsScreen(
     // the scroll position per page.
     key(page) {
         if (page == null) {
-            val modelsState by modelsController.state.collectAsState()
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -279,11 +278,10 @@ fun SettingsScreen(
                     },
                     SetupPage.LocalAi to if (autoProcess) "Auto" else "Manual",
                     SetupPage.Capture to if (accessibilityOn) "On" else "Off",
-                    SetupPage.Tape to if (modelsState.tapeDiarizationEnabled) {
-                        "${tapeKindDefault.label} · Speakers"
-                    } else {
-                        tapeKindDefault.label
-                    },
+                    // Single clean value (2026-12-31 settings cleanup):
+                    // the tape kind alone — the speakers toggle lives in
+                    // the Tape page, never compounded into the hub row.
+                    SetupPage.Tape to tapeKindDefault.label,
                     SetupPage.Storage to (storage?.let {
                         formatBytes(it.totalBytes)
                     } ?: "Measuring"),

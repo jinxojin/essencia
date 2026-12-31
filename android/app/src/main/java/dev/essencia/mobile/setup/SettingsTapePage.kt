@@ -71,13 +71,16 @@ import uniffi.essencia_core.EnrollmentCandidateFfi
 import uniffi.essencia_core.SpeakerProfileFfi
 
 /**
- * Tape settings (ADR-0112 Slices 1–3, cleaned up Pass 1.7): ships only real,
- * wired controls. Speaker-model download/import lives in Settings > Local
- * Models; this page keeps the four crisp groups:
+ * Tape settings (ADR-0112 Slices 1–3, cleaned up Pass 1.7 + 2026-12-31):
+ * ships only real, wired controls. Speaker-model download/import lives
+ * in Settings > Local Models, and the single `Local Models` jump lives
+ * in Speaker separation only; this page keeps the four crisp groups:
  * 1. Speaker separation: `Identify speakers` switch + Local Models prompt.
  * 2. Default tape type: `TapeKindPreference` pills directly in the group.
- * 3. Your voice: stacked enrollment actions + honest counts.
- * 4. Saved voices: live view of `speaker_profiles` with Rename and Forget.
+ * 3. Your voice: the self profile (name + sample count, Rename/Forget)
+ *    plus stacked enrollment actions; quiet install hints when models
+ *    are missing, never a second Local Models button.
+ * 4. Saved voices: the non-self `speaker_profiles` with Rename and Forget.
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -101,6 +104,9 @@ internal fun SettingsTapePage(
     // "Your voice" enrollment (ADR-0112 Slice 3): honest counts only — the
     // status line reports exactly what the consensus enrolled and skipped.
     val selfProfile = profiles.firstOrNull { it.isSelf }
+    // "Your voice" exclusively owns the self profile (2026-12-31
+    // cleanup); "Saved voices" lists only the others.
+    val otherProfiles = profiles.filter { !it.isSelf }
     var enrollBusy by remember { mutableStateOf(false) }
     var enrollStatus by remember { mutableStateOf<String?>(null) }
     var recordSample by remember { mutableStateOf(false) }
@@ -301,22 +307,37 @@ internal fun SettingsTapePage(
                         )
                     }
                     selfProfile != null -> {
+                        // Enrolled header (2026-12-31 cleanup): the self
+                        // profile owns this group — name + sample count
+                        // with Rename and Forget, then the enrollment
+                        // actions. The missing-models hint stays quiet:
+                        // Local Models never repeats here.
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "Enrolled · ${selfProfile.sampleCount} " +
-                                    if (selfProfile.sampleCount == 1u) "sample" else "samples",
-                                color = colors.textSecondary,
-                                fontSize = EssenciaTypeSizes.caption,
-                                fontFamily = FontFamily.Monospace,
+                                text = "${selfProfile.displayName} · " +
+                                    "${selfProfile.sampleCount} sample(s)",
+                                color = colors.textPrimary,
+                                fontSize = EssenciaTypeSizes.body,
+                                fontWeight = FontWeight.Medium,
                                 style = TextStyle(fontFeatureSettings = "tnum"),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
                             Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                            AdwButton(
+                                label = "Rename",
+                                variant = EssenciaButtonVariant.Ghost,
+                                onClick = {
+                                    renameTarget = selfProfile
+                                    renameDraft = selfProfile.displayName
+                                    renameError = null
+                                },
+                            )
+                            Spacer(modifier = Modifier.width(EssenciaSpacing.xs))
                             AdwButton(
                                 label = "Forget",
                                 variant = EssenciaButtonVariant.Ghost,
@@ -342,47 +363,19 @@ internal fun SettingsTapePage(
                                 )
                             }
                         } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "Install speaker models in Local Models.",
-                                    color = colors.textSecondary,
-                                    fontSize = EssenciaTypeSizes.small,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                                AdwButton(
-                                    label = "Local Models",
-                                    variant = EssenciaButtonVariant.Ghost,
-                                    onClick = onOpenLocalModels,
-                                )
-                            }
+                            Text(
+                                text = "Install speaker models to re-enroll.",
+                                color = colors.textSecondary,
+                                fontSize = EssenciaTypeSizes.small,
+                            )
                         }
                     }
                     !modelsState.diarizationInstalled -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "Install speaker models in Local Models.",
-                                color = colors.textSecondary,
-                                fontSize = EssenciaTypeSizes.small,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                            AdwButton(
-                                label = "Local Models",
-                                variant = EssenciaButtonVariant.Ghost,
-                                onClick = onOpenLocalModels,
-                            )
-                        }
+                        Text(
+                            text = "Requires speaker models.",
+                            color = colors.textSecondary,
+                            fontSize = EssenciaTypeSizes.small,
+                        )
                     }
                     else -> {
                         Column(
@@ -415,9 +408,15 @@ internal fun SettingsTapePage(
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.mlg))
         AdwPreferencesGroup(title = "Saved voices") {
-            if (profiles.isEmpty()) {
+            // Self lives in "Your voice" (2026-12-31 cleanup): no "You"
+            // pill here, and the empty copy names what is missing.
+            if (otherProfiles.isEmpty()) {
                 Text(
-                    text = "No saved voices yet.",
+                    text = if (selfProfile == null) {
+                        "No saved voices yet."
+                    } else {
+                        "No other saved voices yet."
+                    },
                     color = colors.textSecondary,
                     fontSize = EssenciaTypeSizes.small,
                     modifier = Modifier
@@ -425,7 +424,7 @@ internal fun SettingsTapePage(
                         .padding(horizontal = ADW_ROW_PAD_H, vertical = ADW_ROW_PAD_V),
                 )
             } else {
-                profiles.forEachIndexed { index, profile ->
+                otherProfiles.forEachIndexed { index, profile ->
                     if (index > 0) {
                         EssenciaDivider()
                     }
@@ -435,39 +434,15 @@ internal fun SettingsTapePage(
                             .padding(horizontal = ADW_ROW_PAD_H, vertical = ADW_ROW_PAD_V),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = profile.displayName,
-                                color = colors.textPrimary,
-                                fontSize = EssenciaTypeSizes.body,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            if (profile.isSelf) {
-                                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(colors.surfaceRaised)
-                                        .border(1.dp, colors.dividerSubtle, CircleShape)
-                                        .padding(
-                                            horizontal = EssenciaSpacing.sm,
-                                            vertical = EssenciaSpacing.xs,
-                                        ),
-                                ) {
-                                    Text(
-                                        text = "You",
-                                        color = colors.textSecondary,
-                                        fontSize = EssenciaTypeSizes.caption,
-                                    )
-                                }
-                            }
-                        }
+                        Text(
+                            text = profile.displayName,
+                            color = colors.textPrimary,
+                            fontSize = EssenciaTypeSizes.body,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
                         Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
                         AdwButton(
                             label = "Rename",

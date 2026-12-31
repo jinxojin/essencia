@@ -594,26 +594,37 @@ private fun SpeakerModelsRow(
             controller.importSpeakerModel(uri, slot)
         }
     }
-    val subtitle = when {
-        state.speakerModelMode == SpeakerModelMode.BuiltIn -> when {
-            state.diarizationDownloading ->
-                "Downloading ${(state.diarizationProgress * 100).toInt()}%"
-            state.diarizationInstalled -> "Pyannote 3.0 + WeSpeaker · Ready"
-            else -> "Not installed"
+    // Uniform selector-box anatomy (2026-12-31 settings cleanup): the
+    // download swaps the row for the shared DownloadProgressRow chrome;
+    // otherwise two-line name + mono meta with no trailing value,
+    // matching the Text/Vision, Speech, and Semantic rows.
+    if (state.diarizationDownloading) {
+        AdwRowContainer {
+            DownloadProgressRow(
+                label = "Speaker models",
+                progress = state.diarizationProgress,
+                onCancel = controller::cancelDownloads,
+            )
         }
-        state.diarizationInstalled -> "Custom ONNX · Ready"
-        else -> "Custom (missing model)"
+    } else {
+        val (name, meta) = when {
+            state.speakerModelMode == SpeakerModelMode.BuiltIn &&
+                state.diarizationInstalled ->
+                "Pyannote 3.0 + WeSpeaker" to
+                    "BUILT-IN · ${formatModelSize(ModelCatalog.DIARIZATION_TOTAL_BYTES)} · ONNX"
+            state.speakerModelMode == SpeakerModelMode.BuiltIn ->
+                "No speaker model selected" to "Tap to select or download"
+            state.diarizationInstalled ->
+                "Custom ONNX" to "CUSTOM · ONNX"
+            else ->
+                "Custom ONNX" to "CUSTOM · missing model"
+        }
+        AdwNavigationRow(
+            title = "Speaker models",
+            subtitle = "$name\n$meta",
+            onClick = { showSpeakerPicker = true },
+        )
     }
-    val trailing = when (state.speakerModelMode) {
-        SpeakerModelMode.BuiltIn -> if (state.diarizationInstalled) "Built-in" else "Off"
-        SpeakerModelMode.Custom -> "Custom"
-    }
-    AdwNavigationRow(
-        title = "Speaker models",
-        subtitle = subtitle,
-        value = trailing,
-        onClick = { showSpeakerPicker = true },
-    )
     if (showSpeakerPicker) {
         SpeakerModelPickerSheet(
             controller = controller,

@@ -64,8 +64,10 @@ internal fun ManageModelFilesGroup(
         installedSpeech.size +
         (if (state.embeddingBuiltinInstalled) 1 else 0) +
         (if (state.builtinSpeakerModelsInstalled) 1 else 0) +
-        (if (state.customSpeakerSegmentationPresent) 1 else 0) +
-        (if (state.customSpeakerEmbeddingPresent) 1 else 0) +
+        // Counted whenever the slot metadata exists (2026-12-31
+        // cleanup): a missing file still renders an honest row.
+        (if (state.customSpeakerSegmentation != null) 1 else 0) +
+        (if (state.customSpeakerEmbedding != null) 1 else 0) +
         state.customs.size +
         state.litertImports.size
 
@@ -238,15 +240,20 @@ internal fun ManageModelFilesGroup(
                     )
                 }
             }
-            state.customSpeakerSegmentation?.takeIf {
-                state.customSpeakerSegmentationPresent
-            }?.let { custom ->
+            // Missing files render too (2026-12-31 cleanup): the row
+            // shows the honest "· missing" meta instead of hiding the
+            // stale slot, and Remove stays confirmation-gated.
+            state.customSpeakerSegmentation?.let { custom ->
                 fileDivider()
                 AdwRowContainer {
                     ManagedModelFileRow(
                         name = custom.originalFileName,
                         meta = "SPEAKER SEG · ONNX · " +
-                            formatModelSize(custom.sizeBytes),
+                            if (state.customSpeakerSegmentationPresent) {
+                                formatModelSize(custom.sizeBytes)
+                            } else {
+                                "missing"
+                            },
                         deleteDescription = "Remove ${custom.originalFileName}",
                         onRemove = {
                             onRequestDelete(
@@ -268,15 +275,17 @@ internal fun ManageModelFilesGroup(
                     )
                 }
             }
-            state.customSpeakerEmbedding?.takeIf {
-                state.customSpeakerEmbeddingPresent
-            }?.let { custom ->
+            state.customSpeakerEmbedding?.let { custom ->
                 fileDivider()
                 AdwRowContainer {
                     ManagedModelFileRow(
                         name = custom.originalFileName,
                         meta = "SPEAKER EMB · ONNX · " +
-                            formatModelSize(custom.sizeBytes),
+                            if (state.customSpeakerEmbeddingPresent) {
+                                formatModelSize(custom.sizeBytes)
+                            } else {
+                                "missing"
+                            },
                         deleteDescription = "Remove ${custom.originalFileName}",
                         onRemove = {
                             onRequestDelete(

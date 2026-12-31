@@ -335,20 +335,24 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   under-citation Copy action (`IconPack`-aware, `Copy answer` tooltip) and
   omits Share (no OS share sheet).
 - **`SpeakerModelPickerSheet(controller, state, onImportSpeaker, onDismiss)`**
-  (`setup/LocalAiPickerSheets.kt`, 2026-12-30 Pass 1.7) — Local Models
-  speaker picker opened from `SpeakerModelsRow` (after Semantic search).
-  Two option rows: **Built-in** (`Pyannote 3.0 + WeSpeaker · 32 MB`) with
-  download progress / Ghost Cancel / installed Delete (in-sheet
-  confirmation) or Download; **Custom ONNX** (`Swap segmentation or
-  embedding · 256-dim float32`) reveals two slot blocks
-  (`Segmentation model (.onnx)` and `Embedding model (.onnx)` with
-  `256-dim float32 ONNX (WeSpeaker / ERes2Net)` caption). Each block shows
-  `originalFileName · size`, `· missing`, `Uses built-in`, or `Required`,
-  plus full-width Ghost `Import .onnx` and Remove. Imported `.onnx` files
-  copy into app-private storage; failures render in the Error
-  `EssenciaBanner` inside the sheet. Manage model files lists built-in
+  (`setup/LocalAiPickerSheets.kt`, 2026-12-30 Pass 1.7; pure-selection
+  cleanup 2026-12-31) — Local Models speaker picker opened from
+  `SpeakerModelsRow` (after Semantic search). Pure selection rows
+  (pickers never delete): **Pyannote 3.0 + WeSpeaker** (`BUILT-IN · 32 MB ·
+  ONNX`, or `· Tap to download` while missing) selects on tap, downloads
+  the pair when missing, and dismisses; **Custom ONNX** (`Swap
+  segmentation or embedding · 256-dim float32`) selects and stays open,
+  revealing two slot blocks (`Segmentation model (.onnx)` and `Embedding
+  model (.onnx)` with `256-dim float32 ONNX (WeSpeaker / ERes2Net)`
+  caption). Each block shows `originalFileName · size`, `· missing`,
+  `Uses built-in`, or `Required`, plus full-width Ghost `Import .onnx`
+  (dismiss first, then the page-hoisted SAF launcher). Delete/remove
+  chrome lives only in Manage model files, which lists built-in
   `Speaker models` and imported `SPEAKER SEG · ONNX` / `SPEAKER EMB ·
-  ONNX` rows with confirmation-gated delete/remove.
+  ONNX` rows — a missing slot file renders an honest `· missing` meta —
+  with confirmation-gated delete/remove. Imported `.onnx` files copy into
+  app-private storage; failures render in the Error `EssenciaBanner`
+  inside the sheet.
 - **`Modifier.processingOrbitBorder(active, fixedPhase?)`** —
   (`components/ProcessingBorder.kt`, ADR-0066) Glowing Essential Yellow
   comet orbiting a card's border clockwise over 3s/rev, speed-warped by
@@ -401,18 +405,22 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   persists across process restarts (SharedPreferences); the live
   listener fires on the main thread only.
 
-- **`SettingsTapePage` cleanup (Pass 1.7, 2026-12-30)** — speaker-model
-  cards/download progress/delete confirmation live in Local Models now.
-  Tape keeps four groups: `Speaker separation` (`Identify speakers` switch,
-  plus a compact `Speaker models required` + Ghost `Local Models` jump row
-  when no speaker pair resolves); `Default tape type` (pills directly in
-  the group); `Your voice` (stacked full-width Secondary/Ghost buttons:
+- **`SettingsTapePage` cleanup (Pass 1.7, 2026-12-30; dedup 2026-12-31)** —
+  speaker-model cards/download progress/delete confirmation live in Local
+  Models now. Tape keeps four groups: `Speaker separation`
+  (`Identify speakers` switch, plus the page's only compact `Speaker
+  models required` + Ghost `Local Models` jump row when no pair
+  resolves); `Default tape type` (pills directly in the group); `Your
+  voice` (owns the self profile: `displayName · N sample(s)` header with
+  Rename/Forget, then stacked full-width Secondary/Ghost buttons
   `Enroll from voice notes` / `Record 10s voice sample`, or
-  `Re-enroll from voice notes` / `Record 10s sample again`; no-models copy
-  `Install speaker models in Local Models.` + `Local Models`); and `Saved
-  voices` (empty copy `No saved voices yet.`). The sample sheet title reads
-  `Record 10s sample` with instruction `Read any sentence for 10 seconds
-  (minimum 6 seconds).`
+  `Re-enroll from voice notes` / `Record 10s sample again`; missing models
+  show quiet captions `Requires speaker models.` / `Install speaker
+  models to re-enroll.` — never a second Local Models button); and
+  `Saved voices` (non-self profiles only, no You pill; empty copy
+  `No saved voices yet.` / `No other saved voices yet.`). The sample
+  sheet title reads `Record 10s sample` with instruction `Read any
+  sentence for 10 seconds (minimum 6 seconds).`
 
 ## 5. Tape Mode (`capture/`, ADR-0111 Phase 1 Slice B + §9 addendum)
 

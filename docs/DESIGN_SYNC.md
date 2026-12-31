@@ -128,6 +128,27 @@ read there, never restate from memory).
 
 ## Log
 
+- **2026-12-31**: Mobile settings cleanup Part 1 — speaker models picker
+  and Tape page parity. Mobile `SpeakerModelPickerSheet` is pure
+  selection now, matching the 2026-12-23 picker contract: the
+  delete/confirmation chrome and inline download row are retired; the
+  Built-in row selects and downloads on tap; Custom ONNX selects and
+  stays open for slot imports; `Import .onnx` dismisses before the
+  page-hoisted SAF launcher. All four pickers treat
+  `diarizationDownloading` as busy. Deletion stays only in Manage model
+  files, which now render a missing custom speaker slot with an honest
+  `· missing` meta. The collapsed `SpeakerModelsRow` uses the shared
+  DownloadProgressRow / two-line selector-box chrome, and the Settings
+  root Tape hub row shows a single clean value (tape kind only). Tape
+  page: `Your voice` owns the self profile (name + sample count,
+  Rename/Forget) with quiet install captions; the single `Local Models`
+  jump stays in Speaker separation; `Saved voices` lists only non-self
+  profiles (no You pill). Divergence: desktop `settings/tape.rs` still
+  carries the no-models `Install speaker models in Local Models.` copy
+  (observed 2026-12-31; its checkout had in-flight `local_ai.rs` merge
+  conflicts, so its picker state is unverified) — mirror through the
+  `docs/PRINCIPLES.md` coordination protocol. `prompt.rs`, dependencies,
+  and migrations untouched.
 - **2026-12-30**: Mobile Pass 1 polish landed. Inspector: Option A layout
   — pinned header + voice player + Overview | Ask tab bar above a
   scrolling body; the collapsible "Ask this tape" dropdown is retired;

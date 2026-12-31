@@ -9,10 +9,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import dev.essencia.mobile.components.AdwButton
@@ -266,7 +262,8 @@ internal fun TextModelPickerSheet(
     val liteInstalled = liteTextModels.all { it.id in state.installedIds }
     val busy = state.downloadingId != null ||
         state.litertDownloading ||
-        state.embeddingDownloading
+        state.embeddingDownloading ||
+        state.diarizationDownloading
     // Lite reads as active through the pack key OR any preset whose
     // text ref belongs to the Lite pack (2026-12-23 audit: the Speech
     // preset copies the Lite text slot).
@@ -455,7 +452,8 @@ internal fun SpeechModelPickerSheet(
     val colors = EssenciaTheme.colors
     val busy = state.downloadingId != null ||
         state.litertDownloading ||
-        state.embeddingDownloading
+        state.embeddingDownloading ||
+        state.diarizationDownloading
     val installed = options.filter { it.installed }
     val downloadable = options.filter { !it.installed && it.catalogModel != null }
 
@@ -547,7 +545,8 @@ internal fun SemanticModelPickerSheet(
     val colors = EssenciaTheme.colors
     val busy = state.downloadingId != null ||
         state.litertDownloading ||
-        state.embeddingDownloading
+        state.embeddingDownloading ||
+        state.diarizationDownloading
     val installed = options.filter { it.installed }
     val downloadable = options.filter { !it.installed && it.catalogModel != null }
 
@@ -622,12 +621,12 @@ internal fun SemanticModelPickerSheet(
     }
 }
 
-/** Speaker model picker sheet (Pass 1.7): Built-in (`Pyannote 3.0 +
- *  WeSpeaker`, ~32 MB) with inline Download / Cancel / progress /
- *  Installed + confirmation-gated Delete, or Custom ONNX with two
- *  imported `.onnx` slots (segmentation + 256-dim embedding) that
- *  fall back per slot to the installed built-in file. Surfaces
- *  [ModelsUiState.diarizationError] honestly inside the sheet. */
+/** Speaker model picker sheet (Pass 1.7; 2026-12-31 cleanup): pure
+ *  selection rows — the Built-in pair selects on tap and downloads
+ *  when missing, Custom ONNX selects and stays open for slot imports.
+ *  Deletion lives in Manage model files (pickers never delete).
+ *  Surfaces [ModelsUiState.diarizationError] honestly inside the
+ *  sheet. */
 @Composable
 internal fun SpeakerModelPickerSheet(
     controller: ModelsController,
@@ -640,7 +639,6 @@ internal fun SpeakerModelPickerSheet(
         state.litertDownloading ||
         state.embeddingDownloading ||
         state.diarizationDownloading
-    var confirmDeleteBuiltin by remember { mutableStateOf(false) }
 
     EssenciaModalSheet(onDismiss = onDismiss) {
         Text(
@@ -652,87 +650,21 @@ internal fun SpeakerModelPickerSheet(
         Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             ModelOptionRow(
-                name = "Built-in",
-                meta = "Pyannote 3.0 + WeSpeaker · " +
-                    formatModelSize(ModelCatalog.DIARIZATION_TOTAL_BYTES),
-                selected = state.speakerModelMode == SpeakerModelMode.BuiltIn,
+                name = "Pyannote 3.0 + WeSpeaker",
+                meta = "BUILT-IN · " +
+                    "${formatModelSize(ModelCatalog.DIARIZATION_TOTAL_BYTES)} · " +
+                    if (state.builtinSpeakerModelsInstalled) "ONNX" else "Tap to download",
+                selected = state.speakerModelMode == SpeakerModelMode.BuiltIn &&
+                    state.builtinSpeakerModelsInstalled,
                 enabled = !busy,
-                onClick = { controller.useSpeakerModelMode(SpeakerModelMode.BuiltIn) },
-            )
-            if (state.diarizationDownloading) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = EssenciaSpacing.xs)) {
-                    DownloadProgressRow(
-                        label = "",
-                        progress = state.diarizationProgress,
-                        onCancel = controller::cancelDownloads,
-                    )
-                }
-            } else if (state.builtinSpeakerModelsInstalled) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                if (confirmDeleteBuiltin) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth()
-                            .padding(horizontal = EssenciaSpacing.xs),
-                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(
-                            EssenciaSpacing.sm,
-                        ),
-                    ) {
-                        Text(
-                            "Delete speaker models?",
-                            color = colors.textPrimary,
-                            fontSize = EssenciaTypeSizes.small,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            "Removes the downloaded built-in speaker models " +
-                                "(~32 MB). Identify speakers turns off until " +
-                                "you download or import them again.",
-                            color = colors.textSecondary,
-                            fontSize = EssenciaTypeSizes.small,
-                        )
-                        AdwButton(
-                            label = "Delete",
-                            modifier = Modifier.fillMaxWidth(),
-                            variant = EssenciaButtonVariant.Destructive,
-                            onClick = {
-                                confirmDeleteBuiltin = false
-                                controller.deleteDiarizationModels()
-                            },
-                        )
-                        AdwButton(
-                            label = "Cancel",
-                            modifier = Modifier.fillMaxWidth(),
-                            variant = EssenciaButtonVariant.Ghost,
-                            onClick = { confirmDeleteBuiltin = false },
-                        )
+                onClick = {
+                    controller.useSpeakerModelMode(SpeakerModelMode.BuiltIn)
+                    if (!state.builtinSpeakerModelsInstalled) {
+                        controller.downloadDiarizationModels()
                     }
-                } else {
-                    Text(
-                        "Installed",
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.caption,
-                        modifier = Modifier.padding(horizontal = EssenciaSpacing.xs),
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    AdwButton(
-                        label = "Delete",
-                        modifier = Modifier.fillMaxWidth(),
-                        variant = EssenciaButtonVariant.Ghost,
-                        onClick = { confirmDeleteBuiltin = true },
-                    )
-                }
-            } else {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                AdwButton(
-                    label = "Download",
-                    modifier = Modifier.fillMaxWidth(),
-                    variant = EssenciaButtonVariant.Secondary,
-                    enabled = !busy,
-                    onClick = { controller.downloadDiarizationModels() },
-                )
-            }
-
+                    onDismiss()
+                },
+            )
             Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
             ModelOptionRow(
                 name = "Custom ONNX",
@@ -749,9 +681,9 @@ internal fun SpeakerModelPickerSheet(
                     model = state.customSpeakerSegmentation,
                     present = state.customSpeakerSegmentationPresent,
                     builtinInstalled = state.builtinSpeakerModelsInstalled,
-                    onImport = { onImportSpeaker(SpeakerModelSlot.Segmentation) },
-                    onRemove = {
-                        controller.removeSpeakerModel(SpeakerModelSlot.Segmentation)
+                    onImport = {
+                        onDismiss()
+                        onImportSpeaker(SpeakerModelSlot.Segmentation)
                     },
                 )
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -761,9 +693,9 @@ internal fun SpeakerModelPickerSheet(
                     model = state.customSpeakerEmbedding,
                     present = state.customSpeakerEmbeddingPresent,
                     builtinInstalled = state.builtinSpeakerModelsInstalled,
-                    onImport = { onImportSpeaker(SpeakerModelSlot.Embedding) },
-                    onRemove = {
-                        controller.removeSpeakerModel(SpeakerModelSlot.Embedding)
+                    onImport = {
+                        onDismiss()
+                        onImportSpeaker(SpeakerModelSlot.Embedding)
                     },
                 )
             }
@@ -778,6 +710,11 @@ internal fun SpeakerModelPickerSheet(
     }
 }
 
+/** One custom speaker slot (segmentation or embedding): title,
+ *  optional caption, mono status line, and the Ghost `Import .onnx`
+ *  action (dismiss first, then the page-hoisted SAF launcher runs).
+ *  Removal lives in Manage model files — the picker never deletes
+ *  (2026-12-31 cleanup). */
 @Composable
 private fun SpeakerCustomSlotBlock(
     title: String,
@@ -786,7 +723,6 @@ private fun SpeakerCustomSlotBlock(
     present: Boolean,
     builtinInstalled: Boolean,
     onImport: () -> Unit,
-    onRemove: () -> Unit,
 ) {
     val colors = EssenciaTheme.colors
     Column(
@@ -830,13 +766,5 @@ private fun SpeakerCustomSlotBlock(
             variant = EssenciaButtonVariant.Ghost,
             onClick = onImport,
         )
-        if (model != null) {
-            AdwButton(
-                label = "Remove",
-                modifier = Modifier.fillMaxWidth(),
-                variant = EssenciaButtonVariant.Ghost,
-                onClick = onRemove,
-            )
-        }
     }
 }
