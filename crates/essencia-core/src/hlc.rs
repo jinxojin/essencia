@@ -17,6 +17,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+/// Largest accepted lead of a remote HLC wall clock over the
+/// receiver's wall clock (24 h). A peer stamped further into the
+/// future is rejected at ingest (`SyncError::Invalid`) instead of
+/// observed: observing it would drag the local clock with it and
+/// let that peer win every conflict until real time caught up.
+/// The bound is receiver-side validation only — the wire format
+/// and envelope are unchanged — and desktop must apply the same
+/// bound or the two sides diverge on a skewed peer (recorded in
+/// `docs/DESIGN_SYNC.md`).
+pub const MAX_REMOTE_HLC_DRIFT_MS: u64 = 24 * 60 * 60 * 1000;
+
 /// A hybrid logical timestamp. Field order defines the total order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Hlc {
@@ -90,7 +101,9 @@ impl HlcClock {
         self.last
     }
 
-    /// Emits the next local timestamp. Guaranteed strictly greater than `last`.
+    /// Emits the next local timestamp, strictly greater than
+    /// `last` unless `last` is the saturated maximum
+    /// `(u64::MAX, u32::MAX)`, which has no successor.
     pub fn tick(&mut self) -> Hlc {
         let now = wall_ms();
         let next = if now > self.last.wall_ms {
@@ -113,10 +126,11 @@ impl HlcClock {
         } else if remote.wall_ms > self.last.wall_ms {
             remote.bump()
         } else if remote.wall_ms == self.last.wall_ms {
-            Hlc::new(
-                self.last.wall_ms,
-                self.last.counter.max(remote.counter).saturating_add(1),
-            )
+            // Bump the greater counter so a remote counter of
+            // `u32::MAX` carries into the next wall millisecond
+            // instead of saturating in place (which would sort
+            // equal to the remote event, not after it).
+            Hlc::new(self.last.wall_ms, self.last.counter.max(remote.counter)).bump()
         } else {
             self.last.bump()
         };
@@ -126,10 +140,16 @@ impl HlcClock {
 }
 
 impl Hlc {
+    /// The next timestamp after `self`, carrying a full counter
+    /// into the next wall millisecond. Saturates at
+    /// `(u64::MAX, u32::MAX)`: that is the last representable
+    /// timestamp, so it bumps to itself rather than wrapping
+    /// back to `(u64::MAX, 0)` and sorting before its input.
     fn bump(&self) -> Self {
         match self.counter.checked_add(1) {
             Some(counter) => Self::new(self.wall_ms, counter),
-            None => Self::new(self.wall_ms.saturating_add(1), 0),
+            None if self.wall_ms == u64::MAX => *self,
+            None => Self::new(self.wall_ms + 1, 0),
         }
     }
 }
@@ -142,7 +162,9 @@ pub enum HlcError {
     Malformed(String),
 }
 
-fn wall_ms() -> u64 {
+/// Current wall-clock milliseconds since the Unix epoch
+/// (0 when the system clock reads before the epoch).
+pub(crate) fn wall_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -194,5 +216,35 @@ mod tests {
         let first = clock.tick();
         let ticked = clock.observe(Hlc::new(1, 0));
         assert!(ticked > first);
+    }
+
+    #[test]
+    fn remote_drift_bound_is_one_day() {
+        assert_eq!(MAX_REMOTE_HLC_DRIFT_MS, 86_400_000);
+    }
+
+    #[test]
+    fn bump_carries_a_full_counter_and_saturates_at_the_maximum() {
+        assert_eq!(Hlc::new(7, u32::MAX).bump(), Hlc::new(8, 0));
+        // The last representable timestamp has no successor; it
+        // must not wrap back to `(u64::MAX, 0)`.
+        let maximum = Hlc::new(u64::MAX, u32::MAX);
+        assert_eq!(maximum.bump(), maximum);
+        let mut clock = HlcClock::resume_from(maximum);
+        assert_eq!(clock.tick(), maximum);
+        assert_eq!(clock.observe(maximum), maximum);
+    }
+
+    #[test]
+    fn observing_an_equal_wall_full_counter_advances_past_it() {
+        // Equal wall clocks with the remote counter exhausted:
+        // the next local timestamp carries into the next wall
+        // millisecond instead of equalling the remote event.
+        let wall = wall_ms() + 60_000;
+        let mut clock = HlcClock::resume_from(Hlc::new(wall, 3));
+        let remote = Hlc::new(wall, u32::MAX);
+        let ticked = clock.observe(remote);
+        assert_eq!(ticked, Hlc::new(wall + 1, 0));
+        assert!(ticked > remote);
     }
 }

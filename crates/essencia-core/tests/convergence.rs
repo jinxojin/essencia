@@ -171,12 +171,19 @@ fn a_fast_peer_clock_is_observed_and_never_wins_forever() {
     let vault = VaultKey::generate();
     let mut phone = Node::new(&vault);
 
-    // Desktop's persisted clock is a year-2100 timestamp.
+    // Desktop's persisted clock is an hour fast — inside the
+    // MAX_REMOTE_HLC_DRIFT_MS (24 h) ingest bound, so its events
+    // are accepted and observed. (Beyond the bound they are
+    // rejected per-event; see the engine far-future tests.)
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock after epoch")
+        .as_millis() as u64;
     let mut desktop_db = Database::open_in_memory().unwrap();
     desktop_db
         .set_meta(
             essencia_core::engine::META_LAST_HLC,
-            &Hlc::new(4_102_444_800_000, 0).encode(),
+            &Hlc::new(now_ms + 3_600_000, 0).encode(),
         )
         .unwrap();
     let mut desktop = Node::resume(desktop_db, &vault);

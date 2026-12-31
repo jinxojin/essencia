@@ -11,14 +11,22 @@
 //!   with `(event.hlc, event.device_id, event.op)` is rewritten to the header,
 //!   so a buggy or hostile peer cannot sneak a stamp past conflict resolution;
 //! * already-seen `event_id`s are ignored (at-least-once transports are safe);
-//! * a stale event is still recorded in the log, so it is never re-decoded on
-//!   the next delivery;
-//! * observing a remote HLC always advances the local clock, so a device with a
-//!   fast clock cannot keep winning forever.
+//! * every event — stale ones included — is opened and payload-validated
+//!   before it is logged, so a tampered, wrong-vault, or id-mismatched
+//!   event fails without touching the log or the clock and a genuine
+//!   re-delivery under the same `event_id` is not mistaken for a
+//!   duplicate;
+//! * a stale but authentic event is still recorded in the log, so it is
+//!   never re-decoded on the next delivery;
+//! * a remote HLC more than [`crate::hlc::MAX_REMOTE_HLC_DRIFT_MS`] ahead
+//!   of the local wall clock is rejected, never observed, so a device
+//!   with a badly fast clock cannot drag this clock into its future;
+//! * observing an accepted remote HLC advances the local clock, so a
+//!   device with a moderately fast clock cannot keep winning forever.
 
 use crate::crypto::VaultKey;
 use crate::domain::{Capture, Collection, SpaceEvent, SyncPrefs, SyncStamp, Task};
-use crate::hlc::{Hlc, HlcClock};
+use crate::hlc::{Hlc, HlcClock, MAX_REMOTE_HLC_DRIFT_MS, wall_ms};
 use crate::ids::DeviceId;
 use crate::store::{Database, StoreError};
 use crate::sync::{EntityKind, EventBatch, Op, SyncError, SyncEvent, should_apply};
@@ -382,72 +390,76 @@ impl SyncEngine {
             return self.apply_capture(db, event);
         }
 
-        // Decode before touching the log: a batch from the wrong vault must not
-        // leave rows behind.
+        // Open and payload-validate BEFORE the stale check and
+        // before anything is logged (stale-path damage closure):
+        // a tampered, wrong-vault, or header/payload-mismatched
+        // event must fail here even when its header stamp would
+        // lose. Logging it as "stale" without opening it would
+        // poison the log — the genuine event under the same
+        // `event_id` would then be dropped as a duplicate, and
+        // the clock would advance on an unauthenticated stamp.
+        let decoded = decode_non_capture(event, &self.vault)?;
+
         let mut record_stamp = SyncStamp {
             hlc: event.hlc,
             device: event.device_id.clone(),
             deleted: event.op == Op::Delete,
         };
 
+        // Observe into a clone and adopt it only once the write
+        // commits, so a failed apply never advances the clock.
+        let mut next_clock = self.clock.clone();
+        next_clock.observe(event.hlc);
+        let encoded = next_clock.last().encode();
+        let meta = Some((META_LAST_HLC, encoded.as_str()));
+
         let local = db.local_stamp(event.entity_kind, &event.entity_id.to_string())?;
         if !should_apply(local.as_ref(), &record_stamp) {
-            self.clock.observe(event.hlc);
-            let encoded = self.clock.last().encode();
-            db.append_event_logged(event, Some((META_LAST_HLC, encoded.as_str())))?;
+            db.append_event_logged(event, meta)?;
+            self.clock = next_clock;
             return Ok(ApplyOutcome::Stale);
         }
 
-        // Row + log event +observed HLC commit together (PRINCIPLES §4): a
+        // Row + log event + observed HLC commit together (PRINCIPLES §4): a
         // crash mid-apply must never leave a row without its event, or an
         // event whose observation was lost (the clock could then re-emit a
         // stamp that loses to the very event it arrived after).
-        self.clock.observe(event.hlc);
-        let encoded = self.clock.last().encode();
-        let meta = Some((META_LAST_HLC, encoded.as_str()));
-        match event.entity_kind {
-            EntityKind::Capture => {
-                let mut capture: Capture = event.open(&self.vault)?;
-                record_stamp.deleted |= capture.stamp.deleted;
-                capture.stamp = record_stamp;
-                db.upsert_capture_logged(&capture, event, meta)?;
-            }
-            EntityKind::Task => {
-                let mut task: Task = event.open(&self.vault)?;
-                validate_task_payload(event, &task)?;
-                record_stamp.deleted |= task.stamp.deleted;
+        record_stamp.deleted |= decoded.payload_deleted();
+        match decoded {
+            DecodedRecord::Task(mut task) => {
                 task.stamp = record_stamp;
                 db.upsert_task_logged(&task, event, meta)?;
             }
-            EntityKind::SpaceEvent => {
-                let mut space_event: SpaceEvent = event.open(&self.vault)?;
-                check_header_match(&event.entity_id, &space_event.id)?;
-                validate_stamp_device(&space_event.stamp)?;
-                record_stamp.deleted |= space_event.stamp.deleted;
+            DecodedRecord::SpaceEvent(mut space_event) => {
                 space_event.stamp = record_stamp;
                 db.upsert_space_event_logged(&space_event, event, meta)?;
             }
-            EntityKind::Collection => {
-                let mut collection: Collection = event.open(&self.vault)?;
-                check_header_match(&event.entity_id, &collection.id)?;
-                validate_stamp_device(&collection.stamp)?;
-                record_stamp.deleted |= collection.stamp.deleted;
+            DecodedRecord::Collection(mut collection) => {
                 collection.stamp = record_stamp;
                 db.upsert_collection_logged(&collection, event, meta)?;
             }
-            EntityKind::SyncPrefs => {
-                let mut prefs: SyncPrefs = event.open(&self.vault)?;
-                validate_stamp_device(&prefs.stamp)?;
-                record_stamp.deleted |= prefs.stamp.deleted;
+            DecodedRecord::SyncPrefs(mut prefs) => {
                 prefs.stamp = record_stamp;
                 db.upsert_sync_prefs_logged(&prefs, event, meta)?;
             }
         }
+        self.clock = next_clock;
 
         Ok(ApplyOutcome::Applied)
     }
 
     /// Applies a whole batch; a single bad event never aborts the rest.
+    ///
+    /// Poison-event policy: a per-event [`SyncError`] — undecodable
+    /// or wrong-vault payload, header/payload mismatch, malformed
+    /// ids, or an HLC beyond the remote-drift bound — is collected
+    /// into [`BatchOutcome::failed`] (and remembered for Settings >
+    /// Sync) while the remaining events still apply. The failed
+    /// event is not logged and its stamp is never observed, so it
+    /// cannot block the batch, poison the log against a genuine
+    /// re-delivery, or drag the clock; the transport ACKs past it
+    /// (see `docs/SYNC_PROTOCOL.md` §5). Only store failures abort
+    /// the batch, since they say nothing about the events.
     pub fn apply_batch(
         &mut self,
         db: &mut Database,
@@ -489,7 +501,11 @@ impl SyncEngine {
     /// stale-is-logged. Nothing local is deleted: rows absent from
     /// the backup are untouched, and a local row newer than its
     /// backup copy wins. Re-importing the same backup is a no-op
-    /// (all stale). Note the capture wire form strips `audio_path`
+    /// (all stale). Records stamped more than
+    /// [`crate::hlc::MAX_REMOTE_HLC_DRIFT_MS`] ahead of this
+    /// device's wall clock fail exactly like far-future peer
+    /// events; correcting the clock and re-importing is safe.
+    /// Note the capture wire form strips `audio_path`
     /// (sync privacy), so imports rely on `audio_asset` blobs for
     /// media resolution, same as a synced peer capture.
     pub fn import_backup(
@@ -613,6 +629,65 @@ impl SyncEngine {
     }
 }
 
+/// A non-capture payload after opening and validation, ready to
+/// write under the header stamp (captures merge per field-group
+/// in `apply_capture` and never reach this type).
+enum DecodedRecord {
+    Task(Task),
+    SpaceEvent(SpaceEvent),
+    Collection(Collection),
+    SyncPrefs(SyncPrefs),
+}
+
+impl DecodedRecord {
+    /// The tombstone flag claimed by the payload stamp, OR-ed
+    /// into the header stamp on write (the header `op` alone
+    /// decides the stale comparison, as before).
+    fn payload_deleted(&self) -> bool {
+        match self {
+            Self::Task(task) => task.stamp.deleted,
+            Self::SpaceEvent(space_event) => space_event.stamp.deleted,
+            Self::Collection(collection) => collection.stamp.deleted,
+            Self::SyncPrefs(prefs) => prefs.stamp.deleted,
+        }
+    }
+}
+
+/// Opens and payload-validates one non-capture event. Runs for
+/// stale events too: authenticity is checked before the log
+/// append that would otherwise make the event a permanent
+/// duplicate.
+fn decode_non_capture(event: &SyncEvent, vault: &VaultKey) -> Result<DecodedRecord, SyncError> {
+    match event.entity_kind {
+        EntityKind::Task => {
+            let task: Task = event.open(vault)?;
+            validate_task_payload(event, &task)?;
+            Ok(DecodedRecord::Task(task))
+        }
+        EntityKind::SpaceEvent => {
+            let space_event: SpaceEvent = event.open(vault)?;
+            check_header_match(&event.entity_id, &space_event.id)?;
+            validate_stamp_device(&space_event.stamp)?;
+            Ok(DecodedRecord::SpaceEvent(space_event))
+        }
+        EntityKind::Collection => {
+            let collection: Collection = event.open(vault)?;
+            check_header_match(&event.entity_id, &collection.id)?;
+            validate_stamp_device(&collection.stamp)?;
+            Ok(DecodedRecord::Collection(collection))
+        }
+        EntityKind::SyncPrefs => {
+            let prefs: SyncPrefs = event.open(vault)?;
+            validate_stamp_device(&prefs.stamp)?;
+            Ok(DecodedRecord::SyncPrefs(prefs))
+        }
+        // `apply` routes captures to `apply_capture` first; a
+        // capture reaching here is an engine bug, reported as a
+        // per-event failure rather than a panic.
+        EntityKind::Capture => Err(SyncError::Invalid("capture event on non-capture path")),
+    }
+}
+
 /// True when `raw` is the canonical text of an entity id: it
 /// parses AND re-renders to itself (rejects upper-case, braced,
 /// and unhyphenated forms that `EntityId::parse` canonicalizes).
@@ -633,7 +708,23 @@ fn valid_device_id(raw: &str) -> bool {
 /// entity/device id into the store, poisoning every later list
 /// read (the backup-import incident, reachable via sync).
 fn validate_event_header(event: &SyncEvent) -> Result<(), SyncError> {
+    validate_event_header_at(event, wall_ms())
+}
+
+/// [`validate_event_header`] against an explicit receiver wall
+/// clock, so the drift bound is deterministically testable.
+fn validate_event_header_at(event: &SyncEvent, now_ms: u64) -> Result<(), SyncError> {
     use SyncError::Invalid;
+    // Drift bound: a header stamp (user or AI group) more than
+    // MAX_REMOTE_HLC_DRIFT_MS ahead of this device's wall clock
+    // is rejected before the payload is opened, the log is
+    // touched, or the clock observes it. Exactly at the bound
+    // is accepted. Saturating addition keeps a receiver clock
+    // near u64::MAX from wrapping the limit backwards.
+    let limit = now_ms.saturating_add(MAX_REMOTE_HLC_DRIFT_MS);
+    if event.hlc.wall_ms > limit || event.ai_hlc.is_some_and(|ai_hlc| ai_hlc.wall_ms > limit) {
+        return Err(Invalid("hlc too far in future"));
+    }
     if !canonical_entity_id(event.event_id.as_str()) {
         return Err(Invalid("malformed event id"));
     }
