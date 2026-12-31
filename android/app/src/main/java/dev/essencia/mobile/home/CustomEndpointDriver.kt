@@ -4,6 +4,7 @@ import dev.essencia.mobile.models.CustomEndpointConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
 import java.io.InputStream
@@ -48,6 +49,10 @@ internal class HttpUrlConnectionEndpointTransport : EndpointHttpTransport {
     ): EndpointHttpResponse {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            // Never follow a redirect: it could resend the capture and
+            // the Authorization header to a different host. A 3xx reply
+            // surfaces as an explicit error in the driver instead.
+            instanceFollowRedirects = false
             doOutput = true
             connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
@@ -76,6 +81,41 @@ internal class HttpUrlConnectionEndpointTransport : EndpointHttpTransport {
     }
 }
 
+private const val ENDPOINT_RESPONSE_TOO_LARGE_MESSAGE =
+    "Endpoint response is too large. Check the endpoint, then try again."
+
+/** Counts bytes read from [delegate] and fails past [maxBytes], so an
+ *  endless or oversized SSE body cannot grow memory without bound. */
+private class BoundedInputStream(
+    private val delegate: InputStream,
+    private val maxBytes: Long,
+) : InputStream() {
+    private var totalBytes = 0L
+
+    override fun read(): Int {
+        val byte = delegate.read()
+        if (byte >= 0) count(1)
+        return byte
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val read = delegate.read(buffer, offset, length)
+        if (read > 0) count(read)
+        return read
+    }
+
+    override fun close() {
+        delegate.close()
+    }
+
+    private fun count(read: Int) {
+        totalBytes += read
+        if (totalBytes > maxBytes) {
+            throw InferenceFfiException.Failure(ENDPOINT_RESPONSE_TOO_LARGE_MESSAGE)
+        }
+    }
+}
+
 /**
  * Opt-in OpenAI-compatible Chat Completions driver implementing UniFFI's
  * [ExternalLlmDriver] so every prompt stage runs through Essencia's existing
@@ -87,6 +127,8 @@ internal class HttpUrlConnectionEndpointTransport : EndpointHttpTransport {
  * - Cleartext `http://` is rejected by [CustomEndpointConfig.validate] for
  *   public hosts; loopback, RFC1918 LAN, CGNAT/Tailscale, and `.local`
  *   hosts may use it (private LAN/Tailscale slice, 2026-12-27).
+ * - Redirects are never followed, success/SSE reads stop at 2 MiB, and
+ *   error-body reads stop at 64 KiB before API-key scrubbing.
  */
 internal class CustomEndpointDriver(
     private val config: CustomEndpointConfig,
@@ -153,7 +195,11 @@ internal class CustomEndpointDriver(
         }
         return response.use { res ->
             try {
-                val rawBody = res.bodyStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val rawBody = if (res.statusCode in 200..299) {
+                    readBoundedText(res.bodyStream, MAX_RESPONSE_BYTES, failOnOverflow = true)
+                } else {
+                    readBoundedText(res.bodyStream, MAX_ERROR_BODY_BYTES, failOnOverflow = false)
+                }
                 if (captureCancelled.get()) {
                     throw InferenceFfiException.Failure(CANCELLED_MESSAGE)
                 }
@@ -218,12 +264,17 @@ internal class CustomEndpointDriver(
         return response.use { res ->
             try {
                 if (res.statusCode !in 200..299) {
-                    val errorBody = res.bodyStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val errorBody = readBoundedText(
+                        res.bodyStream,
+                        MAX_ERROR_BODY_BYTES,
+                        failOnOverflow = false,
+                    )
                     throw InferenceFfiException.Failure(extractHttpError(res.statusCode, errorBody))
                 }
                 val isSse = res.contentType?.contains("text/event-stream", ignoreCase = true) == true
                 val accumulated = StringBuilder()
-                val reader = BufferedReader(InputStreamReader(res.bodyStream, Charsets.UTF_8))
+                val boundedStream = BoundedInputStream(res.bodyStream, MAX_RESPONSE_BYTES.toLong())
+                val reader = BufferedReader(InputStreamReader(boundedStream, Charsets.UTF_8))
                 if (isSse) {
                     readSseStream(reader, res, accumulated, cancelFlag, onToken)
                 } else {
@@ -421,7 +472,37 @@ internal class CustomEndpointDriver(
         return if (content is String && content.isNotEmpty()) content else null
     }
 
+    /** Reads at most [maxBytes] of UTF-8 text. Success bodies fail past
+     *  the cap; error bodies truncate, so scrubbing stays bounded and
+     *  the HTTP status still surfaces. */
+    private fun readBoundedText(
+        stream: InputStream,
+        maxBytes: Int,
+        failOnOverflow: Boolean,
+    ): String {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(READ_CHUNK_BYTES)
+        while (true) {
+            val read = stream.read(buffer)
+            if (read < 0) break
+            val remaining = maxBytes - output.size()
+            if (read > remaining) {
+                if (failOnOverflow) {
+                    throw InferenceFfiException.Failure(ENDPOINT_RESPONSE_TOO_LARGE_MESSAGE)
+                }
+                if (remaining > 0) output.write(buffer, 0, remaining)
+                break
+            }
+            output.write(buffer, 0, read)
+        }
+        return String(output.toByteArray(), Charsets.UTF_8)
+    }
+
     private fun extractHttpError(statusCode: Int, rawBody: String): String {
+        if (statusCode in 300..399) {
+            return "HTTP $statusCode: Essencia does not follow redirects. " +
+                "Check the endpoint URL, then try again."
+        }
         val apiMessage = runCatching {
             val root = JSONObject(rawBody)
             root.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
@@ -464,5 +545,8 @@ internal class CustomEndpointDriver(
         const val PROBE_PROMPT = "Reply with OK."
         const val PROBE_MAX_TOKENS = 16
         const val CANCELLED_MESSAGE = "capture processing cancelled"
+        const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+        const val MAX_ERROR_BODY_BYTES = 64 * 1024
+        const val READ_CHUNK_BYTES = 8 * 1024
     }
 }

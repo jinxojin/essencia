@@ -10,7 +10,7 @@
 
 <p>Built-in Essential Key remapper for captures, flashlight, sound mode, camera, Do not disturb, and any app.</p>
 
-<p>No account. No cloud. No telemetry. Free and open source under GPL-3.0.</p>
+<p>No account. No Essencia cloud. No telemetry. Free and open source under GPL-3.0.</p>
 
 <p>
   <a href="https://github.com/jinxojin/essencia/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/jinxojin/essencia?style=flat-square&color=111111&labelColor=262626"></a>
@@ -42,7 +42,7 @@ https://github.com/user-attachments/assets/5aa2899c-41d5-477a-9758-1a23a5e366b6
 
 ## Screenshots
 
-Four core screens. Every capture stays on your phone.
+Four core screens. Captures stay on your phone by default.
 
 | Composer | For You | Ask Vault | Local Models |
 | :---: | :---: | :---: | :---: |
@@ -95,7 +95,7 @@ You unlock this once. Future updates keep the permission.
 | :--- | :--- |
 | **Capture anywhere** | Open a capture overlay over any app with the Essential Key (Nothing phones), volume-down, Default Assistant, Quick Settings tile, widgets, or Android Share. Crop screenshots, add text, or hold to talk. |
 | **Essential Key remapper** | Remap single, hold, double, and triple presses to captures or system shortcuts. Toggle flashlight, cycle sound mode, toggle Do not disturb, open the camera, or open any app. |
-| **On-device AI** | Extracts titles, summaries, tags, OCR text, and dated tasks completely offline. Runs `llama.cpp` + `whisper.cpp` or `LiteRT-LM` (GPU + MTP) with zero cloud calls. |
+| **On-device AI** | Extracts titles, summaries, tags, OCR text, and dated tasks on-device by default. Runs `llama.cpp` + `whisper.cpp` or `LiteRT-LM` (GPU + MTP). An opt-in custom endpoint can run this work instead. |
 | **Hybrid Search & Ask Vault** | Searches titles, notes, transcripts, tags, captions, and links via FTS5. Add the optional multilingual embedding model for semantic search and 3-turn **Ask Vault** Q&A with tappable `[1]` source citations. Tape answers cite `[n] Title · MM:SS` and seek the player. |
 | **Tasks & Collections** | Groups tasks into Overdue, Today, Tomorrow, Future, No date, and Past with manual due dates and 30-minute reminders. Organize captures in collections and export Markdown. |
 | **Encrypted P2P Sync** | Pair with [Essencia Desktop](https://github.com/jinxojin/essencia-desktop) or another phone via `ESSA2:` QR code. Syncs directly over encrypted `iroh` QUIC on LAN or Tailscale with no central server. |
@@ -261,8 +261,8 @@ mcp_servers:
 - **Local-first storage:** Captures, tasks, transcripts, and embeddings stay in your phone's local SQLite vault.
 - **Portable exports:** Export a directory with Markdown notes, lossless `backup.json`, and optional `media/<hash>` files anytime.
 - **Trash protection:** Moved captures stay in Trash for 30 days so you can restore them before permanent deletion.
-- **Vault-key lifecycle (ADR-0107):** Android Keystore wraps your vault key on-device. Android backup and device transfer exclude it. Unpairing does not revoke a device key. Reinstalling requires pairing with another paired device to restore the vault key. Exports in `backup.json` contain captures only, not key backups.
-- **Vault-key recovery (ADR-0110):** Export a sealed `.essencia-key` recovery file behind a passphrase from Settings > Sync. Restore the file on a fresh install or from Settings > Sync. Rotation creates a new vault key. Paired devices must pair again. Essencia never logs or copies the passphrase, and the key never enters `backup.json`.
+- **Vault key (ADR-0107, ADR-0110):** Android Keystore wraps your vault key on-device. Android backup and device transfer exclude it. Unpairing does not revoke a device key. Reinstalling requires pairing with another paired device to restore the vault key. You can also export a sealed `.essencia-key` recovery file behind a passphrase from Settings > Sync. Restore the file on a fresh install or from Settings > Sync. Rotation creates a new vault key. Paired devices must pair again. Essencia never logs or copies the passphrase. Exports in `backup.json` contain captures only. The key never enters `backup.json`.
+- **Opt-in custom endpoint:** AI runs on-device by default. You can set a custom OpenAI-compatible endpoint instead. Essencia then sends each capture it processes to that endpoint. Screenshots go too when vision is on. Ask Vault sends its question and matching capture text too. A public provider sees that content if you set one. Essencia has no cloud of its own.
 
 Read [`SECURITY.md`](SECURITY.md) for the full threat model and reporting process.
 

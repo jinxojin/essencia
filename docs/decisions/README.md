@@ -33,6 +33,10 @@ Reading guidance:
   (0101), power-button tap-to-talk (0102), native overlay composer (0103).
 - `0104`–`0105` — runtime & tooling: LiteRT-LM 0.21 bundle format (0104),
   local read-only HTTP + MCP endpoint (0105).
+- `0106`–`0110` — Local API, vault key, onboarding, search: opt-in mutable
+  Local API scopes (0106), vault-key lifecycle (0107), first-install
+  onboarding (0108), hybrid semantic search + Ask Vault (0109), and
+  vault-key recovery + rotation (0110).
 - `0111` — Meeting/Tape Mode Phase 1 Slice A: chunked whisper
   transcription and Map-Reduce notes (pipeline + additive C ABI +
   streaming save); the §8 fast-entry and §9 Tape Mode addenda record the
