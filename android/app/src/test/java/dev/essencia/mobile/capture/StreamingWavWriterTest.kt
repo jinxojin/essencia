@@ -2,6 +2,7 @@ package dev.essencia.mobile.capture
 
 import java.io.File
 import java.io.RandomAccessFile
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -69,6 +70,33 @@ private fun intLeAt(file: File, offset: Int): Int =
             ((raf.read().toInt() and 0xff) shl 16) or
             ((raf.read().toInt() and 0xff) shl 24)
     }
+
+/** Little-endian Int32 bytes. */
+private fun intLeBytes(value: Long): ByteArray = byteArrayOf(
+    (value and 0xff).toByte(),
+    ((value shr 8) and 0xff).toByte(),
+    ((value shr 16) and 0xff).toByte(),
+    ((value shr 24) and 0xff).toByte(),
+)
+
+/** A RIFF subchunk: fourcc + unsigned size + payload, plus the one pad
+ *  byte RIFF appends after odd-sized payloads (word alignment). */
+private fun riffChunk(id: String, payload: ByteArray): ByteArray {
+    val pad = if (payload.size % 2 == 1) byteArrayOf(0) else byteArrayOf()
+    return id.encodeToByteArray() + intLeBytes(payload.size.toLong()) + payload + pad
+}
+
+/** The canonical 16-byte PCM fmt chunk; contents stay zeroed (the
+ *  subchunk walk and the header repair never parse fmt). */
+private fun fmtChunk(): ByteArray =
+    "fmt ".encodeToByteArray() + intLeBytes(16) + ByteArray(16)
+
+/** Wraps [chunks] in a RIFF/WAVE container. [riffSize] null = the correct
+ *  size (file size minus the 8-byte RIFF prefix); an explicit value
+ *  simulates the stale header a killed process leaves behind. */
+private fun riffWave(chunks: ByteArray, riffSize: Long? = null): ByteArray =
+    "RIFF".encodeToByteArray() + intLeBytes(riffSize ?: (chunks.size + 4L)) +
+        "WAVE".encodeToByteArray() + chunks
 
 /** Poll [condition] until true or [timeoutMs] elapses; failure fails
  *  the test (the reader thread writes far faster than the poll). */
@@ -293,6 +321,148 @@ class StreamingWavWriterTest {
         val empty = tmp.newFile("empty.wav")
         assertEquals(0, StreamingWavWriter.repairDraftHeaderIfNeeded(empty))
         assertEquals(0, empty.length())
+    }
+
+    @Test
+    fun intactListChunkWavRepairsWithoutTouchingBytes() {
+        val file = tmp.newFile("list-intact.wav")
+        val pcm = ByteArray(32_000) { 0x41 }
+        // fmt + LIST + data, every size honest: the repair must report the
+        // duration and rewrite nothing (byte-for-byte identical file).
+        file.writeBytes(
+            riffWave(
+                fmtChunk() +
+                    riffChunk("LIST", "INFO".encodeToByteArray() + ByteArray(4)) +
+                    "data".encodeToByteArray() + intLeBytes(pcm.size.toLong()) + pcm,
+            ),
+        )
+        val before = file.readBytes()
+        assertEquals(1_000, StreamingWavWriter.repairDraftHeaderIfNeeded(file))
+        assertArrayEquals(before, file.readBytes())
+    }
+
+    @Test
+    fun staleListChunkWavRepatchesSizesAndKeepsTheListChunk() {
+        val file = tmp.newFile("list-stale.wav")
+        val pcm = ByteArray(32_000) { 0x42 }
+        val listChunk = riffChunk("LIST", "adtl".encodeToByteArray() + ByteArray(4))
+        // Killed mid-recording: the writer seeded the data size with 0 and
+        // the RIFF size with 36, then the PCM landed behind the LIST chunk.
+        file.writeBytes(
+            riffWave(
+                fmtChunk() + listChunk +
+                    "data".encodeToByteArray() + intLeBytes(0) + pcm,
+                riffSize = 36L,
+            ),
+        )
+        val listBytes = file.readBytes().copyOfRange(36, 52)
+        assertEquals(1_000, StreamingWavWriter.repairDraftHeaderIfNeeded(file))
+        // RIFF size patched to file-minus-8, data size to the PCM on disk.
+        assertEquals(32_052, intLeAt(file, 4))
+        assertEquals(32_000, intLeAt(file, 56))
+        // The LIST chunk survived the patch untouched.
+        assertArrayEquals(listBytes, file.readBytes().copyOfRange(36, 52))
+        // Idempotent: a second repair changes nothing.
+        assertEquals(1_000, StreamingWavWriter.repairDraftHeaderIfNeeded(file))
+        assertEquals(32_052, intLeAt(file, 4))
+        assertEquals(32_000, intLeAt(file, 56))
+        assertArrayEquals(listBytes, file.readBytes().copyOfRange(36, 52))
+        // Truncated file: the data size claims more PCM than landed (a
+        // copy cut short); the repair shrinks it to the bytes on disk.
+        val truncated = tmp.newFile("list-truncated.wav")
+        truncated.writeBytes(
+            riffWave(
+                fmtChunk() + listChunk +
+                    "data".encodeToByteArray() + intLeBytes(64_000) + pcm,
+                riffSize = 96_000L,
+            ),
+        )
+        assertEquals(1_000, StreamingWavWriter.repairDraftHeaderIfNeeded(truncated))
+        assertEquals(32_000, intLeAt(truncated, 56))
+        assertEquals(32_052, intLeAt(truncated, 4))
+    }
+
+    @Test
+    fun invalidRiffOrMissingDataChunkRepairsToZeroUntouched() {
+        // Not RIFF at all.
+        val junk = tmp.newFile("junk.wav")
+        val junkBytes = ByteArray(200) { 0x7e }
+        junk.writeBytes(junkBytes)
+        assertEquals(0, StreamingWavWriter.repairDraftHeaderIfNeeded(junk))
+        assertArrayEquals(junkBytes, junk.readBytes())
+        // RIFF but not WAVE.
+        val notWave = tmp.newFile("notwave.wav")
+        val notWaveBytes = "RIFF".encodeToByteArray() + intLeBytes(192) +
+            "AVI ".encodeToByteArray() + ByteArray(184)
+        notWave.writeBytes(notWaveBytes)
+        assertEquals(0, StreamingWavWriter.repairDraftHeaderIfNeeded(notWave))
+        assertArrayEquals(notWaveBytes, notWave.readBytes())
+        // Valid RIFF/WAVE with no data subchunk (fmt + LIST only).
+        val noData = tmp.newFile("nodata.wav")
+        val noDataBytes = riffWave(
+            fmtChunk() + riffChunk("LIST", "adtl".encodeToByteArray() + ByteArray(4)),
+        )
+        noData.writeBytes(noDataBytes)
+        assertEquals(0, StreamingWavWriter.repairDraftHeaderIfNeeded(noData))
+        assertArrayEquals(noDataBytes, noData.readBytes())
+        // Valid RIFF/WAVE whose data subchunk is empty (payload at EOF).
+        val emptyData = tmp.newFile("emptydata.wav")
+        val emptyDataBytes = riffWave(
+            fmtChunk() +
+                riffChunk("LIST", "adtl".encodeToByteArray() + ByteArray(4)) +
+                "data".encodeToByteArray() + intLeBytes(0),
+        )
+        emptyData.writeBytes(emptyDataBytes)
+        assertEquals(0, StreamingWavWriter.repairDraftHeaderIfNeeded(emptyData))
+        assertArrayEquals(emptyDataBytes, emptyData.readBytes())
+    }
+
+    @Test
+    fun seededStartReadsSeedPcmPastTheListChunk() {
+        val dir = tmp.newFolder("drafts-list-seed")
+        val seed = tmp.newFile("seed-list.wav")
+        val pcm = ByteArray(32_000) { 0x51 }
+        seed.writeBytes(
+            riffWave(
+                fmtChunk() +
+                    riffChunk("LIST", "adtl".encodeToByteArray() + ByteArray(4)) +
+                    "data".encodeToByteArray() + intLeBytes(pcm.size.toLong()) + pcm,
+            ),
+        )
+        // The mic dies immediately: only seeded bytes can land in the draft.
+        val writer = newWriter(ScriptedMic(readsUntilDead = 0))
+        assertTrue(writer.startSeeded("session-list-seed", dir, seed))
+        val file = writer.file()!!
+        // The draft carries the canonical 44-byte header plus exactly the
+        // seed's PCM — nothing from the LIST chunk or the seed's data
+        // header (a fixed 44-byte read would misplace both).
+        assertEquals(44 + 32_000, file.length())
+        assertEquals(32_000, intLeAt(file, 40))
+        assertEquals(36 + 32_000, intLeAt(file, 4))
+        assertArrayEquals(pcm, file.readBytes().copyOfRange(44, 44 + 32_000))
+        // Elapsed time runs from the seeded duration.
+        assertTrue(writer.elapsedMs() >= 1_000)
+        // The consumed seed is deleted only after a successful start.
+        assertFalse(seed.exists())
+        awaitTrue { !writer.isRecording }
+        assertEquals(0L, writer.stop())
+    }
+
+    @Test
+    fun seedWithoutDataChunkFallsBackToPlainStartAndIsKept() {
+        val dir = tmp.newFolder("drafts-nodata-seed")
+        val seed = tmp.newFile("seed-nodata.wav")
+        // RIFF/WAVE with fmt + LIST but no data subchunk: nothing to seed.
+        seed.writeBytes(
+            riffWave(
+                fmtChunk() + riffChunk("LIST", "adtl".encodeToByteArray() + ByteArray(4)),
+            ),
+        )
+        val writer = newWriter(ScriptedMic())
+        assertTrue(writer.startSeeded("session-nodata-seed", dir, seed))
+        assertTrue("a data-less seed is never consumed", seed.exists())
+        awaitTrue { writer.elapsedMs() >= 50 }
+        writer.stop()
     }
 
     @Test

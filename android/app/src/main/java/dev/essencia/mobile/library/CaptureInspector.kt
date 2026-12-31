@@ -630,6 +630,9 @@ fun CaptureInspectorSheet(
     // Tape speaker strip (ADR-0112 Slice 3): segments load per note from
     // the database; every rename/remember/merge write bumps [tapeTick] so
     // the strip re-reads immediately — no stale labels after an action.
+    // The transcript/aiStatus/processing keys re-run the load when a
+    // background pass or sync lands while the sheet is open, so the
+    // Speakers strip and turn snapping never sit stale (2026-12-31).
     val tapeScope = rememberCoroutineScope()
     val tapeAskController = remember(note.id, tapeAskBackend) {
         tapeAskBackend?.let { backend ->
@@ -653,7 +656,7 @@ fun CaptureInspectorSheet(
         liveTranscript = note.transcript
     }
 
-    LaunchedEffect(tapeSpeakerCore, note.id, tapeTick) {
+    LaunchedEffect(tapeSpeakerCore, note.id, tapeTick, note.transcript, note.aiStatus, processing) {
         tapeSegments = withContext(Dispatchers.IO) {
             runCatching { tapeSpeakerCore?.listTapeSegments(note.id).orEmpty() }
                 .getOrDefault(emptyList())

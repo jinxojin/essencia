@@ -108,12 +108,13 @@ class StreamingWavWriter internal constructor(
 
     /**
      * Starts recording with audio already on disk (ADR-0111 fast entry):
-     * [seedWav] must be a readable WAV at least 44 bytes long, so the PCM
-     * past its header seeds the draft, the byte counter starts there
-     * (elapsed time runs seamlessly from the seed's duration), the header
-     * patches immediately, and the seed is deleted once the copy lands. A
-     * missing, empty, or short seed falls back to a plain [start] — the
-     * entry point never fails on a bad seed.
+     * [seedWav] must be a readable RIFF/WAVE with a `data` subchunk, so
+     * the PCM past that subchunk — a fixed 44-byte offset would misread
+     * seeds carrying LIST/JUNK/bext chunks — seeds the draft, the byte
+     * counter starts there (elapsed time runs seamlessly from the seed's
+     * duration), the header patches immediately, and the seed is deleted
+     * once the copy lands. A missing, non-RIFF, or data-less seed falls
+     * back to a plain [start] — the entry point never fails on a bad seed.
      */
     fun startSeeded(
         sessionId: String,
@@ -199,17 +200,23 @@ class StreamingWavWriter internal constructor(
         return true
     }
 
-    /** PCM bytes past the seed's 44-byte header, or null when [seedWav]
-      *  is null, missing, not a regular file, or shorter than the header.
+    /** PCM bytes past the seed's `data` subchunk, or null when [seedWav]
+      *  is null, missing, not a regular file, not a RIFF/WAVE, or carries
+      *  no `data` subchunk — the subchunk walk resolves non-44-byte
+      *  headers (LIST/JUNK/bext chunks) instead of assuming a fixed 44.
       *  A short read returns what landed (the seed can shrink mid-copy). */
     private fun readSeedPcm(seedWav: File?): ByteArray? {
         val seed = seedWav ?: return null
-        if (!seed.isFile || seed.length() < DATA_START_BYTES) return null
+        if (!seed.isFile) return null
         return runCatching {
             RandomAccessFile(seed, "r").use { raf ->
-                val size = (raf.length() - DATA_START_BYTES).coerceAtLeast(0L)
+                val fileSize = raf.length()
+                val dataOffset = findWavDataChunkOffset(raf, fileSize)
+                    ?: return@use null
+                val dataStart = dataOffset + CHUNK_HEADER_BYTES
+                val size = (fileSize - dataStart).coerceAtLeast(0L)
                 val bytes = ByteArray(size.toInt())
-                raf.seek(DATA_START_BYTES)
+                raf.seek(dataStart)
                 var read = 0
                 while (read < bytes.size) {
                     val count = raf.read(bytes, read, bytes.size - read)
@@ -470,6 +477,17 @@ class StreamingWavWriter internal constructor(
         /** PCM data starts after the 44-byte canonical header. */
         private const val DATA_START_BYTES = 44L
 
+        /** RIFF subchunks start after the 12-byte container header
+          *  ("RIFF" + size + "WAVE"); also the walk's minimum file size. */
+        private const val RIFF_SUBCHUNK_START = 12L
+
+        /** Bytes in a RIFF subchunk header (4-byte fourcc + 4-byte size). */
+        private const val CHUNK_HEADER_BYTES = 8L
+
+        private val RIFF_MAGIC = "RIFF".encodeToByteArray()
+        private val WAVE_MAGIC = "WAVE".encodeToByteArray()
+        private val DATA_MAGIC = "data".encodeToByteArray()
+
         /** Draft directory under [base] (filesDir): `meeting_drafts/`. */
         fun draftsDir(base: File): File = File(base, "meeting_drafts")
 
@@ -483,34 +501,94 @@ class StreamingWavWriter internal constructor(
                 .sortedBy { it.name }
 
         /**
-         * Repair a crash-stranded draft: patch the RIFF/data sizes to the
-         * bytes actually on disk (a killed process leaves the last 5 s
-         * flush), and return the repaired duration in ms. Idempotent; a
-         * header-only or truncated file reports 0 and stays untouched.
+         * Repair a crash-stranded draft: walk the RIFF subchunks (a file
+         * may carry LIST/JUNK/bext chunks before `data`), patch the RIFF
+         * size (offset 4) and the `data` chunk size (data header + 4) to
+         * the bytes actually on disk — but only when they differ — and
+         * return the repaired duration in ms. Idempotent; a non-RIFF/WAVE
+         * file, a missing or empty `data` chunk, or a header-only file
+         * reports 0 and stays untouched.
          */
         fun repairDraftHeaderIfNeeded(file: File): Long {
             val size = file.length()
             if (size <= DATA_START_BYTES) return 0L
-            val dataSize = (size - DATA_START_BYTES).toInt()
-            val current = try {
+            val dataSize = runCatching {
                 RandomAccessFile(file, "rw").use { raf ->
-                    raf.seek(40)
-                    intLe(raf)
-                }
-            } catch (e: Exception) {
-                -1
-            }
-            if (current == dataSize) return durationMs(dataSize.toLong())
-            runCatching {
-                val header = wavHeader(VOICE_SAMPLE_RATE, dataSize)
-                RandomAccessFile(file, "rw").use { raf ->
+                    val dataOffset = findWavDataChunkOffset(raf, size)
+                        ?: return@use null
+                    val data = size - dataOffset - CHUNK_HEADER_BYTES
+                    if (data <= 0L) return@use null // empty data chunk
+                    val riffSize = size - 8L // RIFF size = file size - 8
                     raf.seek(4)
-                    raf.write(header, 4, 4)
-                    raf.seek(40)
-                    raf.write(header, 40, 4)
+                    val currentRiff = intLe(raf).toLong() and 0xffffffffL
+                    raf.seek(dataOffset + 4)
+                    val currentData = intLe(raf).toLong() and 0xffffffffL
+                    if (currentRiff != riffSize || currentData != data) {
+                        raf.seek(4)
+                        writeIntLe(raf, riffSize)
+                        raf.seek(dataOffset + 4)
+                        writeIntLe(raf, data)
+                    }
+                    data
                 }
+            }.getOrNull() ?: return 0L
+            return durationMs(dataSize)
+        }
+
+        /**
+         * Walks the RIFF subchunks of an open [raf] and returns the offset
+         * of the `data` subchunk header — the position of the "data"
+         * fourcc — or null when the file is not a RIFF/WAVE container or
+         * carries no `data` subchunk. Subchunks start at offset 12, sizes
+         * are unsigned 32-bit little-endian, and each chunk advances to
+         * the next 2-byte word boundary (RIFF pads odd-sized payloads).
+         * The match is on the fourcc alone, so a stale `data` size field
+         * (the crash-stranded case) never hides the chunk; a chunk that
+         * claims to run past EOF ends the walk as corrupt.
+         */
+        private fun findWavDataChunkOffset(
+            raf: RandomAccessFile,
+            fileSize: Long,
+        ): Long? {
+            if (fileSize < RIFF_SUBCHUNK_START) return null
+            val magic = ByteArray(4)
+            raf.seek(0)
+            if (raf.read(magic) != magic.size || !magic.contentEquals(RIFF_MAGIC)) {
+                return null
             }
-            return durationMs(dataSize.toLong())
+            raf.seek(8)
+            if (raf.read(magic) != magic.size || !magic.contentEquals(WAVE_MAGIC)) {
+                return null
+            }
+            var offset = RIFF_SUBCHUNK_START
+            while (fileSize - offset >= CHUNK_HEADER_BYTES) {
+                raf.seek(offset)
+                val id = ByteArray(4)
+                if (raf.read(id) != id.size) return null
+                if (id.contentEquals(DATA_MAGIC)) return offset
+                val size = intLe(raf).toLong() and 0xffffffffL
+                // Long arithmetic: offset + 8 + size cannot overflow, and
+                // a payload past EOF means the chunk (or file) is truncated.
+                var next = offset + CHUNK_HEADER_BYTES + size
+                if (next > fileSize) return null
+                if (next and 1L == 1L) next += 1 // RIFF word-alignment pad
+                if (next > fileSize) return null
+                offset = next
+            }
+            return null
+        }
+
+        /** Writes [value] as a little-endian Int32 at the current
+          *  [RandomAccessFile] position. */
+        private fun writeIntLe(raf: RandomAccessFile, value: Long) {
+            raf.write(
+                byteArrayOf(
+                    (value and 0xff).toByte(),
+                    ((value shr 8) and 0xff).toByte(),
+                    ((value shr 16) and 0xff).toByte(),
+                    ((value shr 24) and 0xff).toByte(),
+                ),
+            )
         }
 
         /** Little-endian Int32 at the current [RandomAccessFile] position. */
