@@ -10,6 +10,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Superseded PR/branch runs are cancelled to save runner minutes;
+# master pushes always run to completion (main-branch signal).
+concurrency:
+  group: android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
 permissions:
   contents: read
 
@@ -20,6 +26,7 @@ jobs:
   apk:
     name: assembleDebug + unit tests
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,6 +86,25 @@ jobs:
         # Full local gate parity (ADR-0077): lint and the screenshot
         # goldens must pass in CI, not only on the maintainer machine.
         run: ./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :app:verifyPaparazziDebug -PessenciaAbis=arm64-v8a
+
+      # Arm64-only debug build: the bridge .so must ship and no emulator
+      # x86_64 entry may remain (docs/DISTRIBUTION.md native library
+      # inventory; the Gradle packaging excludes strip them, this
+      # asserts the result — same gate as the release workflow).
+      - name: Verify debug APK ABI layout
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          LISTING="$(unzip -l "$APK")"
+          if ! grep -q "lib/arm64-v8a/libessencia_mobile.so" <<< "$LISTING"; then
+            echo "::error::$APK is missing lib/arm64-v8a/libessencia_mobile.so"
+            exit 1
+          fi
+          if grep -q "lib/x86_64/" <<< "$LISTING"; then
+            echo "::error::$APK carries lib/x86_64/ entries in an arm64-only build"
+            grep "lib/x86_64/" <<< "$LISTING"
+            exit 1
+          fi
+          echo "ABI layout OK: arm64-v8a native libs present, zero x86_64 entries"
 
       - name: Upload debug APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

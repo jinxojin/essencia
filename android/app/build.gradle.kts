@@ -173,6 +173,14 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // Arm64-only builds (CI release/debug) must not carry
+            // x86_64 .so files that AAR dependencies (LiteRT-LM,
+            // JNA, graphics-path) bundle for emulators; abiFilters
+            // alone let them through into the arm64 APK
+            // (docs/DISTRIBUTION.md native library inventory).
+            if (essenciaAbis == listOf("arm64-v8a")) {
+                excludes += "lib/x86_64/**"
+            }
         }
     }
     // Omit Google Play's encrypted dependency metadata signing block so

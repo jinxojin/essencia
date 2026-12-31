@@ -6,16 +6,24 @@ name: Release APK
 # suffixed tags like v1.0.0-rc.1. Iterations use the 0.x line with
 # the third digit bumped per ship (v0.6.3, v0.6.4, …) until the
 # maintainer calls the line ready to publish as 1.x.
-# Signing is optional-by-secret: when ESSENCIA_KEYSTORE_BASE64 and
-# friends are configured the APK is signed with them; otherwise the
-# (unsigned) release APK is published so the pipeline is exercised
-# either way. Manual dispatch only uploads a workflow artifact.
+# Signing is mandatory for tag pushes: the job fails fast unless the
+# full secret set (ESSENCIA_KEYSTORE_BASE64, ESSENCIA_KEY_ALIAS,
+# ESSENCIA_STORE_PASSWORD, ESSENCIA_KEY_PASSWORD) is configured, so
+# every published release carries the persistent signing key
+# (fingerprint in docs/DISTRIBUTION.md). Unsigned builds stay
+# workflow_dispatch dry-runs and only upload a workflow artifact.
 
 on:
   push:
     tags:
       - 'v*.*.*'
   workflow_dispatch:
+
+# Never cancel a running release: a half-finished publish run could
+# leave a tag without its APK assets.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -27,6 +35,7 @@ jobs:
   release:
     name: assembleRelease (arm64) + publish
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: write
     steps:
@@ -91,9 +100,25 @@ jobs:
             # configuration before any signing task runs.
             TAG="v0.6.0-dev.${{ github.run_number }}"
           fi
+          # Tag shape gate: only vMAJOR.MINOR.PATCH(-suffix) tags may
+          # drive a release; anything else (a typo, or a stray ref that
+          # slipped past the tag filter) must fail here, not publish a
+          # broken versionCode.
+          TAG_RE='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+          if ! [[ "$TAG" =~ $TAG_RE ]]; then
+            echo "::error::Tag '$TAG' does not match vMAJOR.MINOR.PATCH(-suffix)"
+            exit 1
+          fi
           VERSION="${TAG#v}"
           CORE="${VERSION%%-*}"
           IFS='.' read -r MAJOR MINOR PATCH <<< "$CORE"
+          # MINOR/PATCH stay below 100 so CODE stays collision-free;
+          # 10# forces base 10 (leading zeros like 08/09 are invalid
+          # in bare octal arithmetic).
+          if ! (( 10#$MINOR < 100 && 10#$PATCH < 100 )); then
+            echo "::error::Tag '$TAG' has MINOR/PATCH >= 100; versionCode would collide"
+            exit 1
+          fi
           # 0.x patch-increment scheme (2026-12-15, maintainer call):
           # every ship bumps the third digit by one on the 0.x line
           # (v0.1.0 → v0.1.1 → v0.1.2 …) until the maintainer calls
@@ -128,8 +153,20 @@ jobs:
             chmod 600 "$RUNNER_TEMP/essencia.keystore" android/keystore.properties
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
+            # Unsigned is dispatch-only: a tag push publishes to users,
+            # so it must always carry the persistent signing key
+            # (fingerprint pinned in docs/DISTRIBUTION.md).
+            if [ "${{ github.ref_type }}" = "tag" ]; then
+              MISSING=""
+              [ -n "$ESSENCIA_KEYSTORE_BASE64" ] || MISSING="$MISSING ESSENCIA_KEYSTORE_BASE64"
+              [ -n "$ESSENCIA_KEY_ALIAS" ] || MISSING="$MISSING ESSENCIA_KEY_ALIAS"
+              [ -n "$ESSENCIA_STORE_PASSWORD" ] || MISSING="$MISSING ESSENCIA_STORE_PASSWORD"
+              [ -n "$ESSENCIA_KEY_PASSWORD" ] || MISSING="$MISSING ESSENCIA_KEY_PASSWORD"
+              echo "::error::Tag releases require the full signing secret set; missing:$MISSING"
+              exit 1
+            fi
             echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "No signing secrets configured; publishing unsigned release APK."
+            echo "No signing secrets configured; workflow_dispatch dry-run stays unsigned."
           fi
 
       - name: Build signed/unsigned release APK
@@ -156,6 +193,52 @@ jobs:
           (cd dist && sha256sum "$NAME" > "$NAME.sha256")
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           cat "dist/$NAME.sha256"
+
+      - name: Verify APK contents, badging & signer
+        run: |
+          APK="dist/${{ steps.apk.outputs.name }}"
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          # Arm64-only release (ADR-0077): the bridge .so must ship and
+          # no emulator x86_64 entry may remain — the Gradle packaging
+          # excludes do the stripping, this asserts the result
+          # (docs/DISTRIBUTION.md native library inventory).
+          LISTING="$(unzip -l "$APK")"
+          if ! grep -q "lib/arm64-v8a/libessencia_mobile.so" <<< "$LISTING"; then
+            echo "::error::$APK is missing lib/arm64-v8a/libessencia_mobile.so"
+            exit 1
+          fi
+          if grep -q "lib/x86_64/" <<< "$LISTING"; then
+            echo "::error::$APK carries lib/x86_64/ entries in an arm64-only release"
+            grep "lib/x86_64/" <<< "$LISTING"
+            exit 1
+          fi
+          # Badging must carry the derived version, not a stale manifest.
+          BADGING="$("$AAPT2" dump badging "$APK")"
+          if ! grep -q "versionCode='${{ steps.version.outputs.code }}'" <<< "$BADGING"; then
+            echo "::error::aapt2 badging versionCode does not match ${{ steps.version.outputs.code }}"
+            exit 1
+          fi
+          if ! grep -q "versionName='${{ steps.version.outputs.version }}'" <<< "$BADGING"; then
+            echo "::error::aapt2 badging versionName does not match ${{ steps.version.outputs.version }}"
+            exit 1
+          fi
+          # Signed releases must carry the persistent release key
+          # (docs/DISTRIBUTION.md signing fingerprint); a swapped or
+          # misconfigured keystore fails the release here.
+          if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
+            if ! CERTS="$("$APKSIGNER" verify --print-certs "$APK")"; then
+              echo "::error::apksigner verify failed for $APK"
+              exit 1
+            fi
+            DIGEST="$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' <<< "$CERTS" | head -n 1 | tr '[:upper:]' '[:lower:]')"
+            EXPECTED="7d82e12f7ef9bf0a5501c06e8a3831a67ad79d6bdf2988d38bfb7a5b16532d43"
+            if [ "$DIGEST" != "$EXPECTED" ]; then
+              echo "::error::Signer SHA-256 digest mismatch: got '$DIGEST', want '$EXPECTED'"
+              exit 1
+            fi
+            echo "Signer digest verified: $DIGEST"
+          fi
 
       - name: Scrub signing materials
         if: always()
