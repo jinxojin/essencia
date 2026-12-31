@@ -161,6 +161,7 @@ Turn on **Settings > Local API** to connect external agents to your phone over U
 - **Read-only by default:** Exposes 8 MCP tools and REST `/v1/*` endpoints.
 - **Explicit write scopes:** Turn on **write**, **update**, or **delete** in **Settings > Local API** to unlock up to 18 tools.
 - **Authenticated only:** Every request checks `Authorization: Bearer <token>` and rejects cross-origin browser calls.
+- **LAN uses plain HTTP:** Devices on the network can read the token and vault responses, even in read-only mode. Essencia accepts only local network addresses in LAN mode. Use trusted Wi-Fi or Tailscale only.
 
 <details>
 <summary><strong>Client config snippets (OpenCode, Claude Code, Codex, ChatGPT, Pi, Hermes, Antigravity)</strong></summary> <!-- ste100-ignore: external MCP client name -->
