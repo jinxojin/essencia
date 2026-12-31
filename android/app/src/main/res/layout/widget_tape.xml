@@ -65,7 +65,7 @@
             android:id="@+id/widget_meeting_record"
             android:layout_width="match_parent"
             android:layout_height="44dp"
-            android:background="@drawable/bg_widget_meeting_button"
+            android:background="@drawable/bg_widget_tape_button"
             android:contentDescription="@string/widget_meeting_record_desc"
             android:gravity="center"
             android:orientation="horizontal">
@@ -201,7 +201,7 @@
                 android:layout_width="0dp"
                 android:layout_height="38dp"
                 android:layout_weight="1"
-                android:background="@drawable/bg_widget_meeting_button"
+                android:background="@drawable/bg_widget_tape_button"
                 android:contentDescription="@string/widget_meeting_highlight_desc"
                 android:gravity="center"
                 android:orientation="horizontal">
@@ -211,7 +211,7 @@
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:importantForAccessibility="no"
-                    android:src="@drawable/widget_meeting_mark"
+                    android:src="@drawable/widget_tape_mark"
                     android:tint="@color/widget_voice_icon" />
             </LinearLayout>
 
@@ -221,7 +221,7 @@
                 android:layout_height="38dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:background="@drawable/bg_widget_meeting_button"
+                android:background="@drawable/bg_widget_tape_button"
                 android:contentDescription="@string/widget_meeting_toggle_desc"
                 android:gravity="center"
                 android:orientation="horizontal">
@@ -241,7 +241,7 @@
                 android:layout_height="38dp"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:background="@drawable/bg_widget_meeting_button"
+                android:background="@drawable/bg_widget_tape_button"
                 android:contentDescription="@string/widget_meeting_stop_desc"
                 android:gravity="center"
                 android:orientation="horizontal">
@@ -251,7 +251,7 @@
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:importantForAccessibility="no"
-                    android:src="@drawable/widget_meeting_stop"
+                    android:src="@drawable/widget_tape_stop"
                     android:tint="@color/widget_voice_icon" />
             </LinearLayout>
         </LinearLayout>

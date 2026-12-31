@@ -523,9 +523,9 @@ private fun TapeMarkerAddPill(
                 Icon(
                     painter = painterResource(
                         if (EssenciaIcons.pack() == EssenciaIconPack.DotMatrix) {
-                            R.drawable.widget_meeting_mark_dot
+                            R.drawable.widget_tape_mark_dot
                         } else {
-                            R.drawable.widget_meeting_mark
+                            R.drawable.widget_tape_mark
                         },
                     ),
                     contentDescription = null,

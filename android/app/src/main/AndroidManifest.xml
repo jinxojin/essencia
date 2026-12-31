@@ -403,7 +403,7 @@
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/widget_meeting_info" />
+                android:resource="@xml/widget_tape_info" />
         </receiver>
 
         <!-- Due-task reminder chain (ADR-0099, opt-in), split

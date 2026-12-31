@@ -63,7 +63,7 @@ Loaded for Rust core, transport, FFI, and Android platform work in
     legacy `meeting` spelling stays read-compatible through `is_tape_tag` —
     never write it on a new capture) or a transcript over
     `MEETING_SINGLE_PASS_CHARS` runs classifier + Map-Reduce
-    (`crates/essencia-inference/src/meeting.rs` + `pipeline.rs`), never one
+    (`crates/essencia-inference/src/tape.rs` + `pipeline.rs`), never one
     Stage 2 pass. The classifier (`TAPE_CLASSIFY_PROMPT`, marker-agnostic
     excerpt) fails open to `TapeKind::General`; the four prompt variants
     share one `key_points` schema (legacy `decisions`/`key_decisions` parse

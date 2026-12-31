@@ -279,7 +279,7 @@ default, and tapping an active kind pill toggles it off.
   re-seal + paired-device removal + a fresh-export offer). Onboarding
   Step 3 carries the same restore entry for the fresh-install path.
   The Local Models
-  root glyph is a brain (`ic_brain`); Appearance theme pills are equal
+  root glyph is the engine glyph (`ic_engine`); Appearance theme pills are equal
   weighted thirds across the card. The Local Models card carries three
   switches: "Process captures automatically", "Warm engine on
   capture" (gesture-decision pre-warm, default on, ADR-0033), and
@@ -651,7 +651,7 @@ before citing as current:
 
 - Historical note: the 2026-12-11 `HomeScreen.kt` / `ModelsScreen.kt` files
   have since been replaced by `home/ForYouScreen.kt`, `library/LibraryScreen.kt`,
-  `setup/SettingsLocalAiPage.kt`, `setup/EngineConfigurationSection.kt`,
+  `setup/SettingsLocalModelsPage.kt`, `setup/EngineConfigurationSection.kt`,
   `ScaffoldBanners.kt`, and `search/CoreAskVaultBackend.kt`.
 - Capture notes list now owns remaining height (`LazyColumn` `weight(1f)`)
   instead of leaving a void below it. `trash/TrashScreen.kt` actions row

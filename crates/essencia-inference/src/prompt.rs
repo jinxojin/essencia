@@ -8,7 +8,7 @@
 //! prompt, and bracket-only audio is a deterministic pre-LLM gate).
 //! Every hard rule and schema key is identical to desktop.
 
-use crate::meeting::TapeKind;
+use crate::tape::TapeKind;
 
 /// Extraction system prompt: Prompt v9, exact desktop↔mobile parity.
 pub const SYSTEM_PROMPT: &str = r#"Extract structured JSON from a personal note. Output ONLY one JSON object with keys: "title", "summary", "tags", "extracted_tasks" (array of {"title", "due_text"}).

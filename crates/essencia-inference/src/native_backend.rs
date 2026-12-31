@@ -332,10 +332,10 @@ mod tests {
             Some(crate::prompt::MEETING_MAP_JSON_SCHEMA)
         );
         for kind in [
-            crate::meeting::TapeKind::Meeting,
-            crate::meeting::TapeKind::Lecture,
-            crate::meeting::TapeKind::Interview,
-            crate::meeting::TapeKind::General,
+            crate::tape::TapeKind::Meeting,
+            crate::tape::TapeKind::Lecture,
+            crate::tape::TapeKind::Interview,
+            crate::tape::TapeKind::General,
         ] {
             assert_eq!(
                 schema_for_request(&tape_request(

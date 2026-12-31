@@ -149,15 +149,15 @@ internal fun meetingWidgetGlyphResource(pack: EssenciaIconPack, glyph: MeetingWi
             }
         MeetingWidgetGlyph.Mark ->
             if (pack == EssenciaIconPack.DotMatrix) {
-                R.drawable.widget_meeting_mark_dot
+                R.drawable.widget_tape_mark_dot
             } else {
-                R.drawable.widget_meeting_mark
+                R.drawable.widget_tape_mark
             }
         MeetingWidgetGlyph.Stop ->
             if (pack == EssenciaIconPack.DotMatrix) {
-                R.drawable.widget_meeting_stop_dot
+                R.drawable.widget_tape_stop_dot
             } else {
-                R.drawable.widget_meeting_stop
+                R.drawable.widget_tape_stop
             }
         MeetingWidgetGlyph.Pause -> EssenciaIcons.resource(pack, UiIcon.Pause)
         MeetingWidgetGlyph.Play -> EssenciaIcons.resource(pack, UiIcon.Play)
@@ -210,7 +210,7 @@ object MeetingWidgetRefresher {
             ComponentName(context, MeetingWidgetProvider::class.java),
         )
         if (ids.isEmpty()) return
-        val partial = RemoteViews(context.packageName, R.layout.widget_meeting)
+        val partial = RemoteViews(context.packageName, R.layout.widget_tape)
         setMeetingTimerReadout(partial, context, elapsedMs, paused = false)
         ids.forEach { id -> manager.partiallyUpdateAppWidget(id, partial) }
     }
@@ -358,7 +358,7 @@ class MeetingWidgetProvider : AppWidgetProvider() {
     }
 
     private fun widgetViews(context: Context, state: MeetingWidgetState): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_meeting)
+        val views = RemoteViews(context.packageName, R.layout.widget_tape)
         val pack = EssenciaIcons.savedIconPack(context)
         if (state.active) {
             views.setViewVisibility(R.id.widget_meeting_idle, View.GONE)

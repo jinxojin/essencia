@@ -389,9 +389,9 @@ class ArchitectureRulesTest {
             "Feedback.kt",
             "ScaffoldScreen.kt",
             "ScaffoldBanners.kt",
-            "MeetingRecorderSheet.kt",
-            "LocalAiPickerSheets.kt",
-            "SettingsLocalAiPage.kt",
+            "TapeRecorderSheet.kt",
+            "LocalModelsPickerSheets.kt",
+            "SettingsLocalModelsPage.kt",
             "CaptureInspector.kt",
             "VaultKeyBackup.kt",
             "CustomEndpointForm.kt",
@@ -404,9 +404,9 @@ class ArchitectureRulesTest {
         )
 
         val modalFiles = setOf(
-            "MeetingRecorderSheet.kt",
-            "LocalAiPickerSheets.kt",
-            "SettingsLocalAiPage.kt",
+            "TapeRecorderSheet.kt",
+            "LocalModelsPickerSheets.kt",
+            "SettingsLocalModelsPage.kt",
             "CaptureInspector.kt",
             "VaultKeyBackup.kt",
             "CustomEndpointForm.kt",

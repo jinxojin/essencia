@@ -687,3 +687,38 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   (`timeout_s: 300`, all four TapeKind headings). Option A live 90 s
   Whisper chunking smoke gate documented in `docs/DEVICE_VERIFICATION.md`
   (pending — phone disconnected at write time).
+
+## v0.8.1 — Deferred symbol identity cleanup (files renamed 2026-12-31)
+
+The Safe File & Asset Identity Rename handout renamed files/modules and
+icons with zero behavioral change: `ic_brain*` → `ic_engine*` (Classic +
+Dot Matrix drawables, the `scripts/gen_icons.py` grid, `UiIcon.Engine`),
+`essencia-inference/src/meeting.rs` → `tape.rs`, the Kotlin files
+(`MeetingRecorderSheet.kt` → `TapeRecorderSheet.kt`, `SetupScreen.kt` →
+`SettingsScreen.kt`, `SettingsLocalAiPage.kt` →
+`SettingsLocalModelsPage.kt`, `SettingsLocalAiEngineCheck.kt` →
+`SettingsLocalModelsEngineCheck.kt`, `SettingsLocalAiFilesGroup.kt` →
+`SettingsLocalModelsFilesGroup.kt`, `LocalAiPickerSheets.kt` →
+`LocalModelsPickerSheets.kt`, `LocalAiRows.kt` → `LocalModelsRows.kt`,
+`MeetingFilterTest.kt` → `TapeFilterTest.kt`,
+`MeetingNotificationSpecTest.kt` → `TapeNotificationSpecTest.kt`), and
+the shortcut/widget resources (`ic_shortcut_meeting*` →
+`ic_shortcut_tape*`, `ic_widget_preview_meeting.png` →
+`ic_widget_preview_tape.png`, `widget_meeting.xml` → `widget_tape.xml`,
+`widget_meeting_info.xml` → `widget_tape_info.xml`,
+`bg_widget_meeting_button.xml` → `bg_widget_tape_button.xml`,
+`widget_meeting_mark*.xml` → `widget_tape_mark*.xml`,
+`widget_meeting_stop*.xml` → `widget_tape_stop*.xml`). Symbol-level
+identity cleanup is deferred to v0.8.1 and intentionally NOT renamed
+here: package `dev.essencia.mobile.setup`, `SetupPage` +
+`SetupPage.LocalAi`, the `MeetingRecorderSheet` composable, the
+`MeetingFilterTest` / `MeetingNotificationSpecTest` class names,
+`MEETING_TAG`, `MEETING_SINGLE_PASS_CHARS`,
+`MEETING_LONG_AUDIO_THRESHOLD_MS`, `MEETING_CHUNK_OVERLAP_CHARS`,
+`MEETING_MAP_PROMPT` / `MEETING_REDUCE_PROMPT`, the `is_meeting` fields,
+`MeetingTileService`, `MeetingWidgetProvider`, `MeetingRecorderService`,
+`TapeKind::Meeting`, `EntityKind::SpaceEvent`, the `meeting_recording`
+notification channel ID, `android:shortcutId="meeting"`, the
+`SHORTCUT_MEETING` intent action, the `shortcut_meeting_*` /
+`widget_meeting_*` string names, the `widget_meeting_*` widget view IDs,
+the `meeting_01..08_*.txt` bench fixtures, and `tape_meeting.json`.

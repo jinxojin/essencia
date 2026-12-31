@@ -156,7 +156,7 @@ const CHUNK_HINT_TAIL_CHARS: usize = 80;
 /// of samples is ever resident. Checks `is_cancelled` before every window
 /// (Stop lands between windows, never mid-decode), skips windows with no
 /// speech energy, and stamps the joined transcript with absolute meeting
-/// time via [`crate::meeting::format_chunked_transcript`]. Each window is
+/// time via [`crate::tape::format_chunked_transcript`]. Each window is
 /// decoded with `no_context` on (no rolling history) and, after the first
 /// non-empty window, seeded with the tail of the previous window's text so
 /// the seam vocabulary survives. `on_window` (optional) reports
@@ -186,7 +186,7 @@ pub fn transcribe_wav_chunked(
     .unwrap_or(u64::MAX);
     let total_windows = total_samples_16k.saturating_add(crate::wav::CHUNK_STEP_SAMPLES as u64 - 1)
         / crate::wav::CHUNK_STEP_SAMPLES as u64;
-    let mut blocks: Vec<crate::meeting::TranscriptBlock> = Vec::new();
+    let mut blocks: Vec<crate::tape::TranscriptBlock> = Vec::new();
     // Tail of the previous non-empty window: whisper's continuity hint.
     let mut previous_tail = String::new();
     // True when the previous window was silent (or decoded empty), so the
@@ -222,7 +222,7 @@ pub fn transcribe_wav_chunked(
             prev_skipped = true;
             continue;
         }
-        blocks.push(crate::meeting::TranscriptBlock {
+        blocks.push(crate::tape::TranscriptBlock {
             start_ms,
             text: text.to_owned(),
             after_silence: prev_skipped,
@@ -238,7 +238,7 @@ pub fn transcribe_wav_chunked(
             .collect();
         previous_tail = tail;
     }
-    Ok(crate::meeting::format_chunked_transcript(&blocks))
+    Ok(crate::tape::format_chunked_transcript(&blocks))
 }
 
 /// Additive Tape Mode diarization path (ADR-0112 Slice 2): transcribes 16 kHz
@@ -304,7 +304,7 @@ pub fn transcribe_samples_timed(
 /// Additive chunked timed transcription (ADR-0112 Slice 2): runs the same
 /// 30 s / 2 s overlap [`crate::wav::WavChunkReader`] loop as
 /// [`transcribe_wav_chunked`], offsets each segment by the window's `start_ms`,
-/// and strips 2 s seam repeats via [`crate::meeting::dedupe_window_segments`].
+/// and strips 2 s seam repeats via [`crate::tape::dedupe_window_segments`].
 pub fn transcribe_wav_chunked_timed(
     model_path: &str,
     wav_path: &str,
@@ -376,7 +376,7 @@ pub fn transcribe_wav_chunked_timed(
         let deduped = if previous_raw.is_empty() || prev_skipped {
             offset_segments
         } else {
-            crate::meeting::dedupe_window_segments(&previous_raw, offset_segments)
+            crate::tape::dedupe_window_segments(&previous_raw, offset_segments)
         };
         out.extend(deduped);
         previous_raw = raw_trimmed.to_owned();

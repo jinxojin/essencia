@@ -110,7 +110,7 @@ internal enum class SetupPage(
     LocalAi(
         "Local Models",
         "Models & engine",
-        UiIcon.Brain,
+        UiIcon.Engine,
     ),
     Capture(
         "Capture",

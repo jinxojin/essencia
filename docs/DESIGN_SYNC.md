@@ -112,7 +112,7 @@ read there, never restate from memory).
 | Clipboard capture | Focus auto-probe (text, 4,096-char cap) + floating bottom-center `clipboard_overlay` banner; paste ingest in quick capture | Foreground-resume probe (text **+ image**) + floating scaffold banner; capture stores full text re-read at tap (ADR-0089) | **Same job, floating banner on both**; image probe + full-text body are mobile-ahead |
 | Capture entry (clipboard-adjacent) | Hotkeys/`--trigger` | + QS tile/notification/gesture Open foreground the app, which also probes | **Different form** (platform) |
 | Web-link captures | First-class kind + inspector links (link titles via AI extraction) | Synced web captures render; **mobile link intake** (2026-12-21): standalone http(s) URLs from share-sheet / clipboard-suggestion / composer text send save as kind='web' with links[] (domain-derived title; no network title fetch — offline, PRINCIPLES §2) | **Converged** (intake); mobile skips page-title fetch, desktop AI extraction fills link titles |
-| Meeting Mode (Phase 1) | **Phase 1 Slice C shipped 2026-12-28**: streaming pause/resume WAV recorder (`StreamingWavFile` 5 s header patch, `Send+Sync` handle), chunked Whisper (`transcribe_wav_chunked` ≤45 s single-pass, 60 s windows/2 s overlap), `complete_structured_json` + Map-Reduce mirror (`services/ai_meeting.rs`), `MeetingRecorderOverlay` + Library `Meeting` pill, `M`/`Ctrl+M` markers, Esc discard guard (>5 s), live `AI <stage> n/m` badge, 200 ms reduced-motion poll, clickable `[MM:SS]` seek buttons + seek-on-open fix; Slice 7b polish (2026-12-28): clickable `Add marker` Secondary button, muted pills for idle READY / paused PAUSED, two-step Discard confirm for takes > 5 s (`meeting_recorder.rs` + `app/tests/meeting.rs`) | **Phase 1 Slices A+B shipped 2026-12-28** (ADR-0111): `meeting`-tagged voice captures (`save_meeting_note`, streaming blob ingest), 30 s windowed whisper transcription (2 s overlap, silent-window skip, additive chunked C symbol with cancel/progress), Map-Reduce meeting notes (`MEETING_MAP_PROMPT`/`MEETING_REDUCE_PROMPT`, grammar-enforced), marker/transcript/tag invariants; Slice B mobile UI: crash-safe streaming WAV recorder (foreground service + 5 s header flush), Library `Meeting` entry, `MeetingRecorderSheet` (pause/resume, markers, single Execute Save, 3 s-armed Discard), orphaned-draft recovery banner, inspector "Markers" time-only pill row + polled stage line; **fast entry points** (ADR-0111 addendum, mobile-only): QS Meeting tile, morphing 2x2 Meeting widget (idle Record pill → live Chronometer/marker count/Highlight-Pause-Stop pills, resource-only colors per ADR-0097), Essential Key `ACTION_MEETING` gesture, long-press `meeting` shortcut, service-owned Stop-and-save + seeded start; Slice 5: Library `Meeting` filter pill + floating Record a meeting/Open-meeting button (idle tap autostarts the session the moment the sheet opens) + "No meetings yet" empty state; Slice 6: Voice Composer Meeting Mode pill with seeded handoff (`ACTION_START_SEEDED` + `handedOff` latch, zero lost words); Slice 7a (F2): persistent last-sync outcome readout in Settings > Sync; **Tape Mode slices 1 + 3** (ADR-0111 §9, 2026-12-28): canonical `tape` tag with `meeting` read-compat (`is_tape_tag` everywhere — bridge invariant, Library filter, inspector marker rows, `count_captures_with_tags` badge), marker-agnostic `TapeKind` classifier (meeting/lecture/interview/general, fail-open to general) picking four Map/Reduce prompt variants on one `key_points` schema (legacy `decisions`/`key_decisions` parse as aliases), pure-timestamp marker emphasis through the per-chunk `Marked moments:` header (no raw `[MM:SS]` in Highlights or the summary), and pure `[MM:SS]` markers with the sheet's inline relabel editor retired; user-facing copy reads **Tape**, every `Meeting*` Android ID stays internal; every tape stage forces thinking off (`enable_reasoning: false`) with `extended` + `enforce_grammar` on, so Classify/Map/Reduce always keep the stage JSON grammar | **Same data/pipeline, Different form** (Phase 1 parity; no shared wire-format/token/migration change) — mobile foreground service + bottom sheet ↔ desktop Iced recorder overlay; fast entries are mobile surfaces (desktop uses `M`/`Ctrl+M` hotkeys). **Converged (Log 2026-12-30):** Tape Prompt v3.3 frozen verbatim across both repos (classify + Map/Reduce variants) with Guards A/B/C mirrored in Rust and `scripts/tape-bench.py`; the classifier, `key_points` schema, and `tape` canonical tag converged, with `meeting` kept as read-compat (Log 2026-12-29/2026-12-30 entries). Phase 2 deferrals (ADR-0111): Flip-to-Record, mid-meeting photos, speaker diarization, live captions |
+| Meeting Mode (Phase 1) | **Phase 1 Slice C shipped 2026-12-28**: streaming pause/resume WAV recorder (`StreamingWavFile` 5 s header patch, `Send+Sync` handle), chunked Whisper (`transcribe_wav_chunked` ≤45 s single-pass, 60 s windows/2 s overlap), `complete_structured_json` + Map-Reduce mirror (services/ai_tape.rs`, `MeetingRecorderOverlay` + Library `Meeting` pill, `M`/`Ctrl+M` markers, Esc discard guard (>5 s), live `AI <stage> n/m` badge, 200 ms reduced-motion poll, clickable `[MM:SS]` seek buttons + seek-on-open fix; Slice 7b polish (2026-12-28): clickable `Add marker` Secondary button, muted pills for idle READY / paused PAUSED, two-step Discard confirm for takes > 5 s (`tape_recorder.rs` + `app/tests/tape.rs`) | **Phase 1 Slices A+B shipped 2026-12-28** (ADR-0111): `meeting`-tagged voice captures (`save_meeting_note`, streaming blob ingest), 30 s windowed whisper transcription (2 s overlap, silent-window skip, additive chunked C symbol with cancel/progress), Map-Reduce meeting notes (`MEETING_MAP_PROMPT`/`MEETING_REDUCE_PROMPT`, grammar-enforced), marker/transcript/tag invariants; Slice B mobile UI: crash-safe streaming WAV recorder (foreground service + 5 s header flush), Library `Meeting` entry, `MeetingRecorderSheet` (pause/resume, markers, single Execute Save, 3 s-armed Discard), orphaned-draft recovery banner, inspector "Markers" time-only pill row + polled stage line; **fast entry points** (ADR-0111 addendum, mobile-only): QS Meeting tile, morphing 2x2 Meeting widget (idle Record pill → live Chronometer/marker count/Highlight-Pause-Stop pills, resource-only colors per ADR-0097), Essential Key `ACTION_MEETING` gesture, long-press `meeting` shortcut, service-owned Stop-and-save + seeded start; Slice 5: Library `Meeting` filter pill + floating Record a meeting/Open-meeting button (idle tap autostarts the session the moment the sheet opens) + "No meetings yet" empty state; Slice 6: Voice Composer Meeting Mode pill with seeded handoff (`ACTION_START_SEEDED` + `handedOff` latch, zero lost words); Slice 7a (F2): persistent last-sync outcome readout in Settings > Sync; **Tape Mode slices 1 + 3** (ADR-0111 §9, 2026-12-28): canonical `tape` tag with `meeting` read-compat (`is_tape_tag` everywhere — bridge invariant, Library filter, inspector marker rows, `count_captures_with_tags` badge), marker-agnostic `TapeKind` classifier (meeting/lecture/interview/general, fail-open to general) picking four Map/Reduce prompt variants on one `key_points` schema (legacy `decisions`/`key_decisions` parse as aliases), pure-timestamp marker emphasis through the per-chunk `Marked moments:` header (no raw `[MM:SS]` in Highlights or the summary), and pure `[MM:SS]` markers with the sheet's inline relabel editor retired; user-facing copy reads **Tape**, every `Meeting*` Android ID stays internal; every tape stage forces thinking off (`enable_reasoning: false`) with `extended` + `enforce_grammar` on, so Classify/Map/Reduce always keep the stage JSON grammar | **Same data/pipeline, Different form** (Phase 1 parity; no shared wire-format/token/migration change) — mobile foreground service + bottom sheet ↔ desktop Iced recorder overlay; fast entries are mobile surfaces (desktop uses `M`/`Ctrl+M` hotkeys). **Converged (Log 2026-12-30):** Tape Prompt v3.3 frozen verbatim across both repos (classify + Map/Reduce variants) with Guards A/B/C mirrored in Rust and `scripts/tape-bench.py`; the classifier, `key_points` schema, and `tape` canonical tag converged, with `meeting` kept as read-compat (Log 2026-12-29/2026-12-30 entries). Phase 2 deferrals (ADR-0111): Flip-to-Record, mid-meeting photos, speaker diarization, live captions |
 
 ## Maintenance
 
@@ -328,7 +328,7 @@ read there, never restate from memory).
   `UiIcon.Calendar` (task reminders) and `UiIcon.Sync` (sync
   notifications); the Next Task widget title is flush 17sp
   sans-serif-medium and the Tape widget keeps its centered twin-reel
-  emblem (`widget_meeting.xml`). No new dependencies, crates, migrations,
+  emblem (`widget_tape.xml`). No new dependencies, crates, migrations,
   or UniFFI exports.
 - **2026-12-29**: Dot-matrix widget polish, Quick Settings cassette icon,
   and duplicate-second marker guards landed (mobile widgets + QS; marker
@@ -362,7 +362,7 @@ read there, never restate from memory).
   copyable example name, and lead-order `Return []` / `usually []` task
   gates on lecture, interview, and general variants. Guard C
   (`sanitize_tape_tasks`) gained matching title cleanup on mobile
-  (`meeting.rs`), desktop (`ai_meeting.rs`), and `scripts/tape-bench.py`:
+  (`tape.rs`), desktop (`ai_tape.rs`), and `scripts/tape-bench.py`:
   scrubbing inline `[MM:SS]`/`[H:MM:SS]` timestamps and literal leading
   `"Owner:"` / `"Owner -"` / `"Owner —"` prefixes (preserving named
   owners), and dropping empty or placeholder task titles (`"None"`,
@@ -373,8 +373,8 @@ read there, never restate from memory).
   all-lowercase titles. **Converged:** zero new crates, deps,
   migrations, or UniFFI exports.
 - **2026-12-29**: Tape Prompt v2 and deterministic guards A/B/C landed on
-  both mobile (`crates/essencia-inference/src/{prompt.rs,meeting.rs,pipeline.rs}`)
-  and desktop (`src/integrations/ai/llm.rs`, `src/services/{ai_meeting.rs,ai.rs}`).
+  both mobile (`crates/essencia-inference/src/{prompt.rs,tape.rs,pipeline.rs}`)
+  and desktop (`src/integrations/ai/llm.rs`, `src/services/{ai_tape.rs,ai.rs}`).
   All nine Tape prompt constants (`TAPE_CLASSIFY_PROMPT`, four Map, four
   Reduce) are byte-identical across both repos to tighten classifier
   boundaries, cut false tasks, curb truncation, and keep explicit closing
@@ -467,9 +467,9 @@ read there, never restate from memory).
   blob sync stay blocked or pending. See `docs/DEVICE_VERIFICATION.md`.
 
 - **2026-12-28**: Recorded the Slice 7b desktop polish and synced the
-  fast-entry docs. Desktop `meeting_recorder.rs` gained a clickable
+  fast-entry docs. Desktop `tape_recorder.rs` gained a clickable
   `Add marker` button, muted pills for idle READY / paused PAUSED, and a
-  two-step Discard confirm for takes > 5 s (`src/app/tests/meeting.rs`).
+  two-step Discard confirm for takes > 5 s (`src/app/tests/tape.rs`).
   Mobile slices 1–7b passed automated tests, debug builds, and the
   Paparazzi golden gate. On-device smoke is pending; see the checklist
   in `docs/DEVICE_VERIFICATION.md`.
@@ -804,7 +804,7 @@ read there, never restate from memory).
     `ProcessingBorder`), migrated `ForYouScreen` and `TrashScreen`
     actions to `AdwButton` (keeping `EssenciaButton` only in the pill
     composer), made `EssenciaBanner` `Copy` opt-in (`copyText != null`),
-    routed non-modal errors (`AskVaultView`, `SettingsLocalAiEngineCheck`,
+    routed non-modal errors (`AskVaultView`, `SettingsLocalModelsEngineCheck`,
     `LocalApiUiParts`, onboarding `CustomEndpointForm`) to floating
     `AppToasts` via shared `sanitizeTransportError`, standardized
     `SettingsTapePage` modal rows to equal-weight `Modifier.weight(1f)`

@@ -37,7 +37,7 @@
     </shortcut>
     <shortcut
         android:enabled="true"
-        android:icon="@drawable/ic_shortcut_meeting"
+        android:icon="@drawable/ic_shortcut_tape"
         android:shortcutId="meeting"
         android:shortcutLongLabel="@string/shortcut_meeting_long"
         android:shortcutShortLabel="@string/shortcut_meeting_short">

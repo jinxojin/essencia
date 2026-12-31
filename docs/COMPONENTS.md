@@ -264,8 +264,8 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   restricted by `ArchitectureRulesTest` to the startup/identity
   placeholder (`ScaffoldScreen.kt`), the floating engine-fallback overlay
   (`ScaffoldBanners.kt`), and modal-trapped errors where scaffold
-  `AppToasts` sit behind the modal scrim (`MeetingRecorderSheet.kt`,
-  `LocalAiPickerSheets.kt`, `SettingsLocalAiPage.kt`,
+  `AppToasts` sit behind the modal scrim (`TapeRecorderSheet.kt`,
+  `LocalModelsPickerSheets.kt`, `SettingsLocalModelsPage.kt`,
   `CaptureInspector.kt`, `VaultKeyBackup.kt`, `CustomEndpointForm.kt` —
   each modal banner must pass `onDismiss`).
   Processing completion never uses this banner (silent, ADR-0067).
@@ -336,7 +336,7 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   under-citation Copy action (`IconPack`-aware, `Copy answer` tooltip) and
   omits Share (no OS share sheet).
 - **`SpeakerModelPickerSheet(controller, state, onImportSpeaker, onDismiss)`**
-  (`setup/LocalAiPickerSheets.kt`, 2026-12-30 Pass 1.7; pure-selection
+  (`setup/LocalModelsPickerSheets.kt`, 2026-12-30 Pass 1.7; pure-selection
   cleanup + Handout 1 Part 1 restructure 2026-12-31) — Local Models
   speaker picker opened from `SpeakerModelsRow` (after Semantic search).
   Title **Select speaker model**; pure selection rows (pickers never
@@ -434,7 +434,8 @@ Tape Mode slice 3 rebrands the user-facing copy to **Tape**; the
 (§9.5), and captures carry the canonical `tape` tag with the legacy
 `meeting` spelling read-compatible everywhere (§9.1).
 
-- **`MeetingRecorderSheet` (`capture/MeetingRecorderSheet.kt`)** —
+- **`MeetingRecorderSheet` (`capture/TapeRecorderSheet.kt`; the
+  composable keeps its Phase 1 name until the v0.8.1 identity cleanup)** —
   bottom sheet for a tape recording: a single-line header ("Tape" +
   live state — Signal Red dot + "Recording" only while actively
   recording, muted dot + "Paused" while paused), the `EssenciaTapeDeck`

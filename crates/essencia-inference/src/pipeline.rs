@@ -27,20 +27,20 @@ use crate::extraction::{
     ExtractedTaskCandidate, InferenceError, LlmExtraction, NO_SPEECH_TITLE, ScreenType, VisionGate,
     parse_llm_json, parse_vision_gate_json, salvage_truncated_vision_gate,
 };
-use crate::meeting::{
-    MEETING_SINGLE_PASS_CHARS, MeetingMapNotes, MeetingReduceNotes, TAPE_TAG, TapeKind,
-    assemble_meeting_summary, chunk_excerpt_fallback, classifier_transcript_excerpt,
-    dedupe_highlights, format_chunk_with_markers, format_timestamp_ms, map_chunk_char_budget,
-    markers_for_chunks, merge_map_notes, normalize_tape_title, parse_meeting_map_notes,
-    parse_meeting_reduce_notes, parse_tape_kind_reply, sanitize_tape_tasks,
-    split_transcript_chunks, tape_tags, user_body_markers, user_marker_timestamps_ms,
-};
 pub use crate::postprocess::{collapse_repeated_list_tasks, normalize_extraction_tags};
 use crate::postprocess::{sanitize_due_text, strip_narrator_prefix};
 use crate::prompt::{
     EXTRACTION_TEMPERATURE, ExtractionRequest, TAPE_CLASSIFY_PROMPT, VISION_GATE_PROMPT,
     VISION_GATE_USER_PROMPT, attempt_ladder, system_prompt_with_extra_instructions,
     tape_map_prompt, tape_reduce_prompt,
+};
+use crate::tape::{
+    MEETING_SINGLE_PASS_CHARS, MeetingMapNotes, MeetingReduceNotes, TAPE_TAG, TapeKind,
+    assemble_meeting_summary, chunk_excerpt_fallback, classifier_transcript_excerpt,
+    dedupe_highlights, format_chunk_with_markers, format_timestamp_ms, map_chunk_char_budget,
+    markers_for_chunks, merge_map_notes, normalize_tape_title, parse_meeting_map_notes,
+    parse_meeting_reduce_notes, parse_tape_kind_reply, sanitize_tape_tasks,
+    split_transcript_chunks, tape_tags, user_body_markers, user_marker_timestamps_ms,
 };
 
 /// AI status label set while a capture is being processed.

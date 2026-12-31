@@ -17,7 +17,6 @@ pub mod cancel;
 pub mod datetime;
 pub mod embed;
 pub mod extraction;
-pub mod meeting;
 #[cfg(any(feature = "native-llama", feature = "native-whisper"))]
 pub mod native_backend;
 #[cfg(feature = "native-llama")]
@@ -30,6 +29,7 @@ pub mod panic_guard;
 pub mod pipeline;
 mod postprocess;
 pub mod prompt;
+pub mod tape;
 pub mod wav;
 
 pub use ask::{
@@ -44,18 +44,6 @@ pub use embed::{EmbeddingProfile, finalize_embedding, format_embedding_input};
 pub use extraction::{
     ExtractedTaskCandidate, InferenceError, LlmExtraction, NO_SPEECH_SUMMARY, NO_SPEECH_TITLE,
     ScreenType, VisionGate, parse_llm_json, parse_vision_gate_json,
-};
-pub use meeting::{
-    MARKER_CHUNK_TOLERANCE_MS, MAX_TAPE_TASKS, MEETING_CHUNK_OVERLAP_CHARS,
-    MEETING_LONG_AUDIO_THRESHOLD_MS, MEETING_SINGLE_PASS_CHARS, MEETING_TAG, MeetingMapNotes,
-    MeetingReduceNotes, TAPE_TAG, TapeKind, TranscriptBlock, assemble_meeting_summary,
-    chunk_excerpt_fallback, classifier_transcript_excerpt, dedupe_highlights,
-    dedupe_window_segments, format_chunk_with_markers, format_chunked_transcript,
-    format_plain_timed_segments, format_plain_timed_segments_with_markers, format_timestamp_ms,
-    is_tape_tag, map_chunk_char_budget, markers_for_chunks, meeting_tags, parse_meeting_map_notes,
-    parse_meeting_reduce_notes, parse_tape_kind, parse_tape_kind_preference, parse_timestamp_ms,
-    sanitize_tape_tasks, split_transcript_chunks, stitch_chunk_overlap, tape_tags,
-    user_body_markers, user_marker_timestamps_ms,
 };
 #[cfg(any(feature = "native-llama", feature = "native-whisper"))]
 pub use native_backend::{NativeBackend, clamp_max_tokens, clamp_n_ctx};
@@ -73,4 +61,16 @@ pub use prompt::{
     TAPE_CLASSIFY_JSON_SCHEMA, TAPE_CLASSIFY_PROMPT, VISION_GATE_JSON_SCHEMA, VISION_GATE_PROMPT,
     VISION_GATE_USER_PROMPT, attempt_ladder, json_schema_for_system_prompt, tape_map_prompt,
     tape_reduce_prompt,
+};
+pub use tape::{
+    MARKER_CHUNK_TOLERANCE_MS, MAX_TAPE_TASKS, MEETING_CHUNK_OVERLAP_CHARS,
+    MEETING_LONG_AUDIO_THRESHOLD_MS, MEETING_SINGLE_PASS_CHARS, MEETING_TAG, MeetingMapNotes,
+    MeetingReduceNotes, TAPE_TAG, TapeKind, TranscriptBlock, assemble_meeting_summary,
+    chunk_excerpt_fallback, classifier_transcript_excerpt, dedupe_highlights,
+    dedupe_window_segments, format_chunk_with_markers, format_chunked_transcript,
+    format_plain_timed_segments, format_plain_timed_segments_with_markers, format_timestamp_ms,
+    is_tape_tag, map_chunk_char_budget, markers_for_chunks, meeting_tags, parse_meeting_map_notes,
+    parse_meeting_reduce_notes, parse_tape_kind, parse_tape_kind_preference, parse_timestamp_ms,
+    sanitize_tape_tasks, split_transcript_chunks, stitch_chunk_overlap, tape_tags,
+    user_body_markers, user_marker_timestamps_ms,
 };

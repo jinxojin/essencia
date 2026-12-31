@@ -6,7 +6,7 @@
     <!-- Plus mark for the Tape widget marker pill (widget-only asset,
          ADR-0097 resource styling; the launcher tints it from
          @color/widget_*). Solid Classic counterpart of
-         widget_meeting_mark_dot.xml. -->
+         widget_tape_mark_dot.xml. -->
     <path
         android:fillColor="#FFFFFF"
         android:pathData="M11,4 L13,4 L13,11 L20,11 L20,13 L13,13 L13,20 L11,20 L11,13 L4,13 L4,11 L11,11 Z" />

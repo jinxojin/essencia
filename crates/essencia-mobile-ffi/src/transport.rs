@@ -738,7 +738,7 @@ pub fn format_plain_timed_transcript_with_markers(
             text: s.text,
         })
         .collect();
-    essencia_inference::meeting::format_plain_timed_segments_with_markers(&mapped, &marker_ms)
+    essencia_inference::tape::format_plain_timed_segments_with_markers(&mapped, &marker_ms)
 }
 
 /// Whisper STT thread count for the driver bridge: full prefill cores

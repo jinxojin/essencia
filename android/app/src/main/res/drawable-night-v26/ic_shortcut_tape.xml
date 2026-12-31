@@ -7,5 +7,5 @@
      safe zone. Light mode keeps the transparent black PNGs. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/widget_shortcut_bg" />
-    <foreground android:drawable="@drawable/ic_shortcut_meeting_fg" />
+    <foreground android:drawable="@drawable/ic_shortcut_tape_fg" />
 </adaptive-icon>

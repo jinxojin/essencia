@@ -156,7 +156,7 @@ def load_assets(rev: str | None) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Rust-parity chunking, timestamps & markers (meeting.rs)
+# Rust-parity chunking, timestamps & markers (tape.rs)
 # ---------------------------------------------------------------------------
 
 def map_chunk_char_budget(n_ctx: int) -> int:
@@ -348,7 +348,7 @@ def format_chunk_with_markers(chunk: str, markers: list[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Tolerant JSON parsing (mirrors meeting.rs & llm.rs)
+# Tolerant JSON parsing (mirrors tape.rs & llm.rs)
 # ---------------------------------------------------------------------------
 
 def strip_trailing_commas(text: str) -> str:
@@ -670,7 +670,7 @@ def parse_meeting_reduce_notes(raw: str) -> tuple[dict[str, Any] | None, str | N
 
 
 # ---------------------------------------------------------------------------
-# Post-processing (mirrors meeting.rs & postprocess.rs)
+# Post-processing (mirrors tape.rs & postprocess.rs)
 # ---------------------------------------------------------------------------
 
 def normalize_for_dedup(text: str) -> str:

@@ -87,7 +87,7 @@ class Pass17WiringTest {
         // duplicated Your-voice BUTTON is retired (counted below).
         assertTrue(tape.contains("Local Models"))
         assertFalse(tape.contains("Teach Essencia your voice"))
-        val setup = locate("setup/SetupScreen.kt")
+        val setup = locate("setup/SettingsScreen.kt")
         assertTrue(setup.contains("SetupPage.LocalAi.name"))
         // 2026-12-31 cleanup: the Tape hub row is a single clean value.
         assertTrue(setup.contains("SetupPage.Tape to tapeKindDefault.label"))
@@ -96,7 +96,7 @@ class Pass17WiringTest {
 
     @Test
     fun localModelsExposesSpeakerBuiltInAndCustomOnnxPicker() {
-        val page = locate("setup/SettingsLocalAiPage.kt")
+        val page = locate("setup/SettingsLocalModelsPage.kt")
         assertTrue(page.contains("SpeakerModelsRow"))
         assertTrue(page.contains("Speaker models"))
         assertTrue(page.contains("BUILT-IN · "))
@@ -104,7 +104,7 @@ class Pass17WiringTest {
         // speakerCustomSummary helper (Handout 1 Part 1).
         assertTrue(page.contains("speakerCustomSummary(state)"))
         assertTrue(page.contains("No speaker model selected"))
-        val sheets = locate("setup/LocalAiPickerSheets.kt")
+        val sheets = locate("setup/LocalModelsPickerSheets.kt")
         assertTrue(sheets.contains("SpeakerModelPickerSheet"))
         assertTrue(sheets.contains("speakerCustomSummary"))
         assertTrue(sheets.contains("\"Select speaker model\""))
@@ -115,14 +115,14 @@ class Pass17WiringTest {
         assertTrue(sheets.contains("256-dim float32 ONNX (WeSpeaker / ERes2Net)"))
         assertTrue(sheets.contains("Import segmentation model (.onnx)"))
         assertTrue(sheets.contains("Import embedding model (.onnx)"))
-        val files = locate("setup/SettingsLocalAiFilesGroup.kt")
+        val files = locate("setup/SettingsLocalModelsFilesGroup.kt")
         assertTrue(files.contains("SPEAKER SEG · ONNX"))
         assertTrue(files.contains("SPEAKER EMB · ONNX"))
     }
 
     @Test
     fun speakerPickerIsPureSelectionAndDownloadsOnTap() {
-        val sheets = locate("setup/LocalAiPickerSheets.kt")
+        val sheets = locate("setup/LocalModelsPickerSheets.kt")
         // The picker sheet is the file's last composable (the slot
         // block was folded into speakerCustomSummary).
         val sheet = sheets.substringAfter("internal fun SpeakerModelPickerSheet(")
@@ -180,7 +180,7 @@ class Pass17WiringTest {
 
     @Test
     fun filesGroupShowsMissingCustomSpeakerOnnx() {
-        val files = locate("setup/SettingsLocalAiFilesGroup.kt")
+        val files = locate("setup/SettingsLocalModelsFilesGroup.kt")
         // A missing slot file still renders (no takeIf-present filter).
         assertFalse(files.contains("takeIf"))
         assertTrue(files.contains("state.customSpeakerSegmentation?.let"))

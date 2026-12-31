@@ -114,11 +114,11 @@ class MeetingWidgetTest {
             meetingWidgetGlyphResource(EssenciaIconPack.DotMatrix, MeetingWidgetGlyph.Reels),
         )
         assertEquals(
-            R.drawable.widget_meeting_mark,
+            R.drawable.widget_tape_mark,
             meetingWidgetGlyphResource(EssenciaIconPack.Classic, MeetingWidgetGlyph.Mark),
         )
         assertEquals(
-            R.drawable.widget_meeting_stop_dot,
+            R.drawable.widget_tape_stop_dot,
             meetingWidgetGlyphResource(EssenciaIconPack.DotMatrix, MeetingWidgetGlyph.Stop),
         )
         assertEquals(
