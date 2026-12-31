@@ -237,6 +237,42 @@ impl Database {
         Ok(results)
     }
 
+    /// Ask Vault hybrid retrieval (T28): the strict hybrid search
+    /// first (exactly [`Self::search_hybrid`] — semantic leg included,
+    /// so a paraphrased question still grounds semantically); only
+    /// when that underfills `limit` does the relaxed lexical leg
+    /// (stopword-stripped OR terms, BM25-ranked — see
+    /// `Database::search_captures_for_ask`) fill the remaining slots
+    /// deduplicated by capture id. The Search tab keeps the strict
+    /// [`Self::search_hybrid`]; relaxation is Ask-only. An empty
+    /// `query_vec` delegates to the FTS-only Ask pairing.
+    pub fn search_hybrid_for_ask(
+        &self,
+        query: &str,
+        query_vec: &[f32],
+        model_id: &str,
+        limit: usize,
+    ) -> Result<Vec<Capture>, StoreError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        if query_vec.is_empty() {
+            return self.search_captures_for_ask(query, limit);
+        }
+        let mut results = self.search_hybrid(query, query_vec, model_id, limit)?;
+        if results.len() < limit {
+            for capture in self.relaxed_ask_captures(query, limit)? {
+                if results.len() >= limit {
+                    break;
+                }
+                if !results.iter().any(|hit| hit.id == capture.id) {
+                    results.push(capture);
+                }
+            }
+        }
+        Ok(results)
+    }
+
     /// `capture_id -> content_hash` for every embedding row of `model_id`.
     fn stored_embedding_hashes(
         &self,
@@ -443,5 +479,110 @@ mod tests {
         let results = db.search_hybrid("alpha", &[], "m", 10).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].id, a.id);
+    }
+
+    #[test]
+    fn edit_invalidates_stale_embedding_immediately() {
+        // T27: the upsert transaction deletes a hash-mismatched row, so
+        // the stale vector is absent from candidates at once — it does
+        // not linger until the lazy re-embed queue runs.
+        let mut db = db();
+        let capture = note("Dentist visit", "Chose Tuesday morning");
+        db.upsert_capture(&capture).unwrap();
+        db.upsert_capture_embedding(&capture.id, "m", &hash_of(&capture), &[1.0, 0.0])
+            .unwrap();
+        assert_eq!(
+            db.embedding_candidates(&[1.0, 0.0], "m", 10).unwrap().len(),
+            1
+        );
+
+        // An unchanged re-upsert keeps the fresh row (hash still matches).
+        db.upsert_capture(&capture).unwrap();
+        assert_eq!(
+            db.embedding_candidates(&[1.0, 0.0], "m", 10).unwrap().len(),
+            1
+        );
+
+        // A text edit deletes it in the same write...
+        let mut edited = capture.clone();
+        edited.body = "Moved to Friday afternoon".to_string();
+        db.upsert_capture(&edited).unwrap();
+        assert!(
+            db.embedding_candidates(&[1.0, 0.0], "m", 10)
+                .unwrap()
+                .is_empty(),
+            "stale vector must not serve candidates after an edit"
+        );
+        // ...and the capture re-enters the staleness queue for re-embedding.
+        let needed = db.list_captures_needing_embedding("m", 10).unwrap();
+        assert_eq!(needed.len(), 1);
+        assert_eq!(needed[0].id, capture.id);
+    }
+
+    #[test]
+    fn blanking_a_capture_deletes_its_embedding_and_excludes_it_everywhere() {
+        // T27 blank leg: blank canonical text is never embeddable, so
+        // the row is deleted outright and the capture leaves both the
+        // candidate scan and the staleness queue.
+        let mut db = db();
+        let capture = note("Idea", "body text");
+        db.upsert_capture(&capture).unwrap();
+        db.upsert_capture_embedding(&capture.id, "m", &hash_of(&capture), &[1.0, 0.0])
+            .unwrap();
+        assert_eq!(
+            db.embedding_candidates(&[1.0, 0.0], "m", 10).unwrap().len(),
+            1
+        );
+
+        let mut blanked = capture.clone();
+        blanked.title = "   ".to_string();
+        blanked.body = "  ".to_string();
+        db.upsert_capture(&blanked).unwrap();
+
+        assert!(
+            db.embedding_candidates(&[1.0, 0.0], "m", 10)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            db.list_captures_needing_embedding("m", 10)
+                .unwrap()
+                .is_empty(),
+            "blank captures are never queued"
+        );
+        let rows: i64 = db
+            .conn
+            .query_row("SELECT COUNT(*) FROM capture_embeddings", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(rows, 0, "the embedding row itself is deleted");
+        assert_eq!(db.embedding_index_stats("m").unwrap().total_active_count, 0);
+    }
+
+    #[test]
+    fn hybrid_ask_search_fills_from_relaxed_leg_when_strict_underfills() {
+        // T28 hybrid pairing: strict hybrid (FTS AND + semantic) first;
+        // the relaxed OR leg fills only the remaining slots.
+        let mut db = db();
+        let dentist = note("Dentist visit", "Chose Tuesday morning");
+        db.upsert_capture(&dentist).unwrap();
+        db.upsert_capture(&note("Groceries", "milk and eggs"))
+            .unwrap();
+
+        let question = "What did I decide about the dentist appointment?";
+        // No query vector → FTS-only Ask pairing still relaxes.
+        let hits = db.search_hybrid_for_ask(question, &[], "m", 5).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, dentist.id);
+        // With a query vector that matches nothing semantically, the
+        // strict hybrid leg underfills and the relaxed leg fills.
+        let hits = db
+            .search_hybrid_for_ask(question, &[0.0, 1.0], "m", 5)
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, dentist.id);
+        // Strict hybrid search itself is unchanged (Search tab).
+        assert!(db.search_hybrid(question, &[], "m", 5).unwrap().is_empty());
     }
 }

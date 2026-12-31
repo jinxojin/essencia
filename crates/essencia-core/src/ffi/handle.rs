@@ -659,6 +659,23 @@ impl CoreHandle {
             .collect())
     }
 
+    /// Ask Vault capture search (T28): strict FTS5 AND first, then a
+    /// stopword-stripped OR/BM25 relaxed fill when strict underfills.
+    /// Ask-only — the Search tab keeps [`Self::search_captures`].
+    pub fn search_captures_for_ask(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> Result<Vec<CaptureFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .search_captures_for_ask(&query, clamp_limit(limit))?
+            .iter()
+            .map(CaptureFfi::from)
+            .collect())
+    }
+
     /// Active captures awaiting (re-)embedding for `model_id` (ADR-0109
     /// Phase 2 staleness queue): active, non-blank captures that lack a
     /// row for the model or whose stored `content_hash` no longer matches
@@ -752,6 +769,26 @@ impl CoreHandle {
             .collect())
     }
 
+    /// Ask Vault hybrid search (T28): strict hybrid first, then the
+    /// relaxed lexical fill when it underfills. Ask-only — the Search
+    /// tab keeps [`Self::search_captures_hybrid`]. An empty
+    /// `query_vec` falls back to the FTS-only Ask pairing.
+    pub fn search_captures_hybrid_for_ask(
+        &self,
+        query: String,
+        query_vec: Vec<f32>,
+        model_id: String,
+        limit: u32,
+    ) -> Result<Vec<CaptureFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .search_hybrid_for_ask(&query, &query_vec, &model_id, clamp_limit(limit))?
+            .iter()
+            .map(CaptureFfi::from)
+            .collect())
+    }
+
     /// Semantic-leg candidates with their raw cosine scores (ADR-0109
     /// Phase 2): active captures with a `model_id` embedding above the
     /// noise floor, best first. Exposed for grounding/debug surfaces.
@@ -779,6 +816,23 @@ impl CoreHandle {
         Ok(inner
             .db
             .search_tasks(&query, clamp_limit(limit))?
+            .iter()
+            .map(TaskFfi::from)
+            .collect())
+    }
+
+    /// Ask Vault task search (T28): strict AND first, then a
+    /// stopword-stripped any-term relaxed fill when strict underfills.
+    /// Ask-only — other surfaces keep [`Self::search_tasks`].
+    pub fn search_tasks_for_ask(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> Result<Vec<TaskFfi>, CoreError> {
+        let inner = self.lock()?;
+        Ok(inner
+            .db
+            .search_tasks_for_ask(&query, clamp_limit(limit))?
             .iter()
             .map(TaskFfi::from)
             .collect())

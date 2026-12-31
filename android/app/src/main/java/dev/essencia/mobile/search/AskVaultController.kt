@@ -240,6 +240,16 @@ internal fun parseCitedTaskIndices(answer: String, maxIndex: Int): List<Int> =
         .toSortedSet()
         .toList()
 
+/** Exact 0-based indices of the retrieved captures/tasks the prompt
+ *  budget actually renders (T32; citation number = index + 1). The
+ *  controller filters sources, anchors, and citation validation to
+ *  these: a budget-dropped tail item was never shown to the model
+ *  and must never surface as a source or validate as cited. */
+data class AskRenderedSourceIndices(
+    val captureIndices: List<Int>,
+    val taskIndices: List<Int>,
+)
+
 /** Targeted tape excerpts resolved for one Ask turn (ADR-0113):
  *  seek anchors for the source pills plus per-capture excerpt texts
  *  handed directly to [AskVaultBackend.generateStream] without mutable
@@ -262,10 +272,14 @@ interface AskVaultBackend {
     /** True when a text model is installed for grounded generation. */
     val hasModel: Boolean
 
-    /** Hybrid (or FTS5 fallback) capture search for [question], best first. */
+    /** Ask capture search for [question], best first: hybrid/FTS5
+     *  strict AND first, then the stopword-stripped relaxed fill when
+     *  strict underfills (T28). Ask-only relaxation — the Search tab
+     *  keeps strict AND and never routes through this backend. */
     fun searchCaptures(question: String, limit: Int): List<CaptureFfi>
 
-    /** Keyword task search for [question]. */
+    /** Ask task search for [question]: strict AND first, then the
+     *  relaxed any-term fill (T28). */
     fun searchTasks(question: String, limit: Int): List<TaskFfi>
 
     /** Active upcoming tasks — merged into the retrieval on temporal hints. */
@@ -285,6 +299,23 @@ interface AskVaultBackend {
         question: String,
         captures: List<CaptureFfi>,
     ): TapeExcerptsResolution = TapeExcerptsResolution()
+
+    /** Which of [captures]/[tasks] the prompt char budget actually
+     *  renders for this turn (T32), resolved with the same prompt
+     *  builder [generateStream] uses — including [tapeExcerptTexts],
+     *  whose lengths move the budget cut. Runs on the controller's IO
+     *  dispatcher (blocking FFI in production). Default: everything
+     *  renders (test fakes with no budgeter). */
+    fun renderedSourceIndices(
+        question: String,
+        captures: List<CaptureFfi>,
+        tasks: List<TaskFfi>,
+        turns: List<AskTurn>,
+        tapeExcerptTexts: Map<String, String> = emptyMap(),
+    ): AskRenderedSourceIndices = AskRenderedSourceIndices(
+        captureIndices = captures.indices.toList(),
+        taskIndices = tasks.indices.toList(),
+    )
 
     /** One grounded streaming turn. The backend renders the prompt from
      *  the retrieved items + [turns] and pushes each decoded chunk
@@ -467,12 +498,71 @@ class AskVaultController(
             return
         }
         try {
-            val (captures, tasks) = withContext(ioDispatcher) { retrieve(trimmed) }
+            val (retrievedCaptures, retrievedTasks) =
+                withContext(ioDispatcher) { retrieve(trimmed) }
+            synchronized(answerLock) {
+                if (epoch != sessionEpoch) return
+                if (retrievedCaptures.isEmpty() && retrievedTasks.isEmpty()) {
+                    // Empty-retrieval short-circuit: a fixed refusal, never
+                    // a model call that could invent grounding.
+                    _state.value = _state.value.copy(
+                        phase = AskVaultPhase.Answered,
+                        answer = ASK_NO_MATCH_ANSWER,
+                        captureSources = emptyList(),
+                        taskSources = emptyList(),
+                        captureAnchors = emptyList(),
+                        citedIndices = emptyList(),
+                        citedTaskIndices = emptyList(),
+                        waitingForProcessing = false,
+                    )
+                    return
+                }
+            }
+            // ADR-0113 tape grounding: resolve the targeted tape excerpts
+            // and seek anchors on the IO worker (blocking FFI). The backend
+            // swaps the head-truncated tape transcript context for the
+            // excerpt inside generateStream; the anchors drive the
+            // "[n] Title · MM:SS" pills.
+            val tapeResolution = withContext(ioDispatcher) {
+                backend.resolveTapeExcerpts(trimmed, retrievedCaptures)
+            }
+            if (epoch != sessionEpoch) return
+            // T32: the prompt budget may drop tail items whole. Resolve
+            // the exact rendered indices (with the tape excerpts, whose
+            // lengths move the cut) and filter everything downstream —
+            // sources, anchors, the generation input, and citation
+            // validation — to rendered items only. Rendered items are a
+            // rank-order prefix, so citation numbering is preserved.
+            val priorTurns = _state.value.turns
+            val rendered = withContext(ioDispatcher) {
+                backend.renderedSourceIndices(
+                    trimmed,
+                    retrievedCaptures,
+                    retrievedTasks,
+                    priorTurns,
+                    tapeResolution.excerptTexts,
+                )
+            }
+            val captures = rendered.captureIndices
+                .filter { it in retrievedCaptures.indices }
+                .distinct()
+                .map { retrievedCaptures[it] }
+            val tasks = rendered.taskIndices
+                .filter { it in retrievedTasks.indices }
+                .distinct()
+                .map { retrievedTasks[it] }
+            val renderedCaptureIds = captures.map { it.id }.toSet()
+            val anchors = tapeResolution.anchors
+                .filter { it.captureId in renderedCaptureIds }
+            val excerptTexts = tapeResolution.excerptTexts
+                .filterKeys { it in renderedCaptureIds }
             synchronized(answerLock) {
                 if (epoch != sessionEpoch) return
                 if (captures.isEmpty() && tasks.isEmpty()) {
-                    // Empty-retrieval short-circuit: a fixed refusal, never
-                    // a model call that could invent grounding.
+                    // Retrieved items existed but none fit the prompt
+                    // budget: nothing grounds an answer, so refuse
+                    // exactly like an empty retrieval — never call the
+                    // model with an item-free prompt.
                     _state.value = _state.value.copy(
                         phase = AskVaultPhase.Answered,
                         answer = ASK_NO_MATCH_ANSWER,
@@ -488,19 +578,8 @@ class AskVaultController(
                 _state.value = _state.value.copy(
                     captureSources = captures,
                     taskSources = tasks,
+                    captureAnchors = anchors,
                 )
-            }
-            // ADR-0113 tape grounding: resolve the targeted tape excerpts
-            // and seek anchors on the IO worker (blocking FFI). The backend
-            // swaps the head-truncated tape transcript context for the
-            // excerpt inside generateStream; the anchors drive the
-            // "[n] Title · MM:SS" pills.
-            val tapeResolution = withContext(ioDispatcher) {
-                backend.resolveTapeExcerpts(trimmed, captures)
-            }
-            synchronized(answerLock) {
-                if (epoch != sessionEpoch) return
-                _state.value = _state.value.copy(captureAnchors = tapeResolution.anchors)
             }
             // RAM handoff (ADR-0011/0109 §4): the embedder must not
             // co-reside with the generation engine.
@@ -512,7 +591,7 @@ class AskVaultController(
                     question = trimmed,
                     captures = captures,
                     tasks = tasks,
-                    turns = _state.value.turns,
+                    turns = priorTurns,
                     cancelFlag = { turnCancelled.get() },
                     onToken = { piece ->
                         // Under the state lock so an instant [stop]
@@ -541,7 +620,7 @@ class AskVaultController(
                             }
                         }
                     },
-                    tapeExcerptTexts = tapeResolution.excerptTexts,
+                    tapeExcerptTexts = excerptTexts,
                 )
             }
             synchronized(answerLock) {
@@ -569,6 +648,9 @@ class AskVaultController(
                         AskVaultPhase.Answered
                     },
                     answer = finalAnswer,
+                    // T32: validation bounds are the rendered counts —
+                    // a citation to a budget-dropped tail item (never
+                    // shown to the model) never validates.
                     citedIndices = parseCitedIndices(finalAnswer, captures.size),
                     citedTaskIndices = parseCitedTaskIndices(finalAnswer, tasks.size),
                     waitingForProcessing = false,

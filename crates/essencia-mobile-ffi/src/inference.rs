@@ -539,6 +539,13 @@ pub struct AskTaskContextFfi {
 pub struct AskPromptFfi {
     pub system_prompt: String,
     pub user_prompt: String,
+    /// 0-based indices of the captures actually rendered inside the
+    /// char budget (T32; citation number = index + 1). The shell
+    /// filters its source list / citation validation to these — a
+    /// budget-dropped tail item was never shown to the model.
+    pub rendered_capture_indices: Vec<u32>,
+    /// Same contract for tasks (citation `[T{index + 1}]`).
+    pub rendered_task_indices: Vec<u32>,
 }
 
 /// Builds the grounded Ask Vault prompt (ADR-0109 §5) with the pure
@@ -586,6 +593,16 @@ pub fn build_ask_prompt(
     AskPromptFfi {
         system_prompt: prompt.system_prompt,
         user_prompt: prompt.user_prompt,
+        rendered_capture_indices: prompt
+            .rendered_capture_indices
+            .iter()
+            .map(|index| *index as u32)
+            .collect(),
+        rendered_task_indices: prompt
+            .rendered_task_indices
+            .iter()
+            .map(|index| *index as u32)
+            .collect(),
     }
 }
 
@@ -990,6 +1007,9 @@ mod tests {
         );
         assert!(prompt.user_prompt.contains("[1] Root canal (2026-12-20)"));
         assert!(prompt.user_prompt.contains("[T1] Call clinic"));
+        // T32: both blocks fit the Standard budget and report rendered.
+        assert_eq!(prompt.rendered_capture_indices, vec![0]);
+        assert_eq!(prompt.rendered_task_indices, vec![0]);
         assert!(
             prompt
                 .user_prompt

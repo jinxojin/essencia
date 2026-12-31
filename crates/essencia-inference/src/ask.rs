@@ -91,6 +91,17 @@ pub struct AskTaskContext {
 pub struct AskPrompt {
     pub system_prompt: String,
     pub user_prompt: String,
+    /// 0-based indices (into the caller's `captures` slice) of the
+    /// captures actually rendered inside the char budget (T32) — a
+    /// partially truncated block still counts as rendered; blocks the
+    /// budget dropped whole, and captures past the
+    /// [`MAX_ASK_CAPTURES`] cap, do not. Citation number = index + 1.
+    /// Callers must filter their source lists / citation validation
+    /// to these indices: a dropped tail item was never shown to the
+    /// model and must never validate as cited.
+    pub rendered_capture_indices: Vec<usize>,
+    /// Same contract for tasks (citation `[T{index + 1}]`).
+    pub rendered_task_indices: Vec<usize>,
 }
 
 /// Builds the grounded Ask Vault prompt (ADR-0109 §5): at most 5
@@ -112,7 +123,9 @@ pub fn build_ask_prompt(
     let turns = &turns[turns.len().saturating_sub(MAX_PRIOR_TURNS)..];
 
     let mut user_prompt = String::from("Vault items:\n");
-    user_prompt.push_str(&budget_vault_blocks(captures, tasks, max_context_chars));
+    let (vault_blocks, rendered_capture_indices, rendered_task_indices) =
+        budget_vault_blocks(captures, tasks, max_context_chars);
+    user_prompt.push_str(&vault_blocks);
     if !turns.is_empty() {
         user_prompt.push_str("\nPrevious turns (oldest first):\n");
         for turn in turns {
@@ -125,7 +138,16 @@ pub fn build_ask_prompt(
     AskPrompt {
         system_prompt: ASK_SYSTEM_PROMPT.to_owned(),
         user_prompt,
+        rendered_capture_indices,
+        rendered_task_indices,
     }
+}
+
+/// Which source family a budgeted block belongs to, with its 0-based
+/// index in that family (T32 rendered-index reporting).
+enum VaultBlockSource {
+    Capture(usize),
+    Task(usize),
 }
 
 /// The budgeter: numbered `[n]`/`[Tn]` blocks for captures then tasks,
@@ -133,13 +155,17 @@ pub fn build_ask_prompt(
 /// block is capped per item first (one huge item can never eat the
 /// whole budget); the last block that only partially fits is truncated
 /// at a char boundary, and anything below [`ASK_MIN_BLOCK_CHARS`]
-/// remaining is dropped (noise, not grounding).
+/// remaining is dropped (noise, not grounding). Returns the rendered
+/// text plus the exact capture/task indices that made it in (T32) —
+/// prompt text and citation numbering are unchanged from the
+/// pre-reporting budgeter.
 fn budget_vault_blocks(
     captures: &[AskCaptureContext],
     tasks: &[AskTaskContext],
     max_context_chars: usize,
-) -> String {
-    let mut blocks: Vec<String> = Vec::with_capacity(captures.len() + tasks.len());
+) -> (String, Vec<usize>, Vec<usize>) {
+    let mut blocks: Vec<(VaultBlockSource, String)> =
+        Vec::with_capacity(captures.len() + tasks.len());
     for (index, capture) in captures.iter().enumerate() {
         let title = truncate_chars(capture.title.trim(), ASK_TITLE_CHAR_CAP);
         let date = capture
@@ -155,7 +181,7 @@ fn budget_vault_blocks(
         block.push('\n');
         block.push_str(text);
         block.push('\n');
-        blocks.push(block);
+        blocks.push((VaultBlockSource::Capture(index), block));
     }
     for (index, task) in tasks.iter().enumerate() {
         let title = truncate_chars(task.title.trim(), ASK_TITLE_CHAR_CAP);
@@ -169,19 +195,27 @@ fn budget_vault_blocks(
             block.push_str(&format!(" (due {due})"));
         }
         block.push('\n');
-        blocks.push(block);
+        blocks.push((VaultBlockSource::Task(index), block));
     }
 
     let mut rendered = String::new();
-    for block in blocks {
+    let mut rendered_captures = Vec::new();
+    let mut rendered_tasks = Vec::new();
+    for (source, block) in blocks {
         let remaining = max_context_chars.saturating_sub(rendered.chars().count());
         if remaining < ASK_MIN_BLOCK_CHARS {
             break;
         }
         let take = block.chars().count().min(remaining);
         rendered.push_str(truncate_chars(&block, take));
+        // Even a partially truncated block was shown to the model
+        // under its citation number, so it counts as rendered (T32).
+        match source {
+            VaultBlockSource::Capture(index) => rendered_captures.push(index),
+            VaultBlockSource::Task(index) => rendered_tasks.push(index),
+        }
     }
-    rendered
+    (rendered, rendered_captures, rendered_tasks)
 }
 
 /// UTF-8-safe truncation: never splits a multi-byte character.
@@ -443,6 +477,74 @@ mod tests {
             Vec::<usize>::new()
         );
         assert_eq!(extract_cited_indices("[1][2][3]", 3), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn rendered_indices_report_exactly_the_budgeted_blocks() {
+        // T32: the budget fits the first capture (partially) and drops
+        // the tail capture and every task — the reported indices must
+        // say exactly that, so callers can exclude the dropped tail
+        // from sources and citation validation.
+        let prompt = build_ask_prompt(
+            "q",
+            &[
+                capture("First", &"a".repeat(2_000)),
+                capture("Second", &"b".repeat(2_000)),
+            ],
+            &[AskTaskContext {
+                title: "Task one".to_owned(),
+                due: None,
+            }],
+            &[],
+            60,
+        );
+        assert_eq!(prompt.rendered_capture_indices, vec![0]);
+        assert_eq!(prompt.rendered_task_indices, Vec::<usize>::new());
+        // Prompt text / numbering preserved: [1] rendered, [2]/[T1] absent.
+        assert!(prompt.user_prompt.contains("[1] First"));
+        assert!(!prompt.user_prompt.contains("[2]"));
+        assert!(!prompt.user_prompt.contains("[T1]"));
+        // A citation to the dropped tail can never validate against
+        // the rendered count.
+        assert_eq!(
+            extract_cited_indices(
+                "see [1] and [2] and [T1]",
+                prompt.rendered_capture_indices.len()
+            ),
+            vec![1]
+        );
+    }
+
+    #[test]
+    fn rendered_indices_cover_caps_and_partial_tail_block() {
+        // T32: items past the 5/5 caps are not rendered; a partially
+        // truncated last block still counts as rendered.
+        let captures: Vec<AskCaptureContext> = (1..=6)
+            .map(|index| capture(&format!("Cap {index}"), &format!("body {index}")))
+            .collect();
+        let tasks: Vec<AskTaskContext> = (1..=6)
+            .map(|index| AskTaskContext {
+                title: format!("Task {index}"),
+                due: None,
+            })
+            .collect();
+        let prompt = build_ask_prompt("q", &captures, &tasks, &[], ASK_CONTEXT_CHARS_STANDARD);
+        assert_eq!(prompt.rendered_capture_indices, vec![0, 1, 2, 3, 4]);
+        assert_eq!(prompt.rendered_task_indices, vec![0, 1, 2, 3, 4]);
+
+        // Budget for one full block plus a >= ASK_MIN_BLOCK_CHARS slice
+        // of the second: both count as rendered.
+        let first = capture("First", &"a".repeat(100));
+        let second = capture("Second", &"b".repeat(100));
+        // "[1] First (2026-12-20)\n" + 100 + "\n" = 124 chars; +50 more.
+        let prompt = build_ask_prompt("q", &[first, second], &[], &[], 174);
+        assert_eq!(prompt.rendered_capture_indices, vec![0, 1]);
+        assert!(prompt.user_prompt.contains("[2] Second"));
+
+        // A budget below the minimum block size renders nothing.
+        let prompt = build_ask_prompt("q", &[capture("First", "body")], &[], &[], 10);
+        assert!(prompt.rendered_capture_indices.is_empty());
+        assert!(prompt.rendered_task_indices.is_empty());
     }
 
     #[test]

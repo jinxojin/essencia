@@ -65,6 +65,8 @@ class EmbeddingIndexerTest {
         var listCalls = 0
         var ftsCalls = 0
         var hybridCalls = 0
+        var askFtsCalls = 0
+        var askHybridCalls = 0
         var embedCalls = 0
         var releaseCalls = 0
         var unloadCalls = 0
@@ -107,6 +109,22 @@ class EmbeddingIndexerTest {
         override fun ftsSearch(query: String, limit: UInt): List<CaptureFfi> {
             ftsCalls++
             return listOf(capture("cap-fts"))
+        }
+
+        override fun hybridSearchForAsk(
+            query: String,
+            queryVector: List<Float>,
+            modelId: String,
+            limit: UInt,
+        ): List<CaptureFfi> {
+            askHybridCalls++
+            lastHybridVector = queryVector
+            return listOf(capture("cap-ask-hybrid"))
+        }
+
+        override fun ftsSearchForAsk(query: String, limit: UInt): List<CaptureFfi> {
+            askFtsCalls++
+            return listOf(capture("cap-ask-fts"))
         }
 
         override fun embedText(isQuery: Boolean, text: String): List<Float> {
@@ -202,6 +220,49 @@ class EmbeddingIndexerTest {
     }
 
     // -- EmbeddingIndexer: hybrid search + fallbacks -----------------------
+
+    @Test
+    fun askSearchRoutesBothLegsThroughAskEntriesAndSearchTabStaysStrict() {
+        runBlocking {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.Default + job)
+            val backend = FakeBackend()
+            val indexer = testIndexer(scope, backend)
+            // Ask retrieval (T28): hybrid leg is the Ask entry...
+            val askResults = indexer.searchHybridOrFts(
+                "what did I decide about the dentist?",
+                5u,
+                allowDuringAsk = true,
+                forAsk = true,
+            )
+            assertEquals(listOf("cap-ask-hybrid"), askResults.map { it.id })
+            assertEquals(1, backend.askHybridCalls)
+            assertEquals(0, backend.hybridCalls)
+            // ...and the Search tab keeps the strict entry.
+            val strictResults = indexer.searchHybridOrFts("dentist", 5u)
+            assertEquals(listOf("cap-hybrid"), strictResults.map { it.id })
+            assertEquals(1, backend.hybridCalls)
+            job.cancel()
+        }
+        runBlocking {
+            val job = Job()
+            val scope = CoroutineScope(Dispatchers.Default + job)
+            val backend = FakeBackend()
+            // No embedding model: the Ask FTS fallback is still the
+            // Ask entry (relaxed fill), never the strict Search leg.
+            val indexer = testIndexer(scope, backend, installed = false)
+            val askResults = indexer.searchHybridOrFts(
+                "what did I decide about the dentist?",
+                5u,
+                allowDuringAsk = true,
+                forAsk = true,
+            )
+            assertEquals(listOf("cap-ask-fts"), askResults.map { it.id })
+            assertEquals(1, backend.askFtsCalls)
+            assertEquals(0, backend.ftsCalls)
+            job.cancel()
+        }
+    }
 
     @Test
     fun searchFallsBackToFTSWhenModelNotInstalled() {
