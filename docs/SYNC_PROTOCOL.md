@@ -77,7 +77,17 @@ Every record carries `SyncStamp { hlc, device, deleted }`.
   equals numeric order.
 * Local emit: `max(now, last)`, counter++ on equal or backwards wall clock.
 * On receive: `clock.observe(remote)` guarantees the next local event sorts
-  after everything observed, even with a skewed peer clock.
+  after everything observed, even with a skewed peer clock — within the
+  drift bound below.
+* Drift bound (receiver-side validation, no wire change): a header stamp
+  (`hlc`, or a capture's `ai_hlc`) more than
+  `MAX_REMOTE_HLC_DRIFT_MS` (24 h) ahead of the receiver's wall clock is
+  rejected as `invalid sync event: hlc too far in future` before the
+  payload is opened, the event is logged, or the clock observes it.
+  Exactly at the bound is accepted. A device whose clock is further
+  ahead must correct it; its events apply on re-delivery once the
+  clocks agree within the bound. Both shells must enforce the same
+  bound or they diverge on a skewed peer.
 * Conflict rule: **last writer wins** on `(hlc, device_id)`; ties break on the
   lexicographically greater device id so both peers reach the same verdict with
   no extra round trip.
@@ -112,7 +122,11 @@ EventBatch { from: device_id, events: [SyncEvent] }   // ascending HLC
 * Receiver ACKs the highest event id of the batch, including events that
   failed to decode: failed events are never logged and re-delivery would fail
   forever, so ACKing past them prevents a poison-pill stall; the caller shows
-  `BatchOutcome::failed` to the user instead.
+  `BatchOutcome::failed` to the user instead. This covers every per-event
+  validation failure — wrong vault, header/payload id mismatch, malformed
+  ids, and an HLC beyond the drift bound: the rest of the batch still
+  applies, the failed event's stamp is never observed, and only store
+  failures abort a batch.
 * Resume cursor is per peer, stored in `vault_meta` as `sync.cursor.<device>`,
   and only ever moves forward.
 
@@ -122,11 +136,19 @@ EventBatch { from: device_id, events: [SyncEvent] }   // ascending HLC
 in this order, which is what makes hand-delivered batches a valid test:
 
 1. unknown `event_id` only — a known id returns `Duplicate` before anything else;
-2. open the payload — a wrong vault fails and writes nothing;
-3. compare `(hlc, device)` against the local row; stale events are still logged;
-4. write the record with the **header** stamp, discarding any stamp the payload
+2. validate the header — canonical ids, the sync-prefs singleton target, and
+   the 24 h drift bound on `hlc`/`ai_hlc`; a failure writes nothing and does
+   not advance the clock;
+3. open the payload and validate it (header/payload id match, stamp device
+   ids, capture blob hashes) — for **every** entity kind, stale events
+   included, so a tampered or wrong-vault event is never logged under an
+   `event_id` the genuine event still needs;
+4. compare `(hlc, device)` against the local row; stale but authentic
+   events are still logged;
+5. write the record with the **header** stamp, discarding any stamp the payload
    claims for itself;
-5. observe the remote HLC and persist the clock to `vault_meta.hlc.last`.
+6. observe the remote HLC and persist the clock to `vault_meta.hlc.last`
+   in the same transaction as the row and log writes.
 
 Local writes go through `save_capture` / `delete_capture` / `save_task` /
 `save_space_event` / `save_collection`, which tick the clock, write the row, and

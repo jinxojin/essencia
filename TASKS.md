@@ -421,6 +421,22 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
 - [x] ADR-0006 session entry points: desktop targets the Workspace-based
   signatures / pure `next_batch`/`handle_message`; wire format and
   golden vectors unaffected (recorded for the desktop maintainer).
+- [x] Sync header damage closure (mobile, 2026-12-31):
+  `essencia-core` rejects remote header stamps (`hlc`/`ai_hlc`)
+  more than `MAX_REMOTE_HLC_DRIFT_MS` (24 h) ahead of the
+  receiver wall clock — unlogged, clock unadvanced, surfaced
+  per-event in `BatchOutcome::failed` while batch-mates apply —
+  and opens + payload-validates stale Task/SpaceEvent/
+  Collection/SyncPrefs events before the stale log append, so a
+  tampered/wrong-vault stale event cannot poison its
+  `event_id`. No wire-format/AAD/migration change
+  (`docs/SYNC_PROTOCOL.md` §4–§5).
+- [ ] Desktop mirror of the sync header damage closure: apply
+  the identical 24 h remote-HLC drift bound and stale-event
+  payload validation in desktop ingress, then close the HLC
+  open-gap row in `docs/DESIGN_SYNC.md`. Until then a peer more
+  than 24 h fast is rejected by mobile but may still be
+  observed by desktop.
 - [ ] Domain mapping decisions remaining: capture relations
   (sync-vs-derive), extracted links and MCP-sourced rows in sync scope
   (desktop ADR). Trash↔tombstone is settled (Phase B2/D8).

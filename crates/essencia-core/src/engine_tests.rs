@@ -525,3 +525,313 @@ fn ingest_rejects_bad_blob_hash() {
     assert_eq!(outcome.failed.len(), 1);
     assert!(peer_db.capture(&capture_id).unwrap().is_none());
 }
+
+fn sample_task(id: crate::ids::EntityId, title: &str, stamp: SyncStamp) -> Task {
+    Task {
+        id,
+        source_id: "local".to_string(),
+        title: title.to_string(),
+        due_at: None,
+        due_label: String::new(),
+        status: crate::domain::TaskStatus::Upcoming,
+        capture_id: None,
+        stamp,
+    }
+}
+
+fn sample_collection(id: crate::ids::EntityId, name: &str, stamp: SyncStamp) -> Collection {
+    Collection {
+        id,
+        source_id: "local".to_string(),
+        name: name.to_string(),
+        kind: crate::domain::CollectionKind::Manual,
+        rule: None,
+        stamp,
+    }
+}
+
+/// A stamp far behind any locally ticked one, so events carrying
+/// it resolve as stale against a locally saved row.
+fn old_stamp() -> SyncStamp {
+    SyncStamp {
+        hlc: Hlc::new(1_700_000_000_000, 0),
+        device: DeviceId::generate(),
+        deleted: false,
+    }
+}
+
+#[test]
+fn wrong_vault_stale_task_fails_unlogged_and_genuine_retry_is_stale() {
+    let vault = VaultKey::generate();
+    let mut peer_db = Database::open_in_memory().unwrap();
+    let mut peer = node_with(&mut peer_db, &vault);
+    let mut local = sample_task(
+        crate::ids::EntityId::new(),
+        "peer edit",
+        SyncStamp::legacy(),
+    );
+    peer.save_task(&mut peer_db, &mut local).unwrap();
+
+    // A stale copy of the same task, re-sealed under a wrong
+    // vault: same header, same event_id, unopenable payload.
+    let genuine = SyncEvent::task_upsert(
+        &vault,
+        &sample_task(local.id.clone(), "old copy", old_stamp()),
+    )
+    .unwrap();
+    let tampered = genuine.reseal(&vault, &VaultKey::generate()).unwrap();
+
+    let clock_before = peer.last_hlc();
+    let seq_before = peer_db.last_event_seq().unwrap();
+    let outcome = peer.apply(&mut peer_db, &tampered);
+    assert!(
+        matches!(outcome, Err(EngineError::Sync(_))),
+        "wrong-vault stale task must fail, not log as stale: {outcome:?}"
+    );
+    assert_eq!(peer_db.last_event_seq().unwrap(), seq_before);
+    assert_eq!(peer.last_hlc(), clock_before, "clock must not advance");
+
+    // The genuine event under the same event_id is not a
+    // duplicate: it resolves as stale and is logged.
+    assert_eq!(
+        peer.apply(&mut peer_db, &genuine).unwrap(),
+        ApplyOutcome::Stale
+    );
+    assert_eq!(peer_db.last_event_seq().unwrap(), seq_before + 1);
+    assert_eq!(
+        peer.apply(&mut peer_db, &genuine).unwrap(),
+        ApplyOutcome::Duplicate
+    );
+    let row = peer_db
+        .task(&local.id)
+        .unwrap()
+        .expect("local task row survives");
+    assert_eq!(row.title, "peer edit");
+}
+
+#[test]
+fn wrong_vault_stale_collection_fails_unlogged_and_genuine_retry_is_stale() {
+    let vault = VaultKey::generate();
+    let mut peer_db = Database::open_in_memory().unwrap();
+    let mut peer = node_with(&mut peer_db, &vault);
+    let mut local = sample_collection(
+        crate::ids::EntityId::new(),
+        "peer edit",
+        SyncStamp::legacy(),
+    );
+    peer.save_collection(&mut peer_db, &mut local).unwrap();
+
+    let genuine = SyncEvent::collection_upsert(
+        &vault,
+        &sample_collection(local.id.clone(), "old copy", old_stamp()),
+    )
+    .unwrap();
+    let tampered = genuine.reseal(&vault, &VaultKey::generate()).unwrap();
+
+    let clock_before = peer.last_hlc();
+    let seq_before = peer_db.last_event_seq().unwrap();
+    let outcome = peer.apply(&mut peer_db, &tampered);
+    assert!(
+        matches!(outcome, Err(EngineError::Sync(_))),
+        "wrong-vault stale collection must fail, not log as stale: {outcome:?}"
+    );
+    assert_eq!(peer_db.last_event_seq().unwrap(), seq_before);
+    assert_eq!(peer.last_hlc(), clock_before, "clock must not advance");
+
+    assert_eq!(
+        peer.apply(&mut peer_db, &genuine).unwrap(),
+        ApplyOutcome::Stale
+    );
+    assert_eq!(peer_db.last_event_seq().unwrap(), seq_before + 1);
+    assert_eq!(
+        peer.apply(&mut peer_db, &genuine).unwrap(),
+        ApplyOutcome::Duplicate
+    );
+}
+
+#[test]
+fn stale_space_event_mismatch_and_wrong_vault_sync_prefs_fail_unlogged() {
+    let vault = VaultKey::generate();
+
+    // SpaceEvent: header targets the newer local row (stale),
+    // payload carries a different id.
+    let mut peer_db = Database::open_in_memory().unwrap();
+    let mut peer = node_with(&mut peer_db, &vault);
+    let mut local = SpaceEvent {
+        id: crate::ids::EntityId::new(),
+        source_id: "local".to_string(),
+        title: "peer edit".to_string(),
+        time_label: String::new(),
+        location: String::new(),
+        stamp: SyncStamp::legacy(),
+    };
+    peer.save_space_event(&mut peer_db, &mut local).unwrap();
+    let mut mismatched = SyncEvent::space_event_upsert(
+        &vault,
+        &SpaceEvent {
+            id: crate::ids::EntityId::new(),
+            ..local.clone()
+        },
+    )
+    .unwrap();
+    mismatched.hlc = old_stamp().hlc;
+    mismatched.entity_id = local.id.to_string();
+    let clock_before = peer.last_hlc();
+    let seq_before = peer_db.last_event_seq().unwrap();
+    assert!(matches!(
+        peer.apply(&mut peer_db, &mismatched),
+        Err(EngineError::Sync(SyncError::Invalid(
+            "header/payload id mismatch"
+        )))
+    ));
+    assert_eq!(peer_db.last_event_seq().unwrap(), seq_before);
+    assert_eq!(peer.last_hlc(), clock_before);
+
+    // SyncPrefs: stale singleton event sealed under a wrong vault.
+    let mut prefs_db = Database::open_in_memory().unwrap();
+    let mut prefs_peer = node_with(&mut prefs_db, &vault);
+    let mut prefs = SyncPrefs::defaults();
+    prefs_peer
+        .save_sync_prefs(&mut prefs_db, &mut prefs)
+        .unwrap();
+    let mut stale_prefs = SyncPrefs::defaults();
+    stale_prefs.stamp = old_stamp();
+    let genuine = SyncEvent::sync_prefs_upsert(&vault, &stale_prefs).unwrap();
+    let tampered = genuine.reseal(&vault, &VaultKey::generate()).unwrap();
+    let clock_before = prefs_peer.last_hlc();
+    let seq_before = prefs_db.last_event_seq().unwrap();
+    assert!(matches!(
+        prefs_peer.apply(&mut prefs_db, &tampered),
+        Err(EngineError::Sync(_))
+    ));
+    assert_eq!(prefs_db.last_event_seq().unwrap(), seq_before);
+    assert_eq!(prefs_peer.last_hlc(), clock_before);
+    assert_eq!(
+        prefs_peer.apply(&mut prefs_db, &genuine).unwrap(),
+        ApplyOutcome::Stale
+    );
+}
+
+fn task_event_at(vault: &VaultKey, wall: u64) -> SyncEvent {
+    let stamp = SyncStamp {
+        hlc: Hlc::new(wall, 0),
+        device: DeviceId::generate(),
+        deleted: false,
+    };
+    SyncEvent::task_upsert(
+        vault,
+        &sample_task(crate::ids::EntityId::new(), "timed", stamp),
+    )
+    .unwrap()
+}
+
+#[test]
+fn far_future_events_are_rejected_without_logging_or_clock_advance() {
+    let vault = VaultKey::generate();
+    for wall in [wall_ms() + 2 * MAX_REMOTE_HLC_DRIFT_MS, u64::MAX] {
+        let mut peer_db = Database::open_in_memory().unwrap();
+        let mut peer = node_with(&mut peer_db, &vault);
+        let outcome = peer.apply(&mut peer_db, &task_event_at(&vault, wall));
+        assert!(
+            matches!(
+                outcome,
+                Err(EngineError::Sync(SyncError::Invalid(
+                    "hlc too far in future"
+                )))
+            ),
+            "wall {wall} must be rejected: {outcome:?}"
+        );
+        assert_eq!(peer_db.last_event_seq().unwrap(), 0);
+        assert_eq!(peer.last_hlc(), Hlc::ZERO);
+        assert!(peer_db.meta(META_LAST_HLC).unwrap().is_none());
+    }
+
+    // The AI-group header stamp is bound by the same rule.
+    let mut peer_db = Database::open_in_memory().unwrap();
+    let mut peer = node_with(&mut peer_db, &vault);
+    let capture = Capture::note("a", "b", old_stamp());
+    let mut event = SyncEvent::capture_upsert(&vault, &capture).unwrap();
+    event.ai_hlc = Some(Hlc::new(wall_ms() + 2 * MAX_REMOTE_HLC_DRIFT_MS, 0));
+    event.ai_device = Some(DeviceId::generate());
+    assert!(matches!(
+        peer.apply(&mut peer_db, &event),
+        Err(EngineError::Sync(SyncError::Invalid(
+            "hlc too far in future"
+        )))
+    ));
+    assert_eq!(peer_db.last_event_seq().unwrap(), 0);
+    assert_eq!(peer.last_hlc(), Hlc::ZERO);
+
+    // Inside the bound a fast peer still applies and is observed.
+    let mut peer_db = Database::open_in_memory().unwrap();
+    let mut peer = node_with(&mut peer_db, &vault);
+    let fast = task_event_at(&vault, wall_ms() + MAX_REMOTE_HLC_DRIFT_MS / 2);
+    assert_eq!(
+        peer.apply(&mut peer_db, &fast).unwrap(),
+        ApplyOutcome::Applied
+    );
+    assert!(peer.last_hlc() > fast.hlc);
+}
+
+#[test]
+fn drift_bound_is_exactly_one_day_at_the_boundary() {
+    let vault = VaultKey::generate();
+    let now = 1_700_000_000_000;
+    let mut event = task_event_at(&vault, now + MAX_REMOTE_HLC_DRIFT_MS);
+    assert!(validate_event_header_at(&event, now).is_ok());
+    event.hlc = Hlc::new(now + MAX_REMOTE_HLC_DRIFT_MS + 1, 0);
+    assert!(matches!(
+        validate_event_header_at(&event, now),
+        Err(SyncError::Invalid("hlc too far in future"))
+    ));
+    event.hlc = Hlc::new(now, 0);
+    event.ai_hlc = Some(Hlc::new(now + MAX_REMOTE_HLC_DRIFT_MS, 0));
+    assert!(validate_event_header_at(&event, now).is_ok());
+    event.ai_hlc = Some(Hlc::new(now + MAX_REMOTE_HLC_DRIFT_MS + 1, 0));
+    assert!(matches!(
+        validate_event_header_at(&event, now),
+        Err(SyncError::Invalid("hlc too far in future"))
+    ));
+}
+
+#[test]
+fn a_far_future_event_does_not_block_its_batch() {
+    let vault = VaultKey::generate();
+    let now = wall_ms();
+    let genuine_task = task_event_at(&vault, now);
+    let poison = task_event_at(&vault, now + 2 * MAX_REMOTE_HLC_DRIFT_MS);
+    let capture_stamp = SyncStamp {
+        hlc: Hlc::new(now, 1),
+        device: DeviceId::generate(),
+        deleted: false,
+    };
+    let genuine_capture =
+        SyncEvent::capture_upsert(&vault, &Capture::note("a", "b", capture_stamp)).unwrap();
+    let batch = EventBatch::new(
+        DeviceId::generate(),
+        vec![genuine_task, poison.clone(), genuine_capture],
+    );
+
+    let mut peer_db = Database::open_in_memory().unwrap();
+    let mut peer = node_with(&mut peer_db, &vault);
+    let outcome = peer.apply_batch(&mut peer_db, &batch).unwrap();
+    assert_eq!(outcome.applied, 2, "batch-mates on both sides apply");
+    assert_eq!(outcome.failed.len(), 1);
+    assert_eq!(outcome.failed[0].event_id, poison.event_id.to_string());
+    assert!(outcome.failed[0].reason.contains("hlc too far in future"));
+    assert_eq!(outcome.total(), 3);
+    assert_eq!(peer_db.last_event_seq().unwrap(), 2, "poison not logged");
+    assert!(
+        peer.last_hlc().wall_ms < now + MAX_REMOTE_HLC_DRIFT_MS,
+        "clock not dragged into the poison future: {:?}",
+        peer.last_hlc()
+    );
+    assert_eq!(peer_db.sync_failures().unwrap().len(), 1);
+
+    // Re-delivery: genuine events dedupe, the poison event is
+    // still not logged (it can apply once clocks agree).
+    let again = peer.apply_batch(&mut peer_db, &batch).unwrap();
+    assert_eq!(again.duplicate, 2);
+    assert_eq!(again.failed.len(), 1);
+    assert_eq!(peer_db.last_event_seq().unwrap(), 2);
+}
