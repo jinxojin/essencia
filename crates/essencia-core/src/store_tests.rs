@@ -61,6 +61,210 @@ fn migrations_apply_to_latest_version_and_are_idempotent() {
     assert!(db.meta("device_id").unwrap().is_none());
 }
 
+/// Unique on-disk path for one test (no `tempfile` dev-dependency:
+/// `std::env::temp_dir` + pid + random id is enough). The caller
+/// removes the parent directory when done.
+fn temp_db_path(test_name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "essencia-store-test-{test_name}-{}-{}",
+        std::process::id(),
+        EntityId::new()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join("vault.db")
+}
+
+fn column_exists(conn: &Connection, table: &str, column: &str) -> bool {
+    conn.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+        params![table, column],
+        |row| row.get::<_, i64>(0),
+    )
+    .unwrap()
+        > 0
+}
+
+#[test]
+fn on_disk_open_close_reopen_is_idempotent_in_wal_with_busy_timeout() {
+    let path = temp_db_path("reopen");
+    let device = DeviceId::generate();
+    let capture = Capture::note("Persisted", "across reopen", stamp(&device));
+    {
+        let mut db = Database::open(&path).unwrap();
+        assert_eq!(db.schema_version().unwrap(), 10);
+        let journal_mode: String = db
+            .conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal_mode, "wal");
+        let busy_timeout: i64 = db
+            .conn
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(busy_timeout, 5000);
+        db.upsert_capture(&capture).unwrap();
+    }
+    // Reopen: no migration re-runs, pragmas are re-applied, data stays.
+    let db = Database::open(&path).unwrap();
+    assert_eq!(db.schema_version().unwrap(), 10);
+    let busy_timeout: i64 = db
+        .conn
+        .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(busy_timeout, 5000);
+    let loaded = db.capture(&capture.id).unwrap().unwrap();
+    assert_eq!(loaded.title, "Persisted");
+    drop(db);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn failed_migration_batch_rolls_back_and_next_open_succeeds() {
+    let path = temp_db_path("migration-rollback");
+    drop(Database::open(&path).unwrap());
+
+    // Simulate a migration that dies mid-batch: the CREATE lands,
+    // then a later statement fails. Both the DDL and the version
+    // stamp must roll back together.
+    let mut conn = Connection::open(&path).unwrap();
+    let result = Database::apply_migration(
+        &mut conn,
+        11,
+        "CREATE TABLE migration_probe (id INTEGER);
+         INSERT INTO table_that_does_not_exist VALUES (1);",
+    );
+    assert!(result.is_err(), "failing batch must surface an error");
+    let user_version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(user_version, 10, "version stamp rolled back");
+    let probe_tables: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'migration_probe'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(probe_tables, 0, "partial DDL rolled back");
+    drop(conn);
+
+    // The vault is not wedged: a normal open still succeeds.
+    let db = Database::open(&path).unwrap();
+    assert_eq!(db.schema_version().unwrap(), 10);
+    drop(db);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn newer_schema_version_is_rejected_without_touching_the_database() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.pragma_update(None, "user_version", 99).unwrap();
+    let result = Database::from_connection(conn);
+    assert!(
+        matches!(
+            result,
+            Err(StoreError::UnsupportedSchemaVersion {
+                found: 99,
+                supported: 10
+            })
+        ),
+        "downgrade must fail with the dedicated error"
+    );
+}
+
+/// Builds a pre-renumbering legacy database: migrations 0001–0004,
+/// then the old sync migration (then numbered 0005, now 0008)
+/// *without* the dual-stamp/audio columns that postdate it, stamped
+/// `user_version = 5`. With `partial`, only `captures.ai_hlc` of the
+/// fix-up set is present — the state the old all-or-nothing fix-up
+/// (keyed on that one column) could never repair.
+fn legacy_v5_connection(partial: bool) -> Connection {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+    for (_, sql) in MIGRATIONS.iter().take(4) {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch(
+        "ALTER TABLE captures ADD COLUMN hlc TEXT;
+         ALTER TABLE captures ADD COLUMN origin_device TEXT;
+         ALTER TABLE captures ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE tasks ADD COLUMN hlc TEXT;
+         ALTER TABLE tasks ADD COLUMN origin_device TEXT;
+         ALTER TABLE tasks ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE events ADD COLUMN hlc TEXT;
+         ALTER TABLE events ADD COLUMN origin_device TEXT;
+         ALTER TABLE events ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE collections ADD COLUMN hlc TEXT;
+         ALTER TABLE collections ADD COLUMN origin_device TEXT;
+         ALTER TABLE collections ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
+         CREATE TABLE sync_events (
+             seq INTEGER PRIMARY KEY AUTOINCREMENT,
+             event_id TEXT NOT NULL UNIQUE,
+             entity_kind TEXT NOT NULL
+                 CHECK (entity_kind IN ('capture', 'task', 'event', 'collection')),
+             entity_id TEXT NOT NULL,
+             op TEXT NOT NULL CHECK (op IN ('upsert', 'delete')),
+             hlc TEXT NOT NULL,
+             device_id TEXT NOT NULL,
+             payload_json TEXT NOT NULL,
+             created_at TEXT NOT NULL DEFAULT (datetime('now'))
+         );
+         CREATE TABLE paired_devices (
+             device_id TEXT PRIMARY KEY,
+             label TEXT NOT NULL DEFAULT '',
+             x25519_public BLOB NOT NULL,
+             node_id TEXT,
+             server_url TEXT,
+             paired_at TEXT NOT NULL DEFAULT (datetime('now')),
+             last_seen_hlc TEXT
+         );
+         CREATE TABLE vault_meta (
+             key TEXT PRIMARY KEY,
+             value TEXT NOT NULL
+         );",
+    )
+    .unwrap();
+    if partial {
+        conn.execute_batch("ALTER TABLE captures ADD COLUMN ai_hlc TEXT")
+            .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO captures (capture_id, source_id, kind, title, summary, body, created_at)
+         VALUES (?1, 'local', 'note', 'Legacy note', '', 'from before', '2026-12-01T10:00:00')",
+        params![EntityId::new().to_string()],
+    )
+    .unwrap();
+    conn.pragma_update(None, "user_version", 5).unwrap();
+    conn
+}
+
+#[test]
+fn legacy_v5_sync_database_gains_every_missing_column() {
+    for partial in [false, true] {
+        let db = Database::from_connection(legacy_v5_connection(partial)).unwrap();
+        assert_eq!(db.schema_version().unwrap(), 10, "partial={partial}");
+        for (table, column) in [
+            ("captures", "ai_hlc"),
+            ("captures", "ai_origin_device"),
+            ("captures", "audio_asset"),
+            ("sync_events", "ai_hlc"),
+            ("sync_events", "ai_device"),
+        ] {
+            assert!(
+                column_exists(&db.conn, table, column),
+                "{table}.{column} missing after fix-up (partial={partial})"
+            );
+        }
+        // The pre-existing row survives and is searchable (0009 ran).
+        assert_eq!(db.list_captures(10).unwrap().len(), 1, "partial={partial}");
+        assert_eq!(
+            db.search("Legacy", 10).unwrap().len(),
+            1,
+            "partial={partial}"
+        );
+    }
+}
+
 #[test]
 fn capture_round_trips_with_tags() {
     let mut db = db();
