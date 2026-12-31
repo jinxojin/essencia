@@ -543,6 +543,20 @@ class ModelsController(
         _state.update { it.copy(pendingGgufPairPrompt = null) }
     }
 
+    /** Clears an inline mismatch error on the open GGUF companion prompt. */
+    fun clearGgufPairPromptError() {
+        _state.update { current ->
+            current.copy(
+                pendingGgufPairPrompt = current.pendingGgufPairPrompt?.copy(errorMessage = null),
+            )
+        }
+    }
+
+    /** Clears a speaker-model error displayed inside the picker sheet. */
+    fun clearDiarizationError() {
+        _state.update { it.copy(diarizationError = null) }
+    }
+
     fun cancelDownloads() {
         cancelFlag.set(true)
     }

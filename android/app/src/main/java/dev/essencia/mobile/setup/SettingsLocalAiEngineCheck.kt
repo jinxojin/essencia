@@ -21,10 +21,9 @@ import dev.essencia.mobile.components.AdwPreferencesGroup
 import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AdwSwitchRow
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaBanner
-import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaDivider
+import dev.essencia.mobile.components.sanitizeTransportError
 import dev.essencia.mobile.home.LiteRtProbeResult
 import dev.essencia.mobile.home.formatLiteRtEngineCheck
 import dev.essencia.mobile.models.EngineConfigStore
@@ -100,15 +99,17 @@ internal fun EngineCheckGroup(
                             onProbeCustomEndpoint { result ->
                                 probeRunning = false
                                 probeResult = result
-                                AppToasts.notify(
-                                    context,
-                                    when (result) {
-                                        is LiteRtProbeResult.Success ->
-                                            "${result.backendLabel} · Connected (${result.elapsedMs} ms)"
-                                        is LiteRtProbeResult.Failure ->
-                                            "Engine check failed: ${result.message}"
-                                    },
-                                )
+                                when (result) {
+                                    is LiteRtProbeResult.Success -> AppToasts.notify(
+                                        context,
+                                        "${result.backendLabel} · Connected (${result.elapsedMs} ms)",
+                                    )
+                                    is LiteRtProbeResult.Failure -> {
+                                        val clean = sanitizeTransportError(result.message)
+                                            .ifBlank { result.message }
+                                        AppToasts.show("Engine check failed: $clean")
+                                    }
+                                }
                             }
                         } else if (liteRtActive) {
                             probeRunning = true
@@ -117,15 +118,17 @@ internal fun EngineCheckGroup(
                             onProbeLiteRtEngine { result ->
                                 probeRunning = false
                                 probeResult = result
-                                AppToasts.notify(
-                                    context,
-                                    when (result) {
-                                        is LiteRtProbeResult.Success ->
-                                            formatLiteRtEngineCheck(result)
-                                        is LiteRtProbeResult.Failure ->
-                                            "Engine check failed: ${result.message}"
-                                    },
-                                )
+                                when (result) {
+                                    is LiteRtProbeResult.Success -> AppToasts.notify(
+                                        context,
+                                        formatLiteRtEngineCheck(result),
+                                    )
+                                    is LiteRtProbeResult.Failure -> {
+                                        val clean = sanitizeTransportError(result.message)
+                                            .ifBlank { result.message }
+                                        AppToasts.show("Engine check failed: $clean")
+                                    }
+                                }
                             }
                         } else {
                             controller.runEngineCheck()
@@ -152,18 +155,15 @@ internal fun EngineCheckGroup(
                 }
             }
             is LiteRtProbeResult.Failure -> {
-                AdwRowContainer {
-                    EssenciaBanner(
-                        message = result.message,
-                        tone = EssenciaBannerTone.Error,
-                    )
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    AdwButton(
-                        label = "Use llama.cpp (Stable)",
-                        modifier = Modifier.fillMaxWidth(),
-                        variant = EssenciaButtonVariant.Secondary,
-                        onClick = onLiteRtFallbackToStable,
-                    )
+                if (liteRtActive) {
+                    AdwRowContainer {
+                        AdwButton(
+                            label = "Use llama.cpp (Stable)",
+                            modifier = Modifier.fillMaxWidth(),
+                            variant = EssenciaButtonVariant.Secondary,
+                            onClick = onLiteRtFallbackToStable,
+                        )
+                    }
                 }
             }
             null -> Unit

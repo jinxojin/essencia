@@ -676,7 +676,12 @@ internal fun VaultKeyRestoreFlow(
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 val bannerError = importError
                 if (bannerError != null) {
-                    EssenciaBanner(message = bannerError, tone = EssenciaBannerTone.Error)
+                    EssenciaBanner(
+                        message = bannerError,
+                        tone = EssenciaBannerTone.Error,
+                        copyText = bannerError,
+                        onDismiss = { importError = null },
+                    )
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 }
                 Row(
@@ -725,7 +730,12 @@ internal fun VaultKeyRestoreFlow(
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 val bannerError = importError
                 if (bannerError != null) {
-                    EssenciaBanner(message = bannerError, tone = EssenciaBannerTone.Error)
+                    EssenciaBanner(
+                        message = bannerError,
+                        tone = EssenciaBannerTone.Error,
+                        copyText = bannerError,
+                        onDismiss = { importError = null },
+                    )
                     Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 }
                 Row(
@@ -901,6 +911,8 @@ internal fun VaultKeyRotateFlow(
                         EssenciaBanner(
                             message = bannerError,
                             tone = EssenciaBannerTone.Error,
+                            copyText = bannerError,
+                            onDismiss = { errorText = null },
                         )
                     }
                     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
@@ -990,6 +1002,11 @@ internal fun VaultKeyRotateFlow(
                     EssenciaBanner(
                         message = errorText ?: "Rotation failed.",
                         tone = EssenciaBannerTone.Error,
+                        copyText = errorText ?: "Rotation failed.",
+                        onDismiss = {
+                            errorText = null
+                            step = VaultRecoveryLogic.RotationStep.Caveat
+                        },
                     )
                     Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                     Row(

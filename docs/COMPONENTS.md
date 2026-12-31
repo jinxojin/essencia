@@ -21,13 +21,14 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 
 ## 2. Surfaces & layout (`components/Surfaces.kt`)
 
-- **`EssenciaCard`** — Flat `surface` fill, `RoundedCornerShape(EssenciaRadius.medium)` (20.dp),
-  `1.dp` `dividerSubtle` hairline, `EssenciaSpacing.md` (`16.dp`) padding
-  by default (optional `padding` parameter; Settings detail cards pass
-  `lg`/24dp for airier section cards, ADR-0028), zero shadow/tonal
-  elevation. Optional `borderColor` overrides the hairline — used to
-  tint a processing card's border Essential Yellow at 55% alpha under
-  the orbiting comet (ADR-0066).
+- **`AdwBoxedList` / `AdwRowContainer` (`components/AdwPrimitives.kt`)** —
+  Flat `surface` fill, `RoundedCornerShape(ADW_CARD_RADIUS)` (`12.dp`),
+  `1.dp` `dividerSubtle` hairline (optional `borderColor` override, used
+  by `DesktopCaptureCard` to tint a processing card Essential Yellow at
+  55% alpha under the orbiting comet, ADR-0066), zero shadow/tonal
+  elevation. Wrap custom inner content in `AdwRowContainer` (or explicit
+  card padding) so row ripples clip cleanly to the `12.dp` corners.
+  `EssenciaCard` is retired and blocked by `ArchitectureRulesTest`.
 - **`EssenciaSectionLabel`** — Uppercase `1–3` plain words (`"SYNC"`,
   `"PAIRING"`, `"STORAGE"`), `MonoFont`, `11.sp`, `textMuted`, wide tracking.
 - **`EssenciaDivider`** — `1.dp` `HorizontalDivider` using `dividerSubtle`.
@@ -42,8 +43,11 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   `scripts/gen_mascots.py`, 18 drawables = 6 poses × 3 frames; 900 ms loop
   gated on `Lifecycle.State.STARTED`). Never use left-aligned ad-hoc
   placeholder text.
-- **`EssenciaModalSheet`** — `surfaceRaised` background, top `20.dp` corners,
-  `1.dp` top hairline, zero blur/drop shadow, respects IME insets.
+- **`EssenciaModalSheet`** — `surfaceRaised` background, top `16.dp`
+  corners, `0.72` black scrim, flush below status bar, token drag handle,
+  zero blur/drop shadow, respects IME insets, standard `lg` horizontal /
+  `md` vertical inner padding (callers do not add duplicate outer sheet
+  padding).
 - **`EssenciaBottomBar(destination, onSelect, modifier, searchActive, searchQuery, onSearchQueryChange, onCloseSearch, onActivateSearch, searchFocusRequester, searchFieldCanFocus)`** — Floating bottom
   navigation for the four `EssenciaDestination` tabs (For You / Library /
   Search / Settings; ADR-0013, layout per ADR-0014): a stadium-shaped
@@ -143,8 +147,10 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 
 ## 3. Controls (`components/Controls.kt`)
 
-- **`EssenciaButton(label, variant, onClick, enabled, icon?)`** — `CircleShape`,
-  minimum `48.dp` touch target, `EssenciaSpacing.lg` horizontal padding:
+- **`AdwButton(label, variant, onClick, enabled, icon?)`** — `10.dp`
+  rounded rect (`ADW_CONTROL_RADIUS`), minimum `48.dp` touch target
+  (`EssenciaButton` is retired outside the pill composer overlay and
+  enforced by `ArchitectureRulesTest`):
   - `Execute` — Essential Yellow fill + `#111111` ink (**max 1 per screen/sheet**).
     One slot may change job, never double up: the Capture Inspector's single
     Execute is `Process` at rest, `Processing…` while busy, and
@@ -251,23 +257,18 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
 ## 4. Feedback & sync (`components/Feedback.kt`)
 
 - **`EssenciaBanner(message, tone = Neutral, copyText?, onDismiss?, action?)`** —
-  Honest status/error banner (`Neutral`, `Warning`, `Error`). Since
-  2026-12-15 all feedback floats via `AppToasts` below; this inline
-  banner survives only for the startup/loading placeholder (a
-  blocking full-screen state, not a toast). Body wrapped
-  in `SelectionContainer` with an optional one-tap Copy button so users can
-  always copy errors or pairing fingerprints. When `onDismiss` is set, a
-  muted close × (48dp hit area, "Close" semantics) renders at the
-  message row's right end — wired only on the scaffold banner, whose
-  notices are never auto-cleared (ADR-0068); in-screen banners omit it
-  and leave with their screen. `action` (2026-12-22) renders a
-  caller-supplied control row between the message and Copy — the
-  floating engine-fallback banner keeps side-by-side text actions
-  inside the same banner ("Use llama.cpp (Stable)" Primary at
-  weight 1.5 + "Close" Ghost at 1.0, the documented unequal-pair
-  exception) and omits the × in favour of the text Close.
-  Processing completion never uses this
-  banner (silent, ADR-0067).
+  Honest status/error banner (`Neutral`, `Warning`, `Error`). Body is
+  wrapped in `SelectionContainer`; the **Copy** button is opt-in and
+  renders only when `copyText != null`. All non-modal screen errors float
+  via `AppToasts` below (no inline stuck banners). `EssenciaBanner` is
+  restricted by `ArchitectureRulesTest` to the startup/identity
+  placeholder (`ScaffoldScreen.kt`), the floating engine-fallback overlay
+  (`ScaffoldBanners.kt`), and modal-trapped errors where scaffold
+  `AppToasts` sit behind the modal scrim (`MeetingRecorderSheet.kt`,
+  `LocalAiPickerSheets.kt`, `SettingsLocalAiPage.kt`,
+  `CaptureInspector.kt`, `VaultKeyBackup.kt`, `CustomEndpointForm.kt` —
+  each modal banner must pass `onDismiss`).
+  Processing completion never uses this banner (silent, ADR-0067).
 - **`AppToasts` / `AppToastHost()`** — Global floating toast
   (2026-12-15): one card just above the dock in the scaffold —
   message (selectable) over equal full-width **Copy**/**Close**
@@ -515,12 +516,15 @@ Tape Mode slice 3 rebrands the user-facing copy to **Tape**; the
   (`StreamingWavWriter.startSeeded`); `EXTRA_HAPTIC` confirms marker
   taps with one guarded click. `EXTRA_MEETING_AUTOSTART` is consumed
   once in `EssenciaActivity` so a relaunch never double-starts.
-- **Library Tape filter (ADR-0111 Slice 5, slice 3 rebrand).** The
-  `Tape` pill is inline in the top filter row (after the kind pills,
-  before Collections/Trash; mutually exclusive with All/kind/
-  Collections/Trash) and matches `note.tags` containing the canonical
-  `tape` or the legacy `meeting` tag, case-insensitively
-  (`isMeetingNote`). The badge count is the workspace-wide
+- **Library filter parity (no `"All"` pill).** The Library top pill row
+  lists kind pills (`Image`, `Note`, `Voice`, `Web`), `Tape`,
+  `Collections`, and `Trash` (Desktop: kind pills, `Tape`, and
+  `Record tape`). Unfiltered is the default when no pill is active, and
+  tapping an active kind pill toggles it off. The empty state offers a
+  **Show all** CTA that clears the active kind filter. The `Tape` pill
+  matches `note.tags` containing the canonical `tape` or the legacy
+  `meeting` tag, case-insensitively (`isMeetingNote`). The badge count is
+  the workspace-wide
   `processor.meetingNoteCount` (core `meeting_capture_count` over both
   spellings through `count_captures_with_tags`, no migration), and
   `meetingsComplete` stops pagination once the loaded

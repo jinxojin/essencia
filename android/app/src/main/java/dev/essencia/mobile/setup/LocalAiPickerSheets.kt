@@ -807,6 +807,8 @@ internal fun SpeakerModelPickerSheet(
                 EssenciaBanner(
                     message = error,
                     tone = EssenciaBannerTone.Error,
+                    copyText = error,
+                    onDismiss = controller::clearDiarizationError,
                 )
             }
         }

@@ -762,6 +762,7 @@ private fun CustomEndpointCard(
                     hasSavedApiKey = hasSavedApiKey,
                     onClearSavedApiKey = onClearSavedApiKey,
                     enabled = enabled,
+                    surfaceErrorsInToast = true,
                 )
             }
         }

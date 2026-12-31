@@ -196,6 +196,7 @@ if [ -n "${SCR_W:-}" ] && [ -n "${SCR_H:-}" ] && [ "$SCR_W" -gt 0 ] && [ "$SCR_H
     done
 fi
 
+mkdir -p "$PERF_DIR"
 PERF_OUT="$(mktemp "${PERF_DIR%/}/smoke-gfxinfo-XXXXXX.txt")"
 if scripts/device-perf.sh dump >"$PERF_OUT" 2>&1; then
     TOTAL="$(grep -oE "Total frames rendered:[[:space:]]*[0-9]+" "$PERF_OUT" \

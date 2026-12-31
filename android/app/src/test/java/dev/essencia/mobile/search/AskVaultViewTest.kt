@@ -1,5 +1,6 @@
 package dev.essencia.mobile.search
 
+import dev.essencia.mobile.components.sanitizeTransportError
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,6 +84,63 @@ class AskVaultViewTest {
             turns = listOf(AskTurn("Old", "Old answer")),
         )
         assertNull(askVaultLatestSettledAnswer(failedBlank, showLiveCard = true))
+    }
+
+    @Test
+    fun sourcesHiddenWhenTurnFailedWithoutAnswer() {
+        val fakeCapture = uniffi.essencia_core.CaptureFfi(
+            id = "cap-1",
+            sourceId = "mobile",
+            kind = "note",
+            title = "Note",
+            summary = "",
+            body = "",
+            createdAt = null,
+            audioPath = null,
+            audioAsset = null,
+            audioDuration = null,
+            transcript = null,
+            imageCaption = null,
+            imageAsset = null,
+            aiStatus = "idle",
+            aiDiscardedImage = false,
+            tags = emptyList(),
+            aiHlc = "",
+            aiOriginDevice = "",
+            links = emptyList(),
+            collectionIds = emptyList(),
+            trashedAt = null,
+            hlc = "",
+            originDevice = "dev",
+            deleted = false,
+        )
+        assertFalse(
+            askShouldShowSources(
+                AskVaultUiState(
+                    phase = AskVaultPhase.Failed,
+                    answer = "",
+                    captureSources = listOf(fakeCapture),
+                    error = "boom",
+                ),
+            ),
+        )
+        assertTrue(
+            askShouldShowSources(
+                AskVaultUiState(
+                    phase = AskVaultPhase.Answered,
+                    answer = "Reply",
+                    captureSources = listOf(fakeCapture),
+                ),
+            ),
+        )
+        assertEquals(
+            "connection refused",
+            sanitizeTransportError("text=\"connection refused\""),
+        )
+        assertEquals(
+            "timeout",
+            sanitizeTransportError("text=timeout"),
+        )
     }
 
     @Test

@@ -58,9 +58,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.components.AdwBoxedList
+import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AdwPreferencesGroup
 import dev.essencia.mobile.components.AdwRowContainer
-import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaCollapsingSection
 import dev.essencia.mobile.components.EssenciaHaptic
@@ -368,7 +368,7 @@ fun ForYouScreen(
                 )
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            EssenciaButton(
+            AdwButton(
                 label = if (taskHasAnyDue(target)) "Change due date" else "Set due date",
                 modifier = Modifier.fillMaxWidth(),
                 variant = EssenciaButtonVariant.Secondary,
@@ -378,7 +378,7 @@ fun ForYouScreen(
                 },
             )
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaButton(
+            AdwButton(
                 label = "Delete task",
                 modifier = Modifier.fillMaxWidth(),
                 // Sheet opener, not the permanent delete: Signal Red is
@@ -431,13 +431,13 @@ fun ForYouScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Ghost,
                     onClick = { pendingDeleteTask = null },
                 )
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Delete",
                     variant = EssenciaButtonVariant.Destructive,

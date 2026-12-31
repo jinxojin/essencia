@@ -43,6 +43,7 @@ import dev.essencia.mobile.components.EssenciaTextField
 import dev.essencia.mobile.components.SecureScreenEffect
 import dev.essencia.mobile.localapi.LocalApiBindMode
 import dev.essencia.mobile.localapi.LocalApiEndpointSection
+import dev.essencia.mobile.localapi.LocalApiErrorToastEffect
 import dev.essencia.mobile.localapi.LocalApiLanMutableWarningEffect
 import dev.essencia.mobile.localapi.LocalApiLiveStatusLine
 import dev.essencia.mobile.localapi.LocalApiRules
@@ -198,7 +199,8 @@ internal fun SettingsLocalApiPage() {
                 updateSettings { it.copy(bindMode = mode) }
             },
         )
-        if (status.error != null || status.starting) {
+        LocalApiErrorToastEffect(status)
+        if (status.starting) {
             EssenciaDivider()
             AdwRowContainer {
                 LocalApiLiveStatusLine(status)

@@ -152,6 +152,12 @@ class TapeAskController(
         }
     }
 
+    fun clearError() {
+        synchronized(answerLock) {
+            _state.value = _state.value.copy(error = null)
+        }
+    }
+
     fun reset() {
         synchronized(answerLock) {
             sessionEpoch += 1

@@ -23,6 +23,7 @@ import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.localapi.LocalApiBindMode
 import dev.essencia.mobile.localapi.LocalApiEndpointSection
+import dev.essencia.mobile.localapi.LocalApiErrorToastEffect
 import dev.essencia.mobile.localapi.LocalApiLanMutableWarningEffect
 import dev.essencia.mobile.localapi.LocalApiLiveStatusLine
 import dev.essencia.mobile.localapi.LocalApiRules
@@ -283,10 +284,10 @@ internal fun OnboardingMcpStep(
                     setBindMode(if (idx == 1) LocalApiBindMode.LAN else LocalApiBindMode.LOOPBACK)
                 },
             )
+            LocalApiErrorToastEffect(status)
             // The Stopped line was removed 2026-12-23 (maintainer
-            // request); errors and Starting… stay, and the divider only
-            // renders when one of them has something to say.
-            if (status.error != null || status.starting) {
+            // request); Starting… stays, and errors float via AppToasts.
+            if (status.starting) {
                 EssenciaDivider()
                 AdwRowContainer {
                     LocalApiLiveStatusLine(status)

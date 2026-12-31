@@ -30,7 +30,6 @@ import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AdwHeaderBar
 import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaButton
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaEmptyState
@@ -309,13 +308,13 @@ fun TrashScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Cancel",
                     variant = EssenciaButtonVariant.Ghost,
                     onClick = { pendingEmptyTrash = false },
                 )
-                EssenciaButton(
+                AdwButton(
                     modifier = Modifier.weight(1f),
                     label = "Empty trash",
                     variant = EssenciaButtonVariant.Destructive,

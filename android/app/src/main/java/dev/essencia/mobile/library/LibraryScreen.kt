@@ -83,6 +83,12 @@ import java.io.File
  * over a true two-column staggered masonry of desktop capture cards.
  * Tap a card to open the inspector sheet.
  */
+internal fun toggleLibraryKindFilter(
+    currentFilter: String?,
+    tappedKind: String,
+    otherFilterActive: Boolean,
+): String? = if (!otherFilterActive && currentFilter == tappedKind) null else tappedKind
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
@@ -202,7 +208,7 @@ fun LibraryScreen(
         }
     }
     val sortedKindCounts = remember(counts) { counts.entries.sortedBy { it.key } }
-    val totalKindCount = remember(counts) { counts.values.sum() }
+    // Counts come straight from the workspace query; no "All" pill exists.
     // Browse completeness (2026-12-21 parity review): once the
     // picked collection's workspace-wide member count is known and
     // matched, stop paging — older members no longer hide behind
@@ -329,27 +335,18 @@ fun LibraryScreen(
                     .padding(horizontal = EssenciaSpacing.md),
                 horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
             ) {
-                EssenciaPill(
-                    label = "All",
-                    count = totalKindCount,
-                    selected = filter == null && !showTrash && !showCollections &&
-                        !showMeetings,
-                    onClick = {
-                        filter = null
-                        showTrash = false
-                        showCollections = false
-                        showMeetings = false
-                        collectionId = null
-                    },
-                    compact = true,
-                )
                 sortedKindCounts.forEach { (kind, count) ->
                     EssenciaPill(
                         label = captureKindTitle(kind),
                         count = count,
-                        selected = !showTrash && !showCollections && filter == kind,
+                        selected = !showTrash && !showCollections && !showMeetings &&
+                            filter == kind,
                         onClick = {
-                            filter = kind
+                            filter = toggleLibraryKindFilter(
+                                currentFilter = filter,
+                                tappedKind = kind,
+                                otherFilterActive = showTrash || showCollections || showMeetings,
+                            )
                             showTrash = false
                             showCollections = false
                             showMeetings = false
@@ -651,6 +648,15 @@ fun LibraryScreen(
                 },
                 mascot = if (showTrash) PicaMascotPose.Trash else PicaMascotPose.Library,
             )
+            if (!showTrash && !showMeetings && collectionId == null && filter != null) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+                AdwButton(
+                    label = "Show all",
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = { filter = null },
+                )
+            }
             if (!showTrash && !browseComplete &&
                 processor.hasMoreNotes && notes.isNotEmpty()
             ) {

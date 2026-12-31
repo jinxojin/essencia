@@ -18,9 +18,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.dp
-import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
+// ADW_CARD_RADIUS lives in the same package (components/AdwPrimitives.kt).
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
@@ -147,8 +147,8 @@ private fun DrawScope.drawProcessingOrbit(linearPhase: Float, yellow: Color) {
     val w = size.width - inset * 2f
     val h = size.height - inset * 2f
     if (w <= 0f || h <= 0f) return
-    // Traces the card outline, so it follows the surface radius.
-    val radius = (EssenciaRadius.medium.toPx() - inset).coerceAtLeast(0f)
+    // Traces the card outline, so it follows the AdwBoxedList surface radius.
+    val radius = (ADW_CARD_RADIUS.toPx() - inset).coerceAtLeast(0f)
     fun point(fraction: Float): Offset {
         val p = roundedRectPerimeterPoint(w, h, radius, fraction)
         return Offset(p.x + inset, p.y + inset)

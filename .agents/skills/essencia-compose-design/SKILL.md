@@ -64,24 +64,23 @@ of truth** for every color hex, spacing step, radius, and type size.
      `lg=24.dp`, `xl=32.dp`, `xxl=48.dp`, `xxxl=64.dp`). Never use
      odd literals (`2.dp`, `6.dp`, `10.dp`, `14.dp`) for layout spacing
      (`1.dp` hairlines and `2.dp` focus rings/dots are strokes, not spacing).
-   - Card / panel / sheet corner radius: `EssenciaRadius.medium = 20.dp`
-     (canonical, overwritten from 8.dp 2026-12-14, ADR-0095;
-     `small = 6.dp` for inputs, `pill = CircleShape`).
+   - Card / panel / sheet corner radius: `ADW_CARD_RADIUS = 12.dp`
+     (`AdwBoxedList` / boxed cards), `EssenciaModalSheet` top corners
+     `16.dp` (`0.72` scrim), `AdwButton` `10.dp`, inputs `6.dp`, and
+     pills/floating dock `CircleShape`.
    - Every interactive control MUST have a minimum `48.dp × 48.dp` touch target
      and a `contentDescription` for TalkBack.
-   - **Button-pair gap (root rule):** adjacent `EssenciaButton`s are
+   - **Button-pair gap (root rule):** adjacent `AdwButton`s are
      never butt-joined. Side-by-side rows use
-     `Arrangement.spacedBy(md)` (with `Alignment.End` for end-aligned
-     action rows; `Modifier.weight(1f)` per button for equal-width
-     rows — inspector Share/Edit/Trash are three regular `Secondary`
-     buttons this way, NOT a bespoke segmented component: first cut
-     2026-12-14 was rejected by the maintainer). Vertically stacked
-     full-width buttons use a `Spacer` of `lg` (Settings → About
-     updater stack; `md` read as glued, maintainer feedback
-     2026-12-14). Multi-child content inside `AnimatedVisibility`
-     MUST be wrapped in a single `Column` — bare children overlap
-     and `Spacer`s between them silently measure nothing (the actual
-     cause of the glued updater buttons, 2026-12-14).
+     `Arrangement.spacedBy(md)` with `Modifier.weight(1f)` per button
+     for equal-width modal/action pairs — hug-width `Alignment.End`
+     modal button rows are banned and enforced by `ArchitectureRulesTest`.
+     Vertically stacked full-width buttons use a `Spacer` of `lg`
+     (Settings → About updater stack; `md` read as glued, maintainer
+     feedback 2026-12-14). Multi-child content inside
+     `AnimatedVisibility` MUST be wrapped in a single `Column` — bare
+     children overlap and `Spacer`s between them silently measure
+     nothing.
    - **Swipe-to-act rows (root rule):** swipe gestures on list rows
      (Library collections: right = Rename, left = Delete) use
      `SwipeToDismissBox` with our own reveal chrome and
@@ -101,10 +100,17 @@ of truth** for every color hex, spacing step, radius, and type size.
      in `components/` outside the token definitions.
 
 6. **Reusable primitives only — zero ad-hoc screen styling.**
-   - Build screens from `components/` primitives (`EssenciaCard`,
-     `EssenciaButton`, `EssenciaPill`, `EssenciaBanner`, `EssenciaEmptyState`,
+   - Build screens from canonical `Adw*` and `components/` primitives
+     (`AdwBoxedList`, `AdwRowContainer`, `AdwPreferencesGroup`,
+     `AdwButton`, `EssenciaPill`, `AppToasts`, `EssenciaEmptyState`,
      `EssenciaSwitch`, `EssenciaTextField`, `EssenciaSectionLabel`,
      `EssenciaModalSheet`) documented in `docs/COMPONENTS.md`.
+   - `EssenciaCard` is retired (enforced by `ArchitectureRulesTest`).
+     `EssenciaButton` is retired outside the pill composer overlay.
+     Non-modal screen errors float via `AppToasts.show(...)`; inline
+     `EssenciaBanner` is allowlisted only for the startup placeholder,
+     the floating engine-fallback overlay, and modal-trapped errors
+     that pass `onDismiss`.
    - If a screen needs a new pattern, add it to `components/` and document it
      in `docs/COMPONENTS.md` first, then reuse it.
 

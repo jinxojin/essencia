@@ -1,6 +1,8 @@
 package dev.essencia.mobile.library
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.essencia_core.CaptureFfi
@@ -69,5 +71,40 @@ class MeetingFilterTest {
         assertTrue(meetingsComplete(expectedCount = 0, loadedMatches = 0))
         // Members may still hide on older pages: keep loading.
         assertFalse(meetingsComplete(expectedCount = 3, loadedMatches = 2))
+    }
+
+    @Test
+    fun kindFilterTogglesOffOnReselectAndSwitchesCleanly() {
+        assertEquals(
+            "note",
+            toggleLibraryKindFilter(
+                currentFilter = null,
+                tappedKind = "note",
+                otherFilterActive = false,
+            ),
+        )
+        assertNull(
+            toggleLibraryKindFilter(
+                currentFilter = "note",
+                tappedKind = "note",
+                otherFilterActive = false,
+            ),
+        )
+        assertEquals(
+            "voice",
+            toggleLibraryKindFilter(
+                currentFilter = "note",
+                tappedKind = "voice",
+                otherFilterActive = false,
+            ),
+        )
+        assertEquals(
+            "note",
+            toggleLibraryKindFilter(
+                currentFilter = "note",
+                tappedKind = "note",
+                otherFilterActive = true,
+            ),
+        )
     }
 }

@@ -34,7 +34,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.essencia.mobile.components.EssenciaCard
+import dev.essencia.mobile.components.AdwBoxedList
 import dev.essencia.mobile.components.processingOrbitBorder
 import dev.essencia.mobile.theme.EssenciaRadius
 import dev.essencia.mobile.theme.EssenciaSpacing
@@ -184,7 +184,7 @@ fun DesktopCaptureCard(
     val preview = remember(note.title, note.summary, note.body, note.transcript) {
         capturePreview(note)
     }
-    EssenciaCard(
+    AdwBoxedList(
         modifier = modifier
             .processingOrbitBorder(processing, processingPhase)
             .clickable(onClick = onClick),
@@ -194,6 +194,11 @@ fun DesktopCaptureCard(
             null
         },
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(EssenciaSpacing.md),
+        ) {
         // The 140.dp frame is reserved from the first frame whenever the
         // capture has an image asset, bitmap loaded or not. Rendering it
         // only once the async decode landed made cards grow ~148.dp
@@ -253,6 +258,7 @@ fun DesktopCaptureCard(
                 maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
         }
     }
 }

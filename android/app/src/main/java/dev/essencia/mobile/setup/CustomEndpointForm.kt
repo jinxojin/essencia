@@ -19,11 +19,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AdwSwitchRow
+import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaTextField
+import dev.essencia.mobile.components.sanitizeTransportError
 import dev.essencia.mobile.home.CustomEndpointDriver
 import dev.essencia.mobile.home.LiteRtProbeResult
 import dev.essencia.mobile.models.CustomEndpointConfig
@@ -31,7 +33,6 @@ import dev.essencia.mobile.models.CustomEndpointStore
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
 import dev.essencia.mobile.theme.EssenciaTypeSizes
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,6 +51,7 @@ internal fun CustomEndpointFormFields(
     hasSavedApiKey: Boolean,
     onClearSavedApiKey: (() -> Unit)? = null,
     enabled: Boolean = true,
+    surfaceErrorsInToast: Boolean = false,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current.applicationContext
@@ -58,25 +60,6 @@ internal fun CustomEndpointFormFields(
     var testResult by remember { mutableStateOf<LiteRtProbeResult?>(null) }
 
     val urlError = if (config.baseUrl.isNotBlank()) config.validateUrl() else null
-    // Privacy notice (private LAN/Tailscale HTTP slice, 2026-12-27): none
-    // for loopback, one for private LAN/Tailscale hosts (plus an
-    // unencrypted-traffic note for http), and the existing notice for
-    // public remote hosts.
-    val privacyNotice = when {
-        config.baseUrl.isBlank() || urlError != null -> null
-        config.isLocalhost() -> null
-        config.isPrivateNetworkHost() -> {
-            val cleartext = config.baseUrl.trim()
-                .lowercase(Locale.ROOT)
-                .startsWith("http://")
-            if (cleartext) {
-                "Captures and screenshots are sent to this private endpoint over unencrypted http."
-            } else {
-                "Captures and screenshots are sent to this private endpoint."
-            }
-        }
-        else -> "Captures and screenshots will be sent to this endpoint."
-    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -159,22 +142,15 @@ internal fun CustomEndpointFormFields(
         }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         AdwSwitchRow(
-            title = "Vision (send screenshots)",
-            subtitle = "Turn off for text-only models.",
+            title = "Vision",
+            subtitle = "Send screenshots",
             checked = config.supportsVision,
             enabled = enabled && !testRunning,
             onCheckedChange = { onConfigChange(config.copy(supportsVision = it)) },
         )
-        if (privacyNotice != null) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            EssenciaBanner(
-                message = privacyNotice,
-                tone = EssenciaBannerTone.Neutral,
-            )
-        }
         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
         AdwButton(
-            label = if (testRunning) "Testing…" else "Test connection",
+            label = "Test connection",
             modifier = Modifier.fillMaxWidth(),
             variant = EssenciaButtonVariant.Secondary,
             enabled = enabled && config.isConfigured && !testRunning,
@@ -189,7 +165,13 @@ internal fun CustomEndpointFormFields(
                         CustomEndpointDriver(config, effectiveKey).probe()
                     }
                     testRunning = false
-                    testResult = result
+                    if (surfaceErrorsInToast && result is LiteRtProbeResult.Failure) {
+                        val clean = sanitizeTransportError(result.message).ifBlank { result.message }
+                        AppToasts.show("Connection test failed: $clean")
+                        testResult = null
+                    } else {
+                        testResult = result
+                    }
                 }
             },
         )
@@ -201,11 +183,15 @@ internal fun CustomEndpointFormFields(
                 )
             }
             is LiteRtProbeResult.Failure -> {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                EssenciaBanner(
-                    message = result.message,
-                    tone = EssenciaBannerTone.Error,
-                )
+                if (!surfaceErrorsInToast) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    EssenciaBanner(
+                        message = result.message,
+                        tone = EssenciaBannerTone.Error,
+                        copyText = result.message,
+                        onDismiss = { testResult = null },
+                    )
+                }
             }
             null -> Unit
         }

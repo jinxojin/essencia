@@ -904,6 +904,7 @@ internal fun EssenciaScaffoldScreen(
                         } else {
                             EssenciaBannerTone.Neutral
                         },
+                        copyText = startupError,
                     )
                 }
             }
@@ -1221,9 +1222,21 @@ internal fun EssenciaScaffoldScreen(
             inspectorState.loadInspectorContext(inspectorId, handle)
         }
         val inspectorNote = inspectorState.fetchedNote?.takeIf { it.id == inspectorId }
+        val speakerModelsKey by remember(modelsController) {
+            modelsController.state
+                .map {
+                    Triple(
+                        it.diarizationInstalled,
+                        it.customSpeakerEmbedding?.storedFileName,
+                        it.customSpeakerEmbeddingPresent,
+                    )
+                }
+                .distinctUntilChanged()
+        }.collectAsState(initial = null)
         if (inspectorNote != null) {
             CaptureInspectorSheet(
                 note = inspectorNote,
+                speakerModelsKey = speakerModelsKey,
                 processing = processor.processingNoteId == inspectorNote.id,
                 // Queue membership (2026-12-27): a capture waiting in the
                 // auto-process queue is a Stop target too, before any

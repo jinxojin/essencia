@@ -1,5 +1,6 @@
 package dev.essencia.mobile.sync
 
+import dev.essencia.mobile.components.sanitizeTransportError
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -91,13 +92,5 @@ object SyncStateHolder {
  *  would otherwise clip the honest reason mid-key) and collapse excess
  *  whitespace. A wrapper-only summary sanitizes to blank — callers
  *  substitute their own fallback phrase. Pure — unit-tested. */
-internal fun sanitizeSyncSummary(summary: String): String {
-    val wrapper = Regex("^text\\s*=\\s*\"?(.*?)\"?$", RegexOption.DOT_MATCHES_ALL)
-    var out = summary.trim()
-    while (true) {
-        val inner = wrapper.matchEntire(out)?.groupValues?.get(1)?.trim() ?: break
-        if (inner == out) break
-        out = inner
-    }
-    return out.replace(Regex("\\s+"), " ").trim()
-}
+internal fun sanitizeSyncSummary(summary: String): String =
+    sanitizeTransportError(summary)

@@ -58,21 +58,29 @@ enum class EssenciaBannerTone {
     Error,
 }
 
+/** Strip raw transport/UniFFI `text=` / `text="…"` wrappers and collapse
+ *  whitespace so toast/banner copy never clips mid-key. Pure — unit-tested. */
+internal fun sanitizeTransportError(raw: String): String {
+    val wrapper = Regex("^text\\s*=\\s*\"?(.*?)\"?$", RegexOption.DOT_MATCHES_ALL)
+    var out = raw.trim()
+    while (true) {
+        val inner = wrapper.matchEntire(out)?.groupValues?.get(1)?.trim() ?: break
+        if (inner == out) break
+        out = inner
+    }
+    return out.replace(Regex("\\s+"), " ").trim()
+}
+
 /**
  * Honest status/error banner (docs/COMPONENTS.md §4): body is
- * selectable and a one-tap Copy button puts [copyText] (defaulting
- * to [message]) on the clipboard — errors must always be copyable.
- * When [onDismiss] is non-null, a close (X) affordance renders at
- * the message row's right end (48dp target, "Dismiss" label); the
- * caller owns clearing the underlying state. The scaffold banner
- * passes it because its notices are never auto-cleared (ADR-0068);
- * in-screen banners omit it and leave with their screen. [action]
- * (2026-12-22) renders a caller-supplied control row between the
- * message and Copy — the floating engine-fallback banner keeps its
- * side-by-side text actions inside the same banner: "Use llama.cpp
- * (Stable)" Primary at weight 1.5 and "Close" Ghost at 1.0 (the
- * documented unequal-pair exception); that banner omits the × in
- * favour of the text Close.
+ * selectable; the one-tap Copy button is opt-in and renders only when
+ * [copyText] is non-null. When [onDismiss] is non-null, a close (X)
+ * affordance renders at the message row's right end (48dp target,
+ * "Close" label); modal-trapped error banners always pass [onDismiss]
+ * because scaffold [AppToasts] sit behind the modal scrim. [action]
+ * renders a caller-supplied control row between the message and Copy
+ * (for example, the floating engine-fallback banner's side-by-side
+ * text actions).
  */
 @Composable
 fun EssenciaBanner(
@@ -131,14 +139,17 @@ fun EssenciaBanner(
             Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
             action()
         }
-        AdwButton(
-            label = "Copy",
-            modifier = Modifier.fillMaxWidth(),
-            onClick = {
-                clipboard.setText(AnnotatedString(copyText ?: message))
-            },
-            variant = EssenciaButtonVariant.Ghost,
-        )
+        if (copyText != null) {
+            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+            AdwButton(
+                label = "Copy",
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    clipboard.setText(AnnotatedString(copyText))
+                },
+                variant = EssenciaButtonVariant.Ghost,
+            )
+        }
     }
 }
 

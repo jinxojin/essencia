@@ -90,11 +90,15 @@ import dev.essencia.mobile.components.EssenciaPill
 import dev.essencia.mobile.components.EssenciaSegmentedCapsule
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaTextField
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.essencia.mobile.components.NEW_CHAT_CONTENT_DESCRIPTION
 import dev.essencia.mobile.components.NEW_CHAT_LABEL
 import dev.essencia.mobile.components.horizontalBleed
 import dev.essencia.mobile.components.horizontalScrollEdgeFade
 import dev.essencia.mobile.components.PicaMascotPose
+import dev.essencia.mobile.components.sanitizeTransportError
 import dev.essencia.mobile.capture.MeetingMarker
 import dev.essencia.mobile.capture.TapeSpeakerDiarizer
 import dev.essencia.mobile.capture.bodyWithoutMarkerLines
@@ -536,13 +540,27 @@ fun CaptureInspectorSheet(
     // opens Settings > Local Models.
     onOpenInAskVault: ((TapeAskHandoff) -> Unit)? = null,
     onOpenLocalModels: (() -> Unit)? = null,
+    // Speaker-model availability key from ScaffoldScreen so "Save voice"
+    // refreshes immediately when models are installed or removed.
+    speakerModelsKey: Any? = null,
 ) {
     val colors = EssenciaTheme.colors
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var speakerResumeTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                speakerResumeTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     // Pass 1.7: resolve the active speaker embedding model (custom ONNX
     // or built-in fallback) through the shared helper, never a hardcoded
     // catalog filename.
-    val speakerEmbeddingModelFile = remember(context, note.id) {
+    val speakerEmbeddingModelFile = remember(context, note.id, speakerModelsKey, speakerResumeTick) {
         resolveSpeakerModelPaths(context)?.embeddingPath?.let(::File)
     }
     val bitmap = rememberCaptureBitmap(imageFile)
@@ -1202,10 +1220,12 @@ fun CaptureInspectorSheet(
                                         Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                                     }
                                     askState.error?.let { err ->
+                                        val cleanErr = sanitizeTransportError(err).ifBlank { err }
                                         EssenciaBanner(
-                                            message = err,
+                                            message = cleanErr,
                                             tone = EssenciaBannerTone.Error,
-                                            copyText = err,
+                                            copyText = cleanErr,
+                                            onDismiss = { tapeAskController?.clearError() },
                                         )
                                         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                                     }

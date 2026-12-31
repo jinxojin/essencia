@@ -51,8 +51,9 @@ These are already coded in both repos; never re-litigate them per screen:
   decorative headers and empty-state glyphs — never body copy, controls, or
   data rows. On mobile it may appear in `EssenciaEmptyState` or a screen
   header accent only.
-- **Shape language.** Cards/panels/sheets `20.dp` (`medium`, canonical since ADR-0095), inputs `6.dp`,
-  buttons/chips/pills `CircleShape`. One radius family per screen.
+- **Shape language.** Boxed cards/lists `12.dp` (`ADW_CARD_RADIUS`), modal
+  sheet top corners `16.dp`, buttons `10.dp` (`AdwButton`), inputs `6.dp`,
+  pills and floating dock `CircleShape`. One radius family per screen.
 - **Motion.** Mobile: crisp 120–180ms ease-out, no overshoot; instant snap
   under reduced-motion. (Desktop's underdamped spring presets are desktop's
   adaptation — do not import bounciness into the phone; the *shared* rule is
@@ -97,7 +98,9 @@ These are already coded in both repos; never re-litigate them per screen:
    Long operations (model download, Process, engine check, sync) must show
    honest in-flight feedback: real percentage/bytes where known, never fake
    progress; the triggering button must show busy/disabled to prevent
-   double-submit. Errors are copyable banners (existing rule). Automatic
+   double-submit. Screen errors float via `AppToasts` (copyable +
+   dismissible); modal-trapped errors render a dismissible
+   `EssenciaBanner` inside the modal sheet. Automatic
    processing (ADR-0010) enqueues on capture completion and drains
    sequentially in the foreground — the busy state is the same per-note
    "Processing…" treatment, and a queued-but-not-started capture must
@@ -147,8 +150,10 @@ These are already coded in both repos; never re-litigate them per screen:
 ## §2 Essencia screen patterns
 
 Anatomy top→bottom. Match new screens to the nearest pattern; reuse
-`components/` primitives (`EssenciaCard`, `EssenciaButton`, `EssenciaBanner`,
-`EssenciaStatusChip`, `EssenciaEmptyState`, `EssenciaModalSheet`).
+`components/` primitives (`AdwBoxedList`, `AdwRowContainer`, `AdwButton`,
+`EssenciaPill`, `AppToasts`, `EssenciaStatusChip`, `EssenciaEmptyState`,
+`EssenciaModalSheet`). Library has no `"All"` pill: unfiltered is the
+default, and tapping an active kind pill toggles it off.
 
 - **App scaffold.** No app/device header and no per-tab title headers
   (ADR-0018) — the dock tab names the screen; content starts at the top

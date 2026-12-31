@@ -53,10 +53,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import dev.essencia.mobile.components.AdwBoxedList
+import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.EssenciaBanner
 import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButtonVariant
-import dev.essencia.mobile.components.EssenciaCard
 import dev.essencia.mobile.components.EssenciaHaptic
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaSectionLabel
@@ -339,84 +340,88 @@ fun MeetingRecorderSheet(
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 // Telemetry card: the tape deck (twin reels, transport,
                 // level meter, cue bridge) fills the card.
-                EssenciaCard {
-                    EssenciaTapeDeck(
-                        recording = active && !paused,
-                        elapsedMs = elapsedMs,
-                        level = if (active && !paused) {
-                            MeetingRecorderService.inputLevel()
-                        } else {
-                            0f
-                        },
-                        markerCount = markers.size,
-                        pulseTrigger = localPulseTrigger,
-                        onTogglePlayPause = {
-                            if (paused) {
-                                MeetingRecorderController.resume(context)
+                AdwBoxedList {
+                    AdwRowContainer {
+                        EssenciaTapeDeck(
+                            recording = active && !paused,
+                            elapsedMs = elapsedMs,
+                            level = if (active && !paused) {
+                                MeetingRecorderService.inputLevel()
                             } else {
-                                MeetingRecorderController.pause(context)
-                            }
-                        },
-                    )
+                                0f
+                            },
+                            markerCount = markers.size,
+                            pulseTrigger = localPulseTrigger,
+                            onTogglePlayPause = {
+                                if (paused) {
+                                    MeetingRecorderController.resume(context)
+                                } else {
+                                    MeetingRecorderController.pause(context)
+                                }
+                            },
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                 // MARKERS card: always visible while the session runs, so
                 // the row height never jumps. Slot 0 is the add pill; the
                 // timestamp pills are read-only mono stamps (Tape Mode
                 // slice 3 — a marker's timestamp is its whole record).
-                EssenciaCard {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        EssenciaSectionLabel(
-                            text = "MARKERS",
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = markers.size.toString(),
-                            color = colors.textSecondary,
-                            fontSize = EssenciaTypeSizes.small,
-                            fontFamily = FontFamily.Monospace,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                            maxLines = 1,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    val canAddMarker = canAddTapeMarker(
-                        active = active,
-                        elapsedMs = elapsedMs,
-                        markers = markers,
-                    )
-                    // Wrapping marker row (deep-sweep fix): a FlowRow, so
-                    // a long marker list wraps onto more lines instead of
-                    // scrolling sideways out of the card. Exact sm x sm
-                    // 1:1 grid (2026-12-30 handout): the 44.dp interactive
-                    // minimum is lifted so every row — add pill and stamp
-                    // pills alike — is exactly 32.dp tall.
-                    CompositionLocalProvider(
-                        LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
-                    ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                            verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
-                            itemVerticalAlignment = Alignment.CenterVertically,
+                AdwBoxedList {
+                    AdwRowContainer {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            tapeMarkerRowSlots(markers).forEach { slot ->
-                                if (slot.isAddControl) {
-                                    TapeMarkerAddPill(
-                                        enabled = canAddMarker,
-                                        onAdd = {
-                                            // Zero-lag pulse: fire the deck's
-                                            // cue glow on this frame, then let
-                                            // the service catch up.
-                                            localPulseTrigger++
-                                            MeetingRecorderController.addMarker(context, "")
-                                        },
-                                    )
-                                } else {
-                                    TapeMarkerPill(stamp = slot.stamp ?: "")
+                            EssenciaSectionLabel(
+                                text = "MARKERS",
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = markers.size.toString(),
+                                color = colors.textSecondary,
+                                fontSize = EssenciaTypeSizes.small,
+                                fontFamily = FontFamily.Monospace,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                maxLines = 1,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                        val canAddMarker = canAddTapeMarker(
+                            active = active,
+                            elapsedMs = elapsedMs,
+                            markers = markers,
+                        )
+                        // Wrapping marker row (deep-sweep fix): a FlowRow, so
+                        // a long marker list wraps onto more lines instead of
+                        // scrolling sideways out of the card. Exact sm x sm
+                        // 1:1 grid (2026-12-30 handout): the 44.dp interactive
+                        // minimum is lifted so every row — add pill and stamp
+                        // pills alike — is exactly 32.dp tall.
+                        CompositionLocalProvider(
+                            LocalMinimumInteractiveComponentSize provides Dp.Unspecified,
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                                verticalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                                itemVerticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                tapeMarkerRowSlots(markers).forEach { slot ->
+                                    if (slot.isAddControl) {
+                                        TapeMarkerAddPill(
+                                            enabled = canAddMarker,
+                                            onAdd = {
+                                                // Zero-lag pulse: fire the deck's
+                                                // cue glow on this frame, then let
+                                                // the service catch up.
+                                                localPulseTrigger++
+                                                MeetingRecorderController.addMarker(context, "")
+                                            },
+                                        )
+                                    } else {
+                                        TapeMarkerPill(stamp = slot.stamp ?: "")
+                                    }
                                 }
                             }
                         }

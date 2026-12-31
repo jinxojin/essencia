@@ -135,34 +135,6 @@ internal fun Modifier.horizontalScrollEdgeFade(
 }
 
 /**
- * Flat card surface (docs/COMPONENTS.md §2): `surface` fill, 1.dp
- * `dividerSubtle` hairline, card radius (`medium` = 20.dp
- * canonical, ADR-0095), zero shadow/elevation.
- * [borderColor] overrides the hairline (null = `dividerSubtle`) —
- * the processing card tints it yellow under its orbiting comet
- * border (ADR-0066).
- */
-@Composable
-fun EssenciaCard(
-    modifier: Modifier = Modifier,
-    padding: Dp = EssenciaSpacing.md,
-    borderColor: androidx.compose.ui.graphics.Color? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val colors = EssenciaTheme.colors
-    val shape = RoundedCornerShape(EssenciaRadius.medium)
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(colors.surface, shape)
-            .border(1.dp, borderColor ?: colors.dividerSubtle, shape)
-            .padding(padding),
-        content = content,
-    )
-}
-
-/**
  * Uppercase mono section label ("CAPTURE", "NOTES", "PACKS") —
  * 1–3 plain words, never internal jargon. Callers pass already
  * uppercase text; it is rendered verbatim.

@@ -66,9 +66,9 @@ import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.capture.formatMeetingTimestamp
 import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AdwStatusChip
-import dev.essencia.mobile.components.EssenciaBanner
-import dev.essencia.mobile.components.EssenciaBannerTone
+import dev.essencia.mobile.components.AppToasts
 import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.sanitizeTransportError
 import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaHaptic
 import dev.essencia.mobile.components.EssenciaPill
@@ -102,6 +102,11 @@ internal fun askCaptureSourceLabel(index: Int, title: String, seekMs: Long?): St
     val base = "[${index + 1}] ${title.ifBlank { "(untitled)" }}"
     return if (seekMs == null) base else "$base · ${formatMeetingTimestamp(seekMs)}"
 }
+
+/** Hide orphaned source pills when a turn failed with no answer rendered. */
+internal fun askShouldShowSources(state: AskVaultUiState): Boolean =
+    (state.captureSources.isNotEmpty() || state.taskSources.isNotEmpty()) &&
+        !(state.phase == AskVaultPhase.Failed && state.answer.isBlank())
 
 /** Bottom clearance for the floating dock overlay (ADR-0015) plus the
  *  Search | Ask Vault switcher above it, shared by idle, no-model, and
@@ -137,6 +142,13 @@ fun AskVaultView(
     /** NoModel CTA: Settings > Local Models. */
     onOpenLocalModels: () -> Unit,
 ) {
+    LaunchedEffect(state.phase, state.error) {
+        val err = state.error
+        if (state.phase == AskVaultPhase.Failed && !err.isNullOrBlank()) {
+            val clean = sanitizeTransportError(err).ifBlank { "Ask failed. Try again." }
+            AppToasts.show(clean)
+        }
+    }
     // Pure top canvas (2026-12-30 Pass 1.6): the old top-right Clear row
     // is gone. Resetting the session now lives in the floating [New]
     // pill beside Search | Ask Vault, so the conversation starts at the
@@ -388,15 +400,14 @@ private fun AskConversation(
             state.turns.lastOrNull()?.let {
                 it.question == state.question && it.answer == state.answer
             } != true)
-    val hasTrailingRail = state.captureSources.isNotEmpty() || state.taskSources.isNotEmpty()
+    val hasTrailingRail = askShouldShowSources(state)
     val latestSettledAnswer = askVaultLatestSettledAnswer(state, showLiveCard)
     val actionsAllowed = askAnswerActionsAllowed(state.phase)
     val listState = rememberLazyListState()
     // Review nit 5: follow the stream — keep the newest card, its
-    // growing tokens, and any trailing rail/Failed banner in view.
+    // growing tokens, and any trailing citation rail in view.
     val itemCount = state.turns.size +
         (if (showLiveCard) 1 else 0) +
-        (if (state.phase == AskVaultPhase.Failed && state.error != null) 1 else 0) +
         (if (hasTrailingRail) 1 else 0)
     LaunchedEffect(itemCount, state.answer.length) {
         if (itemCount > 0) listState.scrollToItem(itemCount - 1)
@@ -420,9 +431,7 @@ private fun AskConversation(
             // While the live card owns the newest reply, every remembered
             // turn is an older settled turn (never the rail owner).
             val isNewestTurn = !showLiveCard && index == state.turns.lastIndex
-            val attachRail = hasTrailingRail &&
-                !(state.phase == AskVaultPhase.Failed && state.error != null) &&
-                isNewestTurn
+            val attachRail = hasTrailingRail && isNewestTurn
             if (!isNewestTurn) {
                 // Older settled turns (2026-12-30 Pass 1.6): quiet
                 // Copy/Share directly under the reply, then the lg
@@ -464,17 +473,6 @@ private fun AskConversation(
                         if (hasTrailingRail) EssenciaSpacing.sm else EssenciaSpacing.lg,
                     ),
                 )
-            }
-        }
-        if (state.phase == AskVaultPhase.Failed && state.error != null) {
-            // Copyable error banner (docs/COMPONENTS.md §4): the engine's
-            // honest message, never a fabricated answer.
-            item(key = "failed_banner") {
-                EssenciaBanner(
-                    message = state.error,
-                    tone = EssenciaBannerTone.Error,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.lg))
             }
         }
         if (hasTrailingRail) {

@@ -36,9 +36,8 @@ import kotlinx.coroutines.withContext
 import dev.essencia.mobile.capture.ClipboardWriter
 import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AppToasts
-import dev.essencia.mobile.components.EssenciaBanner
-import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButtonVariant
+import dev.essencia.mobile.components.sanitizeTransportError
 import dev.essencia.mobile.setup.SettingsMonoPanel
 import dev.essencia.mobile.theme.EssenciaSpacing
 import dev.essencia.mobile.theme.EssenciaTheme
@@ -160,25 +159,31 @@ internal fun stopLocalApiService(context: Context, status: LocalApiUiStatus) {
     }
 }
 
-/** Live service readout: error banner (dismiss clears the error) or
- *  Starting…. The Stopped line was removed 2026-12-23 (maintainer
- *  request) — the Settings Overview readout carries the stopped
- *  state, and Onboarding's switch carries it on its surface. */
+/** Route Local API start/stop errors through the floating toast host. */
+@Composable
+internal fun LocalApiErrorToastEffect(status: LocalApiUiStatus) {
+    LaunchedEffect(status.error) {
+        val err = status.error ?: return@LaunchedEffect
+        val clean = sanitizeTransportError(err).ifBlank { err }
+        AppToasts.show(clean) {
+            LocalApiStateHolder.set(status.copy(error = null))
+        }
+    }
+}
+
+/** Live service readout: Starting…. Errors float via [LocalApiErrorToastEffect].
+ *  The Stopped line was removed 2026-12-23 (maintainer request) — the
+ *  Settings Overview readout carries the stopped state, and Onboarding's
+ *  switch carries it on its surface. */
 @Composable
 internal fun LocalApiLiveStatusLine(status: LocalApiUiStatus) {
     val colors = EssenciaTheme.colors
-    when {
-        status.error != null -> EssenciaBanner(
-            message = status.error,
-            tone = EssenciaBannerTone.Error,
-            onDismiss = { LocalApiStateHolder.set(status.copy(error = null)) },
-        )
-        status.starting -> Text(
+    if (status.starting) {
+        Text(
             text = "Starting…",
             color = colors.textSecondary,
             fontSize = EssenciaTypeSizes.small,
         )
-        else -> Unit
     }
 }
 

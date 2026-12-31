@@ -228,6 +228,8 @@ internal fun SettingsLocalAiPage(
                 EssenciaBanner(
                     message = error,
                     tone = EssenciaBannerTone.Error,
+                    copyText = error,
+                    onDismiss = controller::clearGgufPairPromptError,
                 )
             }
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))

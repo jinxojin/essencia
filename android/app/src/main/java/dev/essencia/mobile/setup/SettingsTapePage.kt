@@ -47,8 +47,6 @@ import dev.essencia.mobile.components.AdwButton
 import dev.essencia.mobile.components.AdwPreferencesGroup
 import dev.essencia.mobile.components.AdwRowContainer
 import dev.essencia.mobile.components.AdwSwitchRow
-import dev.essencia.mobile.components.EssenciaBanner
-import dev.essencia.mobile.components.EssenciaBannerTone
 import dev.essencia.mobile.components.EssenciaButtonVariant
 import dev.essencia.mobile.components.EssenciaDivider
 import dev.essencia.mobile.components.EssenciaModalSheet
@@ -441,7 +439,7 @@ internal fun SettingsTapePage(
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+                            modifier = Modifier.weight(1f),
                         )
                         Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
                         AdwButton(
@@ -467,136 +465,128 @@ internal fun SettingsTapePage(
 
     renameTarget?.let { target ->
         EssenciaModalSheet(onDismiss = { renameTarget = null }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = EssenciaSpacing.md, vertical = EssenciaSpacing.md),
-            ) {
+            Text(
+                text = "Rename speaker",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            EssenciaTextField(
+                value = renameDraft,
+                onValueChange = {
+                    renameDraft = it
+                    renameError = null
+                },
+                placeholder = "Speaker name",
+                label = "Name",
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            renameError?.let { errorText ->
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 Text(
-                    text = "Rename speaker",
-                    color = colors.textDisplay,
-                    fontSize = EssenciaTypeSizes.md,
-                    fontWeight = FontWeight.SemiBold,
+                    text = errorText,
+                    color = colors.error,
+                    fontSize = EssenciaTypeSizes.small,
                 )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                EssenciaTextField(
-                    value = renameDraft,
-                    onValueChange = {
-                        renameDraft = it
-                        renameError = null
-                    },
-                    placeholder = "Speaker name",
-                    label = "Name",
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+            ) {
+                AdwButton(
+                    label = "Close",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = { renameTarget = null },
                 )
-                renameError?.let { errorText ->
-                    Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                    Text(
-                        text = errorText,
-                        color = colors.accentText,
-                        fontSize = EssenciaTypeSizes.small,
-                    )
-                }
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md, Alignment.End),
-                ) {
-                    AdwButton(
-                        label = "Close",
-                        variant = EssenciaButtonVariant.Ghost,
-                        onClick = { renameTarget = null },
-                    )
-                    AdwButton(
-                        label = "Save",
-                        variant = EssenciaButtonVariant.Primary,
-                        onClick = {
-                            val trimmed = renameDraft.trim()
-                            if (trimmed.isEmpty()) {
-                                renameError = "Enter a name, then tap Save."
-                                return@AdwButton
+                AdwButton(
+                    label = "Save",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Primary,
+                    onClick = {
+                        val trimmed = renameDraft.trim()
+                        if (trimmed.isEmpty()) {
+                            renameError = "Enter a name, then tap Save."
+                            return@AdwButton
+                        }
+                        val currentCore = core ?: run {
+                            renameTarget = null
+                            return@AdwButton
+                        }
+                        scope.launch {
+                            val error = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    currentCore.renameSpeakerProfile(
+                                        id = target.id,
+                                        newDisplayName = trimmed,
+                                        now = Instant.now().toString(),
+                                    )
+                                }.exceptionOrNull()
                             }
-                            val currentCore = core ?: run {
+                            if (error != null) {
+                                renameError = "Rename failed. Try again."
+                            } else {
                                 renameTarget = null
-                                return@AdwButton
+                                refreshTick++
                             }
-                            scope.launch {
-                                val error = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        currentCore.renameSpeakerProfile(
-                                            id = target.id,
-                                            newDisplayName = trimmed,
-                                            now = Instant.now().toString(),
-                                        )
-                                    }.exceptionOrNull()
-                                }
-                                if (error != null) {
-                                    renameError = "Rename failed. Try again."
-                                } else {
-                                    renameTarget = null
-                                    refreshTick++
-                                }
-                            }
-                        },
-                    )
-                }
+                        }
+                    },
+                )
             }
         }
     }
 
     forgetTarget?.let { target ->
         EssenciaModalSheet(onDismiss = { forgetTarget = null }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = EssenciaSpacing.md, vertical = EssenciaSpacing.md),
+            Text(
+                text = "Forget saved voice?",
+                color = colors.textPrimary,
+                fontSize = EssenciaTypeSizes.body,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                text = "Essencia deletes the saved voiceprint for ${target.displayName}. Existing transcripts stay unchanged.",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.small,
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
             ) {
-                Text(
-                    text = "Forget saved voice?",
-                    color = colors.textDisplay,
-                    fontSize = EssenciaTypeSizes.md,
-                    fontWeight = FontWeight.SemiBold,
+                AdwButton(
+                    label = "Close",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Ghost,
+                    onClick = { forgetTarget = null },
                 )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                Text(
-                    text = "Essencia deletes the saved voiceprint for ${target.displayName}. Existing transcripts stay unchanged.",
-                    color = colors.textSecondary,
-                    fontSize = EssenciaTypeSizes.body,
-                )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md, Alignment.End),
-                ) {
-                    AdwButton(
-                        label = "Close",
-                        variant = EssenciaButtonVariant.Ghost,
-                        onClick = { forgetTarget = null },
-                    )
-                    AdwButton(
-                        label = "Forget",
-                        variant = EssenciaButtonVariant.Destructive,
-                        onClick = {
-                            val currentCore = core ?: run {
-                                forgetTarget = null
-                                return@AdwButton
-                            }
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        currentCore.deleteSpeakerProfile(
-                                            id = target.id,
-                                            now = Instant.now().toString(),
-                                        )
-                                    }
+                AdwButton(
+                    label = "Forget",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Destructive,
+                    onClick = {
+                        val currentCore = core ?: run {
+                            forgetTarget = null
+                            return@AdwButton
+                        }
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    currentCore.deleteSpeakerProfile(
+                                        id = target.id,
+                                        now = Instant.now().toString(),
+                                    )
                                 }
-                                forgetTarget = null
-                                refreshTick++
                             }
-                        },
-                    )
-                }
+                            forgetTarget = null
+                            refreshTick++
+                        }
+                    },
+                )
             }
         }
     }
@@ -684,85 +674,82 @@ private fun RecordVoiceSampleSheet(
     }
 
     EssenciaModalSheet(onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = EssenciaSpacing.md, vertical = EssenciaSpacing.md),
-        ) {
-            Text(
-                text = "Record 10s sample", // ste100-ignore: imperative verb for a voice sample
-                color = colors.textDisplay,
-                fontSize = EssenciaTypeSizes.md,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-            Text(
-                text = "Read any sentence for 10 seconds (minimum 6 seconds).",
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.body,
-            )
-            if (started || recording) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(EssenciaSpacing.sm)
-                            .clip(CircleShape)
-                            .background(colors.surfaceRaised)
-                            .border(1.dp, colors.dividerSubtle, CircleShape),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(level.coerceIn(0.02f, 1f))
-                                .height(EssenciaSpacing.sm)
-                                .clip(CircleShape)
-                                .background(colors.essentialYellow),
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
-                    Text(
-                        text = "${elapsedMs / 1_000}s",
-                        color = colors.textSecondary,
-                        fontSize = EssenciaTypeSizes.caption,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-            }
-            error?.let { errorText ->
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                Text(
-                    text = errorText,
-                    color = colors.accentText,
-                    fontSize = EssenciaTypeSizes.small,
-                )
-            }
+        Text(
+            text = "Record 10s sample", // ste100-ignore: imperative verb for a voice sample
+            color = colors.textPrimary,
+            fontSize = EssenciaTypeSizes.body,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+        Text(
+            text = "Read any sentence for 10 seconds (minimum 6 seconds).",
+            color = colors.textSecondary,
+            fontSize = EssenciaTypeSizes.small,
+        )
+        if (started || recording) {
             Spacer(modifier = Modifier.height(EssenciaSpacing.md))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                AdwButton(
-                    label = "Close",
-                    variant = EssenciaButtonVariant.Ghost,
-                    onClick = onDismiss,
-                )
-                if (recording) {
-                    AdwButton(
-                        label = "Stop",
-                        variant = EssenciaButtonVariant.Primary,
-                        onClick = { submitRecording() },
-                    )
-                } else {
-                    AdwButton(
-                        label = if (started) "Record again" else "Start",
-                        variant = EssenciaButtonVariant.Secondary,
-                        onClick = { startRecording() },
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(EssenciaSpacing.sm)
+                        .clip(CircleShape)
+                        .background(colors.surfaceRaised)
+                        .border(1.dp, colors.dividerSubtle, CircleShape),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(level.coerceIn(0.02f, 1f))
+                            .height(EssenciaSpacing.sm)
+                            .clip(CircleShape)
+                            .background(colors.essentialYellow),
                     )
                 }
+                Spacer(modifier = Modifier.width(EssenciaSpacing.sm))
+                Text(
+                    text = "${elapsedMs / 1_000}s",
+                    color = colors.textSecondary,
+                    fontSize = EssenciaTypeSizes.caption,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+        }
+        error?.let { errorText ->
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                text = errorText,
+                color = colors.error,
+                fontSize = EssenciaTypeSizes.small,
+            )
+        }
+        Spacer(modifier = Modifier.height(EssenciaSpacing.md))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.md),
+        ) {
+            AdwButton(
+                label = "Close",
+                modifier = Modifier.weight(1f),
+                variant = EssenciaButtonVariant.Ghost,
+                onClick = onDismiss,
+            )
+            if (recording) {
+                AdwButton(
+                    label = "Stop",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Primary,
+                    onClick = { submitRecording() },
+                )
+            } else {
+                AdwButton(
+                    label = if (started) "Record again" else "Start",
+                    modifier = Modifier.weight(1f),
+                    variant = EssenciaButtonVariant.Secondary,
+                    onClick = { startRecording() },
+                )
             }
         }
     }

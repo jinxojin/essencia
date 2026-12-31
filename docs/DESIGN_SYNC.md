@@ -783,3 +783,32 @@ read there, never restate from memory).
   No wire-format, envelope/AAD, migration, or dependency change.
   Desktop action: apply the identical bound and stale-event
   validation in its ingress path, then close the parity row.
+
+- **2026-12-31 (Pre-v0.8.0 UI cleaning & architecture lock-in)**:
+  Mobile and Desktop converged on three UI parity fixes, with Mobile
+  adding mechanical `ArchitectureRulesTest` guards:
+  - **Icons & triggers**: `brain` (Engine) and `sync` expand from the
+    inner `9×9` box to the full `11×11` live box (`2..22`, dot edges
+    `2.18..21.82`) across Classic and Dot Matrix packs in both repos;
+    Mobile meeting shortcut and widget-preview PNGs switch to the
+    cassette glyph (`ic_tile_tape.xml`); `EssenciaTileService` now
+    launches `CaptureComposerActivity` directly in text mode with a
+    disjoint `OPEN_ACTIVITY_REQUEST_CODE = 6`.
+  - **Library filter parity**: both Mobile (`LibraryScreen.kt`) and
+    Desktop (`src/ui/views/library.rs`) remove the redundant `"All"`
+    pill; unfiltered is the default and tapping an active kind pill
+    toggles it off, while the empty-state **Show all** CTA clears the
+    filter.
+  - **Legacy UI retirement & guards (Mobile)**: retired `EssenciaCard`
+    (`AdwBoxedList` `12.dp` with optional `borderColor`, matching
+    `ProcessingBorder`), migrated `ForYouScreen` and `TrashScreen`
+    actions to `AdwButton` (keeping `EssenciaButton` only in the pill
+    composer), made `EssenciaBanner` `Copy` opt-in (`copyText != null`),
+    routed non-modal errors (`AskVaultView`, `SettingsLocalAiEngineCheck`,
+    `LocalApiUiParts`, onboarding `CustomEndpointForm`) to floating
+    `AppToasts` via shared `sanitizeTransportError`, standardized
+    `SettingsTapePage` modal rows to equal-weight `Modifier.weight(1f)`
+    buttons with `colors.error`, made `CaptureInspector` speaker model
+    resolution reactive, added `mkdir -p "$PERF_DIR"` to
+    `scripts/adb-smoke.sh`, and locked every invariant with five new
+    `ArchitectureRulesTest` guards.

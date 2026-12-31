@@ -118,6 +118,7 @@ fun AdwHeaderBar(
 @Composable
 fun AdwBoxedList(
     modifier: Modifier = Modifier,
+    borderColor: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = EssenciaTheme.colors
@@ -127,7 +128,7 @@ fun AdwBoxedList(
             .fillMaxWidth()
             .clip(shape)
             .background(colors.surface, shape)
-            .border(1.dp, colors.dividerSubtle, shape),
+            .border(1.dp, borderColor ?: colors.dividerSubtle, shape),
         content = content,
     )
 }
