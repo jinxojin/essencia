@@ -21,6 +21,7 @@ use crate::domain::{
 };
 use crate::hlc::Hlc;
 use crate::ids::{DeviceId, EntityId};
+use crate::search_hybrid::{embedding_content_hash, embedding_source_text};
 use crate::sync::{EntityKind, Op, SyncEvent};
 
 /// Meta key + cap for the remembered failed-sync-event list.
@@ -302,6 +303,26 @@ impl Database {
         // ADR-0109 Phase 1: the expanded FTS5 row mirrors the final
         // tags/links state, rebuilt inside this same transaction.
         Self::rebuild_fts_row_on(conn, capture)?;
+        // T27: a stored embedding is only valid for the exact canonical
+        // text it was computed from. Invalidate it in this same
+        // transaction (callers always pass the transaction connection),
+        // so an edit can never leave a stale vector visible to
+        // `embedding_candidates` until the lazy re-embed queue runs.
+        // Blank text is never embeddable, so its row goes entirely; a
+        // hash-matching row (unchanged text) is kept.
+        let embedding_text = embedding_source_text(capture);
+        if embedding_text.trim().is_empty() {
+            conn.execute(
+                "DELETE FROM capture_embeddings WHERE capture_id = ?1",
+                params![capture_id],
+            )?;
+        } else {
+            conn.execute(
+                "DELETE FROM capture_embeddings
+                 WHERE capture_id = ?1 AND content_hash != ?2",
+                params![capture_id, embedding_content_hash(&embedding_text)],
+            )?;
+        }
         conn.execute(
             "DELETE FROM collection_captures WHERE capture_id = ?1",
             params![capture_id],
@@ -479,10 +500,63 @@ impl Database {
     }
 
     /// Full-text search over captures (FTS5 + BM25), newest first on ties.
+    /// Strict AND semantics: every query token must match (the Search
+    /// tab's contract — Ask Vault relaxation lives in
+    /// [`Self::search_captures_for_ask`], never here).
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<Capture>, StoreError> {
         let Some(fts) = fts_query(query) else {
             return Ok(Vec::new());
         };
+        self.search_fts(&fts, limit)
+    }
+
+    /// Ask Vault capture retrieval (T28): strict AND first (exactly
+    /// [`Self::search`]); only when that underfills `limit` does the
+    /// relaxed leg run — stopwords stripped, remaining alphanumeric
+    /// terms OR-joined as prefix terms ranked by FTS5 BM25 — filling
+    /// the remaining slots deduplicated by capture id. A natural
+    /// question ("What did I decide about the dentist appointment?")
+    /// therefore still retrieves the capture that only mentions the
+    /// dentist, while strict hits always rank ahead of relaxed ones.
+    pub fn search_captures_for_ask(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Capture>, StoreError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut results = self.search(query, limit)?;
+        if results.len() < limit {
+            for capture in self.relaxed_ask_captures(query, limit)? {
+                if results.len() >= limit {
+                    break;
+                }
+                if !results.iter().any(|hit| hit.id == capture.id) {
+                    results.push(capture);
+                }
+            }
+        }
+        Ok(results)
+    }
+
+    /// The relaxed Ask leg on its own (T28), shared with the hybrid
+    /// Ask pairing in `store_embeddings`: stopword-stripped terms,
+    /// OR-joined, BM25-ranked. No usable terms → no results.
+    pub(crate) fn relaxed_ask_captures(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<Capture>, StoreError> {
+        let Some(fts) = ask_relaxed_fts_query(query) else {
+            return Ok(Vec::new());
+        };
+        self.search_fts(&fts, limit)
+    }
+
+    /// One FTS5 MATCH over active captures (BM25, newest first on
+    /// ties) for an already-built safe query string.
+    fn search_fts(&self, fts: &str, limit: usize) -> Result<Vec<Capture>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT c.capture_id, c.source_id, c.kind, c.title, c.summary, c.body,
                     c.audio_duration, c.image_caption, c.image_asset, c.created_at,
@@ -684,6 +758,69 @@ impl Database {
         values.push(rusqlite::types::Value::Integer(limit as i64));
         let rows = stmt.query_map(rusqlite::params_from_iter(values.iter()), row_to_task)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Ask Vault task retrieval (T28): strict AND first (exactly
+    /// [`Self::search_tasks`]); only when that underfills `limit` does
+    /// the relaxed leg run — the same stopword-stripped terms as
+    /// [`Self::search_captures_for_ask`], any term matching title or
+    /// due label, ranked by matched-term count then newest first —
+    /// filling the remaining slots deduplicated by task id. The
+    /// Search tab / Local API task search stays strict.
+    pub fn search_tasks_for_ask(&self, query: &str, limit: usize) -> Result<Vec<Task>, StoreError> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut results = self.search_tasks(query, limit)?;
+        if results.len() >= limit {
+            return Ok(results);
+        }
+        let terms = ask_relaxed_terms(query);
+        if terms.is_empty() {
+            return Ok(results);
+        }
+        // Terms are alphanumeric-only by construction (see
+        // `ask_relaxed_terms`), so no LIKE wildcard can leak in; the
+        // ESCAPE clause is kept for symmetry with `search_tasks`.
+        let patterns: Vec<String> = terms.iter().map(|term| format!("%{term}%")).collect();
+        let mut score = String::new();
+        let mut any_match = String::new();
+        for (index, _) in patterns.iter().enumerate() {
+            let slot = index + 1;
+            let condition = format!(
+                "(LOWER(title) LIKE ?{slot} ESCAPE '\\' \
+                 OR LOWER(COALESCE(due_label, '')) LIKE ?{slot} ESCAPE '\\')"
+            );
+            if index > 0 {
+                score.push_str(" + ");
+                any_match.push_str(" OR ");
+            }
+            score.push_str(&format!("CASE WHEN {condition} THEN 1 ELSE 0 END"));
+            any_match.push_str(&condition);
+        }
+        let sql = format!(
+            "SELECT task_id, source_id, title, due_label, status, capture_id, due_at, \
+                    hlc, origin_device, deleted, ({score}) AS ask_score \
+             FROM tasks WHERE deleted = 0 AND ({any_match}) \
+             ORDER BY ask_score DESC, rowid DESC LIMIT ?{}",
+            patterns.len() + 1
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut values: Vec<rusqlite::types::Value> = patterns
+            .iter()
+            .map(|pattern| rusqlite::types::Value::Text(pattern.clone()))
+            .collect();
+        values.push(rusqlite::types::Value::Integer(limit as i64));
+        let rows = stmt.query_map(rusqlite::params_from_iter(values.iter()), row_to_task)?;
+        for task in rows.collect::<Result<Vec<_>, _>>()? {
+            if results.len() >= limit {
+                break;
+            }
+            if !results.iter().any(|hit| hit.id == task.id) {
+                results.push(task);
+            }
+        }
+        Ok(results)
     }
 
     /// True when any **active** capture (not tombstoned, not in the
@@ -1520,18 +1657,83 @@ pub(crate) fn row_to_capture(row: &rusqlite::Row<'_>) -> rusqlite::Result<Captur
     })
 }
 
-/// Builds a safe FTS5 query: every whitespace token is quoted and prefix-matched.
+/// Builds a safe FTS5 query: every whitespace token is quoted and
+/// prefix-matched (implicit AND). Tokens with zero alphanumeric
+/// characters after stripping quotes (`!!!`, `—`, `🔥`, `*`) are
+/// dropped (T29): quoted, they would reach FTS5 as an empty phrase
+/// and error the whole search instead of matching nothing. When no
+/// token survives the query is `None` and search returns empty.
+/// Tokens that merely contain punctuation (`title:foo`, `NEAR`,
+/// `-foo`) keep working: quoting neutralizes the FTS5 operators.
 fn fts_query(raw: &str) -> Option<String> {
     let tokens: Vec<String> = raw
         .split_whitespace()
         .map(|token| token.replace('"', ""))
-        .filter(|token| !token.is_empty())
+        .filter(|token| token.chars().any(|c| c.is_alphanumeric()))
         .map(|token| format!("\"{token}\"*"))
         .collect();
     if tokens.is_empty() {
         None
     } else {
         Some(tokens.join(" "))
+    }
+}
+
+/// Question words stripped by the Ask Vault relaxed leg (T28) — the
+/// words a natural question carries that vault items rarely repeat.
+/// Ask-only: the Search tab's strict AND never strips anything.
+const ASK_STOPWORDS: &[&str] = &[
+    "what", "when", "where", "who", "why", "how", "which", "did", "do", "does", "was", "were",
+    "is", "are", "can", "could", "would", "should", "the", "a", "an", "to", "for", "of", "in",
+    "on", "at", "by", "about", "with", "from", "my", "me", "i", "we", "our", "you", "your", "it",
+    "this", "that", "have", "has", "had", "be", "been",
+];
+
+/// Cap on relaxed Ask terms (T28): bounds the OR query (and its BM25
+/// cost) for rambling questions. When a question carries more terms,
+/// the longest survive — length is the cheap specificity proxy
+/// ("appointment" over "go") — with question order breaking ties.
+const ASK_RELAXED_MAX_TERMS: usize = 12;
+
+/// The relaxed Ask terms of a question (T28): alphanumeric tokens
+/// (split on any non-alphanumeric, lowercased, deduplicated),
+/// stopwords stripped, capped at [`ASK_RELAXED_MAX_TERMS`] longest
+/// first. Empty when the question carries no content word.
+fn ask_relaxed_terms(query: &str) -> Vec<String> {
+    let mut terms: Vec<String> = Vec::new();
+    for token in query.split(|c: char| !c.is_alphanumeric()) {
+        if token.is_empty() {
+            continue;
+        }
+        let term = token.to_lowercase();
+        if ASK_STOPWORDS.contains(&term.as_str()) || terms.contains(&term) {
+            continue;
+        }
+        terms.push(term);
+    }
+    // Stable sort: longest (most specific) first, question order
+    // preserved among equal lengths, then the cap drops the tail.
+    terms.sort_by_key(|term| std::cmp::Reverse(term.chars().count()));
+    terms.truncate(ASK_RELAXED_MAX_TERMS);
+    terms
+}
+
+/// The relaxed Ask FTS5 query (T28): `"term"* OR "term"* ...` over
+/// [`ask_relaxed_terms`], so BM25 ranks captures matching more (and
+/// rarer) question terms first. Terms are alphanumeric-only, so the
+/// quoting can never be escaped. `None` when no term survives.
+fn ask_relaxed_fts_query(query: &str) -> Option<String> {
+    let terms = ask_relaxed_terms(query);
+    if terms.is_empty() {
+        None
+    } else {
+        Some(
+            terms
+                .iter()
+                .map(|term| format!("\"{term}\"*"))
+                .collect::<Vec<_>>()
+                .join(" OR "),
+        )
     }
 }
 

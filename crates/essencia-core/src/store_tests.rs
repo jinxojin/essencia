@@ -758,3 +758,177 @@ fn device_and_meta_rows_upsert() {
         Some("Pixel 8a")
     );
 }
+
+#[test]
+fn search_punctuation_only_queries_return_empty_not_fts_errors() {
+    // T29: tokens with zero alphanumeric characters are dropped; when
+    // none survive, search is empty — never an FTS5 syntax error.
+    let mut db = db();
+    let device = DeviceId::generate();
+    db.upsert_capture(&Capture::note(
+        "Dentist visit",
+        "near the clinic, foo included",
+        stamp(&device),
+    ))
+    .unwrap();
+    db.upsert_capture(&Capture::note(
+        "title foo",
+        "column syntax notes",
+        stamp(&device),
+    ))
+    .unwrap();
+
+    for query in ["!!!", "—", "🔥", "*", "\"!!!\"", "!!! — 🔥"] {
+        assert_eq!(fts_query(query), None, "query {query:?}");
+        assert!(
+            db.search(query, 10).unwrap().is_empty(),
+            "query {query:?} must be empty, not an error"
+        );
+        assert!(
+            db.search_captures_for_ask(query, 10).unwrap().is_empty(),
+            "ask query {query:?} must be empty, not an error"
+        );
+    }
+    // Punctuation beside a real token is dropped, the token still hits.
+    assert_eq!(fts_query("dentist !!!"), Some("\"dentist\"*".to_string()));
+    assert_eq!(db.search("dentist !!!", 10).unwrap().len(), 1);
+    // FTS5 operator spellings stay safely quoted literal searches:
+    // `title:foo` is not a column filter, `NEAR` is not the operator,
+    // `-foo` is not a negation — all match their literal text.
+    assert_eq!(db.search("title:foo", 10).unwrap().len(), 1);
+    assert_eq!(db.search("NEAR", 10).unwrap().len(), 1);
+    assert_eq!(db.search("-foo", 10).unwrap().len(), 2);
+}
+
+#[test]
+fn ask_search_relaxes_natural_questions_but_strict_search_does_not() {
+    // T28 FTS-only fixture: the question's content words only partly
+    // appear in the capture, so strict AND finds nothing while the
+    // Ask pairing retrieves it via the relaxed OR leg.
+    let mut db = db();
+    let device = DeviceId::generate();
+    let dentist = Capture::note("Dentist visit", "Chose Tuesday morning", stamp(&device));
+    db.upsert_capture(&dentist).unwrap();
+    db.upsert_capture(&Capture::note("Groceries", "milk and eggs", stamp(&device)))
+        .unwrap();
+
+    let question = "What did I decide about the dentist appointment?";
+    assert!(
+        db.search(question, 5).unwrap().is_empty(),
+        "Search tab strict AND is unchanged"
+    );
+    let hits = db.search_captures_for_ask(question, 5).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, dentist.id);
+
+    // Stopword-only questions have no relaxed terms and stay empty.
+    assert!(
+        db.search_captures_for_ask("what did I do?", 5)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(db.search_captures_for_ask("   ", 5).unwrap().is_empty());
+    assert!(db.search_captures_for_ask(question, 0).unwrap().is_empty());
+}
+
+#[test]
+fn ask_search_keeps_strict_hits_first_and_fills_deduped_to_limit() {
+    // T28: strict hits rank ahead of relaxed fills; a capture matched
+    // by both legs appears once; the limit is a hard cap.
+    let mut db = db();
+    let device = DeviceId::generate();
+    let strict = Capture::note("Dentist appointment", "booked", stamp(&device));
+    let relaxed_only = Capture::note("Dentist visit", "Chose Tuesday morning", stamp(&device));
+    let also_relaxed = Capture::note("Appointment notes", "bring the card", stamp(&device));
+    for capture in [&strict, &relaxed_only, &also_relaxed] {
+        db.upsert_capture(capture).unwrap();
+    }
+
+    // Strict AND ("dentist" + "appointment") hits only `strict`; the
+    // relaxed OR leg fills the rest without duplicating it.
+    let hits = db
+        .search_captures_for_ask("dentist appointment", 3)
+        .unwrap();
+    assert_eq!(hits.len(), 3);
+    assert_eq!(hits[0].id, strict.id);
+    let ids: Vec<_> = hits.iter().map(|hit| &hit.id).collect();
+    assert!(ids.contains(&&relaxed_only.id));
+    assert!(ids.contains(&&also_relaxed.id));
+
+    // Limit caps the combined result, strict hit still first.
+    let capped = db
+        .search_captures_for_ask("dentist appointment", 1)
+        .unwrap();
+    assert_eq!(capped.len(), 1);
+    assert_eq!(capped[0].id, strict.id);
+}
+
+#[test]
+fn ask_relaxed_terms_strip_stopwords_dedupe_and_cap_longest_first() {
+    // T28 term hygiene: stopwords out, duplicates out, punctuation
+    // splits, cap keeps the 12 longest (most specific) terms.
+    assert_eq!(
+        ask_relaxed_terms("What did I decide about the dentist appointment?"),
+        vec!["appointment", "dentist", "decide"]
+    );
+    assert_eq!(
+        ask_relaxed_terms("dentist, dentist! DENTIST"),
+        vec!["dentist"]
+    );
+    assert!(ask_relaxed_terms("what when where who why how").is_empty());
+
+    let rambling = "aa bbb cccc ddddd eeeeee fffffff gggggggg hhhhhhhhh \
+                    iiiiiiiiii jjjjjjjjjjj kkkkkkkkkkkk lllllllllllll \
+                    mmmmmmmmmmmmmm nnnnnnnnnnnnnnn";
+    let terms = ask_relaxed_terms(rambling);
+    assert_eq!(terms.len(), ASK_RELAXED_MAX_TERMS);
+    // The two shortest terms are the ones the cap drops.
+    assert!(!terms.contains(&"aa".to_string()));
+    assert!(!terms.contains(&"bbb".to_string()));
+    assert_eq!(terms[0], "nnnnnnnnnnnnnnn");
+}
+
+#[test]
+fn ask_task_search_relaxes_natural_questions_but_strict_does_not() {
+    // T28 tasks: same strict-first, relaxed-fill contract as captures.
+    let mut db = db();
+    let device = DeviceId::generate();
+    let task = |title: &str, due_label: &str| Task {
+        id: EntityId::new(),
+        source_id: "local".to_string(),
+        title: title.to_string(),
+        due_at: None,
+        due_label: due_label.to_string(),
+        status: TaskStatus::Upcoming,
+        capture_id: None,
+        stamp: stamp(&device),
+    };
+    let dentist = task("Book dentist", "Tuesday");
+    db.upsert_task(&dentist).unwrap();
+    db.upsert_task(&task("Buy milk", "today")).unwrap();
+
+    let question = "What did I decide about the dentist appointment?";
+    assert!(
+        db.search_tasks(question, 5).unwrap().is_empty(),
+        "strict task search is unchanged"
+    );
+    let hits = db.search_tasks_for_ask(question, 5).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, dentist.id);
+
+    // Strict hits stay first and are never duplicated by the fill.
+    let hits = db
+        .search_tasks_for_ask("book dentist appointment", 5)
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].id, dentist.id);
+
+    // Stopword-only / blank / zero-limit questions stay empty.
+    assert!(
+        db.search_tasks_for_ask("what did I do?", 5)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(db.search_tasks_for_ask("   ", 5).unwrap().is_empty());
+    assert!(db.search_tasks_for_ask(question, 0).unwrap().is_empty());
+}

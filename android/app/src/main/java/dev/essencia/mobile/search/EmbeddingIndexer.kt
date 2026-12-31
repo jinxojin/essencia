@@ -108,6 +108,22 @@ interface EmbeddingIndexBackend {
     /** Plain expanded FTS5 — the honest fallback leg. */
     fun ftsSearch(query: String, limit: UInt): List<CaptureFfi>
 
+    /** Ask Vault hybrid search (T28): strict hybrid first, then the
+     *  stopword-stripped relaxed fill. Ask-only — the Search tab keeps
+     *  [hybridSearch]'s strict AND. Default delegates to the strict
+     *  leg (test fakes); production overrides with the core Ask entry. */
+    fun hybridSearchForAsk(
+        query: String,
+        queryVector: List<Float>,
+        modelId: String,
+        limit: UInt,
+    ): List<CaptureFfi> = hybridSearch(query, queryVector, modelId, limit)
+
+    /** Ask Vault FTS5 fallback (T28): strict AND first, then the
+     *  relaxed fill. Default delegates to [ftsSearch]. */
+    fun ftsSearchForAsk(query: String, limit: UInt): List<CaptureFfi> =
+        ftsSearch(query, limit)
+
     /** One embedding via the resident GGUF embedder ([isQuery] selects
      *  the profile's query vs passage prefix). */
     fun embedText(isQuery: Boolean, text: String): List<Float>
@@ -156,6 +172,17 @@ class CoreEmbeddingBackend(
 
     override fun ftsSearch(query: String, limit: UInt): List<CaptureFfi> =
         requireHandle().searchCaptures(query, limit)
+
+    override fun hybridSearchForAsk(
+        query: String,
+        queryVector: List<Float>,
+        modelId: String,
+        limit: UInt,
+    ): List<CaptureFfi> =
+        requireHandle().searchCapturesHybridForAsk(query, queryVector, modelId, limit)
+
+    override fun ftsSearchForAsk(query: String, limit: UInt): List<CaptureFfi> =
+        requireHandle().searchCapturesForAsk(query, limit)
 
     override fun embedText(isQuery: Boolean, text: String): List<Float> {
         val modelPath = modelPathProvider() ?: error("embedding model file is missing")
@@ -310,17 +337,26 @@ class EmbeddingIndexer(
      * failure, hybrid query failure) falls back cleanly to plain FTS5.
      * Pass [allowDuringAsk] = true ONLY from Ask Vault's own retrieval
      * step (which runs before `unloadEmbeddingEngine()` and generation).
+     * Pass [forAsk] = true from that same step to route both legs
+     * through the Ask entries (T28 strict-first + relaxed fill); the
+     * Search tab leaves it false and keeps strict AND on both legs,
+     * including every fallback below.
      */
     suspend fun searchHybridOrFts(
         query: String,
         limit: UInt,
         allowDuringAsk: Boolean = false,
+        forAsk: Boolean = false,
     ): List<CaptureFfi> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
+        val ftsSearch: (String, UInt) -> List<CaptureFfi> =
+            if (forAsk) backend::ftsSearchForAsk else backend::ftsSearch
+        val hybridSearch: (String, List<Float>, String, UInt) -> List<CaptureFfi> =
+            if (forAsk) backend::hybridSearchForAsk else backend::hybridSearch
         val searchIdle = !isProcessing() && !isRecording() && (allowDuringAsk || !isAskBusy())
         if (!isModelInstalled() || !searchIdle) {
-            return withContext(ioDispatcher) { backend.ftsSearch(trimmed, limit) }
+            return withContext(ioDispatcher) { ftsSearch(trimmed, limit) }
         }
         val queryModelId = modelId
         val cached = queryCache.get(queryModelId, trimmed)
@@ -334,13 +370,13 @@ class EmbeddingIndexer(
                     backend.embedText(isQuery = true, text = trimmed)
                 }
             }.getOrNull() ?: return withContext(ioDispatcher) {
-                backend.ftsSearch(trimmed, limit)
+                ftsSearch(trimmed, limit)
             }
             engineResident = true
             scheduleIdleUnload()
             if (modelId != queryModelId) {
                 return withContext(ioDispatcher) {
-                    backend.ftsSearch(trimmed, limit)
+                    ftsSearch(trimmed, limit)
                 }
             }
             queryCache.put(queryModelId, trimmed, computed)
@@ -348,10 +384,10 @@ class EmbeddingIndexer(
         }
         val hybrid = runCatching {
             withContext(ioDispatcher) {
-                backend.hybridSearch(trimmed, vector, queryModelId, limit)
+                hybridSearch(trimmed, vector, queryModelId, limit)
             }
         }.getOrNull() ?: return withContext(ioDispatcher) {
-            backend.ftsSearch(trimmed, limit)
+            ftsSearch(trimmed, limit)
         }
         return hybrid
     }

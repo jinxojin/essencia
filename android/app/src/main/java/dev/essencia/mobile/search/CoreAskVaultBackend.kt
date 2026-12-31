@@ -19,6 +19,7 @@ import dev.essencia.mobile.library.TapeAskBackend
 import uniffi.essencia_core.TapeAskPriorTurnFfi
 import uniffi.essencia_core.TapeAskPromptFfi
 import uniffi.essencia_mobile.AskCaptureContextFfi
+import uniffi.essencia_mobile.AskPromptFfi
 import uniffi.essencia_mobile.AskRuntimeConfigFfi
 import uniffi.essencia_mobile.AskTaskContextFfi
 import uniffi.essencia_mobile.AskTokenCallback
@@ -106,15 +107,24 @@ class CoreAskVaultBackend(
         // `allowDuringAsk = true`: retrieval runs BEFORE generation and
         // `unloadEmbeddingEngine()`, so the controller's Generating phase
         // must not downgrade its own hybrid search to plain FTS5.
+        // `forAsk = true` (T28): both legs route through the core Ask
+        // entries (strict first, relaxed fill) — the Search tab's
+        // strict AND is untouched.
         return runBlocking {
-            indexer.searchHybridOrFts(question, limit.toUInt(), allowDuringAsk = true)
+            indexer.searchHybridOrFts(
+                question,
+                limit.toUInt(),
+                allowDuringAsk = true,
+                forAsk = true,
+            )
         }
     }
 
     override fun searchTasks(question: String, limit: Int): List<TaskFfi> {
         val trashed = getTrashedCaptureIds()
         return requireNotNull(getHandle()) { "workspace is not open" }
-            .searchTasks(question, limit.toUInt())
+            // T28 Ask entry: strict AND first, relaxed fill after.
+            .searchTasksForAsk(question, limit.toUInt())
             // Invariant: a task whose source capture is trashed is
             // hidden everywhere else — Ask retrieval hides it too.
             .filter { it.captureId == null || it.captureId !in trashed }
@@ -189,19 +199,39 @@ class CoreAskVaultBackend(
         )
     }
 
-    override fun generateStream(
+    /** T32: render the exact prompt [generateStream] will use and
+     *  report which retrieved items survive its char budget, so the
+     *  controller can drop the budget-cut tail from sources, anchors,
+     *  and citation validation before generation starts. The prompt
+     *  builder is pure and deterministic, so the re-render inside
+     *  [generateStream] (over the filtered prefix) is identical. */
+    override fun renderedSourceIndices(
         question: String,
         captures: List<CaptureFfi>,
         tasks: List<TaskFfi>,
         turns: List<AskTurn>,
-        cancelFlag: () -> Boolean,
-        onToken: (String) -> Boolean,
-        onBusyWait: (Boolean) -> Unit,
         tapeExcerptTexts: Map<String, String>,
-    ): String {
+    ): AskRenderedSourceIndices {
+        val prompt = renderAskPrompt(question, captures, tasks, turns, tapeExcerptTexts)
+        return AskRenderedSourceIndices(
+            captureIndices = prompt.renderedCaptureIndices.map { it.toInt() },
+            taskIndices = prompt.renderedTaskIndices.map { it.toInt() },
+        )
+    }
+
+    /** The one prompt-rendering path for Ask Vault (shared by
+     *  [renderedSourceIndices] and [generateStream] so the budget cut
+     *  can never drift between the two). */
+    private fun renderAskPrompt(
+        question: String,
+        captures: List<CaptureFfi>,
+        tasks: List<TaskFfi>,
+        turns: List<AskTurn>,
+        tapeExcerptTexts: Map<String, String>,
+    ): AskPromptFfi {
         val registry = ModelRegistry(context)
         val engineConfig = EngineConfigStore.load(context)
-        val prompt = buildAskPrompt(
+        return buildAskPrompt(
             question = question,
             captures = captures.map { capture ->
                 AskCaptureContextFfi(
@@ -233,6 +263,19 @@ class CoreAskVaultBackend(
             },
             maxContextChars = askContextBudget(engineConfig, registry).toUInt(),
         )
+    }
+
+    override fun generateStream(
+        question: String,
+        captures: List<CaptureFfi>,
+        tasks: List<TaskFfi>,
+        turns: List<AskTurn>,
+        cancelFlag: () -> Boolean,
+        onToken: (String) -> Boolean,
+        onBusyWait: (Boolean) -> Unit,
+        tapeExcerptTexts: Map<String, String>,
+    ): String {
+        val prompt = renderAskPrompt(question, captures, tasks, turns, tapeExcerptTexts)
         return streamPrompt(
             systemPrompt = prompt.systemPrompt,
             userPrompt = prompt.userPrompt,

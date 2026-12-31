@@ -73,6 +73,8 @@ class AskVaultControllerTest {
         override val hasModel: Boolean = true,
         val generateFails: Boolean = false,
         val tapeAnchors: List<AskCaptureAnchor> = emptyList(),
+        /** Scripted T32 budget cut; null = everything renders. */
+        val renderedIndices: AskRenderedSourceIndices? = null,
     ) : AskVaultBackend {
         val events = mutableListOf<String>()
         val generatedCaptures = mutableListOf<List<CaptureFfi>>()
@@ -117,6 +119,22 @@ class AskVaultControllerTest {
         ): TapeExcerptsResolution {
             events += "resolveTapeExcerpts:${captures.size}"
             return TapeExcerptsResolution(anchors = tapeAnchors)
+        }
+
+        override fun renderedSourceIndices(
+            question: String,
+            captures: List<CaptureFfi>,
+            tasks: List<TaskFfi>,
+            turns: List<AskTurn>,
+            tapeExcerptTexts: Map<String, String>,
+        ): AskRenderedSourceIndices {
+            // Recorded only when scripted, so the ordering test's
+            // event list stays the pre-T32 sequence.
+            if (renderedIndices != null) events += "renderedSourceIndices"
+            return renderedIndices ?: AskRenderedSourceIndices(
+                captureIndices = captures.indices.toList(),
+                taskIndices = tasks.indices.toList(),
+            )
         }
 
         override fun generateStream(
@@ -643,6 +661,69 @@ class AskVaultControllerTest {
         controller.runAsk("what did the tape say?")
         assertEquals(AskVaultPhase.Answered, controller.state.value.phase)
         assertEquals(emptyList<AskCaptureAnchor>(), controller.state.value.captureAnchors)
+        job.cancel()
+    }
+
+    // -- T32 rendered-source filtering --------------------------------------
+
+    @Test
+    fun budgetDroppedTailIsExcludedFromSourcesAnchorsAndCitations() = runBlocking {
+        val (scope, job) = testScope()
+        // Retrieval returns 3 captures + 2 tasks, but the prompt budget
+        // renders only capture [1] and task [T1]; the model still tries
+        // to cite the dropped tail ([2], [3], [T2]).
+        val backend = FakeBackend(
+            captures = listOf(capture("cap-1"), capture("cap-2"), capture("cap-3")),
+            tasks = listOf(task("task-1"), task("task-2")),
+            chunksFor = { listOf("Answer [1] [2] [3] [T1] [T2]") },
+            tapeAnchors = listOf(
+                AskCaptureAnchor("cap-1", 1_000),
+                AskCaptureAnchor("cap-3", 3_000),
+            ),
+            renderedIndices = AskRenderedSourceIndices(
+                captureIndices = listOf(0),
+                taskIndices = listOf(0),
+            ),
+        )
+        val controller = controller(scope, backend)
+        controller.runAsk("what did I note?")
+        val state = controller.state.value
+        assertEquals(AskVaultPhase.Answered, state.phase)
+        // Sources and anchors carry rendered items only...
+        assertEquals(listOf("cap-1"), state.captureSources.map { it.id })
+        assertEquals(listOf("task-1"), state.taskSources.map { it.id })
+        assertEquals(listOf(AskCaptureAnchor("cap-1", 1_000)), state.captureAnchors)
+        // ...generation received only the rendered prefix...
+        assertEquals(listOf("cap-1"), backend.generatedCaptures.single().map { it.id })
+        assertEquals(listOf("task-1"), backend.generatedTasks.single().map { it.id })
+        // ...and citations to the dropped tail never validate.
+        assertEquals(listOf(1), state.citedIndices)
+        assertEquals(listOf(1), state.citedTaskIndices)
+        job.cancel()
+    }
+
+    @Test
+    fun nothingRenderedRefusesWithoutCallingTheModel() = runBlocking {
+        val (scope, job) = testScope()
+        // Retrieved items exist but none fit the prompt budget: the
+        // honest refusal, no generation, no sources.
+        val backend = FakeBackend(
+            captures = listOf(capture("cap-1")),
+            tasks = listOf(task("task-1")),
+            renderedIndices = AskRenderedSourceIndices(
+                captureIndices = emptyList(),
+                taskIndices = emptyList(),
+            ),
+        )
+        val controller = controller(scope, backend)
+        controller.runAsk("what did I note?")
+        val state = controller.state.value
+        assertEquals(AskVaultPhase.Answered, state.phase)
+        assertEquals(ASK_NO_MATCH_ANSWER, state.answer)
+        assertTrue(state.captureSources.isEmpty())
+        assertTrue(state.taskSources.isEmpty())
+        assertFalse(backend.events.contains("generateStream"))
+        assertFalse(backend.events.contains("unloadEmbeddingEngine"))
         job.cancel()
     }
 
