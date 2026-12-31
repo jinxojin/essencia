@@ -515,7 +515,7 @@ Token and endpoint IP values are redacted in every saved file.
 | Settings > Local API: Overview above scopes, copy glyphs, Regenerate Secondary, same-color pairs (`f9893df`, `d99b383`, `10727ca`) | pass | `ui-33` dump order; `shot-34` pixel sample `[17,17,17]` on all four pair buttons. |
 | Pairing reveal `FLAG_SECURE` (`aa2e327`) | pass | dumpsys shows the SECURE flag; `shot-23` app-region mean luma `0.0`. Code never dumped. |
 | Reminder receiver split (`701c9b6`) | pass | `AndroidManifest.xml:312-322`: alarm receiver unexported; re-arm receiver exported with boot/time filters. |
-| `network_security_config` HTTPS-only (`701c9b6`) | pass | `AndroidManifest.xml:55` + `cleartextTrafficPermitted="false"`. |
+| `network_security_config` cleartext scope (updated after `701c9b6`) | code-checked | `res/xml/network_security_config.xml` permits cleartext at platform level. `CustomEndpointConfig.validateUrl` limits HTTP to loopback, LAN, Tailscale, and `.local` hosts. Public hosts need HTTPS. |
 | Vault-key fail-closed (`701c9b6`) | skip | Needs destructive key-loss testing. Unit coverage: `VaultCipherTest`. |
 | Essential Key physical press | skip | Needs a hardware press; adb keyevents do not reach the accessibility key filter. |
 | LAN peer sync | skip | Device Not paired; pairing a live peer is out of scope. |

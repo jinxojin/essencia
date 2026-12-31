@@ -27,7 +27,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     // Host-rendered screenshot tests (ADR-0009): goldens under
-    // src/test/screenshots/, record with :app:recordPaparazziDebug.
+    // src/test/snapshots/, record with :app:recordPaparazziDebug.
     id("app.cash.paparazzi") version "2.0.0-alpha05"
 }
 

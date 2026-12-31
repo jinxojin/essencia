@@ -245,6 +245,79 @@ class CustomEndpointDriverTest {
     }
 
     @Test
+    fun redirectStatusIsAnExplicitError() {
+        val driver = CustomEndpointDriver(
+            config = CustomEndpointConfig("https://api.openai.com/v1", "gpt-4o-mini"),
+            apiKey = "sk-test",
+            httpTransport = FakeTransport { _, _, _ ->
+                jsonResponse(302, """{"error":{"message":"moved"}}""")
+            },
+        )
+        try {
+            driver.generate("", "Hi", null, 16u, 0.0f, false)
+            fail("expected redirect failure")
+        } catch (e: InferenceFfiException.Failure) {
+            assertTrue(e.message.contains("HTTP 302"))
+            assertTrue(e.message.contains("does not follow redirects"))
+        }
+    }
+
+    @Test
+    fun oversizedResponseBodyFails() {
+        val driver = CustomEndpointDriver(
+            config = CustomEndpointConfig("https://api.openai.com/v1", "gpt-4o-mini"),
+            apiKey = "sk-test",
+            httpTransport = FakeTransport { _, _, _ ->
+                jsonResponse(200, "a".repeat(2 * 1024 * 1024 + 1))
+            },
+        )
+        try {
+            driver.generate("", "Hi", null, 16u, 0.0f, false)
+            fail("expected oversized failure")
+        } catch (e: InferenceFfiException.Failure) {
+            assertTrue(e.message.contains("too large"))
+        }
+    }
+
+    @Test
+    fun oversizedSseStreamFails() {
+        val sse = "data: {\"choices\":[{\"delta\":{\"content\":\"" +
+            "a".repeat(2 * 1024 * 1024) + "\"}}]}\n"
+        val driver = CustomEndpointDriver(
+            config = CustomEndpointConfig("https://api.openai.com/v1", "gpt-4o-mini"),
+            apiKey = "sk-test",
+            httpTransport = FakeTransport { _, _, _ ->
+                jsonResponse(200, sse, contentType = "text/event-stream; charset=utf-8")
+            },
+        )
+        try {
+            driver.generateStream("", "Hi", 64, 0.2f, { false }) { true }
+            fail("expected oversized failure")
+        } catch (e: InferenceFfiException.Failure) {
+            assertTrue(e.message.contains("too large"))
+        }
+    }
+
+    @Test
+    fun oversizedErrorBodyIsBoundedBeforeScrubbing() {
+        val secret = "sk-secret-123"
+        val driver = CustomEndpointDriver(
+            config = CustomEndpointConfig("https://api.openai.com/v1", "gpt-4o-mini"),
+            apiKey = secret,
+            httpTransport = FakeTransport { _, _, _ ->
+                jsonResponse(500, "a".repeat(128 * 1024) + secret)
+            },
+        )
+        try {
+            driver.generate("", "Hi", null, 16u, 0.0f, false)
+            fail("expected failure")
+        } catch (e: InferenceFfiException.Failure) {
+            assertEquals("HTTP 500", e.message)
+            assertFalse(e.message.contains(secret))
+        }
+    }
+
+    @Test
     fun probeReportsSuccessAndFailure() {
         val okDriver = CustomEndpointDriver(
             config = CustomEndpointConfig("https://api.openai.com/v1", "gpt-4o-mini"),

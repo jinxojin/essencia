@@ -101,6 +101,56 @@ class CustomEndpointConfigTest {
     }
 
     @Test
+    fun validateUrlMatrixByHostClass() {
+        fun urlError(url: String): String? =
+            CustomEndpointConfig(url, "m").validateUrl()
+
+        // Loopback may use plain http.
+        assertNull(urlError("http://localhost:11434/v1"))
+        assertNull(urlError("http://127.0.0.1:11434/v1"))
+        assertNull(urlError("http://127.5.0.1:11434/v1"))
+        assertNull(urlError("http://[::1]:11434/v1"))
+
+        // RFC1918 LAN ranges may use plain http.
+        assertNull(urlError("http://10.1.2.3:11434/v1"))        // 10/8
+        assertNull(urlError("http://172.16.0.1:11434/v1"))      // 172.16/12
+        assertNull(urlError("http://172.31.255.255:11434/v1"))
+        assertNull(urlError("http://192.168.1.5:11434/v1"))     // 192.168/16
+
+        // CGNAT/Tailscale range may use plain http.
+        assertNull(urlError("http://100.64.0.1:11434/v1"))      // 100.64/10
+        assertNull(urlError("http://100.127.255.255:11434/v1"))
+
+        // Public hosts need https; plain http is rejected.
+        assertNull(urlError("https://example.com/v1"))
+        assertNull(urlError("https://8.8.8.8/v1"))
+        assertNotNull(urlError("http://example.com/v1"))
+        assertNotNull(urlError("http://8.8.8.8/v1"))
+        assertNotNull(urlError("http://172.32.0.1/v1"))         // outside 172.16/12
+        assertNotNull(urlError("http://100.128.0.1/v1"))        // outside 100.64/10
+    }
+
+    @Test
+    fun validateUrlRejectsUserInfoQueryAndFragment() {
+        fun urlError(url: String): String? =
+            CustomEndpointConfig(url, "m").validateUrl()
+
+        // Rejected on public https and on private http alike.
+        assertNotNull(urlError("https://user:secret@example.com/v1"))
+        assertNotNull(urlError("https://user@example.com/v1"))
+        assertNotNull(urlError("http://user@192.168.1.5:11434/v1"))
+        assertNotNull(urlError("https://example.com/v1?api-version=1"))
+        assertNotNull(urlError("http://localhost:11434/v1?debug=1"))
+        assertNotNull(urlError("https://example.com/v1#section"))
+        assertNotNull(urlError("http://100.64.0.1:11434/v1#section"))
+
+        // The error names the fix, and the config stays unusable.
+        val withQuery = CustomEndpointConfig("https://example.com/v1?x=1", "m")
+        assertTrue(withQuery.validateUrl()!!.contains("Remove"))
+        assertFalse(withQuery.isConfigured)
+    }
+
+    @Test
     fun requiresUrlAndModelId() {
         assertNotNull(CustomEndpointConfig("", "m").validate())
         assertNotNull(CustomEndpointConfig("https://example.com/v1", "   ").validate())

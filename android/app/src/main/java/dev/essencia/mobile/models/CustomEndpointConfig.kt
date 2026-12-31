@@ -102,7 +102,9 @@ data class CustomEndpointConfig(
 
     /** Validates only the base URL (useful for inline feedback while typing).
      *  HTTPS is required for public hosts; plain HTTP is allowed for
-     *  loopback, RFC1918 LAN, CGNAT/Tailscale, and `.local` hosts only. */
+     *  loopback, RFC1918 LAN, CGNAT/Tailscale, and `.local` hosts only.
+     *  User info, a query, and a fragment are always rejected: credentials
+     *  belong in the API-key field, and the driver appends its own path. */
     fun validateUrl(): String? {
         val normalized = normalizedBaseUrl()
         if (normalized.isEmpty()) return "Enter an endpoint URL."
@@ -111,6 +113,9 @@ data class CustomEndpointConfig(
         val host = uri.host
         if (scheme.isNullOrBlank() || host.isNullOrBlank()) {
             return "Enter a valid URL."
+        }
+        if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) {
+            return URL_PARTS_ERROR
         }
         return when {
             scheme == "https" -> null
@@ -125,6 +130,10 @@ data class CustomEndpointConfig(
 
     private companion object {
         const val CHAT_COMPLETIONS_SUFFIX = "/chat/completions"
+
+        /** Cause + next action for user info, a query, or a fragment. */
+        const val URL_PARTS_ERROR =
+            "Remove the user name, query, and fragment from the URL."
 
         /** Cause + next action for a public host on plain HTTP. */
         const val PUBLIC_HOST_HTTP_ERROR =
