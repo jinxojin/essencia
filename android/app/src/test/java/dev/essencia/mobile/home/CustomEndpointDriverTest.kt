@@ -312,7 +312,8 @@ class CustomEndpointDriverTest {
             driver.generate("", "Hi", null, 16u, 0.0f, false)
             fail("expected failure")
         } catch (e: InferenceFfiException.Failure) {
-            assertEquals("HTTP 500", e.message)
+            // UniFFI wraps the payload: message is "text=<text>".
+            assertEquals("HTTP 500", e.text)
             assertFalse(e.message.contains(secret))
         }
     }
