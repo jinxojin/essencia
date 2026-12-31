@@ -90,17 +90,26 @@ impl BackupSnapshot {
 
     /// Parse a snapshot produced by [`Self::to_json`] or by Essencia
     /// Desktop's `WorkspaceSnapshot` exporter (`backup.json` v1).
+    /// Unsupported format versions are rejected here, in the core,
+    /// so every shell (FFI included) inherits the same gate.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        match serde_json::from_str::<Self>(json) {
-            Ok(snapshot) => Ok(snapshot),
+        let snapshot = match serde_json::from_str::<Self>(json) {
+            Ok(snapshot) => snapshot,
             Err(mobile_err) => {
                 let desktop: DesktopBackupSnapshot = match serde_json::from_str(json) {
                     Ok(snapshot) => snapshot,
                     Err(_) => return Err(mobile_err),
                 };
-                desktop.try_into().map_err(serde::de::Error::custom)
+                desktop.try_into().map_err(serde::de::Error::custom)?
             }
+        };
+        if snapshot.version != BACKUP_SNAPSHOT_VERSION {
+            return Err(serde::de::Error::custom(format!(
+                "unsupported backup version: {}",
+                snapshot.version
+            )));
         }
+        Ok(snapshot)
     }
 }
 

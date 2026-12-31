@@ -1188,11 +1188,15 @@ impl CoreHandle {
     /// stamps, so newer local rows win and nothing local-only is
     /// deleted. Unsupported snapshot versions are rejected.
     pub fn import_workspace_backup(&self, json: String) -> Result<BackupImportFfi, CoreError> {
-        let snapshot = crate::backup::BackupSnapshot::from_json(&json)
-            .map_err(|_| failure("not a valid backup.json"))?;
-        if snapshot.version != crate::backup::BACKUP_SNAPSHOT_VERSION {
-            return Err(failure("unsupported backup version"));
-        }
+        // The core rejects unsupported versions in `from_json`;
+        // keep the distinct user-facing message for that case.
+        let snapshot = crate::backup::BackupSnapshot::from_json(&json).map_err(|err| {
+            if err.to_string().contains("unsupported backup version") {
+                failure("unsupported backup version")
+            } else {
+                failure("not a valid backup.json")
+            }
+        })?;
         snapshot.data.validate_ids().map_err(|e| failure(&e))?;
         let mut inner = self.lock()?;
         let CoreInner { db, engine } = &mut *inner;

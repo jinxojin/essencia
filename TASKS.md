@@ -437,6 +437,13 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   open-gap row in `docs/DESIGN_SYNC.md`. Until then a peer more
   than 24 h fast is rejected by mobile but may still be
   observed by desktop.
+- [ ] Desktop backup hardening mirror (mobile landed 2026-12-31,
+  schema unchanged): write `backup.json` last as the export commit
+  marker, cap import reads (`backup.json` 64 MiB, per-media blob
+  256 MiB), and hash-verify/replace corrupt existing blobs on
+  import instead of trusting existence. Core already rejects
+  unsupported backup versions for both shells. See
+  `docs/DESIGN_SYNC.md` backup row.
 - [ ] Domain mapping decisions remaining: capture relations
   (sync-vs-derive), extracted links and MCP-sourced rows in sync scope
   (desktop ADR). Trash↔tombstone is settled (Phase B2/D8).

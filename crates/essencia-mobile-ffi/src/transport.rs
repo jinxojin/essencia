@@ -76,6 +76,73 @@ fn outcome_from(stats: SessionStats, cancelled: bool) -> SyncOutcomeFfi {
     }
 }
 
+/// Persists one hash-verified received blob atomically: bytes land
+/// in a unique temp file in the same directory, are flushed to
+/// storage (`sync_all`), then renamed over `dir/<hash>` — a crash
+/// or kill mid-write can never leave a truncated file under the
+/// content address. The temp file is removed on every failure.
+/// `hash` must be a canonical blob hash (64 lowercase hex); anything
+/// else is rejected before it is joined onto `dir`.
+fn persist_received_blob(dir: &Path, hash: &str, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    if !essencia_core::crypto::is_valid_blob_hash(hash) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invalid blob hash",
+        ));
+    }
+    std::fs::create_dir_all(dir)?;
+    // Unique temp name (pid + sequence, `create_new`): concurrent
+    // sessions persisting the same hash never share a temp file.
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let mut temp = None;
+    for _ in 0..16 {
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = dir.join(format!(".{hash}.{}.{seq}.tmp", std::process::id()));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                temp = Some((candidate, file));
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    let Some((temp_path, mut file)) = temp else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "could not allocate a unique blob temp file",
+        ));
+    };
+    let commit = file
+        .write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            drop(file);
+            std::fs::rename(&temp_path, dir.join(hash))
+        });
+    if let Err(err) = commit {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Persists every received blob via [`persist_received_blob`],
+/// stopping at the first failure (already-persisted blobs are
+/// content-addressed, so a partial batch is safe to retry).
+fn persist_received_blobs(dir: &Path, received: &[(String, Vec<u8>)]) -> std::io::Result<()> {
+    for (hash, bytes) in received {
+        persist_received_blob(dir, hash, bytes)?;
+    }
+    Ok(())
+}
+
 /// Blocking transport façade for Kotlin (ADR-0006 §2/§4): owns a Tokio
 /// runtime, binds endpoint + LAN discovery per session with the
 /// persisted endpoint secret, and runs the shared Rust session against
@@ -302,13 +369,10 @@ impl TransportHandle {
             Ok(Err(error)) => Err(failure(&error.to_string())),
             Ok(Ok((stats, received))) => {
                 // Persist only hash-verified blobs (the receiver already
-                // verified BLAKE3; completed hashes are strict hex).
-                std::fs::create_dir_all(dir)
-                    .map_err(|_| failure("failed to create blob directory"))?;
-                for (hash, bytes) in &received {
-                    std::fs::write(dir.join(hash), bytes)
-                        .map_err(|_| failure("failed to store received blob"))?;
-                }
+                // verified BLAKE3; completed hashes are strict hex),
+                // each atomically via temp file + rename.
+                persist_received_blobs(dir, &received)
+                    .map_err(|_| failure("failed to store received blob"))?;
                 Ok(outcome_from(stats, false))
             }
         }
@@ -364,9 +428,14 @@ impl TransportHandle {
                 dir,
                 task_cancel,
                 move |stats, received| {
-                    let _ = std::fs::create_dir_all(&cb_dir);
+                    // The callback cannot return an error, so a failed
+                    // persist is logged (secret-free: no hash, no
+                    // bytes, no path) instead of swallowed — the blob
+                    // stays missing and a later session re-offers it.
                     for (hash, bytes) in received {
-                        let _ = std::fs::write(cb_dir.join(hash), bytes);
+                        if let Err(err) = persist_received_blob(&cb_dir, hash, bytes) {
+                            eprintln!("essencia: failed to store received blob: {err}");
+                        }
                     }
                     if stats.applied > 0 || stats.blobs_received > 0 {
                         revision.fetch_add(1, Ordering::SeqCst);

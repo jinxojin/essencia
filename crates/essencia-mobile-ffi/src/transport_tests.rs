@@ -791,3 +791,33 @@ async fn cancel_against_idle_peer_returns_cancelled_outcome() {
         .unwrap()
         .unwrap();
 }
+
+#[test]
+fn persist_received_blob_commits_atomically_without_stray_temp() {
+    let dir = unique_dir("blob-atomic");
+    let hash = "a".repeat(64);
+    persist_received_blob(&dir, &hash, b"blob-bytes").expect("persist blob");
+    assert_eq!(std::fs::read(dir.join(&hash)).unwrap(), b"blob-bytes");
+    // Re-persisting the same content address replaces it cleanly.
+    persist_received_blob(&dir, &hash, b"blob-bytes-v2").expect("re-persist blob");
+    assert_eq!(std::fs::read(dir.join(&hash)).unwrap(), b"blob-bytes-v2");
+    let names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec![hash], "no stray .tmp may survive a commit");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn persist_received_blob_rejects_invalid_hash_and_creates_nothing() {
+    let dir = unique_dir("blob-invalid");
+    for bad in ["../escape", "A".repeat(64).as_str(), "abc", ""] {
+        assert!(
+            persist_received_blob(&dir, bad, b"x").is_err(),
+            "hash {bad:?} must be rejected"
+        );
+    }
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
