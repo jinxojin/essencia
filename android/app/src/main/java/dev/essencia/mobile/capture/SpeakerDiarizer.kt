@@ -19,8 +19,8 @@ import kotlin.math.sqrt
 internal const val DIARIZATION_SAMPLE_RATE = 16_000
 internal const val DIARIZATION_EMBEDDING_DIM = 256
 internal const val DIARIZATION_MIN_PROFILE_SPEECH_MS = 1_500L
-internal const val DIARIZATION_CLUSTER_THRESHOLD = 0.50f
-internal const val DIARIZATION_MIN_DURATION_ON = 0.3f
+internal const val DIARIZATION_CLUSTER_THRESHOLD = 0.90f
+internal const val DIARIZATION_MIN_DURATION_ON = 0.5f
 internal const val DIARIZATION_MIN_DURATION_OFF = 0.5f
 private const val MAX_CLUSTER_SAMPLES = 20 * DIARIZATION_SAMPLE_RATE
 private const val MIN_EMBED_SLICE_SAMPLES = DIARIZATION_SAMPLE_RATE / 2

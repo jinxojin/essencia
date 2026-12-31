@@ -30,6 +30,18 @@ pub const MULTI_TURN_MIN_OVERLAP_MS: u64 = 250;
 /// Default cosine similarity for counting an enrollment candidate as an
 /// inlier of the medoid in [`select_enrollment_centroid`].
 pub const DEFAULT_ENROLLMENT_INLIER_THRESHOLD: f32 = 0.55;
+/// Upper bound (ms) on the minimum speech duration for a cluster to stay
+/// major during micro-cluster consolidation on long recordings.
+pub const MICRO_CLUSTER_MIN_SPEECH_MS: u64 = 8_000;
+/// Fraction of total speech time below which a cluster is treated as a micro
+/// splinter candidate (clamped to `[MIN_PROFILE_SPEECH_MS, MICRO_CLUSTER_MIN_SPEECH_MS]`).
+pub const MICRO_CLUSTER_MIN_SHARE: f32 = 0.015;
+/// Minimum cosine similarity required to absorb an embedded micro-cluster
+/// into a major speaker centroid.
+pub const MICRO_CLUSTER_ABSORB_MIN_COSINE: f32 = 0.30;
+/// Recordings with total speech shorter than this (60 s) skip micro-cluster
+/// consolidation so brief second speakers on short Tapes are never collapsed.
+pub const MICRO_CLUSTER_LONG_AUDIO_MIN_MS: u64 = 60_000;
 
 /// Sentinel cluster id assigned to segments that match no diarization turn.
 pub const UNASSIGNED_CLUSTER_ID: u32 = u32::MAX;
@@ -708,6 +720,228 @@ pub fn merge_speaker_clusters(
     collapse_and_resequence(segments, false);
 }
 
+fn span_gap_ms(a_start: u64, a_end: u64, b_start: u64, b_end: u64) -> u64 {
+    if a_end >= b_start && b_end >= a_start {
+        0
+    } else if a_end < b_start {
+        b_start - a_end
+    } else {
+        a_start - b_end
+    }
+}
+
+/// Consolidates tiny splinter clusters produced by over-fragmentation on long
+/// recordings (`>=` [`MICRO_CLUSTER_LONG_AUDIO_MIN_MS`] total speech).
+///
+/// Short clips and single-speaker inputs are returned unchanged so brief
+/// second speakers on 10s–59s Tapes are never collapsed.
+pub fn consolidate_micro_clusters(
+    turns: &[SpeakerTurn],
+    clusters: &[ClusterEmbedding],
+) -> (Vec<SpeakerTurn>, Vec<ClusterEmbedding>) {
+    let mut speech_by_cluster: HashMap<u32, u64> = HashMap::new();
+    let mut total_speech_ms: u64 = 0;
+    for turn in turns {
+        let dur = turn.end_ms.saturating_sub(turn.start_ms);
+        *speech_by_cluster.entry(turn.cluster_id).or_default() += dur;
+        total_speech_ms = total_speech_ms.saturating_add(dur);
+    }
+
+    if total_speech_ms < MICRO_CLUSTER_LONG_AUDIO_MIN_MS || speech_by_cluster.len() <= 1 {
+        return (turns.to_vec(), clusters.to_vec());
+    }
+
+    let min_ms = ((total_speech_ms as f32 * MICRO_CLUSTER_MIN_SHARE).round() as u64)
+        .clamp(MIN_PROFILE_SPEECH_MS, MICRO_CLUSTER_MIN_SPEECH_MS);
+
+    let cluster_map: HashMap<u32, &ClusterEmbedding> = clusters
+        .iter()
+        .filter(|c| c.embedding.len() == EMBEDDING_DIM && c.embedding.iter().all(|v| v.is_finite()))
+        .map(|c| (c.cluster_id, c))
+        .collect();
+
+    let mut major_ids: Vec<u32> = speech_by_cluster
+        .iter()
+        .filter(|&(cid, speech_ms)| *speech_ms >= min_ms && cluster_map.contains_key(cid))
+        .map(|(cid, _)| *cid)
+        .collect();
+
+    if major_ids.is_empty() {
+        let fallback = speech_by_cluster
+            .iter()
+            .max_by(|(cid_a, speech_a), (cid_b, speech_b)| {
+                let valid_a = cluster_map.contains_key(cid_a);
+                let valid_b = cluster_map.contains_key(cid_b);
+                valid_a
+                    .cmp(&valid_b)
+                    .then_with(|| speech_a.cmp(speech_b))
+                    .then_with(|| cid_b.cmp(cid_a))
+            })
+            .map(|(cid, _)| *cid);
+        if let Some(cid) = fallback {
+            major_ids.push(cid);
+        }
+    }
+    major_ids.sort_unstable();
+
+    let major_set: std::collections::HashSet<u32> = major_ids.iter().copied().collect();
+    let major_turns: Vec<&SpeakerTurn> = turns
+        .iter()
+        .filter(|t| major_set.contains(&t.cluster_id))
+        .collect();
+
+    // Cluster-level mapping for major and embedded micro clusters.
+    let mut cluster_remap: HashMap<u32, u32> = HashMap::new();
+    let mut temporal_micro: std::collections::HashSet<u32> = std::collections::HashSet::new();
+
+    for (&cid, &speech_ms) in &speech_by_cluster {
+        if major_set.contains(&cid) {
+            cluster_remap.insert(cid, cid);
+            continue;
+        }
+        if let Some(micro_emb) = cluster_map.get(&cid) {
+            let mut best: Option<(f32, u32)> = None;
+            for &major_id in &major_ids {
+                if let Some(major_emb) = cluster_map.get(&major_id) {
+                    let sim = cosine_similarity(&micro_emb.embedding, &major_emb.embedding);
+                    let replace = match best {
+                        None => true,
+                        Some((best_sim, best_id)) => {
+                            sim > best_sim
+                                || ((sim - best_sim).abs() <= f32::EPSILON && major_id < best_id)
+                        }
+                    };
+                    if replace {
+                        best = Some((sim, major_id));
+                    }
+                }
+            }
+            if let Some((best_sim, best_major)) = best
+                && best_sim >= MICRO_CLUSTER_ABSORB_MIN_COSINE
+            {
+                cluster_remap.insert(cid, best_major);
+            } else if speech_ms >= MIN_PROFILE_SPEECH_MS {
+                cluster_remap.insert(cid, cid);
+            } else {
+                temporal_micro.insert(cid);
+            }
+        } else {
+            temporal_micro.insert(cid);
+        }
+    }
+
+    // Track original clusters folded into each pre-renumber target id.
+    let mut folded_sources: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (&src, &dst) in &cluster_remap {
+        folded_sources.entry(dst).or_default().push(src);
+    }
+
+    // Remap turns (Case A uses cluster_remap, Case B snaps each turn to nearest major turn).
+    let mut remapped_turns: Vec<SpeakerTurn> = Vec::with_capacity(turns.len());
+    for turn in turns {
+        if let Some(&target) = cluster_remap.get(&turn.cluster_id) {
+            remapped_turns.push(SpeakerTurn {
+                start_ms: turn.start_ms,
+                end_ms: turn.end_ms,
+                cluster_id: target,
+            });
+        } else if temporal_micro.contains(&turn.cluster_id) {
+            let mut nearest: Option<(u64, u32)> = None;
+            for mt in &major_turns {
+                let gap = span_gap_ms(turn.start_ms, turn.end_ms, mt.start_ms, mt.end_ms);
+                if gap <= MERGE_MAX_GAP_MS {
+                    let replace = match nearest {
+                        None => true,
+                        Some((best_gap, best_id)) => {
+                            gap < best_gap || (gap == best_gap && mt.cluster_id < best_id)
+                        }
+                    };
+                    if replace {
+                        nearest = Some((gap, mt.cluster_id));
+                    }
+                }
+            }
+            if let Some((_, target)) = nearest {
+                remapped_turns.push(SpeakerTurn {
+                    start_ms: turn.start_ms,
+                    end_ms: turn.end_ms,
+                    cluster_id: target,
+                });
+            }
+        }
+    }
+
+    remapped_turns.sort_by_key(|t| (t.start_ms, t.end_ms, t.cluster_id));
+
+    // Merge adjacent same-speaker turns within MERGE_MAX_GAP_MS.
+    let mut merged_turns: Vec<SpeakerTurn> = Vec::with_capacity(remapped_turns.len());
+    for turn in remapped_turns {
+        if let Some(last) = merged_turns.last_mut()
+            && last.cluster_id == turn.cluster_id
+            && turn.start_ms <= last.end_ms.saturating_add(MERGE_MAX_GAP_MS)
+        {
+            last.end_ms = last.end_ms.max(turn.end_ms);
+        } else {
+            merged_turns.push(turn);
+        }
+    }
+
+    // Renumber surviving cluster IDs contiguously 0..N in order of first appearance.
+    let mut old_to_new: HashMap<u32, u32> = HashMap::new();
+    let mut new_to_old: Vec<u32> = Vec::new();
+    for turn in &mut merged_turns {
+        let next_id = *old_to_new.entry(turn.cluster_id).or_insert_with(|| {
+            let id = new_to_old.len() as u32;
+            new_to_old.push(turn.cluster_id);
+            id
+        });
+        turn.cluster_id = next_id;
+    }
+
+    // Recompute total speech_ms per surviving new cluster id.
+    let mut new_speech_ms: HashMap<u32, u64> = HashMap::new();
+    for turn in &merged_turns {
+        *new_speech_ms.entry(turn.cluster_id).or_default() +=
+            turn.end_ms.saturating_sub(turn.start_ms);
+    }
+
+    // Rebuild ClusterEmbedding centroids weighted by speech_ms and L2-normalized.
+    let mut out_clusters: Vec<ClusterEmbedding> = Vec::new();
+    for (new_id_usize, &old_id) in new_to_old.iter().enumerate() {
+        let new_id = new_id_usize as u32;
+        let sources = folded_sources
+            .get(&old_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let mut weighted = vec![0.0_f64; EMBEDDING_DIM];
+        let mut total_weight: f64 = 0.0;
+        for &src_id in sources {
+            if let Some(emb) = cluster_map.get(&src_id) {
+                let w = speech_by_cluster.get(&src_id).copied().unwrap_or(0).max(1) as f64;
+                for (dst, &val) in weighted.iter_mut().zip(emb.embedding.iter()) {
+                    *dst += f64::from(val) * w;
+                }
+                total_weight += w;
+            }
+        }
+        if total_weight > 0.0 {
+            let raw: Vec<f32> = weighted
+                .into_iter()
+                .map(|v| (v / total_weight) as f32)
+                .collect();
+            if let Some(embedding) = l2_normalize(&raw) {
+                out_clusters.push(ClusterEmbedding {
+                    cluster_id: new_id,
+                    embedding,
+                    speech_ms: new_speech_ms.get(&new_id).copied().unwrap_or(0),
+                });
+            }
+        }
+    }
+
+    (merged_turns, out_clusters)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1200,5 +1434,183 @@ mod tests {
         assert_eq!(segments[1].seq, 1);
         assert_eq!(segments[1].start_ms, 3_661_000);
         assert_eq!(segments[1].text, "late point");
+    }
+
+    fn blend_basis(a: usize, wa: f32, b: usize, wb: f32) -> Vec<f32> {
+        let mut v = vec![0.0_f32; EMBEDDING_DIM];
+        v[a] = wa;
+        v[b] = wb;
+        l2_normalize(&v).expect("non-zero blend")
+    }
+
+    #[test]
+    fn consolidate_single_speaker_20min_collapses_splinters() {
+        let turns = vec![
+            SpeakerTurn {
+                start_ms: 0,
+                end_ms: 600_000,
+                cluster_id: 0,
+            },
+            SpeakerTurn {
+                start_ms: 600_500,
+                end_ms: 603_500,
+                cluster_id: 1,
+            },
+            SpeakerTurn {
+                start_ms: 604_000,
+                end_ms: 605_000,
+                cluster_id: 2,
+            },
+            SpeakerTurn {
+                start_ms: 605_500,
+                end_ms: 1_200_000,
+                cluster_id: 0,
+            },
+        ];
+        let clusters = vec![
+            ClusterEmbedding {
+                cluster_id: 0,
+                embedding: basis(0),
+                speech_ms: 1_194_500,
+            },
+            ClusterEmbedding {
+                cluster_id: 1,
+                embedding: blend_basis(0, 0.7, 1, 0.3),
+                speech_ms: 3_000,
+            },
+        ];
+        let (out_turns, out_clusters) = consolidate_micro_clusters(&turns, &clusters);
+        let distinct: std::collections::BTreeSet<u32> =
+            out_turns.iter().map(|t| t.cluster_id).collect();
+        assert_eq!(distinct.len(), 1);
+        assert_eq!(out_clusters.len(), 1);
+        assert_eq!(out_clusters[0].cluster_id, 0);
+        assert_eq!(out_turns.len(), 1);
+    }
+
+    #[test]
+    fn consolidate_two_speaker_20min_absorbs_ten_splinters() {
+        let mut turns = vec![
+            SpeakerTurn {
+                start_ms: 0,
+                end_ms: 500_000,
+                cluster_id: 0,
+            },
+            SpeakerTurn {
+                start_ms: 501_000,
+                end_ms: 1_000_000,
+                cluster_id: 1,
+            },
+        ];
+        let mut clusters = vec![
+            ClusterEmbedding {
+                cluster_id: 0,
+                embedding: basis(0),
+                speech_ms: 500_000,
+            },
+            ClusterEmbedding {
+                cluster_id: 1,
+                embedding: basis(1),
+                speech_ms: 500_000,
+            },
+        ];
+        for i in 0..10_u32 {
+            let cid = 2 + i;
+            let start = 100_000 + u64::from(i) * 80_000;
+            turns.push(SpeakerTurn {
+                start_ms: start,
+                end_ms: start + 2_500,
+                cluster_id: cid,
+            });
+            let emb = if i % 2 == 0 {
+                blend_basis(0, 0.8, 2, 0.2)
+            } else {
+                blend_basis(1, 0.8, 3, 0.2)
+            };
+            clusters.push(ClusterEmbedding {
+                cluster_id: cid,
+                embedding: emb,
+                speech_ms: 2_500,
+            });
+        }
+        let (out_turns, out_clusters) = consolidate_micro_clusters(&turns, &clusters);
+        let distinct: std::collections::BTreeSet<u32> =
+            out_turns.iter().map(|t| t.cluster_id).collect();
+        assert_eq!(distinct.len(), 2);
+        assert_eq!(out_clusters.len(), 2);
+    }
+
+    #[test]
+    fn consolidate_short_clip_preserves_brief_second_speaker() {
+        let turns = vec![
+            SpeakerTurn {
+                start_ms: 0,
+                end_ms: 17_000,
+                cluster_id: 0,
+            },
+            SpeakerTurn {
+                start_ms: 17_000,
+                end_ms: 20_000,
+                cluster_id: 1,
+            },
+        ];
+        let clusters = vec![
+            ClusterEmbedding {
+                cluster_id: 0,
+                embedding: basis(0),
+                speech_ms: 17_000,
+            },
+            ClusterEmbedding {
+                cluster_id: 1,
+                embedding: blend_basis(0, 0.8, 1, 0.2),
+                speech_ms: 3_000,
+            },
+        ];
+        let (out_turns, out_clusters) = consolidate_micro_clusters(&turns, &clusters);
+        assert_eq!(out_turns, turns);
+        assert_eq!(out_clusters, clusters);
+    }
+
+    #[test]
+    fn consolidate_preserves_distinct_orthogonal_third_speaker() {
+        let turns = vec![
+            SpeakerTurn {
+                start_ms: 0,
+                end_ms: 400_000,
+                cluster_id: 0,
+            },
+            SpeakerTurn {
+                start_ms: 401_000,
+                end_ms: 800_000,
+                cluster_id: 1,
+            },
+            SpeakerTurn {
+                start_ms: 801_000,
+                end_ms: 804_000,
+                cluster_id: 2,
+            },
+        ];
+        let clusters = vec![
+            ClusterEmbedding {
+                cluster_id: 0,
+                embedding: basis(0),
+                speech_ms: 400_000,
+            },
+            ClusterEmbedding {
+                cluster_id: 1,
+                embedding: basis(1),
+                speech_ms: 399_000,
+            },
+            ClusterEmbedding {
+                cluster_id: 2,
+                embedding: basis(2),
+                speech_ms: 3_000,
+            },
+        ];
+        let (out_turns, out_clusters) = consolidate_micro_clusters(&turns, &clusters);
+        let distinct: std::collections::BTreeSet<u32> =
+            out_turns.iter().map(|t| t.cluster_id).collect();
+        assert_eq!(distinct.len(), 3);
+        assert_eq!(out_clusters.len(), 3);
     }
 }

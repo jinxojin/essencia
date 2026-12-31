@@ -1561,6 +1561,8 @@ impl CoreHandle {
                 speech_ms: c.speech_ms,
             })
             .collect();
+        let (mapped_turns, mapped_clusters) =
+            crate::diarization::consolidate_micro_clusters(&mapped_turns, &mapped_clusters);
 
         let mut inner = self.lock()?;
         let profiles = inner.db.list_speaker_profiles()?;
