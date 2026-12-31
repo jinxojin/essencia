@@ -137,12 +137,14 @@ async fn two_endpoints_exchange_blobs_and_a_missing_one() {
 // — Dynamic post-batch media sync over real QUIC (SyncPrefs) —
 
 fn unique_blob_dir(tag: &str) -> std::path::PathBuf {
+    static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
     let dir = std::env::temp_dir().join(format!(
-        "essencia-postbatch-test-{tag}-{}-{nanos}",
+        "essencia-postbatch-test-{tag}-{}-{nanos}-{seq}",
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
