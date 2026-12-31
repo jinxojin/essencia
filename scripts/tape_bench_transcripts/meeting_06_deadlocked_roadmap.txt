@@ -1,0 +1,8 @@
+Alright Priya, let's spend ten minutes on Q3 priorities before lunch. We only have enough engineering bandwidth to ship one major feature this quarter: either full offline desktop search indexing or enterprise SAML single sign-on.
+I still think offline desktop search has to come first. Almost forty percent of our weekly active users run the desktop app with more than two thousand notes, and search lag is the number one complaint in the forum right now.
+I hear you, Dan, and I'm not saying search doesn't matter. My concern is that three mid-sized teams told us last week they can't expand past the pilot without SAML SSO. If we push SSO into Q4, we risk losing those seats to a competitor.
+Sure, though those three pilots are still unconfirmed, whereas desktop search affects everyone already using the product every single day. What if we split the team and try to do half of each?
+Honestly, splitting two engineers across both tracks means neither ships cleanly before September. We also haven't settled whether SSO would stay in the core tier or require a new team billing plan, and finance hasn't weighed in on pricing yet.
+Yeah, fair point — half-building both would be the worst outcome. And we don't even have the Q2 retention breakdown from analytics yet to see how much churn is actually tied to search speed.
+Okay, we're clearly not going to settle this today, and I don't want to force a call without the numbers. Let's not pick a winner, assign anything, or spin up tickets yet. We can sleep on it and revisit once the analytics report lands next Thursday.
+Sounds good. Nothing decided today — let's pick it back up after we've both seen the report.

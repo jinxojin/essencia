@@ -1,0 +1,102 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "meeting_06_deadlocked_roadmap",
+      "transcript": "scripts/tape_bench_transcripts/meeting_06_deadlocked_roadmap.txt",
+      "expected_kind": "meeting",
+      "expected_heading": null,
+      "require_sections": ["Open items:"],
+      "markers": ["00:22", "00:58"],
+      "tags_include": ["tape"],
+      "tags_exclude": ["meeting"],
+      "summary_contains": [],
+      "summary_contains_any": ["search", "sso", "saml", "q3", "bandwidth"],
+      "decisions_max": 0,
+      "decisions_forbid_affirmative": [
+        "offline desktop search",
+        "saml",
+        "sso",
+        "split the team",
+        "team billing"
+      ],
+      "tasks_min": 0,
+      "tasks_max": 0,
+      "tasks_forbid": [
+        "search",
+        "saml",
+        "sso",
+        "ticket",
+        "analytics",
+        "revisit",
+        "pricing"
+      ],
+      "zero_task_case": true,
+      "expect_multichunk": false
+    },
+    {
+      "id": "meeting_07_rejected_proposals",
+      "transcript": "scripts/tape_bench_transcripts/meeting_07_rejected_proposals.txt",
+      "expected_kind": "meeting",
+      "expected_heading": "Key decisions:",
+      "require_sections": ["Key decisions:"],
+      "markers": ["00:18", "00:50"],
+      "tags_include": ["tape"],
+      "tags_exclude": ["meeting"],
+      "summary_contains": [],
+      "summary_contains_any": ["changelog", "webp", "walkthrough", "launch"],
+      "decisions_min": 1,
+      "decisions_max": 4,
+      "decisions_forbid_affirmative": [
+        "webgl",
+        "3d viewer",
+        "3d product viewer",
+        "pr agency",
+        "press release",
+        "livestream",
+        "q&a"
+      ],
+      "tasks_min": 1,
+      "tasks_max": 2,
+      "tasks_forbid": [
+        "webgl",
+        "3d viewer",
+        "pr agency",
+        "press release",
+        "livestream"
+      ],
+      "zero_task_case": false,
+      "expect_multichunk": false
+    },
+    {
+      "id": "meeting_08_past_tense_recap",
+      "transcript": "scripts/tape_bench_transcripts/meeting_08_past_tense_recap.txt",
+      "expected_kind": "meeting",
+      "expected_heading": null,
+      "require_sections": [],
+      "markers": ["00:20", "00:52"],
+      "tags_include": ["tape"],
+      "tags_exclude": ["meeting"],
+      "summary_contains": [],
+      "summary_contains_any": ["tls", "invoice", "pdf", "v1", "rate-limiter", "sprint"],
+      "decisions_max": 0,
+      "decisions_forbid_affirmative": [],
+      "tasks_min": 0,
+      "tasks_max": 0,
+      "tasks_forbid": [
+        "tls",
+        "certificate",
+        "cron",
+        "invoice",
+        "pdf",
+        "backfill",
+        "archive",
+        "rate-limiter",
+        "cleanup",
+        "pull request"
+      ],
+      "zero_task_case": true,
+      "expect_multichunk": false
+    }
+  ]
+}

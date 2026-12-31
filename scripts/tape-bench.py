@@ -1274,6 +1274,76 @@ def _use_schema_for_attempt(mode: str, attempt: int, schema: dict[str, Any]) -> 
     return schema
 
 
+_REJECTION_CUES = (
+    "reject",
+    "rejected",
+    "decline",
+    "declined",
+    "ruled out",
+    "dropped",
+    "skip",
+    "skipped",
+    "pass on",
+    "passed on",
+    "cut ",
+    "crossed off",
+    "decided against",
+    "not to ",
+    "won't ",
+    "will not ",
+    "do not ",
+    "don't ",
+    "no ",
+    "defer",
+    "deferred",
+    "postpone",
+    "postponed",
+    "undecided",
+    "unresolved",
+    "no decision",
+    "not settled",
+    # Prompt v3.4 adversarial bench: explicit-removal phrasing used when a
+    # team rejects a proposal ("Removed WebGL prototype") — these bullets
+    # state an outcome and must not read as affirmative mentions.
+    "remove",
+    "removed",
+    "eliminate",
+    "eliminated",
+    "abandon",
+    "abandoned",
+    "cancel",
+    "canceled",
+    "cancelled",
+    "exclude",
+    "excluded",
+    "forgo",
+    "avoid",
+    "avoided",
+    "hold off",
+    "wait until",
+)
+
+
+def extract_section_bullets(summary: str, heading: str) -> list[str]:
+    """Return bullet lines belonging to a specific rendered section heading."""
+    target = heading.strip().rstrip(":").lower() + ":"
+    for block in summary.split("\n\n"):
+        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if not lines:
+            continue
+        if lines[0].lower() == target:
+            return [ln[2:].strip() if ln.startswith("- ") else ln for ln in lines[1:]]
+    return []
+
+
+def is_affirmative_mention(bullet: str, term: str) -> bool:
+    """True when `term` appears in `bullet` without explicit rejection/deferral wording."""
+    low = bullet.lower()
+    if term.lower() not in low:
+        return False
+    return not any(cue in low for cue in _REJECTION_CUES)
+
+
 def evaluate_case(case: dict[str, Any], result: dict[str, Any]) -> tuple[list[str], list[str]]:
     fails: list[str] = []
     flags: list[str] = []
@@ -1289,8 +1359,8 @@ def evaluate_case(case: dict[str, Any], result: dict[str, Any]) -> tuple[list[st
     if result["classify_failed_open"]:
         flags.append("classify-fail-open")
 
-    expected_heading = case["expected_heading"]
-    if result["parse_ok"] and expected_heading not in summary:
+    expected_heading = case.get("expected_heading")
+    if result["parse_ok"] and expected_heading and expected_heading not in summary:
         fails.append(f"heading-missing:{expected_heading}")
 
     for raw_marker in case.get("markers", []):
@@ -1325,6 +1395,31 @@ def evaluate_case(case: dict[str, Any], result: dict[str, Any]) -> tuple[list[st
 
     if result["dup_bullets"] > 0:
         flags.append("section-echo")
+
+    if result["parse_ok"]:
+        for req_sec in case.get("require_sections", []):
+            if req_sec not in summary:
+                fails.append(f"section-missing:{req_sec}")
+
+        decision_heading = HEADING_BY_KIND.get(result["got_kind"], "Key points") + ":"
+        decision_bullets = extract_section_bullets(summary, decision_heading)
+
+        decisions_max = case.get("decisions_max")
+        if decisions_max is not None and len(decision_bullets) > decisions_max:
+            fails.append(f"fabricated-decision:{len(decision_bullets)}>{decisions_max}")
+
+        decisions_min = case.get("decisions_min")
+        if decisions_min is not None and len(decision_bullets) < decisions_min:
+            flags.append(f"missed-decision:{len(decision_bullets)}<{decisions_min}")
+
+        for banned_term in case.get("decisions_forbid_affirmative", []):
+            if any(is_affirmative_mention(b, banned_term) for b in decision_bullets):
+                fails.append(f"forbidden-decision:{banned_term}")
+
+        task_titles = [str(t.get("title", "")).lower() for t in result["tasks"]]
+        for banned_task in case.get("tasks_forbid", []):
+            if any(banned_task.lower() in title for title in task_titles):
+                fails.append(f"hallucinated-task:{banned_task}")
 
     return fails, flags
 
@@ -1845,6 +1940,83 @@ def self_test() -> int:
         md = render_comparison([p1, p2])
         assert "# Tape Bench Comparison" in md and "meeting_01_student_success" in md
 
+    # Validate adversarial manifest transcripts exist and test negative assertions.
+    adv_path = ROOT / "scripts" / "tape_bench_adversarial_cases.json"
+    adv_data = json.loads(adv_path.read_text(encoding="utf-8"))
+    for adv_case in adv_data["cases"]:
+        adv_tpath = ROOT / adv_case["transcript"]
+        assert adv_tpath.is_file(), f"missing adversarial transcript: {adv_tpath}"
+
+    adv_base_result = {
+        "got_kind": "meeting",
+        "classify_failed_open": False,
+        "parse_ok": True,
+        "tags": ["tape"],
+        "dup_bullets": 0,
+        "tasks": [],
+    }
+    f_dec, _ = evaluate_case(
+        {
+            "expected_kind": "meeting",
+            "expected_heading": None,
+            "require_sections": ["Open items:"],
+            "decisions_max": 0,
+        },
+        {**adv_base_result, "summary": "Deadlock.\n\nKey decisions:\n- Pick search\n\nOpen items:\n- Wait"},
+    )
+    assert "fabricated-decision:1>0" in f_dec, f_dec
+    f_ok, _ = evaluate_case(
+        {
+            "expected_kind": "meeting",
+            "expected_heading": None,
+            "require_sections": ["Open items:"],
+            "decisions_max": 0,
+        },
+        {**adv_base_result, "summary": "Deadlock.\n\nOpen items:\n- Wait"},
+    )
+    assert f_ok == [], f_ok
+
+    f_forbid, _ = evaluate_case(
+        {
+            "expected_kind": "meeting",
+            "expected_heading": "Key decisions:",
+            "decisions_forbid_affirmative": ["webgl"],
+        },
+        {**adv_base_result, "summary": "Sync.\n\nKey decisions:\n- Build WebGL 3D viewer"},
+    )
+    assert "forbidden-decision:webgl" in f_forbid, f_forbid
+    f_rej_ok, _ = evaluate_case(
+        {
+            "expected_kind": "meeting",
+            "expected_heading": "Key decisions:",
+            "decisions_forbid_affirmative": ["webgl"],
+        },
+        {**adv_base_result, "summary": "Sync.\n\nKey decisions:\n- Rejected WebGL 3D viewer for battery reasons"},
+    )
+    assert f_rej_ok == [], f_rej_ok
+    # Prompt v3.4 adversarial phrasing: explicit-removal bullets must pass
+    # decisions_forbid_affirmative (the v3.4 cue expansion covers them).
+    for v34_bullet in ("- Eliminated the WebGL 3D viewer", "- Removed WebGL prototype"):
+        f_v34_ok, _ = evaluate_case(
+            {
+                "expected_kind": "meeting",
+                "expected_heading": "Key decisions:",
+                "decisions_forbid_affirmative": ["webgl"],
+            },
+            {**adv_base_result, "summary": f"Sync.\n\nKey decisions:\n{v34_bullet}"},
+        )
+        assert f_v34_ok == [], (v34_bullet, f_v34_ok)
+
+    f_task, _ = evaluate_case(
+        {
+            "expected_kind": "meeting",
+            "expected_heading": None,
+            "tasks_forbid": ["tls"],
+        },
+        {**adv_base_result, "summary": "Recap.", "tasks": [{"title": "Rotate staging TLS certificates"}]},
+    )
+    assert "hallucinated-task:tls" in f_task, f_task
+
     print("tape-bench.py --self-test: OK (20 transcripts, schemas, parsers, guards A-C, dedup, compare)")
     return 0
 
@@ -1947,7 +2119,8 @@ def main() -> int:
         results.append(rec)
         fail_open_note = " (fail_open)" if rec["classify_failed_open"] else ""
         parse_label = "ok" if rec["parse_ok"] else "FAIL"
-        heading_ok = rec["parse_ok"] and case["expected_heading"] in rec["summary"]
+        expected_heading = case.get("expected_heading")
+        heading_ok = rec["parse_ok"] and (not expected_heading or expected_heading in rec["summary"])
         heading_label = "ok" if heading_ok else "FAIL"
         extras = rec["flags"] + rec["fails"]
         extras_str = f" [{' '.join(extras)}]" if extras else ""

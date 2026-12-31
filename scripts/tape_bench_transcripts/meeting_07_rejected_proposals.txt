@@ -1,0 +1,9 @@
+Hey everyone, quick Q4 launch sync for the website refresh and launch assets. We had three proposals on the table from last week's brainstorm, so let's decide what's actually in and what we're cutting.
+First proposal was rebuilding the landing page with a WebGL interactive 3D product viewer. I benchmarked the prototype on two mid-range phones yesterday and it chewed through battery and pushed initial load past six seconds.
+Agreed — that's way too heavy on mobile and we'd definitely miss our launch window. Let's cross the WebGL 3D viewer off the list completely.
+Second proposal was hiring an external PR agency for a paid press release blast on launch week. Their quote came back at twelve thousand euros, which is way over budget for a boutique release.
+Yeah, twelve grand is a hard pass. Let's skip the external PR agency and stick to our own channels.
+That leaves the third option: publishing a clean static changelog page with compressed WebP screenshots and a short two-minute walkthrough video on the homepage. That keeps page weight tiny and we already have the layout ready.
+Perfect, let's lock that in — static changelog page with compressed WebP screenshots and a two-minute walkthrough video. Nora, can you export the compressed WebP screenshot set and drop it in the shared launch folder by Wednesday afternoon?
+Yep, I'll export all the WebP screenshots and upload them by Wednesday afternoon.
+One thing still up in the air: we haven't decided whether to host a live launch-day Q&A livestream on YouTube or skip live video entirely. We'll talk about the livestream later once the screenshots are in. That's all for now.
