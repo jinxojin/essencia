@@ -457,3 +457,50 @@ fn desktop_snapshot_rejects_invalid_json_and_unknown_enum() {
     let bad_status = r#"{"version":1,"data":{"captures":[],"tasks":[{"id":"13e15239-702d-40a4-bcbc-3eb01b7f6fd8","title":"X","status":"Someday"}]}}"#;
     assert!(BackupSnapshot::from_json(bad_status).is_err());
 }
+
+#[test]
+fn from_json_rejects_unsupported_backup_version() {
+    // Mobile shape: a valid v1 snapshot bumped to a future version
+    // must be rejected by the core, not by each shell.
+    let json = WorkspaceBackup::default().to_json().expect("render v1");
+    assert!(BackupSnapshot::from_json(&json).is_ok());
+    for version in [0, BACKUP_SNAPSHOT_VERSION + 1, 999] {
+        let bumped = json.replacen(
+            &format!("\"version\": {BACKUP_SNAPSHOT_VERSION}"),
+            &format!("\"version\": {version}"),
+            1,
+        );
+        let err = BackupSnapshot::from_json(&bumped).expect_err("unsupported version");
+        assert!(
+            err.to_string().contains("unsupported backup version"),
+            "version {version}: {err}"
+        );
+    }
+    // Desktop shape: same gate after the adapter conversion.
+    let desktop = r#"{"version":2,"data":{"captures":[],"events":[],"tasks":[],"collections":[],"trashed_captures":[]}}"#;
+    let err = BackupSnapshot::from_json(desktop).expect_err("desktop v2");
+    assert!(err.to_string().contains("unsupported backup version"));
+}
+
+#[cfg(feature = "store")]
+#[test]
+fn engine_import_backup_rejects_unsupported_version() {
+    // A directly-constructed snapshot bypasses `from_json`; the
+    // engine gate must still refuse it before applying anything.
+    let mut db = crate::store::Database::open_in_memory().expect("open memory db");
+    let device = crate::ids::DeviceId::parse("0123456789abcdef").unwrap();
+    let vault = crate::crypto::VaultKey::from_bytes([7u8; 32]);
+    let mut engine = crate::engine::SyncEngine::load(&mut db, device, vault).expect("load engine");
+    let snapshot = BackupSnapshot {
+        version: BACKUP_SNAPSHOT_VERSION + 1,
+        data: WorkspaceBackup::default(),
+    };
+    let err = engine
+        .import_backup(&mut db, &snapshot)
+        .expect_err("unsupported version");
+    assert!(matches!(
+        err,
+        crate::engine::EngineError::UnsupportedBackupVersion(v)
+            if v == BACKUP_SNAPSHOT_VERSION + 1
+    ));
+}

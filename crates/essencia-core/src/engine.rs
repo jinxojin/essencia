@@ -513,6 +513,12 @@ impl SyncEngine {
         db: &mut Database,
         snapshot: &crate::backup::BackupSnapshot,
     ) -> Result<crate::backup::BackupImportOutcome, EngineError> {
+        // Defense in depth: `BackupSnapshot::from_json` already
+        // rejects unsupported versions, but a snapshot constructed
+        // directly must not bypass the format gate.
+        if snapshot.version != crate::backup::BACKUP_SNAPSHOT_VERSION {
+            return Err(EngineError::UnsupportedBackupVersion(snapshot.version));
+        }
         let mut outcome = crate::backup::BackupImportOutcome::default();
         for collection in &snapshot.data.collections {
             let event = SyncEvent::collection_upsert(&self.vault, collection)?;
@@ -941,6 +947,10 @@ pub enum EngineError {
     /// (secret-free; never carries path contents).
     #[error("blob file io failed")]
     Io,
+    /// A backup snapshot declared a format version this core does
+    /// not understand; nothing was imported.
+    #[error("unsupported backup version: {0}")]
+    UnsupportedBackupVersion(u32),
 }
 
 #[cfg(test)]
