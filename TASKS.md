@@ -510,6 +510,17 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   `docs/PRINCIPLES.md` coordination protocol; see the 2026-12-31 entry
   in `docs/DESIGN_SYNC.md`.
 
+- [ ] Desktop migration-runner parity (mobile hardened 2026-12-31,
+  stabilisation audit T1/S1): mobile `essencia-core` store now runs
+  each migration + `user_version` stamp in one transaction, sets
+  `busy_timeout` 5000 ms, rejects a schema version newer than the
+  newest known migration, and repairs the legacy v5-sync column set
+  per-column in one transaction. Schema bytes unchanged. Desktop
+  action: verify the SQLx runner gives the same guarantees
+  (atomicity is the SQLx default; `busy_timeout` and the
+  newer-schema downgrade guard are unverified) and mirror what is
+  missing. Register: `docs/DESIGN_SYNC.md` (schema/migrations row).
+
 ## Release — v1.0 blockers
 
 - [ ] **Signing verification (ADR-0077)**: keystore generated and all

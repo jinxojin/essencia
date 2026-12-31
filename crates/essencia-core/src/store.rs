@@ -84,6 +84,10 @@ impl Database {
     }
 
     fn from_connection(conn: Connection) -> Result<Self, StoreError> {
+        // Wait out a peer connection's write lock (sync service, Local
+        // API) instead of failing the open with SQLITE_BUSY. Set first
+        // so the WAL switch below benefits from it too.
+        conn.pragma_update(None, "busy_timeout", 5000)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         let mut db = Self { conn };
@@ -111,6 +115,17 @@ impl Database {
         if sqlx_current > current {
             current = sqlx_current;
         }
+        // Downgrade guard: a database written by a newer Essencia may
+        // carry schema this build cannot read. Refuse to open it
+        // rather than silently running against an unknown layout
+        // (and never stamp `user_version` backwards over it).
+        let supported = MIGRATIONS.last().map_or(0, |(version, _)| *version);
+        if current > supported {
+            return Err(StoreError::UnsupportedSchemaVersion {
+                found: current,
+                supported,
+            });
+        }
         // Pre-release legacy: databases created before the renumbering carry
         // `user_version = 5` meaning "sync applied" (the sync migration was
         // 0005 then). If the sync tables exist at v5, 0006/0007 still apply
@@ -126,35 +141,65 @@ impl Database {
                 .unwrap_or(0)
                 > 0;
         if legacy_sync {
-            // Legacy v5-sync DBs skip 0008 below, but the dual-stamp columns
-            // (ADR-0005) postdate them — add any that are missing.
-            let has_ai_hlc = self
-                .conn
-                .query_row(
-                    "SELECT COUNT(*) FROM pragma_table_info('captures') WHERE name = 'ai_hlc'",
-                    [],
-                    |row| row.get::<_, i64>(0),
-                )
-                .unwrap_or(0)
-                > 0;
-            if !has_ai_hlc {
-                self.conn.execute_batch(
-                    "ALTER TABLE captures ADD COLUMN ai_hlc TEXT;
-                     ALTER TABLE captures ADD COLUMN ai_origin_device TEXT;
-                     ALTER TABLE captures ADD COLUMN audio_asset TEXT;
-                     ALTER TABLE sync_events ADD COLUMN ai_hlc TEXT;
-                     ALTER TABLE sync_events ADD COLUMN ai_device TEXT;",
+            // Legacy v5-sync DBs skip 0008 below, but the dual-stamp
+            // columns (ADR-0005) postdate them — add any that are
+            // missing. Each column is checked on its own: a crash (or
+            // the old all-or-nothing batch keyed on `captures.ai_hlc`)
+            // may have left a partially-applied set behind, and keying
+            // on one column would skip the rest forever. The needed
+            // ALTERs commit in one transaction, so an interrupted
+            // fix-up leaves the database exactly as it was found.
+            // (`sync_events` spells the AI device column `ai_device`;
+            // only `captures` uses `ai_origin_device` — see 0008.)
+            const LEGACY_SYNC_COLUMNS: &[(&str, &str)] = &[
+                ("captures", "ai_hlc"),
+                ("captures", "ai_origin_device"),
+                ("captures", "audio_asset"),
+                ("sync_events", "ai_hlc"),
+                ("sync_events", "ai_device"),
+            ];
+            let mut missing: Vec<(&str, &str)> = Vec::new();
+            for (table, column) in LEGACY_SYNC_COLUMNS {
+                let present: i64 = self.conn.query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name = ?2",
+                    params![table, column],
+                    |row| row.get(0),
                 )?;
+                if present == 0 {
+                    missing.push((table, column));
+                }
+            }
+            if !missing.is_empty() {
+                let tx = self.conn.transaction()?;
+                for (table, column) in missing {
+                    // Table/column are compile-time constants above,
+                    // never user input.
+                    tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} TEXT"))?;
+                }
+                tx.commit()?;
             }
         }
         for (version, sql) in MIGRATIONS {
             if *version <= current || (legacy_sync && *version == 8) {
                 continue;
             }
-            self.conn.execute_batch(sql)?;
-            self.conn.pragma_update(None, "user_version", *version)?;
+            Self::apply_migration(&mut self.conn, *version, sql)?;
             current = *version;
         }
+        Ok(())
+    }
+
+    /// Applies one migration batch and its `user_version` stamp in a
+    /// single transaction. A failure (or a process kill) mid-batch
+    /// rolls both back, so the next open retries the same migration
+    /// from a clean slate instead of meeting a half-applied schema
+    /// stamped as complete — or a complete schema stamped as pending,
+    /// which would re-run non-idempotent ALTERs and wedge the vault.
+    fn apply_migration(conn: &mut Connection, version: i64, sql: &str) -> Result<(), StoreError> {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", version)?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1505,6 +1550,19 @@ pub enum StoreError {
     /// Caller supplied invalid data (e.g. blank speaker name or id).
     #[error("invalid input: {0}")]
     InvalidInput(String),
+    /// The database was written by a newer Essencia than this build:
+    /// its schema version exceeds the newest known migration, so
+    /// opening it could misread or corrupt rows. The database is
+    /// left untouched; upgrading the app is the way forward.
+    #[error(
+        "This database uses schema version {found}. This app supports version {supported}. Upgrade Essencia, then open it again."
+    )]
+    UnsupportedSchemaVersion {
+        /// Schema version recorded in the database.
+        found: i64,
+        /// Newest migration version this build knows.
+        supported: i64,
+    },
 }
 
 #[cfg(test)]

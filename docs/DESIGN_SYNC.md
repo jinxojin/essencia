@@ -75,7 +75,7 @@ read there, never restate from memory).
 
 | Area | Desktop | Mobile | Rule |
 |---|---|---|---|
-| Domain records, schema, migrations | Owner (`0001`–`0010`, allocates numbers) | Byte copies (`0001`–`0010`); desktop adopted `0009_local_search_index.sql` 2026-12-28 (`JOIN captures` FTS5 + `capture_embeddings`) and owns `0010_tape_speakers.sql` (2026-12-30, `speaker_profiles` + `tape_segments`) | **Same** `0001`–`0010` (PRINCIPLES §4) |
+| Domain records, schema, migrations | Owner (`0001`–`0010`, allocates numbers) | Byte copies (`0001`–`0010`); desktop adopted `0009_local_search_index.sql` 2026-12-28 (`JOIN captures` FTS5 + `capture_embeddings`) and owns `0010_tape_speakers.sql` (2026-12-30, `speaker_profiles` + `tape_segments`); rusqlite migration runner hardened 2026-12-31 (per-migration transaction incl. `user_version` stamp, `busy_timeout` 5000 ms, newer-schema downgrade guard, per-column legacy v5-sync fix-up in one transaction) — schema bytes and wire format unchanged | **Same** `0001`–`0010` (PRINCIPLES §4); **open gap:** desktop SQLx runner needs the equivalent audit (atomicity is SQLx-default, but `busy_timeout` + downgrade guard parity is unverified) — tracked in `TASKS.md` §M4 |
 | HLC, dual stamps, tag/link group ownership | ADR-0005 | ADR-0005 | **Same** |
 | Sync protocol, pairing, sealing, tombstones | Peer sync (Phase A/B) | Peer sync | **Same** wire; UI placement differs |
 | Backup format (`backup.json` + Markdown files, core-rendered) | Export (records-only) | Export via SAF + **import merge** (mobile-only, ADR-0075) + optional **`media/<hash>` sidecar** (default on, ADR-0096) | **Same JSON schema**; converged — desktop adopted media sidecar + import-merge in Phase 6b (`8217833`) |
@@ -735,3 +735,18 @@ read there, never restate from memory).
     dependencies/icons/migrations/tokens, and added unit tests for
     resolution, validation, 256-dim errors, edge-fade state, Tape cleanup,
     and Local Models picker states.
+
+- **2026-12-31**: Mobile migration atomicity hardened (stabilisation
+  audit T1/S1). Each migration batch and its `user_version` stamp now
+  commit in one transaction; a mid-batch failure rolls both back.
+  The store sets `busy_timeout` 5000 ms beside WAL/`foreign_keys`,
+  refuses a database whose schema version is newer than the newest
+  known migration (`StoreError::UnsupportedSchemaVersion`, database
+  untouched), and the legacy v5-sync fix-up checks all five
+  dual-stamp/audio columns individually and applies the missing
+  ALTERs in one transaction (a partially-applied set now repairs).
+  Zero schema, migration-file, dependency, or wire-format changes.
+  Desktop action: audit the SQLx runner for the same guarantees —
+  per-migration atomicity is the SQLx default, but `busy_timeout`
+  and a newer-schema downgrade guard are unverified there
+  (`TASKS.md` §M4).
