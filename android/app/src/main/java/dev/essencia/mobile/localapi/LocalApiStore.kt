@@ -38,6 +38,15 @@ object LocalApiRules {
         "LAN bind lets network devices change your vault with the token. " +
             "Switch to Loopback or turn off Write, Update, and Delete."
 
+    /** LAN cleartext warning copy — shown under Reach on the Settings
+     *  page whenever LAN is selected, read-only included: the HTTP
+     *  surface has no encryption, so the token and vault responses
+     *  cross the network in cleartext. */
+    const val LAN_CLEARTEXT_WARNING =
+        "LAN uses unencrypted HTTP. Devices on the network can read " +
+            "the bearer token and vault responses. Read-only mode " +
+            "does not stop this. Use trusted Wi-Fi or Tailscale only."
+
     /** Default TCP port (matches the ADR-0105 loopback example). */
     const val DEFAULT_PORT = 8765
     const val MIN_PORT = 1024

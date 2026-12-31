@@ -24,6 +24,15 @@ class LocalApiStoreTest {
     }
 
     @Test
+    fun lanCleartextWarningNamesTokenResponsesAndReadOnly() {
+        val warning = LocalApiRules.LAN_CLEARTEXT_WARNING
+        assertTrue(warning.contains("unencrypted HTTP"))
+        assertTrue(warning.contains("bearer token"))
+        assertTrue(warning.contains("vault responses"))
+        assertTrue(warning.contains("Read-only mode does not stop this"))
+    }
+
+    @Test
     fun snippetHostUsesLoopbackAndPlaceholder() {
         assertEquals("127.0.0.1", LocalApiRules.snippetHost(LocalApiBindMode.LOOPBACK))
         assertEquals(

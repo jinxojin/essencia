@@ -2280,3 +2280,124 @@ fn sanitize_client_label_strips_controls_and_caps_length() {
     assert_eq!(sanitize_client_label("\u{1}\u{2}", "fallback"), "fallback");
     assert_eq!(sanitize_client_label("/8.7.1", "fallback"), "fallback");
 }
+
+// ---------------------------------------------------------------------
+// Connection hardening: shutdown revocation + per-peer cap
+// ---------------------------------------------------------------------
+
+fn health_request() -> hyper::Request<Full<Bytes>> {
+    hyper::Request::get("/v1/health")
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        .body(Full::new(Bytes::new()))
+        .unwrap()
+}
+
+/// Open one persistent HTTP/1.1 connection and prove it serves a
+/// request; the caller keeps the sender (and drive task) alive to
+/// hold the server-side connection slot.
+async fn persistent_connection(
+    addr: SocketAddr,
+) -> Option<(http1::SendRequest<Full<Bytes>>, tokio::task::JoinHandle<()>)> {
+    let stream = TcpStream::connect(addr).await.ok()?;
+    let (mut conn, drive) = http1::handshake(TokioIo::new(stream)).await.ok()?;
+    let drive = tokio::spawn(async move {
+        let _ = drive.await;
+    });
+    let response = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        conn.send_request(health_request()),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.into_body().collect().await.ok()?;
+    Some((conn, drive))
+}
+
+#[tokio::test]
+async fn shutdown_revokes_keep_alive_connections() {
+    let ws = workspace();
+    let server = start(ws, TempBlobDir::new().path()).await;
+    let addr = server.local_addr();
+    let (mut conn, drive) = persistent_connection(addr)
+        .await
+        .expect("first request on the persistent connection");
+    // A second request on the same socket proves keep-alive is live
+    // before shutdown.
+    let response = conn
+        .send_request(health_request())
+        .await
+        .expect("keep-alive second request");
+    assert_eq!(response.status(), StatusCode::OK);
+    response.into_body().collect().await.unwrap();
+
+    // Shutdown must return promptly even though this client holds an
+    // idle keep-alive connection open.
+    tokio::time::timeout(std::time::Duration::from_secs(5), server.shutdown())
+        .await
+        .expect("shutdown is bounded")
+        .unwrap();
+
+    // The same socket no longer serves requests: the server closed
+    // it after draining, so the next request fails instead of
+    // answering with the revoked token.
+    let after = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        conn.send_request(health_request()),
+    )
+    .await
+    .expect("post-shutdown request settles");
+    assert!(
+        after.is_err(),
+        "keep-alive request after shutdown must fail"
+    );
+    drop(conn);
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), drive).await;
+}
+
+#[tokio::test]
+async fn per_peer_connection_cap_refuses_the_ninth_connection() {
+    let ws = workspace();
+    let server = start(ws, TempBlobDir::new().path()).await;
+    let addr = server.local_addr();
+    // Eight persistent connections from this peer (127.0.0.1), each
+    // proven live by a served request, fill the per-peer budget.
+    let mut held = Vec::new();
+    for _ in 0..8 {
+        held.push(
+            persistent_connection(addr)
+                .await
+                .expect("connection within the per-peer cap"),
+        );
+    }
+    // The ninth connection from the same peer is closed at accept:
+    // it never serves a request.
+    assert!(
+        persistent_connection(addr).await.is_none(),
+        "ninth connection from one peer must be refused"
+    );
+    // Releasing one held connection frees its slot for a new one.
+    let (conn, drive) = held.pop().unwrap();
+    drop(conn);
+    drive.abort();
+    let mut reopened = None;
+    for _ in 0..40 {
+        if let Some(opened) = persistent_connection(addr).await {
+            reopened = Some(opened);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let reopened = reopened.expect("slot freed after a held connection closes");
+    held.push(reopened);
+    // Shutdown drains/closes every held keep-alive connection.
+    tokio::time::timeout(std::time::Duration::from_secs(5), server.shutdown())
+        .await
+        .expect("shutdown is bounded")
+        .unwrap();
+    for (conn, drive) in held {
+        drop(conn);
+        drive.abort();
+    }
+}

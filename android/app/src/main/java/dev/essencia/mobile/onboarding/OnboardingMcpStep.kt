@@ -273,7 +273,7 @@ internal fun OnboardingMcpStep(
             AdwSegmentedRow(
                 title = "Reach",
                 subtitle = if (isLan) {
-                    "Trusted Wi-Fi or Tailscale only."
+                    LocalApiRules.LAN_CLEARTEXT_WARNING
                 } else {
                     "This phone only. PC: adb forward tcp:${settings.port} tcp:${settings.port}"
                 },
