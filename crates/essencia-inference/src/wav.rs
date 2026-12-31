@@ -221,6 +221,8 @@ pub fn read_wav_info(path: &str) -> Result<WavInfo, InferenceError> {
 
     let mut offset = 12u64;
     while offset + 8 <= file_len {
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|err| io(format!("seeking WAV chunk header failed: {err}")))?;
         let mut chunk_head = [0u8; 8];
         read_exact_into(&mut file, &mut chunk_head)?;
         let size =
@@ -242,7 +244,7 @@ pub fn read_wav_info(path: &str) -> Result<WavInfo, InferenceError> {
             _ => {}
         }
         // Chunks are word-aligned (padded to even sizes).
-        offset = body_start + size + (size % 2);
+        offset = body_start.saturating_add(size).saturating_add(size % 2);
         if chunk_head[0..4] == *b"data" {
             break;
         }
@@ -795,6 +797,127 @@ mod tests {
         assert!(chunk[2].abs() < 1e-6, "byte 128 is silence");
         assert!(chunk[3] > 0.0);
         assert!(chunk[4] > 0.0);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn read_wav_info_skips_list_info_chunk_before_data() {
+        let frames = 16_000usize;
+        let samples = pcm16_samples(16_000, frames);
+        let data_len = (frames * 2) as u32;
+        let list_payload = b"INFOIART\x06\x00\x00\x00Aesop\x00";
+        let total = 4 + (8 + 16) + (8 + list_payload.len()) + (8 + frames * 2);
+        let mut bytes = Vec::with_capacity(8 + total);
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(total as u32).to_le_bytes());
+        bytes.extend_from_slice(b"WAVE");
+        bytes.extend_from_slice(b"fmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // mono
+        bytes.extend_from_slice(&16_000u32.to_le_bytes());
+        bytes.extend_from_slice(&32_000u32.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"LIST");
+        bytes.extend_from_slice(&(list_payload.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(list_payload);
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_len.to_le_bytes());
+        for sample in &samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        let path = write_temp_wav("list-info", &bytes);
+        let info = read_wav_info(path.to_str().unwrap()).expect("info");
+        assert_eq!(info.duration_ms, 1_000);
+        assert_eq!(
+            inspect_wav_duration_ms(path.to_str().unwrap()).expect("dur"),
+            1_000
+        );
+        let (_, chunk) = WavChunkReader::open(path.to_str().unwrap())
+            .expect("open")
+            .next_chunk()
+            .expect("next")
+            .expect("samples");
+        assert_eq!(chunk.len(), frames);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn read_wav_info_skips_odd_sized_junk_chunk_with_pad_byte() {
+        let frames = 8_000usize;
+        let samples = pcm16_samples(16_000, frames);
+        let data_len = (frames * 2) as u32;
+        let junk_payload = b"hello"; // odd length (5) -> 1 pad byte on disk
+        let total = 4 + (8 + 16) + (8 + 6) + (8 + frames * 2);
+        let mut bytes = Vec::with_capacity(8 + total);
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(total as u32).to_le_bytes());
+        bytes.extend_from_slice(b"WAVE");
+        bytes.extend_from_slice(b"fmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&16_000u32.to_le_bytes());
+        bytes.extend_from_slice(&32_000u32.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"JUNK");
+        bytes.extend_from_slice(&(junk_payload.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(junk_payload);
+        bytes.push(0); // word-alignment pad byte
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_len.to_le_bytes());
+        for sample in &samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        let path = write_temp_wav("odd-junk", &bytes);
+        assert_eq!(
+            inspect_wav_duration_ms(path.to_str().unwrap()).expect("dur"),
+            500
+        );
+        let (_, chunk) = WavChunkReader::open(path.to_str().unwrap())
+            .expect("open")
+            .next_chunk()
+            .expect("next")
+            .expect("samples");
+        assert_eq!(chunk.len(), frames);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn read_wav_info_skips_extended_fmt_chunk() {
+        let frames = 16_000usize;
+        let samples = pcm16_samples(16_000, frames);
+        let data_len = (frames * 2) as u32;
+        let total = 4 + (8 + 18) + (8 + frames * 2);
+        let mut bytes = Vec::with_capacity(8 + total);
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(total as u32).to_le_bytes());
+        bytes.extend_from_slice(b"WAVE");
+        bytes.extend_from_slice(b"fmt ");
+        bytes.extend_from_slice(&18u32.to_le_bytes()); // cbSize=0 trailing 2 bytes
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&16_000u32.to_le_bytes());
+        bytes.extend_from_slice(&32_000u32.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // cbSize
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_len.to_le_bytes());
+        for sample in &samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        let path = write_temp_wav("ext-fmt", &bytes);
+        let info = read_wav_info(path.to_str().unwrap()).expect("info");
+        assert_eq!(info.duration_ms, 1_000);
+        let (_, chunk) = WavChunkReader::open(path.to_str().unwrap())
+            .expect("open")
+            .next_chunk()
+            .expect("next")
+            .expect("samples");
+        assert_eq!(chunk.len(), frames);
         std::fs::remove_file(&path).ok();
     }
 }
