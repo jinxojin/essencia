@@ -100,15 +100,21 @@ class Pass17WiringTest {
         assertTrue(page.contains("SpeakerModelsRow"))
         assertTrue(page.contains("Speaker models"))
         assertTrue(page.contains("BUILT-IN · "))
-        assertTrue(page.contains("CUSTOM · ONNX"))
-        assertTrue(page.contains("CUSTOM · missing model"))
+        // The Custom branch derives name + meta from the shared
+        // speakerCustomSummary helper (Handout 1 Part 1).
+        assertTrue(page.contains("speakerCustomSummary(state)"))
         assertTrue(page.contains("No speaker model selected"))
         val sheets = locate("setup/LocalAiPickerSheets.kt")
         assertTrue(sheets.contains("SpeakerModelPickerSheet"))
+        assertTrue(sheets.contains("speakerCustomSummary"))
+        assertTrue(sheets.contains("\"Select speaker model\""))
         assertTrue(sheets.contains("\"Pyannote 3.0 + WeSpeaker\""))
-        assertTrue(sheets.contains("Custom ONNX"))
+        assertTrue(sheets.contains("\"Custom ONNX\""))
+        assertTrue(sheets.contains("\"Installed\""))
+        assertTrue(sheets.contains("\"Available to download\""))
         assertTrue(sheets.contains("256-dim float32 ONNX (WeSpeaker / ERes2Net)"))
-        assertTrue(sheets.contains("Import .onnx"))
+        assertTrue(sheets.contains("Import segmentation model (.onnx)"))
+        assertTrue(sheets.contains("Import embedding model (.onnx)"))
         val files = locate("setup/SettingsLocalAiFilesGroup.kt")
         assertTrue(files.contains("SPEAKER SEG · ONNX"))
         assertTrue(files.contains("SPEAKER EMB · ONNX"))
@@ -117,11 +123,9 @@ class Pass17WiringTest {
     @Test
     fun speakerPickerIsPureSelectionAndDownloadsOnTap() {
         val sheets = locate("setup/LocalAiPickerSheets.kt")
-        val sheet = section(
-            sheets,
-            "internal fun SpeakerModelPickerSheet(",
-            "private fun SpeakerCustomSlotBlock(",
-        )
+        // The picker sheet is the file's last composable (the slot
+        // block was folded into speakerCustomSummary).
+        val sheet = sheets.substringAfter("internal fun SpeakerModelPickerSheet(")
         // Pickers never delete: no confirmation state, no Delete/Remove
         // buttons, no inline download chrome (2026-12-31 cleanup).
         assertFalse(sheet.contains("confirmDeleteBuiltin"))
@@ -130,7 +134,11 @@ class Pass17WiringTest {
         assertFalse(sheet.contains("label = \"Remove\""))
         assertFalse(sheet.contains("label = \"Download\""))
         assertFalse(sheet.contains("DownloadProgressRow"))
-        // Built-in tap selects, downloads when missing, dismisses.
+        // The old per-slot block is gone; selection is one summary row.
+        assertFalse(sheets.contains("SpeakerCustomSlotBlock"))
+        assertTrue(sheet.contains("speakerCustomSummary(state)"))
+        // Built-in tap selects and dismisses; the download row selects,
+        // downloads, and dismisses.
         assertTrue(sheet.contains("useSpeakerModelMode(SpeakerModelMode.BuiltIn)"))
         assertTrue(sheet.contains("downloadDiarizationModels()"))
         assertInOrder(
@@ -139,8 +147,14 @@ class Pass17WiringTest {
             "downloadDiarizationModels()",
             "onDismiss()",
         )
-        // Custom tap selects and stays open for slot imports.
+        // Custom summary row selects and dismisses (imports live in
+        // the footer buttons, not the row).
         assertTrue(sheet.contains("useSpeakerModelMode(SpeakerModelMode.Custom)"))
+        assertInOrder(
+            sheet,
+            "useSpeakerModelMode(SpeakerModelMode.Custom)",
+            "onDismiss()",
+        )
         // Import dismisses before the page-hoisted SAF launcher runs.
         assertInOrder(sheet, "onDismiss()", "onImportSpeaker(SpeakerModelSlot.Segmentation)")
         assertInOrder(sheet, "onDismiss()", "onImportSpeaker(SpeakerModelSlot.Embedding)")
@@ -151,7 +165,6 @@ class Pass17WiringTest {
             "internal fun TextModelPickerSheet(" to "internal fun SpeechModelPickerSheet(",
             "internal fun SpeechModelPickerSheet(" to "internal fun SemanticModelPickerSheet(",
             "internal fun SemanticModelPickerSheet(" to "internal fun SpeakerModelPickerSheet(",
-            "internal fun SpeakerModelPickerSheet(" to "private fun SpeakerCustomSlotBlock(",
         )) {
             val body = section(sheets, start, end)
             assertTrue(
@@ -159,11 +172,10 @@ class Pass17WiringTest {
                 body.contains("state.diarizationDownloading"),
             )
         }
-        // The slot block keeps title/caption/status/Import but no Remove.
-        val slotBlock = sheets.substringAfter("private fun SpeakerCustomSlotBlock(")
-        assertFalse(slotBlock.contains("onRemove"))
-        assertFalse(slotBlock.contains("label = \"Remove\""))
-        assertTrue(slotBlock.contains("label = \"Import .onnx\""))
+        assertTrue(
+            "SpeakerModelPickerSheet must include diarizationDownloading in busy",
+            sheet.contains("state.diarizationDownloading"),
+        )
     }
 
     @Test

@@ -336,23 +336,27 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   omits Share (no OS share sheet).
 - **`SpeakerModelPickerSheet(controller, state, onImportSpeaker, onDismiss)`**
   (`setup/LocalAiPickerSheets.kt`, 2026-12-30 Pass 1.7; pure-selection
-  cleanup 2026-12-31) — Local Models speaker picker opened from
-  `SpeakerModelsRow` (after Semantic search). Pure selection rows
-  (pickers never delete): **Pyannote 3.0 + WeSpeaker** (`BUILT-IN · 32 MB ·
-  ONNX`, or `· Tap to download` while missing) selects on tap, downloads
-  the pair when missing, and dismisses; **Custom ONNX** (`Swap
-  segmentation or embedding · 256-dim float32`) selects and stays open,
-  revealing two slot blocks (`Segmentation model (.onnx)` and `Embedding
-  model (.onnx)` with `256-dim float32 ONNX (WeSpeaker / ERes2Net)`
-  caption). Each block shows `originalFileName · size`, `· missing`,
-  `Uses built-in`, or `Required`, plus full-width Ghost `Import .onnx`
-  (dismiss first, then the page-hoisted SAF launcher). Delete/remove
-  chrome lives only in Manage model files, which lists built-in
-  `Speaker models` and imported `SPEAKER SEG · ONNX` / `SPEAKER EMB ·
-  ONNX` rows — a missing slot file renders an honest `· missing` meta —
-  with confirmation-gated delete/remove. Imported `.onnx` files copy into
-  app-private storage; failures render in the Error `EssenciaBanner`
-  inside the sheet.
+  cleanup + Handout 1 Part 1 restructure 2026-12-31) — Local Models
+  speaker picker opened from `SpeakerModelsRow` (after Semantic search).
+  Title **Select speaker model**; pure selection rows (pickers never
+  delete). **Installed** section (when the built-in pair is present or a
+  custom summary exists): **Pyannote 3.0 + WeSpeaker** (`BUILT-IN · 32 MB
+  · ONNX`) selects and dismisses; the custom row renders the shared
+  `speakerCustomSummary(state)` derivation (`Custom ONNX` / `Custom
+  embedding` / `Custom segmentation` / `Custom ONNX (incomplete)` with
+  mono meta) and selects and dismisses. **Available to download** section
+  (when the built-in pair is missing) offers the same row, which selects,
+  downloads the pair, and dismisses. Below a divider, two full-width Ghost
+  `Import segmentation model (.onnx)` / `Import embedding model (.onnx)`
+  buttons (dismiss first, then the page-hoisted SAF launcher) plus the
+  `Embedding models must be 256-dim float32 ONNX (WeSpeaker / ERes2Net).`
+  caption. Delete/remove chrome lives only in Manage model files, which
+  lists the built-in **Pyannote 3.0 + WeSpeaker** row (`SPEAKER · 32 MB ·
+  ONNX · MIT / Apache-2.0` meta) and imported `SPEAKER SEG · ONNX` /
+  `SPEAKER EMB · ONNX` rows — a missing slot file renders an honest
+  `· missing` meta — with confirmation-gated delete/remove. Imported
+  `.onnx` files copy into app-private storage; failures render in the
+  Error `EssenciaBanner` inside the sheet.
 - **`Modifier.processingOrbitBorder(active, fixedPhase?)`** —
   (`components/ProcessingBorder.kt`, ADR-0066) Glowing Essential Yellow
   comet orbiting a card's border clockwise over 3s/rev, speed-warped by

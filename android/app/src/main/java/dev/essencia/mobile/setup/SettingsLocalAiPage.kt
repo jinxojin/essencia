@@ -614,10 +614,17 @@ private fun SpeakerModelsRow(
                     "BUILT-IN · ${formatModelSize(ModelCatalog.DIARIZATION_TOTAL_BYTES)} · ONNX"
             state.speakerModelMode == SpeakerModelMode.BuiltIn ->
                 "No speaker model selected" to "Tap to select or download"
-            state.diarizationInstalled ->
-                "Custom ONNX" to "CUSTOM · ONNX"
-            else ->
-                "Custom ONNX" to "CUSTOM · missing model"
+            else -> {
+                // Custom mode reads the shared custom-slot summary
+                // (Handout 1 Part 1); null only when no slot metadata
+                // exists, which reads as the neutral placeholder.
+                val summary = speakerCustomSummary(state)
+                if (summary != null) {
+                    summary.title to summary.meta
+                } else {
+                    "No speaker model selected" to "Tap to select or download"
+                }
+            }
         }
         AdwNavigationRow(
             title = "Speaker models",

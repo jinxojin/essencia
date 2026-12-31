@@ -404,12 +404,14 @@ Anatomy top→bottom. Match new screens to the nearest pattern; reuse
   file tiers; engine derived from file extension), **Speech recognition**
   (Whisper), **Semantic search** (`multilingual-e5-small-q8`), and
   **Speaker models** (Pyannote 3.0 + WeSpeaker ~32 MB built-in pair, or
-  Custom ONNX: pure-selection picker sheet — the Built-in row selects on
-  tap and downloads the pair when missing, Custom ONNX selects and stays
-  open over segmentation/embedding slots showing filename+size / ·
-  missing / Uses built-in / Required with `Import .onnx`
-  (dismiss-then-hoisted-SAF); all delete/remove chrome lives only in
-  Manage model files, 2026-12-31 cleanup). Then **Engine check &
+  Custom ONNX: pure-selection picker sheet — "Select speaker model" title,
+  Installed section (built-in row + one `speakerCustomSummary` custom row,
+  both select-and-dismiss), Available-to-download section when the pair is
+  missing (select + download + dismiss), then Ghost
+  `Import segmentation/embedding model (.onnx)` footer (dismiss-then-
+  hoisted-SAF) + 256-dim caption; all delete/remove chrome lives only in
+  Manage model files, 2026-12-31 cleanup + Handout 1 Part 1 restructure).
+  Then **Engine check &
   diagnostics** (Run check + Details +
   Engine configuration advanced dropdown, ADR-0084/0085), and **Manage
   model files** (imported and built-in files list, sizes,

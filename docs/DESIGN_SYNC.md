@@ -128,13 +128,31 @@ read there, never restate from memory).
 
 ## Log
 
+- **2026-12-31**: Mobile speaker picker restructure (Handout 1 Part 1) —
+  `SpeakerModelPickerSheet` is now titled "Select speaker model": an
+  **Installed** section shows the built-in pair plus one custom row
+  derived from the shared `speakerCustomSummary(state)` helper (title /
+  mono meta / ready, honest built-in-fallback copy), both select and
+  dismiss; an **Available to download** section appears when the built-in
+  pair is missing (select + download + dismiss). The per-slot
+  `SpeakerCustomSlotBlock` and the always-visible empty Custom card are
+  retired, replaced by a Ghost `Import segmentation model (.onnx)` /
+  `Import embedding model (.onnx)` footer and the 256-dim embedding
+  caption. The collapsed `SpeakerModelsRow` Custom branch reads the same
+  helper; the Manage-model-files built-in row is renamed `Pyannote 3.0 +
+  WeSpeaker` with `SPEAKER · … · ONNX · MIT / Apache-2.0` meta. This
+  supersedes the picker anatomy in the settings-cleanup entry below.
+  Divergence: desktop picker state unverified (its checkout had in-flight
+  conflicts); mirror through the `docs/PRINCIPLES.md` coordination
+  protocol.
 - **2026-12-31**: Mobile settings cleanup Part 1 — speaker models picker
   and Tape page parity. Mobile `SpeakerModelPickerSheet` is pure
   selection now, matching the 2026-12-23 picker contract: the
   delete/confirmation chrome and inline download row are retired; the
   Built-in row selects and downloads on tap; Custom ONNX selects and
   stays open for slot imports; `Import .onnx` dismisses before the
-  page-hoisted SAF launcher. All four pickers treat
+  page-hoisted SAF launcher (picker anatomy superseded later the same
+  day — see the Handout 1 Part 1 entry above). All four pickers treat
   `diarizationDownloading` as busy. Deletion stays only in Manage model
   files, which now render a missing custom speaker slot with an honest
   `· missing` meta. The collapsed `SpeakerModelsRow` uses the shared

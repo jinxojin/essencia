@@ -219,15 +219,15 @@ internal fun ManageModelFilesGroup(
                 fileDivider()
                 AdwRowContainer {
                     ManagedModelFileRow(
-                        name = "Speaker models",
-                        meta = "Pyannote 3.0 + WeSpeaker · " +
+                        name = "Pyannote 3.0 + WeSpeaker",
+                        meta = "SPEAKER · " +
                             "${formatModelSize(ModelCatalog.DIARIZATION_TOTAL_BYTES)} · " +
-                            "MIT / Apache-2.0",
-                        deleteDescription = "Delete speaker models",
+                            "ONNX · MIT / Apache-2.0",
+                        deleteDescription = "Delete Pyannote 3.0 + WeSpeaker",
                         onRemove = {
                             onRequestDelete(
                                 PendingModelDelete(
-                                    title = "Delete speaker models?",
+                                    title = "Delete Pyannote 3.0 + WeSpeaker?",
                                     detail = "Delete built-in speaker models " +
                                         "(${formatModelSize(ModelCatalog.DIARIZATION_TOTAL_BYTES)}) " +
                                         "from this device? Identify speakers turns off " +

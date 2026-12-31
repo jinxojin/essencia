@@ -1144,7 +1144,8 @@ class ModelsController(
 
     /** Import one custom speaker `.onnx` model via SAF into app-private
      *  `models/speaker-custom/`. Non-`.onnx` or empty picks are rejected
-     *  with an honest in-sheet banner error. */
+     *  with an honest in-sheet banner error. On success the persisted
+     *  mode switches to `Custom` so the collapsed row stays honest. */
     fun importSpeakerModel(uri: Uri, slot: SpeakerModelSlot) {
         scope.launch {
             var target: File? = null

@@ -24,7 +24,6 @@ import dev.essencia.mobile.models.ModelCatalog
 import dev.essencia.mobile.models.ModelImport
 import dev.essencia.mobile.models.ModelRegistry
 import dev.essencia.mobile.models.ModelTask
-import dev.essencia.mobile.models.CustomSpeakerModel
 import dev.essencia.mobile.models.ModelsController
 import dev.essencia.mobile.models.ModelsUiState
 import dev.essencia.mobile.models.SpeakerModelMode
@@ -621,12 +620,72 @@ internal fun SemanticModelPickerSheet(
     }
 }
 
-/** Speaker model picker sheet (Pass 1.7; 2026-12-31 cleanup): pure
- *  selection rows — the Built-in pair selects on tap and downloads
- *  when missing, Custom ONNX selects and stays open for slot imports.
- *  Deletion lives in Manage model files (pickers never delete).
- *  Surfaces [ModelsUiState.diarizationError] honestly inside the
- *  sheet. */
+/** One resolved custom speaker setup shared by the collapsed selector
+ *  box and the picker sheet (Handout 1 Part 1): [title] names the
+ *  pairing ("Custom ONNX", "Custom embedding", …), [meta] is the mono
+ *  line, [ready] says whether both slots resolve today. */
+internal data class SpeakerCustomSummary(
+    val title: String,
+    val meta: String,
+    val ready: Boolean,
+)
+
+/** Resolve the custom speaker slots into one honest summary line:
+ *  null when no slot metadata exists at all, otherwise the built-in
+ *  fallback pairing, the missing file, or the slot still to import.
+ *  Pure snapshot derivation — never disk IO. */
+internal fun speakerCustomSummary(state: ModelsUiState): SpeakerCustomSummary? {
+    val seg = state.customSpeakerSegmentation
+    val emb = state.customSpeakerEmbedding
+    if (seg == null && emb == null) return null
+    val segOk = seg != null && state.customSpeakerSegmentationPresent
+    val embOk = emb != null && state.customSpeakerEmbeddingPresent
+    val builtin = state.builtinSpeakerModelsInstalled
+    return when {
+        segOk && embOk -> SpeakerCustomSummary(
+            "Custom ONNX",
+            "CUSTOM · ${formatModelSize(seg!!.sizeBytes + emb!!.sizeBytes)} · seg + emb",
+            true,
+        )
+        embOk && seg == null && builtin -> SpeakerCustomSummary(
+            "Custom embedding",
+            "${emb!!.originalFileName} · built-in segmentation",
+            true,
+        )
+        segOk && emb == null && builtin -> SpeakerCustomSummary(
+            "Custom segmentation",
+            "${seg!!.originalFileName} · built-in embedding",
+            true,
+        )
+        seg != null && !segOk -> SpeakerCustomSummary(
+            "Custom ONNX (incomplete)",
+            "${seg.originalFileName} · file missing",
+            false,
+        )
+        emb != null && !embOk -> SpeakerCustomSummary(
+            "Custom ONNX (incomplete)",
+            "${emb.originalFileName} · file missing",
+            false,
+        )
+        seg == null -> SpeakerCustomSummary(
+            "Custom ONNX (incomplete)",
+            "Import segmentation .onnx or install built-in",
+            false,
+        )
+        else -> SpeakerCustomSummary(
+            "Custom ONNX (incomplete)",
+            "Import embedding .onnx or install built-in",
+            false,
+        )
+    }
+}
+
+/** Speaker model picker sheet (Pass 1.7; 2026-12-31 cleanup; Handout 1
+ *  Part 1): pure selection rows — Installed (built-in pair + any custom
+ *  summary), Available to download, then the Ghost import footer with
+ *  the 256-dim embedding caption. Deletion lives in Manage model files
+ *  (pickers never delete). Surfaces [ModelsUiState.diarizationError]
+ *  honestly inside the sheet. */
 @Composable
 internal fun SpeakerModelPickerSheet(
     controller: ModelsController,
@@ -639,66 +698,110 @@ internal fun SpeakerModelPickerSheet(
         state.litertDownloading ||
         state.embeddingDownloading ||
         state.diarizationDownloading
+    val customSummary = speakerCustomSummary(state)
+    val builtinMeta = "BUILT-IN · " +
+        "${formatModelSize(ModelCatalog.DIARIZATION_TOTAL_BYTES)} · ONNX"
 
     EssenciaModalSheet(onDismiss = onDismiss) {
         Text(
-            "Speaker models",
+            "Select speaker model",
             color = colors.textPrimary,
             fontSize = EssenciaTypeSizes.body,
             fontWeight = FontWeight.SemiBold,
         )
         Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            ModelOptionRow(
-                name = "Pyannote 3.0 + WeSpeaker",
-                meta = "BUILT-IN · " +
-                    "${formatModelSize(ModelCatalog.DIARIZATION_TOTAL_BYTES)} · " +
-                    if (state.builtinSpeakerModelsInstalled) "ONNX" else "Tap to download",
-                selected = state.speakerModelMode == SpeakerModelMode.BuiltIn &&
-                    state.builtinSpeakerModelsInstalled,
-                enabled = !busy,
-                onClick = {
-                    controller.useSpeakerModelMode(SpeakerModelMode.BuiltIn)
-                    if (!state.builtinSpeakerModelsInstalled) {
-                        controller.downloadDiarizationModels()
-                    }
-                    onDismiss()
-                },
-            )
-            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
-            ModelOptionRow(
-                name = "Custom ONNX",
-                meta = "Swap segmentation or embedding · 256-dim float32",
-                selected = state.speakerModelMode == SpeakerModelMode.Custom,
-                enabled = !busy,
-                onClick = { controller.useSpeakerModelMode(SpeakerModelMode.Custom) },
-            )
-            if (state.speakerModelMode == SpeakerModelMode.Custom) {
-                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
-                SpeakerCustomSlotBlock(
-                    title = "Segmentation model (.onnx)",
-                    caption = null,
-                    model = state.customSpeakerSegmentation,
-                    present = state.customSpeakerSegmentationPresent,
-                    builtinInstalled = state.builtinSpeakerModelsInstalled,
-                    onImport = {
-                        onDismiss()
-                        onImportSpeaker(SpeakerModelSlot.Segmentation)
-                    },
+            if (state.builtinSpeakerModelsInstalled || customSummary != null) {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+                Text(
+                    text = "Installed",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = EssenciaSpacing.xs),
                 )
-                Spacer(modifier = Modifier.height(EssenciaSpacing.md))
-                SpeakerCustomSlotBlock(
-                    title = "Embedding model (.onnx)",
-                    caption = "256-dim float32 ONNX (WeSpeaker / ERes2Net)",
-                    model = state.customSpeakerEmbedding,
-                    present = state.customSpeakerEmbeddingPresent,
-                    builtinInstalled = state.builtinSpeakerModelsInstalled,
-                    onImport = {
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                if (state.builtinSpeakerModelsInstalled) {
+                    ModelOptionRow(
+                        name = "Pyannote 3.0 + WeSpeaker",
+                        meta = builtinMeta,
+                        selected = state.speakerModelMode == SpeakerModelMode.BuiltIn,
+                        enabled = !busy,
+                        onClick = {
+                            controller.useSpeakerModelMode(SpeakerModelMode.BuiltIn)
+                            onDismiss()
+                        },
+                    )
+                }
+                if (customSummary != null) {
+                    if (state.builtinSpeakerModelsInstalled) {
+                        Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                    }
+                    ModelOptionRow(
+                        name = customSummary.title,
+                        meta = customSummary.meta,
+                        selected = state.speakerModelMode == SpeakerModelMode.Custom,
+                        enabled = !busy,
+                        onClick = {
+                            controller.useSpeakerModelMode(SpeakerModelMode.Custom)
+                            onDismiss()
+                        },
+                    )
+                }
+            }
+            if (!state.builtinSpeakerModelsInstalled) {
+                if (customSummary != null) {
+                    Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+                }
+                Text(
+                    text = "Available to download",
+                    color = colors.textPrimary,
+                    fontSize = EssenciaTypeSizes.small,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = EssenciaSpacing.xs),
+                )
+                Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+                ModelOptionRow(
+                    name = "Pyannote 3.0 + WeSpeaker",
+                    meta = builtinMeta,
+                    selected = false,
+                    enabled = !busy,
+                    onClick = {
+                        controller.useSpeakerModelMode(SpeakerModelMode.BuiltIn)
+                        controller.downloadDiarizationModels()
                         onDismiss()
-                        onImportSpeaker(SpeakerModelSlot.Embedding)
                     },
                 )
             }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+            EssenciaDivider()
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+            AdwButton(
+                label = "Import segmentation model (.onnx)",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Ghost,
+                enabled = !busy,
+                onClick = {
+                    onDismiss()
+                    onImportSpeaker(SpeakerModelSlot.Segmentation)
+                },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            AdwButton(
+                label = "Import embedding model (.onnx)",
+                modifier = Modifier.fillMaxWidth(),
+                variant = EssenciaButtonVariant.Ghost,
+                enabled = !busy,
+                onClick = {
+                    onDismiss()
+                    onImportSpeaker(SpeakerModelSlot.Embedding)
+                },
+            )
+            Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
+            Text(
+                text = "Embedding models must be 256-dim float32 ONNX (WeSpeaker / ERes2Net).",
+                color = colors.textSecondary,
+                fontSize = EssenciaTypeSizes.caption,
+            )
             state.diarizationError?.let { error ->
                 Spacer(modifier = Modifier.height(EssenciaSpacing.sm))
                 EssenciaBanner(
@@ -707,64 +810,5 @@ internal fun SpeakerModelPickerSheet(
                 )
             }
         }
-    }
-}
-
-/** One custom speaker slot (segmentation or embedding): title,
- *  optional caption, mono status line, and the Ghost `Import .onnx`
- *  action (dismiss first, then the page-hoisted SAF launcher runs).
- *  Removal lives in Manage model files — the picker never deletes
- *  (2026-12-31 cleanup). */
-@Composable
-private fun SpeakerCustomSlotBlock(
-    title: String,
-    caption: String?,
-    model: CustomSpeakerModel?,
-    present: Boolean,
-    builtinInstalled: Boolean,
-    onImport: () -> Unit,
-) {
-    val colors = EssenciaTheme.colors
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = EssenciaSpacing.xs),
-        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(
-            EssenciaSpacing.sm,
-        ),
-    ) {
-        Text(
-            title,
-            color = colors.textPrimary,
-            fontSize = EssenciaTypeSizes.small,
-            fontWeight = FontWeight.SemiBold,
-        )
-        if (caption != null) {
-            Text(
-                caption,
-                color = colors.textSecondary,
-                fontSize = EssenciaTypeSizes.caption,
-            )
-        }
-        val status = when {
-            model != null && present ->
-                "${model.originalFileName} · ${formatModelSize(model.sizeBytes)}"
-            model != null -> "${model.originalFileName} · missing"
-            builtinInstalled -> "Uses built-in"
-            else -> "Required"
-        }
-        Text(
-            status,
-            color = if (model != null && !present) colors.accentInk else colors.textSecondary,
-            fontSize = EssenciaTypeSizes.caption,
-            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-            style = androidx.compose.ui.text.TextStyle(
-                fontFeatureSettings = "tnum",
-            ),
-        )
-        AdwButton(
-            label = "Import .onnx",
-            modifier = Modifier.fillMaxWidth(),
-            variant = EssenciaButtonVariant.Ghost,
-            onClick = onImport,
-        )
     }
 }
