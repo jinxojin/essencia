@@ -147,6 +147,11 @@ pub struct DebugRunTelemetryFfi {
     pub tape_kind: Option<String>,
     pub classify_failed_open: bool,
     pub reduce_error: Option<String>,
+    /// Secret-free transcription failure class label ("no_speech",
+    /// "no_speech_model", "wav_io", "whisper_unavailable", "timeout",
+    /// "cancelled") — never file paths, raw transcripts, or user content.
+    /// `None` when transcription succeeded, was seeded, or never ran.
+    pub transcribe_error: Option<String>,
 }
 
 /// Last text-run stats as plain FFI field values, read from the
@@ -216,6 +221,7 @@ pub fn last_debug_run_telemetry() -> DebugRunTelemetryFfi {
         tape_kind: pipeline.as_ref().and_then(|p| p.tape_kind.clone()),
         classify_failed_open: pipeline.as_ref().is_some_and(|p| p.classify_failed_open),
         reduce_error: pipeline.as_ref().and_then(|p| p.reduce_error.clone()),
+        transcribe_error: pipeline.as_ref().and_then(|p| p.transcribe_error.clone()),
     }
 }
 
@@ -819,6 +825,15 @@ impl essencia_inference::InferenceBackend for ExternalBackend {
         // RAM mutual exclusion: the external text engine lets go of
         // its model memory BEFORE whisper loads its own context.
         self.driver.release();
+        // Honest "no model selected" (same check as CombinedBackend):
+        // the pipeline's deterministic fallback applies and the Kotlin
+        // notice layer can point at the real fix (install Whisper),
+        // instead of blaming the text engine for silence.
+        if self.speech_model_path.is_empty() {
+            return Err(essencia_inference::InferenceError::Unavailable(
+                "no speech model selected".to_owned(),
+            ));
+        }
         whisper_facade_transcribe(
             &self.speech_model_path,
             wav_path,
@@ -836,6 +851,11 @@ impl essencia_inference::InferenceBackend for ExternalBackend {
         observer: &mut dyn essencia_inference::PipelineObserver,
     ) -> Result<String, essencia_inference::InferenceError> {
         self.driver.release();
+        if self.speech_model_path.is_empty() {
+            return Err(essencia_inference::InferenceError::Unavailable(
+                "no speech model selected".to_owned(),
+            ));
+        }
         whisper_facade_transcribe_chunked(
             &self.speech_model_path,
             wav_path,
@@ -925,6 +945,25 @@ mod tests {
         assert_eq!(recorded.as_slice(), ["release"]);
     }
 
+    /// An empty speech-model path is the same honest `Unavailable`
+    /// class as [`CombinedBackend`] (the pipeline records it as
+    /// "no_speech_model" and the notice layer points at the fix), and
+    /// the driver is still released first (RAM rule).
+    #[test]
+    fn external_backend_transcribe_without_speech_model_is_unavailable() {
+        let (events, mut backend) = mock_backend("");
+        let err = backend
+            .transcribe("/nonexistent.wav", None)
+            .expect_err("empty speech model must be unavailable");
+        assert!(
+            matches!(err, essencia_inference::InferenceError::Unavailable(_)),
+            "expected Unavailable, got {err:?}"
+        );
+        assert!(err.to_string().contains("no speech model selected"));
+        let recorded = events.lock().unwrap();
+        assert_eq!(recorded.as_slice(), ["release"]);
+    }
+
     /// The debug telemetry getters must be honest: after a reset with
     /// no run in between, every field reports `None` — the harness
     /// never reads fabricated numbers for stages that did not run.
@@ -946,6 +985,7 @@ mod tests {
         assert_eq!(telemetry.tape_kind, None);
         assert!(!telemetry.classify_failed_open);
         assert_eq!(telemetry.reduce_error, None);
+        assert_eq!(telemetry.transcribe_error, None);
     }
 
     /// ADR-0033: the service-side warm entry point must be a safe

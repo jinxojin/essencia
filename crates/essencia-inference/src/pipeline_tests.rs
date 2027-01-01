@@ -27,11 +27,12 @@ fn input(text: &str) -> CapturePipelineInput {
     }
 }
 
-/// Serializes the stage2_attempts telemetry tests against each other:
-/// they assert on the same process-global snapshot field, so parallel
-/// runs of two of them could fold one run's count into the other's
+/// Serializes the snapshot-asserting telemetry tests (stage2_attempts,
+/// transcribe_error, stage1 verdict, stored-transcript seeding): they
+/// all read the same process-global snapshot field, so parallel runs of
+/// two of them could fold one run's values into the other's
 /// marker-matched read. Other pipeline tests may still interleave
-/// freely — their snapshots simply miss the unique OCR marker and the
+/// freely — their snapshots simply miss the unique markers and the
 /// re-arm loop retries.
 static STAGE2_TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -48,6 +49,10 @@ fn lock_stage2_test() -> std::sync::MutexGuard<'static, ()> {
 struct FakeBackend {
     replies: Vec<Result<String, InferenceError>>,
     transcript: Option<String>,
+    /// Scripted transcription failure: when set, `transcribe` returns
+    /// this error once (take), so the transcribe_error telemetry tests
+    /// prove the honest classification paths end to end.
+    transcript_error: Option<InferenceError>,
     attempts: Vec<(bool, bool)>,
     user_texts: Vec<String>,
     system_prompts: Vec<String>,
@@ -64,6 +69,7 @@ impl FakeBackend {
         Self {
             replies,
             transcript: None,
+            transcript_error: None,
             attempts: Vec::new(),
             user_texts: Vec::new(),
             system_prompts: Vec::new(),
@@ -102,6 +108,9 @@ impl InferenceBackend for FakeBackend {
         self.events.push("transcribe".to_owned());
         self.transcribe_prompts
             .push(initial_prompt.map(str::to_owned));
+        if let Some(err) = self.transcript_error.take() {
+            return Err(err);
+        }
         self.transcript
             .clone()
             .ok_or_else(|| InferenceError::Unavailable("no speech".into()))
@@ -632,6 +641,7 @@ fn unrelated_note_does_not_override_discard() {
 /// no-op.
 #[test]
 fn pipeline_telemetry_records_stage1_verdict() {
+    let _stage2_guard = lock_stage2_test();
     let gate = r#"{"screen_type":"lockscreen","discard_reason":null,"ocr_text":"QQZZXX7","scene":"A telemetry probe lockscreen."}"#;
     for _ in 0..64 {
         reset_pipeline_telemetry();
@@ -733,6 +743,118 @@ fn pipeline_telemetry_records_zero_attempts_on_lockscreen_short_circuit() {
         }
     }
     panic!("stage2_attempts snapshot never reflected this run under parallel tests");
+}
+
+/// Transcription honesty: a Tape whose whisper pass returns an empty
+/// transcript (no speech) records the fixed "no_speech" class label and
+/// still falls back deterministically with the raw assets kept. The
+/// unique tuple (label + zero stage2 attempts + no tape classify) makes
+/// the read provably this run's snapshot under parallel tests.
+#[test]
+fn pipeline_telemetry_records_no_speech_on_empty_transcript() {
+    let _stage2_guard = lock_stage2_test();
+    for _ in 0..64 {
+        reset_pipeline_telemetry();
+        let mut inp = input("");
+        inp.audio_path = Some("/tmp/voice.wav".into());
+        inp.is_meeting = true;
+        let mut backend = FakeBackend::new(vec![]);
+        backend.transcript = Some(String::new());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+        if let Some(telemetry) = last_pipeline_telemetry()
+            && telemetry.transcribe_error.as_deref() == Some("no_speech")
+            && telemetry.stage2_attempts == 0
+            && telemetry.tape_kind.is_none()
+        {
+            return;
+        }
+    }
+    panic!("transcribe_error snapshot never reflected this run under parallel tests");
+}
+
+/// A missing speech model is its own class ("no_speech_model"), never
+/// conflated with a silent recording: the Unavailable message carrying
+/// "no speech model" must win the substring order inside the classifier.
+#[test]
+fn pipeline_telemetry_records_no_speech_model_class() {
+    let _stage2_guard = lock_stage2_test();
+    for _ in 0..64 {
+        reset_pipeline_telemetry();
+        let mut inp = input("");
+        inp.audio_path = Some("/tmp/voice.wav".into());
+        inp.is_meeting = true;
+        let mut backend = FakeBackend::new(vec![]);
+        backend.transcript_error = Some(InferenceError::Unavailable(
+            "no speech model selected".to_owned(),
+        ));
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+        if let Some(telemetry) = last_pipeline_telemetry()
+            && telemetry.transcribe_error.as_deref() == Some("no_speech_model")
+            && telemetry.stage2_attempts == 0
+            && telemetry.tape_kind.is_none()
+        {
+            return;
+        }
+    }
+    panic!("transcribe_error snapshot never reflected this run under parallel tests");
+}
+
+/// An unreadable WAV file records the "wav_io" class label (fixed
+/// vocabulary only — the error's own message never reaches telemetry).
+#[test]
+fn pipeline_telemetry_records_wav_io_class() {
+    let _stage2_guard = lock_stage2_test();
+    for _ in 0..64 {
+        reset_pipeline_telemetry();
+        let mut inp = input("");
+        inp.audio_path = Some("/tmp/voice.wav".into());
+        inp.is_meeting = true;
+        let mut backend = FakeBackend::new(vec![]);
+        backend.transcript_error = Some(InferenceError::Io(
+            "reading WAV file failed: /tmp/voice.wav".to_owned(),
+        ));
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+        if let Some(telemetry) = last_pipeline_telemetry()
+            && telemetry.transcribe_error.as_deref() == Some("wav_io")
+            && telemetry.stage2_attempts == 0
+            && telemetry.tape_kind.is_none()
+        {
+            return;
+        }
+    }
+    panic!("transcribe_error snapshot never reflected this run under parallel tests");
+}
+
+/// A successful transcription leaves the label at None: the unique 8-char
+/// OCR marker (useful_content gate + fast-path stage2 = attempts 1) makes
+/// the read provably this run's snapshot under parallel tests.
+#[test]
+fn pipeline_telemetry_leaves_transcribe_error_none_on_success() {
+    let _stage2_guard = lock_stage2_test();
+    let gate = r#"{"screen_type":"useful_content","discard_reason":null,"ocr_text":"ZZTT4ABC","scene":"A telemetry probe."}"#;
+    for _ in 0..64 {
+        reset_pipeline_telemetry();
+        let mut inp = input("email the studio");
+        inp.image_path = Some("/tmp/shot.png".into());
+        inp.audio_path = Some("/tmp/voice.wav".into());
+        let mut backend = FakeBackend::new(vec![Ok(gate.to_owned()), Ok(GOOD_JSON.to_owned())]);
+        backend.transcript = Some("email the studio tomorrow".into());
+        let out = process_capture(&inp, &mut backend, fixed_now());
+        assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+        if let Some(telemetry) = last_pipeline_telemetry()
+            && telemetry.ocr_chars == Some(8)
+            && telemetry.screen_type.as_deref() == Some("useful_content")
+            && telemetry.stage2_attempts == 1
+            && telemetry.ocr_seeded_whisper
+        {
+            assert_eq!(telemetry.transcribe_error, None);
+            return;
+        }
+    }
+    panic!("transcribe_error snapshot never reflected this run under parallel tests");
 }
 
 #[test]
@@ -1900,6 +2022,7 @@ fn tape_run_reuses_stored_transcript_without_whisper() {
 
 #[test]
 fn stored_transcript_skips_whisper_even_with_audio() {
+    let _stage2_guard = lock_stage2_test();
     // audio_path + a stored transcript: the speech backend never runs,
     // so the OCR hint seeds nothing (ocr_seeded_whisper stays false).
     // Unique OCR marker re-arms the process-global snapshot read.
@@ -1952,6 +2075,11 @@ fn reduce_attempt2_parse_failure_records_attempt2_length() {
     let second_len = second_reply.len();
     let mut inp = meeting_input("");
     inp.existing_transcript = Some("[00:00] quick standup about release dates".to_owned());
+    // The asserted label (attempt count + reply length) is part of the
+    // re-arm match itself: a concurrent unlocked meeting run can also
+    // land attempts==2 (grammar retry succeeded, no reduce error), and
+    // matching on that weaker tuple alone read the wrong snapshot.
+    let expected_error = format!("parse: missing closing brace (len={second_len})");
     for _ in 0..64 {
         reset_pipeline_telemetry();
         let mut backend = FakeBackend::new(vec![
@@ -1969,11 +2097,8 @@ fn reduce_attempt2_parse_failure_records_attempt2_length() {
         if let Some(telemetry) = last_pipeline_telemetry()
             && telemetry.stage2_attempts == 2
             && telemetry.tape_kind.as_deref() == Some("meeting")
+            && telemetry.reduce_error.as_deref() == Some(expected_error.as_str())
         {
-            assert_eq!(
-                telemetry.reduce_error.as_deref(),
-                Some(format!("parse: missing closing brace (len={second_len})").as_str())
-            );
             return;
         }
     }

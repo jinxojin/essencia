@@ -770,6 +770,14 @@ class CaptureProcessor(
                             .coerceAtLeast(selection.textThreads)
                             .coerceAtLeast(1)
                             .toUInt()
+                        // Pre-diarization RAM handoff (2027-01-01):
+                        // chunked Whisper + sherpa-onnx diarization must
+                        // never stack on top of a resident llama.cpp /
+                        // LiteRT-LM engine — free it fully first; the
+                        // Stage 2 pass below reloads the selected text
+                        // engine as needed. Non-Tape captures keep their
+                        // warm resident LLM (this block is Tape-only).
+                        unloadEngineBlocking()
                         val timedResult = runCatching {
                             currentTransport.transcribeWavChunkedTimed(
                                 captureId = note.id,
@@ -957,48 +965,43 @@ class CaptureProcessor(
                 // path still speaks: a CPU-gate fallback the user
                 // would otherwise never be told about. A cancelled run
                 // speaks for nothing (Stop is the user's own choice).
-                if (selection.gateBlocked && !cancelledLate) {
-                    notice = "Fallback used: this device lacks the " +
-                        "ARM features the engine needs."
-                } else if (!useLiteRt && !useCustomEndpoint && !cancelledLate &&
-                    outcome.aiStatus == "fallback") {
-                    // Stable llama.cpp fallback (a decode timeout or an
-                    // unusable reply lands here): say so honestly, because
-                    // the capture otherwise looks processed while it keeps
-                    // its raw text. No model at all is a different problem
-                    // from a model that ran and fell back.
-                    notice = if (selection.textModelPath.isEmpty()) {
-                        "No local text model selected — kept raw capture."
-                    } else {
-                        "Local processing fell back — kept transcript and notes. " +
-                            "Tap Process to retry."
-                    }
-                }
+                //
                 // Experimental engine honesty (2026-12-19): a driver
                 // error never throws into Kotlin — Rust maps it to
                 // aiStatus "fallback" — so a silent clear would hide
                 // liteRtDriver.lastError completely. Surface it with
                 // the one-tap fallback instead; only a genuinely clean
                 // run retires the notice.
+                //
+                // The whole degraded-run notice decision lives in the
+                // pure [resolveFallbackNotices] (2027-01-01 honesty
+                // fix): a silent recording or a missing Whisper model
+                // is never blamed on the text engine.
                 val liteRtError = if (useLiteRt) LiteRtDriverHolder.lastError() else null
                 if (!cancelledLate) {
-                    if (useLiteRt && (outcome.aiStatus == "fallback" || liteRtError != null)) {
-                        val detail = liteRtError ?: run {
-                            val telemetry = runCatching { lastDebugRunTelemetry() }.getOrNull()
-                            telemetry?.reduceError?.let { reduceErr ->
-                                "reduce $reduceErr (kind=${telemetry.tapeKind ?: "none"}, attempts=${telemetry.stage2Attempts ?: 0})"
-                            } ?: "pipeline reported \"${outcome.aiStatus}\""
+                    // Transcription-failure metadata read once per
+                    // degraded run: fixed class labels only (never file
+                    // paths, raw transcripts, or user content).
+                    val telemetry =
+                        if (outcome.aiStatus == "fallback" || liteRtError != null) {
+                            runCatching { lastDebugRunTelemetry() }.getOrNull()
+                        } else {
+                            null
                         }
-                        engineFallbackNotice =
-                            "LiteRT-LM fell back: $detail. Switch back to llama.cpp (Stable), or " +
-                                "re-download the experimental model."
-                    } else if (useCustomEndpoint && outcome.aiStatus == "fallback") {
-                        engineFallbackNotice =
-                            "Custom endpoint fell back. Check Settings > Local Models, " +
-                                "or switch back to llama.cpp (Stable)."
-                    } else {
-                        engineFallbackNotice = null
-                    }
+                    val resolved = resolveFallbackNotices(
+                        gateBlocked = selection.gateBlocked,
+                        useLiteRt = useLiteRt,
+                        useCustomEndpoint = useCustomEndpoint,
+                        textModelPath = selection.textModelPath,
+                        aiStatus = outcome.aiStatus,
+                        transcribeError = telemetry?.transcribeError,
+                        liteRtError = liteRtError,
+                        reduceError = telemetry?.reduceError,
+                        tapeKind = telemetry?.tapeKind,
+                        stage2Attempts = telemetry?.stage2Attempts?.toInt(),
+                    )
+                    resolved.notice?.let { notice = it }
+                    engineFallbackNotice = resolved.engineFallbackNotice
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1762,4 +1765,114 @@ internal suspend fun trashCaptureAndRefresh(
     refreshTrashedNotes()
     noteWritten()
     onTrashed()
+}
+
+/** Degraded-run notice pair for one [CaptureProcessor.processNote] run:
+ *  the general banner [notice] and the engine-specific
+ *  [engineFallbackNotice] (the one-tap fallback back to llama.cpp
+ *  (Stable)). `null` leaves the corresponding scaffold state untouched
+ *  (notice) or clears it (engineFallbackNotice). */
+internal data class FallbackNotices(
+    val notice: String? = null,
+    val engineFallbackNotice: String? = null,
+)
+
+/**
+ * Pure resolver for the degraded-run notices (2027-01-01 honesty fix):
+ * a silent recording or a missing Whisper model must never be blamed on
+ * the text engine. Callers gate this behind `!cancelledLate` (a cancelled
+ * run speaks for nothing). Resolution order:
+ *
+ * 1. A CPU-feature gate block outranks everything — the device itself
+ *    lacks the ARM features the engines need.
+ * 2. A transcription-failure class label (telemetry, fixed vocabulary:
+ *    "no_speech", "no_speech_model", "wav_io", "whisper_unavailable",
+ *    "timeout", "cancelled") wins over the engine-specific notices
+ *    whenever the LiteRT driver itself did not error: silence, a missing
+ *    Whisper model, an unreadable WAV, and an unavailable/timed-out
+ *    Whisper each get their own honest copy; "cancelled" stays silent
+ *    (Stop is the user's own choice); an unrecognised label falls
+ *    through to the engine notices (existing behaviour).
+ * 3. Otherwise the exact existing engine notices: LiteRT-LM fallback
+ *    (driver error first, else reduce metadata), Custom Endpoint
+ *    fallback, and the stable llama.cpp fallback (no text model at all
+ *    vs a model that ran and fell back).
+ */
+internal fun resolveFallbackNotices(
+    gateBlocked: Boolean,
+    useLiteRt: Boolean,
+    useCustomEndpoint: Boolean,
+    textModelPath: String,
+    aiStatus: String,
+    transcribeError: String?,
+    liteRtError: String?,
+    reduceError: String?,
+    tapeKind: String?,
+    stage2Attempts: Int?,
+): FallbackNotices {
+    if (gateBlocked) {
+        return FallbackNotices(
+            notice = "Fallback used: this device lacks the " +
+                "ARM features the engine needs.",
+        )
+    }
+    val isFallback = aiStatus == "fallback"
+    if (isFallback && liteRtError == null) {
+        when (transcribeError) {
+            "no_speech" -> return FallbackNotices(
+                notice = "No speech detected in this recording.",
+            )
+            "no_speech_model" -> return FallbackNotices(
+                notice = "No speech model selected — install Whisper " +
+                    "in Settings > Local Models.",
+            )
+            "wav_io" -> return FallbackNotices(
+                notice = "Audio file could not be read — kept capture notes.",
+            )
+            "whisper_unavailable", "timeout" -> return FallbackNotices(
+                notice = "Speech transcription could not run — tap Process to retry.",
+            )
+            // A cancelled transcription stays silent: Stop is the user's
+            // own choice. Any other label falls through below.
+            "cancelled" -> return FallbackNotices()
+            else -> Unit
+        }
+    }
+    if (useLiteRt && (isFallback || liteRtError != null)) {
+        val detail = liteRtError
+            ?: reduceError?.let { reduceErr ->
+                "reduce $reduceErr (kind=${tapeKind ?: "none"}, attempts=${stage2Attempts ?: 0})"
+            }
+            ?: "pipeline reported \"$aiStatus\""
+        return FallbackNotices(
+            engineFallbackNotice =
+                "LiteRT-LM fell back: $detail. Switch back to llama.cpp (Stable), or " +
+                    "re-download the experimental model.",
+        )
+    }
+    if (useCustomEndpoint && isFallback) {
+        return FallbackNotices(
+            engineFallbackNotice =
+                "Custom endpoint fell back. Check Settings > Local Models, " +
+                    "or switch back to llama.cpp (Stable).",
+        )
+    }
+    if (!useLiteRt && !useCustomEndpoint && isFallback) {
+        // Stable llama.cpp fallback (a decode timeout or an unusable
+        // reply lands here): say so honestly, because the capture
+        // otherwise looks processed while it keeps its raw text. No
+        // model at all is a different problem from a model that ran
+        // and fell back.
+        return FallbackNotices(
+            notice = if (textModelPath.isEmpty()) {
+                "No local text model selected — kept raw capture."
+            } else {
+                "Local processing fell back — kept transcript and notes. " +
+                    "Tap Process to retry."
+            },
+        )
+    }
+    // Clean run: retire any stale engine notice; the general notice is
+    // left untouched (success is silent per ADR-0067).
+    return FallbackNotices()
 }

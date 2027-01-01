@@ -77,6 +77,12 @@ pub struct PipelineTelemetry {
     pub classify_failed_open: bool,
     /// Tape Mode: secret-free reduce error metadata (e.g. "parse: missing closing brace (len=1234)").
     pub reduce_error: Option<String>,
+    /// Secret-free transcription failure metadata: a fixed class label
+    /// ("no_speech", "no_speech_model", "wav_io", "whisper_unavailable",
+    /// "timeout", "cancelled") — never file paths, raw transcripts, or
+    /// user content. `None` when transcription succeeded, was seeded from
+    /// a stored transcript, or never ran (no audio this run).
+    pub transcribe_error: Option<String>,
 }
 
 static LAST_PIPELINE_RUN: Mutex<Option<PipelineTelemetry>> = Mutex::new(None);
@@ -114,6 +120,7 @@ fn record_stage2_attempts(attempts: u32) {
                     tape_kind: None,
                     classify_failed_open: false,
                     reduce_error: None,
+                    transcribe_error: None,
                 });
             }
         }
@@ -150,6 +157,46 @@ fn classify_reduce_error(err: &InferenceError, raw_len: Option<usize>) -> String
                 };
             format!("{class} (len={})", raw_len.unwrap_or(0))
         }
+    }
+}
+
+/// Record secret-free transcription failure metadata into the current
+/// telemetry snapshot (fixed class labels only — never file paths, raw
+/// transcripts, or user content).
+fn record_transcribe_error(reason: String) {
+    if let Ok(mut slot) = LAST_PIPELINE_RUN.lock()
+        && let Some(telemetry) = slot.as_mut()
+    {
+        telemetry.transcribe_error = Some(reason);
+    }
+}
+
+/// Map a transcription failure to a concise, secret-free diagnostic
+/// label. Fixed vocabulary: "cancelled", "wav_io", "timeout",
+/// "no_speech_model", "no_speech", "whisper_unavailable" — the Kotlin
+/// notice layer switches on these exact strings.
+fn classify_transcribe_error(err: &InferenceError) -> String {
+    match err {
+        InferenceError::Cancelled(_) => "cancelled".to_owned(),
+        InferenceError::Io(_) => "wav_io".to_owned(),
+        InferenceError::Timeout(_) => "timeout".to_owned(),
+        InferenceError::Unavailable(msg) => {
+            let lower = msg.to_ascii_lowercase();
+            // "no speech model" also contains "no speech": the model-missing
+            // class must win so the notice points at the fix (install
+            // Whisper), not at the recording.
+            if lower.contains("no speech model") || lower.contains("speech model file not found") {
+                "no_speech_model".to_owned()
+            } else if lower.contains("no speech")
+                || lower.contains("no audible speech")
+                || lower.contains("silence")
+            {
+                "no_speech".to_owned()
+            } else {
+                "whisper_unavailable".to_owned()
+            }
+        }
+        InferenceError::Rejected(_) | InferenceError::Parse(_) => "whisper_unavailable".to_owned(),
     }
 }
 
@@ -557,19 +604,32 @@ pub fn process_capture_with_hooks(
         tape_kind: None,
         classify_failed_open: false,
         reduce_error: None,
+        transcribe_error: None,
     });
     observer.on_progress("transcribe", 0, 1);
+    // Transcription failure honesty: an empty/failed transcription records
+    // a secret-free class label into the telemetry snapshot (never file
+    // paths, raw transcripts, or user content) so the Kotlin notice layer
+    // can say what actually happened instead of blaming the text engine.
+    // A seeded transcript or a run without audio leaves the label at None.
     let transcript = seeded_transcript.or_else(|| {
-        input
-            .audio_path
-            .as_deref()
-            .and_then(|path| {
-                backend
-                    .transcribe_with_hooks(path, whisper_hint.as_deref(), observer)
-                    .ok()
-            })
-            .map(|text| text.trim().to_owned())
-            .filter(|text| !text.is_empty())
+        input.audio_path.as_deref().and_then(|path| {
+            match backend.transcribe_with_hooks(path, whisper_hint.as_deref(), observer) {
+                Ok(text) => {
+                    let trimmed = text.trim();
+                    if trimmed.is_empty() {
+                        record_transcribe_error("no_speech".to_owned());
+                        None
+                    } else {
+                        Some(trimmed.to_owned())
+                    }
+                }
+                Err(err) => {
+                    record_transcribe_error(classify_transcribe_error(&err));
+                    None
+                }
+            }
+        })
     });
     observer.on_progress("transcribe", 1, 1);
     let utterance = utterance_text(&input.text, transcript.as_deref());

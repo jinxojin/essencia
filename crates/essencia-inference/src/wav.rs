@@ -155,20 +155,41 @@ pub const SPEECH_RMS_THRESHOLD: f64 = 0.005;
 /// this peak amplitude too.
 pub const SPEECH_PEAK_THRESHOLD: f32 = 0.01;
 
+/// Sub-window size (500 ms at 16 kHz) for [`audio_has_speech_energy`] so a
+/// brief quiet remark inside a 30 s chunk is not diluted below threshold by
+/// surrounding silence.
+pub const SPEECH_ENERGY_SUBWINDOW_SAMPLES: usize = (TARGET_RATE / 2) as usize;
+
+/// True when the samples carry audible speech energy (RMS at or above
+/// [`SPEECH_RMS_THRESHOLD`] plus a [`SPEECH_PEAK_THRESHOLD`] peak guard).
+fn slice_has_speech_energy(samples: &[f32]) -> bool {
+    let sum_sq: f64 = samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+    let rms = (sum_sq / samples.len() as f64).sqrt();
+    let peak = samples.iter().fold(0.0f32, |peak, &s| peak.max(s.abs()));
+    rms >= SPEECH_RMS_THRESHOLD && peak >= SPEECH_PEAK_THRESHOLD
+}
+
 /// True when the samples carry audible speech energy (RMS at or above
 /// [`SPEECH_RMS_THRESHOLD`] plus a [`SPEECH_PEAK_THRESHOLD`] peak guard).
 /// Silent/low-noise audio returns false so callers drop the initial
 /// prompt instead of seeding whisper.cpp with OCR vocabulary it would
 /// hallucinate into silence, and Meeting Mode's chunk loop skips silent
 /// windows instead of spending a decode on them (ADR-0111 Phase 1).
+///
+/// The check runs per [`SPEECH_ENERGY_SUBWINDOW_SAMPLES`] (500 ms)
+/// sub-window and accepts when ANY window qualifies: a brief quiet remark
+/// inside a 30 s chunk must not be diluted below threshold by the
+/// surrounding silence.
 pub fn audio_has_speech_energy(samples: &[f32]) -> bool {
     if samples.is_empty() {
         return false;
     }
-    let sum_sq: f64 = samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
-    let rms = (sum_sq / samples.len() as f64).sqrt();
-    let peak = samples.iter().fold(0.0f32, |peak, &s| peak.max(s.abs()));
-    rms >= SPEECH_RMS_THRESHOLD && peak >= SPEECH_PEAK_THRESHOLD
+    if samples.len() <= SPEECH_ENERGY_SUBWINDOW_SAMPLES {
+        return slice_has_speech_energy(samples);
+    }
+    samples
+        .chunks(SPEECH_ENERGY_SUBWINDOW_SAMPLES)
+        .any(slice_has_speech_energy)
 }
 
 /// Decoded WAV geometry, read from the header without loading audio.
@@ -640,6 +661,46 @@ mod tests {
         assert!(
             audio_has_speech_energy(&speech),
             "speech amplitude must pass"
+        );
+    }
+
+    /// Sub-window gate: a 2 s quiet remark (0.015 sine) inside a 30 s
+    /// chunk must survive the 500 ms sub-window scan — the whole-window
+    /// RMS (2.7e-3) sits below SPEECH_RMS_THRESHOLD and would have been
+    /// diluted into silence — while 30 s of steady 3e-4 room noise stays
+    /// rejected (no sub-window ever clears both thresholds).
+    #[test]
+    fn speech_energy_subwindows_rescue_brief_quiet_remark() {
+        // 30 s at 16 kHz: 14 s silence, 2 s quiet speech, 14 s silence.
+        let total = 30 * 16_000usize;
+        let speech_start = 14 * 16_000usize;
+        let speech_len = 2 * 16_000usize;
+        let diluted: Vec<f32> = (0..total)
+            .map(|i| {
+                if i >= speech_start && i < speech_start + speech_len {
+                    ((i as f32) * 0.05).sin() * 0.015
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        assert!(
+            audio_has_speech_energy(&diluted),
+            "a quiet remark inside a long quiet chunk must pass"
+        );
+        // Sanity: the same signal over the whole window (old behaviour)
+        // really is below the RMS threshold — the sub-window scan is what
+        // rescues it.
+        let sum_sq: f64 = diluted.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
+        let whole_rms = (sum_sq / diluted.len() as f64).sqrt();
+        assert!(whole_rms < SPEECH_RMS_THRESHOLD);
+
+        let room_noise: Vec<f32> = (0..total)
+            .map(|i| (((i % 11) as f32) - 5.0) * 6e-5)
+            .collect();
+        assert!(
+            !audio_has_speech_energy(&room_noise),
+            "steady low room noise must stay rejected"
         );
     }
 

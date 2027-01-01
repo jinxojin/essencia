@@ -10,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -538,5 +539,187 @@ class CaptureProcessorTest {
             // Mirrors trashNote's catch: error banner, no refreshes.
         }
         assertTrue(calls.isEmpty())
+    }
+
+    // -- Fallback notice resolution (2027-01-01 honesty fix) -------------
+    //
+    // A silent recording or a missing Whisper model must never be blamed
+    // on the text engine; genuine engine fallbacks keep their exact
+    // existing notices.
+
+    private fun notices(
+        transcribeError: String? = null,
+        liteRtError: String? = null,
+        reduceError: String? = null,
+        gateBlocked: Boolean = false,
+        useLiteRt: Boolean = false,
+        useCustomEndpoint: Boolean = false,
+        textModelPath: String = "/models/qwen.gguf",
+        aiStatus: String = "fallback",
+    ) = resolveFallbackNotices(
+        gateBlocked = gateBlocked,
+        useLiteRt = useLiteRt,
+        useCustomEndpoint = useCustomEndpoint,
+        textModelPath = textModelPath,
+        aiStatus = aiStatus,
+        transcribeError = transcribeError,
+        liteRtError = liteRtError,
+        reduceError = reduceError,
+        tapeKind = null,
+        stage2Attempts = null,
+    )
+
+    @Test
+    fun noSpeechNoticeBeatsEveryEngineOnAllThreeEngines() {
+        // llama.cpp (stable), LiteRT-LM (no driver error), Custom Endpoint.
+        val engines = listOf(
+            Triple(false, false, "llama.cpp"),
+            Triple(true, false, "LiteRT-LM"),
+            Triple(false, true, "CustomEndpoint"),
+        )
+        for ((liteRt, endpoint, name) in engines) {
+            val resolved = notices(
+                transcribeError = "no_speech",
+                useLiteRt = liteRt,
+                useCustomEndpoint = endpoint,
+            )
+            assertEquals(
+                "$name must hear the honest silence notice",
+                "No speech detected in this recording.",
+                resolved.notice,
+            )
+            assertNull("$name must not be blamed", resolved.engineFallbackNotice)
+        }
+    }
+
+    @Test
+    fun noSpeechModelNoticePointsAtWhisperInstallEvenOnLiteRt() {
+        val resolved = notices(transcribeError = "no_speech_model", useLiteRt = true)
+        assertEquals(
+            "No speech model selected — install Whisper in Settings > Local Models.",
+            resolved.notice,
+        )
+        assertNull(resolved.engineFallbackNotice)
+    }
+
+    @Test
+    fun wavIoAndWhisperUnavailableNoticesDoNotBlameTheLlm() {
+        val io = notices(transcribeError = "wav_io", useLiteRt = true)
+        assertEquals("Audio file could not be read — kept capture notes.", io.notice)
+        assertNull(io.engineFallbackNotice)
+        val unavailable = notices(transcribeError = "whisper_unavailable")
+        assertEquals(
+            "Speech transcription could not run — tap Process to retry.",
+            unavailable.notice,
+        )
+        assertNull(unavailable.engineFallbackNotice)
+        val timeout = notices(transcribeError = "timeout", useCustomEndpoint = true)
+        assertEquals(
+            "Speech transcription could not run — tap Process to retry.",
+            timeout.notice,
+        )
+        assertNull(timeout.engineFallbackNotice)
+    }
+
+    @Test
+    fun cancelledTranscriptionStaysSilent() {
+        // Stop is the user's own choice: no notice, no engine blame.
+        val resolved = notices(transcribeError = "cancelled", useLiteRt = true)
+        assertNull(resolved.notice)
+        assertNull(resolved.engineFallbackNotice)
+    }
+
+    @Test
+    fun liteRtDriverErrorOutranksTranscriptionLabel() {
+        // A real driver error is engine truth: the engine notice wins
+        // even when the transcription also reported a class label.
+        val resolved = notices(
+            transcribeError = "no_speech",
+            liteRtError = "decode failed",
+            useLiteRt = true,
+        )
+        assertEquals(
+            "LiteRT-LM fell back: decode failed. Switch back to llama.cpp (Stable), " +
+                "or re-download the experimental model.",
+            resolved.engineFallbackNotice,
+        )
+        assertNull(resolved.notice)
+    }
+
+    @Test
+    fun genuineLiteRtFallbackKeepsItsExactNotices() {
+        // Driver-error path.
+        val driverError = notices(liteRtError = "JNI init failed", useLiteRt = true)
+        assertEquals(
+            "LiteRT-LM fell back: JNI init failed. Switch back to llama.cpp (Stable), " +
+                "or re-download the experimental model.",
+            driverError.engineFallbackNotice,
+        )
+        assertNull(driverError.notice)
+        // Reduce-metadata path (no driver error, no transcription label):
+        // the detail keeps the exact kind/attempts rendering.
+        val reduce = notices(useLiteRt = true, reduceError = "parse: missing closing brace (len=42)")
+        assertEquals(
+            "LiteRT-LM fell back: reduce parse: missing closing brace (len=42) " +
+                "(kind=none, attempts=0). Switch back to llama.cpp (Stable), " +
+                "or re-download the experimental model.",
+            reduce.engineFallbackNotice,
+        )
+        assertNull(reduce.notice)
+        // Neither label nor metadata: the honest pipeline-status detail.
+        val bare = notices(useLiteRt = true)
+        assertEquals(
+            "LiteRT-LM fell back: pipeline reported \"fallback\". " +
+                "Switch back to llama.cpp (Stable), or re-download the experimental model.",
+            bare.engineFallbackNotice,
+        )
+    }
+
+    @Test
+    fun genuineCustomEndpointFallbackKeepsItsExactNotice() {
+        val resolved = notices(useCustomEndpoint = true)
+        assertEquals(
+            "Custom endpoint fell back. Check Settings > Local Models, " +
+                "or switch back to llama.cpp (Stable).",
+            resolved.engineFallbackNotice,
+        )
+        assertNull(resolved.notice)
+    }
+
+    @Test
+    fun genuineStableFallbackKeepsItsExactNotices() {
+        val ran = notices(transcribeError = null, textModelPath = "/models/qwen.gguf")
+        assertEquals(
+            "Local processing fell back — kept transcript and notes. Tap Process to retry.",
+            ran.notice,
+        )
+        assertNull(ran.engineFallbackNotice)
+        val noModel = notices(transcribeError = null, textModelPath = "")
+        assertEquals("No local text model selected — kept raw capture.", noModel.notice)
+        assertNull(noModel.engineFallbackNotice)
+    }
+
+    @Test
+    fun gateBlockedNoticeOutranksEverything() {
+        val resolved = notices(
+            gateBlocked = true,
+            transcribeError = "no_speech",
+            useLiteRt = true,
+            liteRtError = "boom",
+        )
+        assertEquals(
+            "Fallback used: this device lacks the ARM features the engine needs.",
+            resolved.notice,
+        )
+        assertNull(resolved.engineFallbackNotice)
+    }
+
+    @Test
+    fun cleanRunRetiresTheEngineNoticeAndLeavesTheBannerUntouched() {
+        val resolved = notices(aiStatus = "completed")
+        // notice == null means "leave the scaffold banner untouched";
+        // engineFallbackNotice == null clears any stale engine notice.
+        assertNull(resolved.notice)
+        assertNull(resolved.engineFallbackNotice)
     }
 }
