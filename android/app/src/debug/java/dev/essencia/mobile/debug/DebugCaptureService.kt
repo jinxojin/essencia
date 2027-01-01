@@ -578,6 +578,11 @@ class DebugCaptureService : Service() {
             timings.putOpt("tape_kind", telemetry.tapeKind)
             timings.put("classify_failed_open", telemetry.classifyFailedOpen)
             timings.putOpt("reduce_error", telemetry.reduceError)
+            // Secret-free transcription failure class ("no_speech",
+            // "wav_io", ...): the notice layer switches on these exact
+            // strings, so the harness must surface them too (absent key
+            // = None = transcription succeeded/never ran).
+            timings.putOpt("transcribe_error", telemetry.transcribeError)
             result.put("timings", timings)
             writeResult(context, runId, result)
         } finally {

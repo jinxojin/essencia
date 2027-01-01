@@ -643,6 +643,19 @@ pub fn process_capture_with_hooks(
             .as_deref()
             .is_some_and(|text| text.chars().count() > MEETING_SINGLE_PASS_CHARS);
     if meeting {
+        // Tape-path bracket-only no-speech gate: whisper's "[BLANK_AUDIO]"
+        // (or "[Music] [silence]") marker carries no spoken words, and the
+        // map-reduce path would narrate a fabricated meeting summary from
+        // it. Same honesty contract as the voice-note pre-LLM gate below:
+        // record the no_speech class and return the deterministic fallback
+        // with zero LLM calls. The raw bracket marker never reaches the
+        // title or the stored transcript — the marker-free fallback title
+        // comes from the body's first plain line, else the honest no-speech
+        // label, else "Tape". The user's body markers stay untouched.
+        if transcript.as_deref().is_some_and(is_non_speech_transcript) {
+            record_transcribe_error("no_speech".to_owned());
+            return meeting_fallback(input, None, now);
+        }
         if let Some(out) = run_meeting_map_reduce(input, backend, transcript.clone(), observer, now)
         {
             return out;

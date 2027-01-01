@@ -1424,6 +1424,109 @@ fn cancelled_meeting_run_falls_back_and_keeps_transcript() {
     assert_eq!(out.transcript.as_deref(), Some(transcript.as_str()));
 }
 
+/// Tape-path no-speech pin: whisper's bracket-only "[BLANK_AUDIO]"
+/// marker (no body markers) must never reach `run_meeting_map_reduce` —
+/// the map-reduce path narrates a fabricated meeting summary from it.
+/// Zero LLM calls (only the transcription ran), the honest "no_speech"
+/// telemetry class, and the deterministic tape fallback: canonical
+/// `tape` tag, no transcript, and the marker never leaks into the title.
+/// Serialized against the other snapshot-asserting telemetry tests
+/// (they share the process-global snapshot field).
+#[test]
+fn tape_bracket_only_transcript_falls_back_without_llm() {
+    let _stage2_guard = lock_stage2_test();
+    for _ in 0..64 {
+        reset_pipeline_telemetry();
+        let mut backend = FakeBackend::new(vec![]);
+        backend.transcript = Some("[BLANK_AUDIO]".to_owned());
+        let mut observer = RecordingObserver::new();
+        let out = process_capture_with_hooks(
+            &meeting_input(""),
+            &mut backend,
+            fixed_now(),
+            &mut observer,
+        );
+        // Zero LLM calls: the transcript was the only backend activity.
+        assert_eq!(backend.events, vec!["transcribe".to_owned()]);
+        assert!(backend.system_prompts.is_empty());
+        assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+        assert_eq!(out.transcript, None);
+        assert_eq!(out.tags, vec!["tape".to_owned()]);
+        assert!(
+            !out.title.contains("BLANK_AUDIO"),
+            "the bracket marker must never leak into the title"
+        );
+        if let Some(telemetry) = last_pipeline_telemetry()
+            && telemetry.transcribe_error.as_deref() == Some("no_speech")
+            && telemetry.stage2_attempts == 0
+            && telemetry.tape_kind.is_none()
+        {
+            return;
+        }
+    }
+    panic!("transcribe_error snapshot never reflected this run under parallel tests");
+}
+
+/// Tape-path no-speech pin, marker variant: a timestamped "[00:00]
+/// [BLANK_AUDIO]" transcript with the user's `[MM:SS]` body markers
+/// keeps the markers verbatim in the body, the title stays the honest
+/// "Tape" (never the bracket marker, and a bare stamp is never a title),
+/// and zero LLM calls run. Serialized against the other snapshot-
+/// asserting telemetry tests.
+#[test]
+fn tape_bracket_only_with_body_markers_keeps_markers_and_tape_title() {
+    let _stage2_guard = lock_stage2_test();
+    for _ in 0..64 {
+        reset_pipeline_telemetry();
+        let mut backend = FakeBackend::new(vec![]);
+        backend.transcript = Some("[00:00] [BLANK_AUDIO]".to_owned());
+        let mut observer = RecordingObserver::new();
+        let out = process_capture_with_hooks(
+            &meeting_input("[00:14]\n[00:39]"),
+            &mut backend,
+            fixed_now(),
+            &mut observer,
+        );
+        assert!(backend.system_prompts.is_empty());
+        assert_eq!(out.ai_status, AI_STATUS_FALLBACK);
+        // Markers preserved verbatim in the body; the transcript never
+        // overwrites them and the title never leaks the marker.
+        assert_eq!(out.body, "[00:14]\n[00:39]");
+        assert_eq!(out.title, "Tape");
+        assert_eq!(out.tags, vec!["tape".to_owned()]);
+        if let Some(telemetry) = last_pipeline_telemetry()
+            && telemetry.transcribe_error.as_deref() == Some("no_speech")
+            && telemetry.stage2_attempts == 0
+            && telemetry.tape_kind.is_none()
+        {
+            return;
+        }
+    }
+    panic!("transcribe_error snapshot never reflected this run under parallel tests");
+}
+
+/// The bracket-only gate must not swallow real speech: a transcript with
+/// a bracket marker AND spoken words still runs the full map-reduce
+/// pipeline (classify first, then Reduce), transcript intact.
+#[test]
+fn tape_spoken_words_after_marker_still_run_map_reduce() {
+    let mut backend = FakeBackend::new(vec![
+        Ok(CLASSIFY_MEETING_REPLY.to_owned()),
+        Ok(REDUCE_REPLY.to_owned()),
+    ]);
+    backend.transcript = Some("[Music] actual spoken meeting words".to_owned());
+    let mut observer = RecordingObserver::new();
+    let out =
+        process_capture_with_hooks(&meeting_input(""), &mut backend, fixed_now(), &mut observer);
+    assert_eq!(
+        backend.system_prompts.first().map(String::as_str),
+        Some(crate::prompt::TAPE_CLASSIFY_PROMPT)
+    );
+    assert_eq!(out.ai_status, AI_STATUS_COMPLETED);
+    assert_eq!(out.title, "Phase 1 planning");
+    assert!(out.transcript.is_some());
+}
+
 #[test]
 fn reduce_parse_failure_retries_once_with_grammar() {
     // Reduce is the one call whose parse failure sinks the run, so an
