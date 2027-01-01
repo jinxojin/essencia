@@ -722,3 +722,25 @@ notification channel ID, `android:shortcutId="meeting"`, the
 `SHORTCUT_MEETING` intent action, the `shortcut_meeting_*` /
 `widget_meeting_*` string names, the `widget_meeting_*` widget view IDs,
 the `meeting_01..08_*.txt` bench fixtures, and `tape_meeting.json`.
+
+### v0.8.1 — Perf follow-up: tab-switch jank (Gate B C4, 2027-01-01)
+
+C4 failed the 2027-01-01 connected-device pass (33–47% janky vs the 20%
+cap, reproducible across cold/warm/force-stop/settled runs; last green
+2026-12-26 at `ea46d41`). The 5-minute triage isolated the jank per tab
+with `dumpsys gfxinfo framestats` around each `adb-smoke.sh` tap
+(38% Library / 83% Settings / 17% For You): the Library re-tap is clean
+(1 frame, 9 ms); the spikes are the **first composition** of the
+Settings tab (132/140 ms frames) and the For You tab (99/87 ms frames),
+CPU-side (GPU 3–9 ms). No StrictMode/disk/SQLite main-thread violations
+in logcat during the switches, and every new setup code path since
+`ea46d41` (`SettingsTapePage`, `VaultKeyBackup`, `SettingsSyncPage`)
+runs on `Dispatchers.IO` — so this is debug-Compose first-composition
+cost on the ~60-item vault (7–11 frames per switch), not an I/O
+regression, and no tuning was applied (per the release-gate handout).
+
+**v0.8.1 scope:** add a Compose Baseline Profile covering the Settings
+and For You first compositions and/or pre-warm the tab screens (compose
+them off the interaction path) so C4 measures steady-state interaction
+jank instead of one-time composition cost. Evidence:
+`docs/DEVICE_VERIFICATION.md` Results log, 2027-01-01 (`debdd6c` row).
