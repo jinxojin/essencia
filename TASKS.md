@@ -587,7 +587,12 @@ remains. Full detail: `docs/DESKTOP_HANDOFF.md` (D1…D12).
   full release (single-line updater path, ADR-0092 as amended);
   CI R8/minify/shrink green and asset signer verified. The
   release-APK smoke row in `docs/DEVICE_VERIFICATION.md` still
-  wants its on-device capture/process/pair pass.
+  wants its on-device capture/process/pair pass. Tag `v1.0.0` + the
+  GitHub release (APK, sha256, notices asset) were removed 2027-01-01
+  (maintainer decision): SemVer `1.0.0 > 0.x` made tag pickers and
+  release-feed update checkers (Obtainium, IzzyOnDroid/F-Droid) read
+  the abandoned 1.x experiment as newer than the 0.x line. Git history
+  and the versionCode-10000 floor stand.
 - [ ] Scope calls: `essencia-node` mailbox (build vs LAN-only claim).
 - [x] MPL-2.0 `uniffi` review (ADR-0100) ✅ maintainer-approved
   2026-12-15: all nine `uniffi*` 0.33.0 crates are the only MPL in
