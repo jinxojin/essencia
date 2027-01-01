@@ -7,6 +7,8 @@ Stdlib only. Scans the public-facing surface described in
   * public Markdown docs — README.md, SECURITY.md, CONTRIBUTING.md,
     android/README.md
   * Kotlin user-facing string literals under android/app/src/main/java
+  * F-Droid changelogs — fastlane/metadata/android/en-US/changelogs/*.txt
+    (public copy rules plus the 500-byte F-Droid store limit)
 
 Checks, in order:
 
@@ -17,6 +19,7 @@ Checks, in order:
      in prose and in Kotlin string literals.
   4. Trailing arrows on button labels ("Save ->", "Proceed →").
   5. Inline escape hatches that hide a violation without a reason.
+  6. F-Droid changelog files over 500 bytes.
 
 Escape hatch: put `ste100-ignore` on the same line as the finding. The
 marker must carry a reason after a colon or dash, otherwise the hatch
@@ -25,6 +28,8 @@ itself is reported (rule 5).
 Modes:
 
   --docs-only     skip the Kotlin pass (Markdown docs only)
+  --file PATH     also scan PATH with the copy rules (repeatable) —
+                  e.g. a release tag message draft before `git tag -a`
   --report-only   print findings, always exit 0 (pre-Commit-4 state)
   --self-test     exercise every rule offline, no repo files read
   --strict        same as default: any finding exits 1
@@ -48,6 +53,11 @@ DOCS = (
 )
 
 KOTLIN_ROOT = "android/app/src/main/java"
+
+# Public F-Droid changelog texts: compressed "What's New" tier, hard-capped
+# by the store at 500 bytes per file.
+FASTLANE_DIR = "fastlane/metadata/android/en-US/changelogs"
+MAX_FASTLANE_BYTES = 500
 
 MAX_SENTENCE_WORDS = 25
 
@@ -310,6 +320,34 @@ def scan_kotlin(root: Path) -> list[Finding]:
     return findings
 
 
+def scan_fastlane_file(path: Path, rel: str) -> list[Finding]:
+    """One F-Droid changelog text: the 500-byte store cap plus the public
+    copy rules (they are public "What's New" copy, not a technical log)."""
+    findings: list[Finding] = []
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        findings.append(Finding(rel, 0, "unreadable", str(exc), ""))
+        return findings
+    if size > MAX_FASTLANE_BYTES:
+        findings.append(
+            Finding(rel, 0, "fastlane-size",
+                    f"{size} bytes (max {MAX_FASTLANE_BYTES})", "")
+        )
+    findings.extend(scan_markdown(path))
+    return findings
+
+
+def scan_fastlane(root: Path) -> list[Finding]:
+    findings: list[Finding] = []
+    directory = root / FASTLANE_DIR
+    if not directory.is_dir():
+        return findings
+    for path in sorted(directory.glob("*.txt")):
+        findings.extend(scan_fastlane_file(path, str(path.relative_to(root))))
+    return findings
+
+
 # ---------------------------------------------------------------------------
 # Self-test
 # ---------------------------------------------------------------------------
@@ -375,6 +413,19 @@ def self_test() -> int:
            "hatch terminator is not a reason")
     expect(hatch("No marker here") == (False, False), "absent hatch reads clean")
 
+    # --- fastlane size rule ------------------------------------------------
+    with tempfile.TemporaryDirectory(prefix="ste100-self-test-") as td:
+        big = Path(td) / "big.txt"
+        big.write_bytes(b"x" * (MAX_FASTLANE_BYTES + 1))
+        small = Path(td) / "small.txt"
+        small.write_bytes(b"x" * MAX_FASTLANE_BYTES)
+        found_big = scan_fastlane_file(big, "big.txt")
+        found_small = scan_fastlane_file(small, "small.txt")
+        expect(any(f.rule == "fastlane-size" for f in found_big),
+               "over-limit fastlane file reports fastlane-size")
+        expect(not any(f.rule == "fastlane-size" for f in found_small),
+               "at-limit fastlane file passes the size rule")
+
     # --- end-to-end on synthetic text -----------------------------------
     with tempfile.TemporaryDirectory(prefix="ste100-self-test-") as td:
         tmp = Path(td) / "ste100-self-test.md"
@@ -430,6 +481,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--docs-only", action="store_true",
                         help="scan public Markdown docs only")
+    parser.add_argument("--file", action="append", default=[], metavar="PATH",
+                        help="also scan PATH with the copy rules (repeatable); "
+                             "e.g. a release tag message draft before git tag -a")
     parser.add_argument("--report-only", action="store_true",
                         help="print findings but always exit 0")
     parser.add_argument("--self-test", action="store_true",
@@ -450,6 +504,16 @@ def main(argv: list[str] | None = None) -> int:
             findings.extend(scan_markdown(path))
         else:
             print(f"ste100: missing doc {rel}", file=sys.stderr)
+
+    findings.extend(scan_fastlane(root))
+
+    for target in args.file:
+        path = Path(target)
+        if path.is_file():
+            findings.extend(scan_markdown(path))
+        else:
+            print(f"ste100: missing --file target {target}", file=sys.stderr)
+            return 2
 
     if not args.docs_only:
         findings.extend(scan_kotlin(root / KOTLIN_ROOT))

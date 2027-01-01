@@ -129,8 +129,9 @@ Rules for every error string:
 ## §5 Mechanical check
 
 ```sh
-python3 scripts/check-ste100-docs.py                  # docs + Kotlin UI strings
-python3 scripts/check-ste100-docs.py --docs-only      # Markdown only
+python3 scripts/check-ste100-docs.py                  # docs + Kotlin UI strings + fastlane changelogs
+python3 scripts/check-ste100-docs.py --docs-only      # Markdown + fastlane only
+python3 scripts/check-ste100-docs.py --file PATH      # tag-message draft (repeatable)
 python3 scripts/check-ste100-docs.py --report-only    # never fail the gate
 python3 scripts/check-ste100-docs.py --self-test      # offline rule engine test
 ```
@@ -174,3 +175,29 @@ wrong reason.
 - Code identifiers, type names, and CLI flags never change for copy reasons.
 - Desktop copy lives in the sibling checkout `../essencia-desktop`. Cross-repo user-facing
   parity goes through `docs/DESIGN_SYNC.md` and `TASKS.md` in the same commit.
+
+## §8 Release notes: two tiers
+
+Release notes split into two tiers that never mix:
+
+1. **Public "What's New" tier** — GitHub Releases, annotated tag messages
+   (`git tag -a` / `-F`), and fastlane `changelogs/*.txt` (the 500-byte
+   F-Droid limit). This is the energized ASD-STE100 surface: a punchy
+   2–3 sentence opener, outcome-led bold bullets, zero commit SHAs, file
+   paths, ADR numbers, or class names. Exclamations stay in the
+   title/opener of major releases only; every §1 mechanical rule stays
+   strict.
+2. **Technical CHANGELOG tier** — `CHANGELOG.md` is the full contributor
+   log: SHAs, ADRs, refactors, gate counts. It is exempt from the linter;
+   write it for contributors, not for buyers.
+
+Before drafting either tier, run `git log <prev-tag>..HEAD --oneline` and
+check `docs/DESIGN_SYNC.md` rows dated since the prior tag — every
+user-facing feature must appear in the public tier (Custom Endpoint and
+Vault Key were missed once). Save tag-message drafts to
+`docs/releases/vX.Y.Z-whats-new.md` and verify them mechanically before
+`git tag -a`:
+
+```sh
+python3 scripts/check-ste100-docs.py --file docs/releases/vX.Y.Z-whats-new.md
+```

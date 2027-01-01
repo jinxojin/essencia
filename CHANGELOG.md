@@ -15,6 +15,23 @@ All notable changes to Essencia Mobile are documented here. Entries match the an
 - Voice ID & on-device speaker diarization (`ad71bc0`, `93bcbd4`, `7af7973`, `41a7a75`): the pinned Pyannote 3.0 + WeSpeaker ONNX pair runs through `sherpa-onnx` and turns transcript turns into speaker-attributed segments with a micro-cluster consolidation pass; enroll "Your voice" from voice notes, keep `Saved voices` profiles with rename / Save voice / merge, and resurface saved speakers across sessions; the unified speaker-model picker and `Manage model files` name the pair explicitly (`Pyannote 3.0 + WeSpeaker`).
 - Tape-aware Ask Vault & inline Tape Ask (`ad71bc0`, `d6dc891`): grounded answers cite `[MM:SS]` with `[n] Title · MM:SS` seek pills that open the inspector sought to the exact moment; the inspector gains an inline Tape Ask tab with instant Stop (phase flips before the stream ends), deadlock-safe LiteRT cancel with deferred close, an Open in Ask Vault handoff that carries the conversation, and edge-faded single-row citation rails.
 - Chunked Whisper speech-energy gate & honest fallbacks (`1315f16`): 500 ms sub-windows measure speech energy before a window is transcribed, a fully silent take surfaces "No speech detected in this recording." instead of engine blame, and the pre-diarization RAM handoff keeps whisper and sherpa from holding both workloads at once.
+- OpenAI-compatible custom AI endpoint (`59995ca`, `945d7ea`): onboarding
+  and `Settings > Local Models` accept any `/v1/chat/completions` endpoint —
+  HTTPS cloud APIs or private HTTP hosts restricted to loopback, RFC1918 LAN,
+  CGNAT/Tailscale, and `.local` addresses — with an optional Bearer API key
+  encrypted under the Android Keystore (`CustomEndpointStore` via
+  `VaultCipher`); `CustomEndpointDriver` routes captures, Tapes, Vision, and
+  Ask Vault through the selected endpoint while on-device AI stays the
+  default, and the no-cloud claim is qualified honestly in the docs.
+- Vault-key export, restore, and rotation (ADR-0110) (`01bb3e4`, `810de7a`):
+  `Settings > Sync` and onboarding export the vault key as a
+  passphrase-sealed `.essencia-key` file (ESSAKEY1: Argon2id 64 MiB / 3
+  iterations + XChaCha20-Poly1305, live entropy meter, SAF create-document),
+  restore it into an empty vault directly or a populated one through the
+  explicit ADR-0090 merge-or-erase plan, and rotate it to re-seal the vault
+  and unpair old devices; the envelope carries its KDF parameters, recovery
+  passphrases are zeroized, and the recovery logic is pinned by
+  `VaultKeyRecoveryLogicTest`.
 - Settings, Library, Capture & icon polish (`5d40b2c`, `2576e0e`, `85146aa`, `5e9cd76`): the Library `All` pill is gone with toggle-off kind pills; the Capture Notification Activity gains its intents + a `Tape` action and shade-safe screenshots, and the QS tile collapse and the decoupled yellow-outline wrap animation land (`5c5ff0a`) — shade entries route through `ShortcutTrampolineActivity` (settle + screenshot of the app behind with Accessibility on; a translucent composer with live bars with it off), the outline wrapping from the top edge, while the screenshot entry alone keeps the fullscreen-black presentation; `11×11` `engine`/`sync` icon parity; `ArchitectureRulesTest` drift-guards the module boundaries.
 
 ### Bug Fixes

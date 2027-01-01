@@ -52,11 +52,22 @@ capabilities — record unknowns as unknown and stop.
    edit any user-facing copy (docs, labels, error text, release notes) with
    `.agents/skills/essencia-ste100-copy/SKILL.md` loaded (ASD-STE100 rules +
    the Essencia Technical Dictionary).
-7. **Release tags carry a changelog.** Always create release tags as annotated
-   tags (`git tag -a vX.Y.Z`) whose message contains a concise changelog since
-   the prior `v*` tag (grouped by Features, Fixes, Refactors, and CI/Docs)
-   rather than a bare `"Release vX.Y.Z"` line. `.github/workflows/release.yml`
-   surfaces this tag changelog in the published GitHub Release notes.
+7. **Release tags are two-tier: public "What's New" + technical CHANGELOG.**
+   The public tier — GitHub Releases, annotated tag messages, and fastlane
+   `changelogs/*.txt` (500-byte F-Droid limit) — uses the energized
+   ASD-STE100 "What's New" format: a punchy 2–3 sentence opener,
+   outcome-led bold bullets, zero commit SHAs / file paths / ADR numbers /
+   class names; exclamations stay in the title/opener of major releases
+   only, and every mechanical STE100 rule stays strict. `CHANGELOG.md`
+   stays the full technical contributor log (SHAs, ADRs, refactors) and is
+   exempt from the STE100 linter. Before drafting either, run
+   `git log <prev-tag>..HEAD --oneline` and check `docs/DESIGN_SYNC.md`
+   rows dated since the prior tag — every user-facing feature must appear
+   (Custom Endpoint and Vault Key were missed once). Save tag-message
+   drafts under `docs/releases/vX.Y.Z-whats-new.md` and verify with
+   `scripts/check-ste100-docs.py --file <path>` (the default scan also
+   covers the fastlane changelogs). `.github/workflows/release.yml`
+   surfaces the tag message in the published GitHub Release notes.
 8. **Unconditional doc, skill, and screenshot sync.** Before finishing or
    pushing any change (regardless of execution mode — direct, executor, swarm,
    or worker — never skip doc-sync when not delegating), update every affected
