@@ -3,8 +3,15 @@ package dev.essencia.mobile.components
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -17,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -25,23 +33,34 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.essencia.mobile.sync.AutoSync
@@ -265,6 +284,219 @@ fun EssenciaProgressBar(
         )
     }
 }
+
+/** One full sweep of the indeterminate capsule, there and back. */
+const val INDETERMINATE_PROGRESS_SWEEP_MS = 1400
+
+/** Capsule width as a fraction of the track width. */
+const val INDETERMINATE_PROGRESS_SEGMENT_FRACTION = 0.28f
+
+/**
+ * Honest indeterminate progress (docs/COMPONENTS.md §4): the same 2dp
+ * hairline track as [EssenciaProgressBar], with a 28%-wide Essential
+ * Yellow capsule sweeping left→right while [active]. Use ONLY when the
+ * real fraction is unknown (single-step stages, not-yet-polled jobs) —
+ * never alongside invented numbers. [active] = false renders the quiet
+ * bare track (queued state, no motion). The phase is read strictly in
+ * the draw phase (`drawBehind`), so frames cost zero recomposition
+ * (ADR-0056 law, same as `processingOrbitBorder`). [fixedPhase] pins
+ * the capsule for deterministic Paparazzi goldens. Reduced motion
+ * (animator duration scale 0) holds a calm centered segment instead of
+ * sweeping (same convention as `PicaMascot`/`EssenciaTapeDeck`).
+ */
+@Composable
+fun EssenciaIndeterminateProgressBar(
+    modifier: Modifier = Modifier,
+    active: Boolean = true,
+    fixedPhase: Float? = null,
+) {
+    val colors = EssenciaTheme.colors
+    val context = LocalContext.current
+    val reducedMotion = remember(context) { isReducedMotionEnabled(context) }
+    // Phase source: pinned for goldens, absent under reduced motion
+    // (static centered segment), absent when inactive (quiet track).
+    // Only the live infinite transition reads per frame, in the draw
+    // phase below.
+    val phaseState: State<Float>? = when {
+        !active -> null
+        fixedPhase != null -> remember(fixedPhase) { mutableFloatStateOf(fixedPhase) }
+        reducedMotion -> null
+        else -> {
+            val transition = rememberInfiniteTransition(
+                label = "indeterminateProgress",
+            )
+            transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(
+                        durationMillis = INDETERMINATE_PROGRESS_SWEEP_MS,
+                        easing = FastOutSlowInEasing,
+                    ),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "indeterminateProgressSweep",
+            )
+        }
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(2.dp)
+            .clip(CircleShape)
+            .background(colors.surfaceRaised)
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
+            }
+            .drawBehind {
+                if (!active) return@drawBehind
+                val segmentWidth = size.width * INDETERMINATE_PROGRESS_SEGMENT_FRACTION
+                val travel = (size.width - segmentWidth).coerceAtLeast(0f)
+                val x = if (phaseState != null) phaseState.value * travel else travel / 2f
+                drawRoundRect(
+                    color = colors.essentialYellow,
+                    topLeft = Offset(x, 0f),
+                    size = Size(segmentWidth, size.height),
+                    cornerRadius = CornerRadius(size.height / 2f),
+                )
+            },
+    )
+}
+
+/**
+ * Inspector processing telemetry strip (docs/COMPONENTS.md §4; desktop
+ * `processing_telemetry_card`, 2027-01-01 parity): stage verb + optional
+ * tabular counter on top, honest hairline progress below. [progress]
+ * non-null renders the determinate [EssenciaProgressBar]; null renders
+ * [EssenciaIndeterminateProgressBar] (single-step stages, not-yet-polled
+ * runs). Essential Yellow carries progress — the hairline fill plus the
+ * ADR-0066 orbiting comet while [active]; the [onStop] control stays
+ * calm monochrome (never a second Execute). [fixedOrbitPhase] /
+ * [fixedProgressPhase] pin both animations for Paparazzi goldens.
+ */
+@Composable
+fun EssenciaProcessingCard(
+    label: String,
+    counter: String?,
+    progress: Float?,
+    active: Boolean,
+    onStop: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    fixedOrbitPhase: Float? = null,
+    fixedProgressPhase: Float? = null,
+) {
+    val colors = EssenciaTheme.colors
+    val stopShape = RoundedCornerShape(ADW_BUTTON_RADIUS)
+    AdwBoxedList(
+        modifier = modifier.processingOrbitBorder(
+            active = active,
+            fixedPhase = fixedOrbitPhase,
+        ),
+        borderColor = if (active) {
+            colors.essentialYellow.copy(alpha = 0.25f)
+        } else {
+            colors.dividerSubtle
+        },
+    ) {
+        Column(
+            modifier = Modifier.padding(
+                horizontal = ADW_ROW_PAD_H,
+                vertical = ADW_ROW_PAD_V,
+            ),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+            ) {
+                // Left group (truncation law): the stage verb yields
+                // first (weight, fill = false, ellipsis); the mono
+                // counter and Stop keep their intrinsic width.
+                Row(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(EssenciaSpacing.sm),
+                ) {
+                    Text(
+                        text = label,
+                        color = colors.textPrimary,
+                        fontSize = EssenciaTypeSizes.body,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (counter != null) {
+                        Text(
+                            text = counter,
+                            color = colors.textSecondary,
+                            fontSize = EssenciaTypeSizes.caption,
+                            fontFamily = FontFamily.Monospace,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+                if (onStop != null) {
+                    // Compact monochrome Stop: 36dp visual inside the
+                    // 48dp touch floor, surfaceRaised fill + hairline
+                    // border. Never Essential Yellow — progress carries
+                    // the yellow (Execute budget, compose-design §0.3).
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Stop processing"
+                            }
+                            .clickable(onClick = onStop),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .height(36.dp)
+                                .clip(stopShape)
+                                .background(colors.surfaceRaised, stopShape)
+                                .border(1.dp, colors.dividerStrong, stopShape)
+                                .padding(horizontal = EssenciaSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Stop",
+                                color = colors.textPrimary,
+                                fontSize = EssenciaTypeSizes.small,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(EssenciaSpacing.smd))
+            if (progress != null) {
+                EssenciaProgressBar(
+                    progress = progress,
+                    modifier = Modifier.clip(CircleShape),
+                )
+            } else {
+                EssenciaIndeterminateProgressBar(
+                    active = active,
+                    fixedPhase = fixedProgressPhase,
+                )
+            }
+        }
+    }
+}
+
+private fun isReducedMotionEnabled(context: Context): Boolean =
+    runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) == 0f
+    }.getOrDefault(false)
 
 /**
  * True when [AppToasts.notify]'s in-app pill would actually reach

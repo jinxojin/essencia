@@ -490,8 +490,10 @@ default, and tapping an active kind pill toggles it off.
   date stamp at its right, no kind header and no AI-processing
   label — while processing, the Library card's border turns yellow
   with a glowing comet circling it clockwise (slow at the top, fast
-  falling down the right flank; ADR-0066) and the inspector relies
-  on its busy Process button label,
+  falling down the right flank; ADR-0066) and the inspector shows
+  its processing telemetry strip card (`EssenciaProcessingCard`:
+  stage verb + tabular counter + honest hairline + calm monochrome
+  Stop, orbiting yellow border while active),
   image/voice cue (image tap → full-screen viewer: pinch zoom
   1–5×, drag pan clamped to the image edges, double-tap toggles
   fit/2.5×, back arrow or system Back closes; voice → inline player
@@ -541,19 +543,21 @@ default, and tapping an active kind pill toggles it off.
   manual collection
   pills, read-only smart rows (`rule · N live`, member SemiBold;
   all counts/memberships from core `inspector_context`, never a
-  loaded page — ADR-0086), then a right-aligned actions row
-  (Edit, Trash, plus Process — the sheet's one Execute — only
-  when needed: not yet completed or actively processing). That one
-  Execute changes job, never doubles up: `Process` at rest,
-  `Processing…` while busy, `Stop processing` while the capture is
-  queued or processing (2026-12-27 — same slot and footprint, so Stop
-  dequeues the capture, cancels the run cooperatively, and reveals
-  Process + Share/Edit/Trash with no layout shift).
+  loaded page — ADR-0086), then a full-width `Process` Execute —
+  the sheet's one Execute — only when needed: not yet completed or
+  actively processing. That one Execute slot never doubles up:
+  while the capture is queued or processing, the telemetry strip
+  card (`EssenciaProcessingCard`, 2027-01-01) takes the same slot —
+  stage verb + tabular counter + honest hairline + calm monochrome
+  Stop, orbiting yellow border while active; the Stop dequeues the
+  capture, cancels the run cooperatively, and reveals Process with
+  no layout shift. The Share / Edit / Trash row (equal-weight
+  Secondary buttons) stays visible but disabled while processing.
   No section header over the meta/body blocks, no HLC id line,
   and no standing AI-status chip (ADR-0020) — processing state shows
   as the card's orbiting yellow border (ADR-0066; the "AI PROCESSING"
   badge is retired — `EssenciaAiBadge` remains for DOWNLOADING/
-  EXPORTING only) and the Process button label.
+  EXPORTING only) and the inspector's telemetry strip card.
   Don't invent a second detail anatomy.
 - **Tape recording (ADR-0111 Phase 1 Slice B, slice 3 rebrand).**
   `MeetingRecorderSheet` (bottom sheet from the Library `Tape` pill or

@@ -45,29 +45,90 @@ class CaptureInspectorTest {
         assertFalse(inspectorShowsRestorePill(aiDiscarded = true, blobFile = null))
     }
 
+    /** Shared stage contract (2027-01-01 telemetry strip parity;
+     *  desktop `inspector_processing_display`): identical labels on
+     *  both shells; the counter + fraction render only for multi-step
+     *  stages with a known total (`total > 1`). */
     @Test
-    fun stageLineRendersLabelAndCounter() {
+    fun processingDisplayCoversEveryStageContract() {
+        // Queued but not started: quiet label, no counter, no fraction.
         assertEquals(
-            "Transcribing 3/12",
-            inspectorStageLine(ProcessingStage("c1", "transcribe", 3, 12)),
+            InspectorProcessingDisplay("Queued", null, null),
+            inspectorProcessingDisplay(processing = false, queued = true, stage = null),
         )
-        // Tape Mode slice 1 classify stage.
+        // Processing before the first poll: honest generic label.
         assertEquals(
-            "Classifying 1/1",
-            inspectorStageLine(ProcessingStage("c1", "classify", 1, 1)),
+            InspectorProcessingDisplay("Processing", null, null),
+            inspectorProcessingDisplay(processing = true, queued = false, stage = null),
+        )
+        // Transcribe with a real window: label + counter + fraction.
+        val transcribing = inspectorProcessingDisplay(
+            processing = true,
+            queued = false,
+            stage = ProcessingStage("c1", "transcribe", 3, 12),
+        )
+        assertEquals("Transcribing", transcribing.label)
+        assertEquals("3 / 12", transcribing.counter)
+        assertEquals(0.25f, transcribing.progress)
+        // Single-step stages never render "1 / 1" — diarize, classify,
+        // and reduce hide the counter and go indeterminate even when a
+        // total is present.
+        assertEquals(
+            InspectorProcessingDisplay("Identifying speakers", null, null),
+            inspectorProcessingDisplay(
+                processing = true, queued = false,
+                stage = ProcessingStage("c1", "diarize", 1, 1),
+            ),
         )
         assertEquals(
-            "Summarizing sections 1/4",
-            inspectorStageLine(ProcessingStage("c1", "map", 1, 4)),
+            InspectorProcessingDisplay("Classifying", null, null),
+            inspectorProcessingDisplay(
+                processing = true, queued = false,
+                stage = ProcessingStage("c1", "classify", 1, 1),
+            ),
         )
         assertEquals(
-            "Assembling summary 1/1",
-            inspectorStageLine(ProcessingStage("c1", "reduce", 1, 1)),
+            InspectorProcessingDisplay("Finalizing summary", null, null),
+            inspectorProcessingDisplay(
+                processing = true, queued = false,
+                stage = ProcessingStage("c1", "reduce", 2, 4),
+            ),
         )
-        // A missing counter degrades to the bare label.
+        // Map window: label + counter + fraction.
+        val summarizing = inspectorProcessingDisplay(
+            processing = true,
+            queued = false,
+            stage = ProcessingStage("c1", "map", 2, 4),
+        )
+        assertEquals("Summarizing", summarizing.label)
+        assertEquals("2 / 4", summarizing.counter)
+        assertEquals(0.5f, summarizing.progress)
+        // Unknown stage: capitalized as-is; counter only when total > 1.
+        val unknown = inspectorProcessingDisplay(
+            processing = true,
+            queued = false,
+            stage = ProcessingStage("c1", "embed", 3, 9),
+        )
+        assertEquals("Embed", unknown.label)
+        assertEquals("3 / 9", unknown.counter)
+        assertEquals(1f / 3f, unknown.progress)
+        // Out-of-bounds completed clamps into the fraction.
         assertEquals(
-            "Assembling summary",
-            inspectorStageLine(ProcessingStage("c1", "reduce", 0, 0)),
+            1.0f,
+            inspectorProcessingDisplay(
+                processing = true,
+                queued = false,
+                stage = ProcessingStage("c1", "transcribe", 15, 12),
+            ).progress,
+        )
+        // Negative completed clamps to zero, never a negative fraction.
+        assertEquals(
+            0.0f,
+            inspectorProcessingDisplay(
+                processing = true,
+                queued = false,
+                stage = ProcessingStage("c1", "transcribe", -2, 12),
+            ).progress,
         )
     }
 

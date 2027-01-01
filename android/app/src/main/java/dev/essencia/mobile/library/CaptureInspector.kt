@@ -87,6 +87,7 @@ import dev.essencia.mobile.components.EssenciaEmptyState
 import dev.essencia.mobile.components.EssenciaModalSheet
 import dev.essencia.mobile.components.EssenciaMotion
 import dev.essencia.mobile.components.EssenciaPill
+import dev.essencia.mobile.components.EssenciaProcessingCard
 import dev.essencia.mobile.components.EssenciaSegmentedCapsule
 import dev.essencia.mobile.components.EssenciaStatusChip
 import dev.essencia.mobile.components.EssenciaTextField
@@ -205,22 +206,57 @@ internal fun inspectorDisplayMarkers(body: String): List<MeetingMarker> =
     parseTimestampMarkers(body).distinctBy { formatMeetingTimestamp(it.timestampMs) }
 
 /**
- * Stage line for the inspector (ADR-0111 Phase 1, Tape Mode slice 1
- * classify stage): the stage label and window counter rendered while a
- * long classify/map/reduce run is in flight. Counts and stage labels
- * only — never transcript content. A missing counter (total 0) degrades
- * to the bare label.
+ * Pure display contract for the inspector processing telemetry strip
+ * (2027-01-01 parity; desktop `inspector_processing_display`): the
+ * same stage table on both shells. Counts and stage labels only —
+ * never transcript content. Determinate progress renders ONLY when the
+ * real fraction is known (`total > 1`); single-step stages
+ * (`diarize`, `classify`, `reduce`) and not-yet-polled runs hide the
+ * counter and render an honest indeterminate hairline — never a
+ * fabricated "1 / 1" or a lone trailing ellipsis. Pure — JVM-tested.
  */
-internal fun inspectorStageLine(stage: ProcessingStage): String {
-    val base = when (stage.stage) {
-        "transcribe" -> "Transcribing"
-        "diarize" -> "Separating speakers…"
-        "classify" -> "Classifying"
-        "map" -> "Summarizing sections"
-        "reduce" -> "Assembling summary"
-        else -> stage.stage.replaceFirstChar { it.uppercase() }
+internal data class InspectorProcessingDisplay(
+    val label: String,
+    val counter: String?,
+    val progress: Float?,
+)
+
+internal fun inspectorProcessingDisplay(
+    processing: Boolean,
+    queued: Boolean,
+    stage: ProcessingStage?,
+): InspectorProcessingDisplay {
+    if (queued && !processing) {
+        // Queued but not started: quiet label, static empty track.
+        return InspectorProcessingDisplay("Queued", null, null)
     }
-    return if (stage.total > 0) "$base ${stage.completed}/${stage.total}" else base
+    val current = stage
+        ?: return InspectorProcessingDisplay("Processing", null, null)
+    val label = when (current.stage) {
+        "transcribe" -> "Transcribing"
+        "diarize" -> "Identifying speakers"
+        "classify" -> "Classifying"
+        "map" -> "Summarizing"
+        "reduce" -> "Finalizing summary"
+        else -> current.stage.replaceFirstChar { it.uppercase() }
+    }
+    // Single-step stages (diarize, classify, reduce) never carry a
+    // counter; every other stage shows the real fraction only when the
+    // total is known (total > 1) — never a fabricated "1 / 1".
+    val singleStep = current.stage == "diarize" ||
+        current.stage == "classify" ||
+        current.stage == "reduce"
+    return if (!singleStep && current.total > 1) {
+        val completed = current.completed.coerceIn(0L, current.total)
+        InspectorProcessingDisplay(
+            label = label,
+            counter = "$completed / ${current.total}",
+            progress = completed.toFloat() / current.total.toFloat(),
+        )
+    } else {
+        // Indeterminate: honest scanning hairline, no numbers.
+        InspectorProcessingDisplay(label, null, null)
+    }
 }
 
 /**
@@ -463,7 +499,8 @@ fun CaptureInspectorSheet(
     imageFile: File?,
     audioFile: File?,
     // Live processing stage (ADR-0111 Phase 1): polled by the scaffold
-    // while this capture runs; null between runs hides the row.
+    // while this capture runs; null between runs. Feeds the telemetry
+    // strip card (`inspectorProcessingDisplay`).
     processingStage: ProcessingStage? = null,
     // Non-destructive auto-discard (2026-12-18): the preserved blob
     // of an AI-hidden screenshot (null = nothing hidden/available)
@@ -472,9 +509,9 @@ fun CaptureInspectorSheet(
     discardedImageFile: File? = null,
     onRestoreDiscardedImage: (() -> Unit)? = null,
     onProcess: () -> Unit,
-    // Inspector Stop (2026-12-27): while this capture is queued or
-    // actively processing, the sheet's one Execute turns into
-    // "Stop processing" (same slot, same footprint — no layout jump);
+    // Inspector Stop (2027-01-01 telemetry strip): while this capture
+    // is queued or processing, the telemetry strip card carries a calm
+    // monochrome Stop (the sheet's one Execute stays spent at rest);
     // null hides the Stop affordance entirely (trash-mode inspector).
     queued: Boolean = false,
     stopProcessing: (() -> Unit)? = null,
@@ -1926,50 +1963,40 @@ fun CaptureInspectorSheet(
                         }
                     }
                     Spacer(modifier = Modifier.height(sectionGap()))
-                    // Process (the sheet's single Execute) spans the full
-                    // sheet width on its own row above Share/Edit/Trash
-                    // (full-width per maintainer request, 2026-12-14):
-                    // folding the Execute into that row would overflow it
-                    // at phone widths. Shown only while processing is
-                    // needed — hidden while editing, for trashed captures,
-                    // and once processing has completed. While this capture
-                    // is queued or processing the same Execute slot becomes
-                    // "Stop processing" (2026-12-27): identical footprint, so
-                    // Stop and the revealed Process/actions never shift the
-                    // sheet layout.
+                    // Process slot (2027-01-01 telemetry strip parity,
+                    // desktop `processing_telemetry_card`): while this
+                    // capture is queued or processing, the telemetry
+                    // strip card carries the stage label, the honest
+                    // hairline, and the calm monochrome Stop; at rest the
+                    // sheet's single full-width Process Execute renders
+                    // as before (full-width per maintainer request,
+                    // 2026-12-14). Hidden while editing, for trashed
+                    // captures, and once processing has completed.
                     if (!editing && !trashed &&
                         inspectorNeedsProcess(note.aiStatus, processing || queued)
                     ) {
-                        // Live stage row (ADR-0111 Phase 1): stage label + window
-                        // counter while this capture runs; hidden between runs.
-                        val stage = processingStage
-                        if (processing && stage != null) {
-                            Text(
-                                text = inspectorStageLine(stage),
-                                color = colors.textSecondary,
-                                fontSize = EssenciaTypeSizes.caption,
-                                fontFamily = FontFamily.Monospace,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
+                        if (processing || queued) {
+                            val display = inspectorProcessingDisplay(
+                                processing = processing,
+                                queued = queued,
+                                stage = processingStage,
                             )
-                            Spacer(modifier = Modifier.height(EssenciaSpacing.xs))
+                            EssenciaProcessingCard(
+                                label = display.label,
+                                counter = display.counter,
+                                progress = display.progress,
+                                active = processing,
+                                onStop = stopProcessing,
+                            )
+                        } else {
+                            AdwButton(
+                                label = "Process",
+                                modifier = Modifier.fillMaxWidth(),
+                                variant = EssenciaButtonVariant.Execute,
+                                enabled = processEnabled,
+                                onClick = onProcess,
+                            )
                         }
-                        val stop = stopProcessing
-                        AdwButton(
-                            label = when {
-                                stop != null && (processing || queued) -> "Stop processing"
-                                processing -> "Processing…"
-                                else -> "Process"
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            variant = EssenciaButtonVariant.Execute,
-                            enabled = (stop != null && (processing || queued)) ||
-                                (processEnabled && !processing),
-                            onClick = if (stop != null && (processing || queued)) {
-                                { stop() }
-                            } else {
-                                onProcess
-                            },
-                        )
                         Spacer(modifier = Modifier.height(EssenciaSpacing.md))
                     }
                     // Root button-pair rule (2026-12-14): spacedBy(md)

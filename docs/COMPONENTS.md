@@ -373,6 +373,25 @@ widgets inline. When a new reusable UI pattern is needed, add it here and to
   `download_progress_fill_style`) at the real fraction, with
   `progressBarRangeInfo` semantics. Pair with a literal %/byte readout;
   never drive it with invented numbers.
+- **`EssenciaIndeterminateProgressBar(modifier, active, fixedPhase?)`** —
+  Honest indeterminate hairline: the same 2dp `surfaceRaised` track as
+  `EssenciaProgressBar`, with a 28%-wide Essential Yellow capsule
+  sweeping left→right (~1400 ms) while `active`; `active = false`
+  renders the quiet bare track (queued state). The phase is read in the
+  draw phase only (ADR-0056 law); `fixedPhase` pins the capsule for
+  deterministic goldens; reduced motion holds a calm centered segment.
+  Use only when the real fraction is unknown.
+- **`EssenciaProcessingCard(label, counter, progress, active, onStop)`** —
+  Inspector processing telemetry strip (2027-01-01 mobile↔desktop
+  parity; desktop `processing_telemetry_card`): stage verb + optional
+  tabular counter on top, honest hairline below (determinate
+  `EssenciaProgressBar` when `progress` is known, otherwise
+  `EssenciaIndeterminateProgressBar`), and a compact monochrome Stop
+  (36dp visual inside the 48dp target) — never Essential Yellow;
+  progress carries the yellow (hairline fill + ADR-0066 orbit while
+  `active`). `fixedOrbitPhase` / `fixedProgressPhase` pin both
+  animations for goldens. Stage copy is the shared contract
+  (`inspectorProcessingDisplay`, desktop `inspector_processing_display`).
 - **Voice memo player (`library/VoiceMemoPlayer.kt`)** — Desktop
   `voice_memo_player` in the inspector, below SUMMARY (ADR-0026).
   Two modes (2026-12-30 Pass 1.4, tightened Pass 1.5): full mode is a
@@ -554,6 +573,6 @@ Tape Mode slice 3 rebrands the user-facing copy to **Tape**; the
   `inspectorShowsMarkers`) with parsed marker lines and locally
   playable audio; a tap seeks the voice player through the `seekRequest`
   nonce — a pre-prepare tap queues in the playback controller and
-  applies once on prepare. The stage line maps the slice-1 `classify`
-  stage to
-  "Classifying" (`inspectorStageLine`).
+  applies once on prepare. The processing telemetry strip
+  (`inspectorProcessingDisplay` → `EssenciaProcessingCard`) maps the
+  slice-1 `classify` stage to "Classifying".
