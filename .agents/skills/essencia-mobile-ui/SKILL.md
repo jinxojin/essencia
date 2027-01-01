@@ -298,7 +298,11 @@ default, and tapping an active kind pill toggles it off.
   hold-to-talk, Clipboard suggestions (ADR-0089: foreground-only
   probe on open, scaffold CLIPBOARD DETECTED banner with
   Capture-to-library Secondary / Dismiss Ghost, never a second
-  Execute), Assistant action, capture notification) → the
+  Execute), Assistant action, Default assistant app — subtitle
+  points at the Digital assistant "Use screenshot" toggle so
+  power-button capture grabs screenshots without Accessibility —
+  capture notification, subtitle "Text, Voice, and Tape
+  shortcuts." naming the shade actions) → the
   optional Nothing-only "Single press" section last (direct App
   info path first; Intelligence toolkit only as an explained
   optional alternative; ADB last under Advanced). Single /
