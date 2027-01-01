@@ -543,7 +543,9 @@ class EssentialKeyService : AccessibilityService() {
      * automatic processing as before. Safe to call from
      * notification/assistant paths while this service instance lives.
      */
-    fun captureScreen(
+    // Internal: the outline-origin override type is internal, and
+    // every caller lives in this module.
+    internal fun captureScreen(
         delayMs: Long,
         composerMode: String? = null,
         holdToTalk: Boolean = false,

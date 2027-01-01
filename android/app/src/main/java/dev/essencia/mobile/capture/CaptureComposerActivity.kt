@@ -66,7 +66,9 @@ class CaptureComposerActivity : ComponentActivity() {
         const val MODE_TEXT = "text"
         const val MODE_VOICE = "voice"
 
-        fun intent(
+        // Internal: the outline-origin override type is internal, and
+        // every caller lives in this module.
+        internal fun intent(
             context: Context,
             mode: String,
             imagePath: String,
