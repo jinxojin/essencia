@@ -52,10 +52,12 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -87,6 +89,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -270,9 +273,11 @@ internal fun ComposerContent(
     // shrink ever runs but the dock/Close must still show.
     var dockEntryReady by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        // No-screenshot entries have no shrink to sequence after:
-        // show the dock immediately (screenshot path unchanged).
-        delay(if (noImageEntry) 0L else 900L)
+        // No-screenshot entries sequence after the decoupled outline
+        // wrap instead: it reports at its midpoint (~130ms); this
+        // 400ms leg is only the fallback so the dock never stalls.
+        // Screenshot path unchanged (900ms bitmap-never-arrives cover).
+        delay(if (noImageEntry) 400L else 900L)
         dockEntryReady = true
     }
     var exiting by remember { mutableStateOf(false) }
@@ -560,6 +565,19 @@ internal fun ComposerContent(
                     }
                     .fillMaxWidth()
                     .height(cropHeightDp),
+            )
+        }
+        if (noImageEntry) {
+            // Decoupled outline wrap: every no-image entry (power-button
+            // hold without Accessibility, QS tile / notification without
+            // Accessibility, widgets, shortcuts) plays the same yellow
+            // wrap as screenshot entries, anchored at its trigger edge,
+            // behind the dock over the translucent surround.
+            NoImageOutlineOverlay(
+                outlineOrigin = outlineOrigin,
+                cancelling = cancelling,
+                exiting = exiting,
+                onOutlineMidway = { dockEntryReady = true },
             )
         }
         if (showCloseButton) {
@@ -1054,6 +1072,71 @@ internal fun ComposerContent(
             }
         }
     }
+}
+
+/**
+ * Decoupled yellow outline wrap for no-image entries: the same two-arm
+ * sweep screenshot entries play before the shrink, without a screenshot
+ * to shrink. Beat 1 (0–260ms) wraps the full perimeter from the trigger
+ * edge at 5dp; the dock is released at the wrap midpoint. Beat 2
+ * (260–480ms) dissolves the outline (alpha 1→0, stroke 5→1.5dp) over
+ * the live screen behind the translucent window. Cancelling or exiting
+ * mid-beat fades the outline out fast and never gates the finish —
+ * [shouldFinishCancel] still resolves on the dock leg alone. All
+ * animatable reads stay in the draw phase; buffers are pre-allocated.
+ */
+@Composable
+private fun NoImageOutlineOverlay(
+    outlineOrigin: OutlineOrigin,
+    cancelling: Boolean,
+    exiting: Boolean,
+    onOutlineMidway: () -> Unit,
+) {
+    val colors = EssenciaTheme.colors
+    val outlineAnim = remember { Animatable(0f) }
+    val fadeAnim = remember { Animatable(1f) }
+    val wrapBuffers = remember { OutlineWrapBuffers() }
+    LaunchedEffect(Unit) {
+        outlineAnim.animateTo(
+            1f,
+            tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        )
+        fadeAnim.animateTo(
+            0f,
+            tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        )
+    }
+    LaunchedEffect(Unit) {
+        snapshotFlow { outlineAnim.value }.first { it > 0.5f }
+        onOutlineMidway()
+    }
+    LaunchedEffect(cancelling, exiting) {
+        if (cancelling || exiting) {
+            // Mid-beat cancel/exit: dissolve now. This animateTo takes
+            // over fadeAnim from the beat-2 leg; the finish gate never
+            // waits on it.
+            fadeAnim.animateTo(
+                0f,
+                tween(durationMillis = 150, easing = FastOutSlowInEasing),
+            )
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                val fade = fadeAnim.value
+                drawOutlineWrap(
+                    origin = outlineOrigin,
+                    progress = outlineAnim.value,
+                    strokeWidthPx = (1.5f + 3.5f * fade).dp.toPx(),
+                    alpha = fade,
+                    color = colors.essentialYellow,
+                    cornerRadiusPx = CropDisplayCornerRadius.toPx(),
+                    buffers = wrapBuffers,
+                )
+            },
+    )
 }
 
 /**

@@ -432,16 +432,5 @@
         <receiver
             android:name=".update.UpdateInstallReceiver"
             android:exported="false" />
-
-        <!-- Capture-notification actions (ADR-0012). -->
-        <receiver
-            android:name=".capture.CaptureActionReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="dev.essencia.mobile.action.SCREENSHOT_TEXT" />
-                <action android:name="dev.essencia.mobile.action.SCREENSHOT_VOICE" />
-                <action android:name="dev.essencia.mobile.action.OPEN_APP" />
-            </intent-filter>
-        </receiver>
     </application>
 </manifest>

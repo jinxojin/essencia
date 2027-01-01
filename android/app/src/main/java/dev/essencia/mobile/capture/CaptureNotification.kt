@@ -3,37 +3,42 @@ package dev.essencia.mobile.capture
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import dev.essencia.mobile.EssenciaActivity
-import dev.essencia.mobile.essentialkey.EssentialKeyService
 import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.UiIcon
+import dev.essencia.mobile.widget.ACTION_MEETING_CAPTURE
+import dev.essencia.mobile.widget.ACTION_SHADE_SCREENSHOT_TEXT
+import dev.essencia.mobile.widget.ACTION_SHADE_SCREENSHOT_VOICE
+import dev.essencia.mobile.widget.ShortcutTrampolineActivity
 
 /**
  * Opt-in ongoing capture notification (ADR-0012, default off):
- * Screenshot+text / Screenshot+voice / Open Essencia actions
- * (ADR-0038 — no plain screenshot or plain voice). Posted only
- * while the Settings toggle is on (reposted on app launch), cancelled
- * the moment it is switched off. Screenshot combos route through
- * the accessibility service when enabled and say so when it is not;
- * the screenshot lands first, then the app opens for text/voice input.
+ * Text / Voice / Tape actions. Posted only while the Settings
+ * toggle is on (reposted on app launch), cancelled the moment it
+ * is switched off. Every tap — body and actions — is an activity
+ * PendingIntent, so the shade collapses on tap: the body opens
+ * Essencia, Text/Voice route through the trampoline (shade
+ * dismiss + settle wait, then screenshot with Accessibility, or
+ * the translucent composer without it), and Tape opens Tape Mode.
  */
 object CaptureNotification {
-
-    const val ACTION_SCREENSHOT_TEXT = "dev.essencia.mobile.action.SCREENSHOT_TEXT"
-    const val ACTION_SCREENSHOT_VOICE = "dev.essencia.mobile.action.SCREENSHOT_VOICE"
-    const val ACTION_OPEN_APP = "dev.essencia.mobile.action.OPEN_APP"
 
     private const val CHANNEL_ID = "capture_actions"
     private const val NOTIFICATION_ID = 4711
 
-    /** Open-app PendingIntent request code (2026-12-30 routing handout):
+    /** Body-tap PendingIntent request code (2026-12-30 routing handout):
      *  the capture notification keeps code 0; every other activity
      *  deep-link owns a distinct code. */
     internal const val OPEN_ACTIVITY_REQUEST_CODE = 0
+
+    /** Action PendingIntent request codes, disjoint from the body tap
+     *  and from every other activity deep-link code. */
+    internal const val TEXT_ACTION_REQUEST_CODE = 10
+    internal const val VOICE_ACTION_REQUEST_CODE = 11
+    internal const val TAPE_ACTION_REQUEST_CODE = 12
 
     fun show(context: Context) {
         val manager =
@@ -43,25 +48,39 @@ object CaptureNotification {
             "Capture actions",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Text, voice, and open capture shortcuts"
+            description = "Text, voice, and tape capture shortcuts"
         }
         manager.createNotificationChannel(channel)
 
         val openApp = PendingIntent.getActivity(
             context,
             OPEN_ACTIVITY_REQUEST_CODE,
-            Intent(context, EssenciaActivity::class.java),
+            Intent(context, EssenciaActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            ),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(EssenciaIcons.resource(EssenciaIcons.savedIconPack(context), UiIcon.Capture))
             .setContentTitle("Essencia")
-            .setContentText("Capture shortcuts")
+            .setContentText("Text, voice, and tape shortcuts")
             .setOngoing(true)
             .setContentIntent(openApp)
-            .addAction(0, "Text", broadcast(context, ACTION_SCREENSHOT_TEXT, 1))
-            .addAction(0, "Voice", broadcast(context, ACTION_SCREENSHOT_VOICE, 2))
-            .addAction(0, "Open", broadcast(context, ACTION_OPEN_APP, 3))
+            .addAction(
+                0,
+                "Text",
+                trampoline(context, ACTION_SHADE_SCREENSHOT_TEXT, TEXT_ACTION_REQUEST_CODE),
+            )
+            .addAction(
+                0,
+                "Voice",
+                trampoline(context, ACTION_SHADE_SCREENSHOT_VOICE, VOICE_ACTION_REQUEST_CODE),
+            )
+            .addAction(
+                0,
+                "Tape",
+                trampoline(context, ACTION_MEETING_CAPTURE, TAPE_ACTION_REQUEST_CODE),
+            )
             .build()
         try {
             manager.notify(NOTIFICATION_ID, notification)
@@ -75,55 +94,21 @@ object CaptureNotification {
             ?.cancel(NOTIFICATION_ID)
     }
 
-    private fun broadcast(
+    private fun trampoline(
         context: Context,
         action: String,
         requestCode: Int,
     ): PendingIntent {
-        val intent = Intent(context, CaptureActionReceiver::class.java)
+        val intent = Intent(context, ShortcutTrampolineActivity::class.java)
             .setAction(action)
-        return PendingIntent.getBroadcast(
+            .addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            )
+        return PendingIntent.getActivity(
             context,
             requestCode,
             intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-    }
-}
-
-/** Routes capture-notification actions (manifest-exported=false). */
-class CaptureActionReceiver : BroadcastReceiver() {
-
-    override fun onReceive(context: Context, intent: Intent?) {
-        when (intent?.action) {
-            CaptureNotification.ACTION_OPEN_APP ->
-                openMode(context, EssenciaActivity.MODE_NOTE)
-            CaptureNotification.ACTION_SCREENSHOT_TEXT ->
-                captureWithMode(context, CaptureComposerActivity.MODE_TEXT)
-            CaptureNotification.ACTION_SCREENSHOT_VOICE ->
-                captureWithMode(context, CaptureComposerActivity.MODE_VOICE)
-        }
-    }
-
-    private fun captureWithMode(context: Context, mode: String) {
-        val service = EssentialKeyService.instance
-        if (service != null) {
-            service.captureScreen(0, mode)
-        } else {
-            dev.essencia.mobile.components.AppToasts.notify(
-                context,
-                "Enable Essencia in Accessibility settings for screenshot capture",
-            )
-        }
-    }
-
-    private fun openMode(context: Context, mode: String) {
-        val intent = Intent(context, EssenciaActivity::class.java).apply {
-            addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP,
-            )
-            putExtra(EssenciaActivity.EXTRA_MODE, mode)
-        }
-        context.startActivity(intent)
     }
 }

@@ -7,6 +7,9 @@ import android.os.Bundle
 import androidx.core.content.ContextCompat
 import dev.essencia.mobile.EssenciaActivity
 import dev.essencia.mobile.capture.CaptureComposerActivity
+import dev.essencia.mobile.capture.MeetingRecorderService
+import dev.essencia.mobile.capture.OutlineOrigin
+import dev.essencia.mobile.essentialkey.EssentialKeyService
 import dev.essencia.mobile.sync.SyncService
 
 /** Long-press app-shortcut targets (ADR-0097 addendum). */
@@ -18,6 +21,14 @@ internal enum class ShortcutTarget {
     /** Meeting Mode (ADR-0111 fast entry): open the app in meeting
       *  mode with the one-shot autostart extra. */
     MEETING,
+
+    /** Shade screenshot + text (capture notification / QS tile):
+      *  collapse the shade, wait for it to clear, then capture with
+      *  the outline wrapping from the top edge. */
+    SHADE_SCREENSHOT_TEXT,
+
+    /** Shade screenshot + voice; see [SHADE_SCREENSHOT_TEXT]. */
+    SHADE_SCREENSHOT_VOICE,
 }
 
 /** Pure action → target routing (unit-tested). */
@@ -27,6 +38,8 @@ internal fun shortcutTargetForAction(action: String?): ShortcutTarget? =
         ACTION_VOICE_CAPTURE -> ShortcutTarget.VOICE
         ACTION_SYNC_NOW -> ShortcutTarget.SYNC
         ACTION_MEETING_CAPTURE -> ShortcutTarget.MEETING
+        ACTION_SHADE_SCREENSHOT_TEXT -> ShortcutTarget.SHADE_SCREENSHOT_TEXT
+        ACTION_SHADE_SCREENSHOT_VOICE -> ShortcutTarget.SHADE_SCREENSHOT_VOICE
         else -> null
     }
 
@@ -34,10 +47,19 @@ internal const val ACTION_TEXT_CAPTURE = "dev.essencia.mobile.action.SHORTCUT_TE
 internal const val ACTION_VOICE_CAPTURE = "dev.essencia.mobile.action.SHORTCUT_VOICE"
 internal const val ACTION_SYNC_NOW = "dev.essencia.mobile.action.SHORTCUT_SYNC"
 internal const val ACTION_MEETING_CAPTURE = "dev.essencia.mobile.action.SHORTCUT_MEETING"
+internal const val ACTION_SHADE_SCREENSHOT_TEXT =
+    "dev.essencia.mobile.action.SHADE_SCREENSHOT_TEXT"
+internal const val ACTION_SHADE_SCREENSHOT_VOICE =
+    "dev.essencia.mobile.action.SHADE_SCREENSHOT_VOICE"
 
 /**
  * Exported no-display trampoline for static app shortcuts
- * (long-press the Essencia icon) AND widget capture taps.
+ * (long-press the Essencia icon), widget capture taps, capture
+ * notification actions, and the QS tile. Shade entries route here
+ * through activity PendingIntents so the shade collapses on tap;
+ * with Accessibility on, the screenshot waits for the shade to
+ * clear and wraps its outline from the top edge, and without it
+ * the translucent composer opens with the same top-edge wrap.
  * Static shortcuts cannot target the exported=false composer
  * activity directly, so they land here and route: Text/Voice →
  * standalone composer (no screenshot), Sync → the foreground
@@ -85,6 +107,10 @@ class ShortcutTrampolineActivity : Activity() {
                 this,
                 Intent(this, SyncService::class.java),
             )
+            ShortcutTarget.SHADE_SCREENSHOT_TEXT ->
+                startShadeCapture(CaptureComposerActivity.MODE_TEXT)
+            ShortcutTarget.SHADE_SCREENSHOT_VOICE ->
+                startShadeCapture(CaptureComposerActivity.MODE_VOICE)
             ShortcutTarget.MEETING -> startActivity(
                 Intent(this, EssenciaActivity::class.java).apply {
                     addFlags(
@@ -92,11 +118,43 @@ class ShortcutTrampolineActivity : Activity() {
                             Intent.FLAG_ACTIVITY_CLEAR_TOP,
                     )
                     putExtra(EssenciaActivity.EXTRA_MODE, EssenciaActivity.MODE_MEETING)
-                    putExtra(EssenciaActivity.EXTRA_MEETING_AUTOSTART, true)
+                    // A live session only needs its sheet focused; the
+                    // one-shot autostart must never restart it.
+                    if (!MeetingRecorderService.isSessionActive()) {
+                        putExtra(EssenciaActivity.EXTRA_MEETING_AUTOSTART, true)
+                    }
                 },
             )
             null -> Unit
         }
         finish()
+    }
+
+    /**
+     * Shade screenshot entry: with the accessibility service live,
+     * dismiss the shade and capture once it clears, outline wrapping
+     * from the top edge. Without it, open the translucent composer
+     * directly — its decoupled outline still wraps from the top.
+     */
+    private fun startShadeCapture(mode: String) {
+        val keyService = EssentialKeyService.instance
+        if (keyService != null) {
+            keyService.captureScreen(
+                EssentialKeyService.SHADE_SETTLE_DELAY_MS,
+                mode,
+                outlineOriginOverride = OutlineOrigin.TOP_CENTER,
+                dismissShadeFirst = true,
+            )
+        } else {
+            startActivity(
+                CaptureComposerActivity.intent(
+                    this,
+                    mode,
+                    "",
+                    "",
+                    outlineOriginOverride = OutlineOrigin.TOP_CENTER,
+                ),
+            )
+        }
     }
 }

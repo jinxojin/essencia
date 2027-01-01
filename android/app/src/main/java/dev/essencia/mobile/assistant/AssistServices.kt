@@ -208,6 +208,13 @@ class EssenciaAssistSession(
                     if (!copied.isRecycled) copied.recycle()
                     return@post
                 }
+                if (screenshotResolved) {
+                    // Late arrival: the wait already resolved (dock-only
+                    // or key-service fallback) — never swap the image
+                    // under a live composer.
+                    if (!copied.isRecycled) copied.recycle()
+                    return@post
+                }
                 if (composerMode == null) {
                     // System delivered screenshot before onShow(); buffer it.
                     val previous = pendingScreenshot
@@ -322,7 +329,7 @@ class EssenciaAssistSession(
     }
 
     private companion object {
-        const val SCREENSHOT_WAIT_MS = 300L
+        const val SCREENSHOT_WAIT_MS = 500L
         const val FALLBACK_CAPTURE_DELAY_MS = 80L
     }
 }
