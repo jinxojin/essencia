@@ -743,4 +743,4 @@ regression, and no tuning was applied (per the release-gate handout).
 and For You first compositions and/or pre-warm the tab screens (compose
 them off the interaction path) so C4 measures steady-state interaction
 jank instead of one-time composition cost. Evidence:
-`docs/DEVICE_VERIFICATION.md` Results log, 2027-01-01 (`debdd6c` row).
+`docs/DEVICE_VERIFICATION.md` Results log, 2027-01-01 (`8bef0e2` row).

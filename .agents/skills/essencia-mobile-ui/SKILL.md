@@ -321,7 +321,7 @@ default, and tapping an active kind pill toggles it off.
   radius (screenshot corner-fill), and the cancel handoff fades
   via WINDOW alpha over the last 10% (layer fades only expose
   the black window bg; the surface otherwise flashes a doubled
-  teardown frame) — ADR-0060. The live system bars are hidden for the whole
+  teardown frame) — ADR-0060. For screenshot entries the live system bars are hidden for the whole
   presentation (both — Nothing OS ignores a status-only hide;
   applied on window-focus gain, pre-attach hides are no-ops) —
   the screenshot carries its own frozen bar, so a visible live
@@ -329,7 +329,26 @@ default, and tapping an active kind pill toggles it off.
   reveals them, system restores them on finish; composer layout
   ignores live bar insets entirely (fixed sm top, IME-only
   bottom) so the hide animation can't resize the fit rect
-  mid-shrink — ADR-0058/0059). Voice mode carries a compact
+  mid-shrink — ADR-0058/0059). Shade-entry unification
+   (2027-01-01, PR #20): the capture notification actions
+   (Text / Voice / Tape) and the capture QS tile are activity
+   `PendingIntent`s routed through `ShortcutTrampolineActivity`,
+   so the shade collapses on tap; the old broadcast receiver is
+   gone. With Accessibility on, the trampoline dismisses the
+   shade, waits `SHADE_SETTLE_DELAY_MS` (420 ms), then
+   screenshots the app behind with the outline wrapping from the
+   top edge (`OutlineOrigin.TOP_CENTER`); with it off, the
+   translucent composer opens with the same top-edge wrap.
+   No-image composer entries keep the live status/navigation bars
+   (bar icons follow the palette) and play the decoupled
+   `NoImageOutlineOverlay` — 260 ms wrap, dock released at the
+   midpoint, 260–480 ms dissolve — over the live screen; the
+   fullscreen black presentation above (ADR-0049/0058) is the
+   screenshot entry only. The notification body tap opens
+   Essencia (request code 0); the Tape action focuses the live
+   session and starts autostart only when none is active; action
+   codes 10/11/12 stay pinned by `ArchitectureRulesTest` /
+   `CaptureNotificationTest`. Voice mode carries a compact
   **Tape Mode** pill directly above the dock (idle composer only):
   tap disarms hold-to-talk, seeds the in-flight recording into
   `MeetingRecorderService` via `ACTION_START_SEEDED` with zero lost
