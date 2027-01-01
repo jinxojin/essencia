@@ -75,7 +75,7 @@ read there, never restate from memory).
 
 | Area | Desktop | Mobile | Rule |
 |---|---|---|---|
-| Domain records, schema, migrations | Owner (`0001`–`0010`, allocates numbers) | Byte copies (`0001`–`0010`); desktop adopted `0009_local_search_index.sql` 2026-12-28 (`JOIN captures` FTS5 + `capture_embeddings`) and owns `0010_tape_speakers.sql` (2026-12-30, `speaker_profiles` + `tape_segments`); rusqlite migration runner hardened 2026-12-31 (per-migration transaction incl. `user_version` stamp, `busy_timeout` 5000 ms, newer-schema downgrade guard, per-column legacy v5-sync fix-up in one transaction) — schema bytes and wire format unchanged | **Same** `0001`–`0010` (PRINCIPLES §4); **open gap:** desktop SQLx runner needs the equivalent audit (atomicity is SQLx-default, but `busy_timeout` + downgrade guard parity is unverified) — tracked in `TASKS.md` §M4 |
+| Domain records, schema, migrations | Owner (`0001`–`0010`, allocates numbers) | Byte copies (`0001`–`0010`); desktop adopted `0009_local_search_index.sql` 2026-12-28 (`JOIN captures` FTS5 + `capture_embeddings`) and owns `0010_tape_speakers.sql` (2026-12-30, `speaker_profiles` + `tape_segments`); rusqlite migration runner hardened 2026-12-31 (per-migration transaction incl. `user_version` stamp, `busy_timeout` 5000 ms, newer-schema downgrade guard, per-column legacy v5-sync fix-up in one transaction) — schema bytes and wire format unchanged | **Same** `0001`–`0010` (PRINCIPLES §4); **closed 2027-01-01:** desktop SQLx runner parity confirmed — `busy_timeout` 5000 ms beside WAL/`foreign_keys` (`src/database/mod.rs`), newer-schema downgrade guard (`DbError::UnsupportedSchemaVersion`, database untouched), and atomic bounded backups shipped in Desktop `46a14eb` (tree verified at `f2f3d97`); no gap remains |
 | HLC, dual stamps, tag/link group ownership | ADR-0005; no remote-drift bound or stale-payload validation recorded yet | ADR-0005 + ingest hardening (2026-12-31): header `hlc`/`ai_hlc` more than `MAX_REMOTE_HLC_DRIFT_MS` (24 h) ahead of the receiver wall clock rejected unlogged with the clock unadvanced; stale non-capture events opened + payload-validated before the stale log append, so a tampered/wrong-vault event cannot poison its `event_id`; HLC `bump` saturates at `(u64::MAX, u32::MAX)` | **Open gap**: desktop must mirror the same 24 h bound and stale-event validation (receiver-side only, no wire change) or the shells diverge on a skewed/tampered peer |
 | Sync protocol, pairing, sealing, tombstones | Peer sync (Phase A/B) | Peer sync; per-event failures (incl. far-future HLC) collected in `BatchOutcome::failed`, batch-mates still apply, ACK-past | **Same** wire; UI placement differs; poison-event isolation to mirror with the HLC row above |
 | Backup format (`backup.json` + Markdown files, core-rendered) | Export (records-only) | Export via SAF + **import merge** (mobile-only, ADR-0075) + optional **`media/<hash>` sidecar** (default on, ADR-0096) | **Same JSON schema**; converged — desktop adopted media sidecar + import-merge in Phase 6b (`8217833`). Mobile hardening (2026-12-31, schema unchanged): export writes Markdown + `media/` first and `backup.json` last as commit marker, truncated media copies count as missing, import caps `backup.json` at 64 MiB and each media blob at 256 MiB, a corrupt existing blob is hash-checked and replaced instead of trusted, and the core (`BackupSnapshot::from_json` + `engine.import_backup`) rejects unsupported versions — **desktop action:** mirror the write ordering, import caps, and corrupt-blob replacement in its exporter/importer |
@@ -128,6 +128,15 @@ read there, never restate from memory).
 
 ## Log
 
+- **2027-01-01**: Desktop SQLx runner audit closed (parity register
+  schema/migrations row). The desktop store sets `busy_timeout` 5000 ms
+  beside WAL/`foreign_keys` (`src/database/mod.rs`), refuses a database
+  whose schema version is newer than the newest known migration
+  (`DbError::UnsupportedSchemaVersion`, database untouched), and ships
+  atomic bounded backups — landed in Desktop `46a14eb`, tree verified at
+  `f2f3d97`. The stale "desktop SQLx runner needs the equivalent audit"
+  open-gap note is retired; no schema-byte, wire-format, or dependency
+  changes on either side.
 - **2026-12-31**: Mobile speaker picker restructure (Handout 1 Part 1) —
   `SpeakerModelPickerSheet` is now titled "Select speaker model": an
   **Installed** section shows the built-in pair plus one custom row

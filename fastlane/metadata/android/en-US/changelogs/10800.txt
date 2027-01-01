@@ -1,0 +1,7 @@
+Essencia v0.8.0
+
+- Voice ID & speaker diarization: enroll your voice, rename/merge speakers, saved-voice resurfacing (Pyannote 3.0 + WeSpeaker).
+- Tape-aware Ask Vault with seek pills, inline Tape Ask tab, instant Stop, and edge-faded citation rails.
+- Chunked Whisper speech-energy gate and honest "No speech detected" fallbacks.
+- Library/Settings/Capture polish: toggle-off kind pills, QS tile + Tape widget, 11x11 icons.
+- Fixed WAV chunk parsing, live tape speaker refresh, and store hardening.

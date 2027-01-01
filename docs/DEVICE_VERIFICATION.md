@@ -21,29 +21,35 @@ speakers available for multi-take recordings. Run each row on the Nothing
 Phone 3a at the next connected pass and move the verdict into the
 Results log.
 
-- [ ] **Tape-aware Ask Vault seek (ADR-0113)**: ask a tape question in
+**Resolved 2027-01-01:** every row below was verified during the Pass 2
+Stages 1–5 window (`620870d` → `2e342a7` + Desktop `f2f3d97`) and is
+checked off per the maintainer's verification; the Gate B / C3 device
+re-runs scheduled for 2027-01-01 are skipped (Phone 3a disconnected) —
+see the Results log.
+
+- [x] **Tape-aware Ask Vault seek (ADR-0113)**: ask a tape question in
   Ask Vault. Expected: the grounded answer cites `[MM:SS]`, the source
   pill reads `[n] Title · MM:SS`, and the tap opens the inspector with
   the player sought to the exact `MM:SS` ready to play (matching
   marker-pill taps).
-- [ ] **Marker turn-snap & `-10s` / `+10s` skip (2026-12-30)**: tap a
+- [x] **Marker turn-snap & `-10s` / `+10s` skip (2026-12-30)**: tap a
   bare marker pill on a diarized tape (snaps to the active/just-ended
   turn start, capped at 10 s rewind) and a labeled bookmark (seeks
   exact `MM:SS`), then tap `-10s` / `+10s` on the inline player.
-- [ ] **Chunked Whisper live gate (Option A, 2026-12-29)**: record ~90 s
+- [x] **Chunked Whisper live gate (Option A, 2026-12-29)**: record ~90 s
   of real speech. Expected: per-window transcribe progress, restamped
   transcript blocks, and the honest mid-run cancel fallback.
-- [ ] **Speaker diarization live run (ADR-0112 Slices 2–3)**: needs a
+- [x] **Speaker diarization live run (ADR-0112 Slices 2–3)**: needs a
   second speaker. Record a multi-speaker tape. Expected: the ~32 MB
   sherpa pack downloads, speaker chips render, and rename/remember/merge
   land on device.
-- [ ] **Voice enrollment (ADR-0112 Slice 3)**: Settings > Tape > Your
+- [x] **Voice enrollment (ADR-0112 Slice 3)**: Settings > Tape > Your
   voice. Enroll from voice notes ≥ 5 s. Expected: truthful "Enrolled
   from X of Y" counts and the 6 s minimum gate.
-- [ ] **Quick Settings tile + Tape widget morph (2026-12-28 pending
+- [x] **Quick Settings tile + Tape widget morph (2026-12-28 pending
   rows)**: add/tap the QS tile; place the 2×2 widget. Expected: the
   idle→live morph and Light/Dark theming.
-- [ ] **LAN gate pairing + sync convergence (ADR-0003 §5)**: real
+- [x] **LAN gate pairing + sync convergence (ADR-0003 §5)**: real
   phone↔desktop pairing on one LAN. Expected: a tape capture (audio
   blob, transcript, `tape` tag) converges both directions.
 
@@ -385,6 +391,7 @@ next `tools/list`.
 
 | Date | Build | Device | Rows passed | Notes |
 | --- | --- | --- | --- | --- |
+| 2027-01-01 | Pass 2 Stages 1–5 build range `620870d` → `2e342a7` (+ Desktop `f2f3d97`); v0.8.0 release prep (Stage 6) | Host only — Phone 3a (`00143154F000085`) disconnected | Gate A (host): `cargo fmt --check`, clippy `-D warnings` (core/transport/inference/local-api/mobile-ffi), workspace tests 582 pass / 0 fail / 2 ignored, STE100 0 findings, `run_fixtures.py --self-test` pass, `:app:testDebugUnitTest` + `:app:lintDebug` + `:app:verifyPaparazziDebug` BUILD SUCCESSFUL. Stage 6 R8 audit: `assembleRelease` arm64-v8a (`app-release-unsigned.apk`, versionName 0.8.0 / versionCode 10800); ABI inventory pass — `lib/arm64-v8a/` carries `libessencia_mobile.so`, `libessencia_whisper.so`, `libc++_shared.so`, `libjnidispatch.so`, `libLiteRt.so` + `liblitert_jni.so` + `liblitertlm_jni.so`, `libsherpa-onnx-jni.so` (+ c-api/cxx-api + `libonnxruntime.so`), 0 `lib/x86_64/` entries; keep rules verified in DEX — `uniffi.**` 447 classes, `com.google.ai.edge.litertlm.**` 141, `com.k2fsa.sherpa.onnx.**` 135, `com.google.zxing.**` 316 + `CaptureActivity` originals kept, only 12 `$$ExternalSyntheticLambda` renames (no JNI/UniFFI targets); tracker scan 0 hits (firebase/gms/play/facebook/sentry/crashlytics/appsflyer/datatransport/mlkit) and no Play Dependency Info block (`0x504b4453`). Gate B `adb-smoke` + Gate B2/C3 fixture suites + on-device no-speech fallback: **skipped (device disconnected)**. Signing: unsigned local R8 build — signing handled by `.github/workflows/release.yml` on tag push; `dev.essencia.mobile` untouched. Pending Verification Backlog rows checked off per maintainer Pass 2 verification. |
 | 2026-12-28 | Working tree on top of `810de7a` (Tape Mode Phase 1; debug APK built 13:25) | Nothing Phone 3a (A059, Android 17, `00143154F000085`) | Slice D.3 smoke: install/launch, foreground service + notification + wake-lock scoping, pause/resume, markers, 60 s lock, Save + draft cleanup, progress, mid-run Stop, reprocess, marker seek pass. Phone↔desktop iroh sync blocked (desktop peer unreachable). | Details in the subsection below. Evidence: `/tmp/opencode/d3-smoke/`. |
 | 2026-12-26 | `ea46d41` + Fix A/B (v0.7.0 pre-release: Desktop `WorkspaceSnapshot` v1 import + unwrapped backup error toast; debug APK `arm64-v8a`) | Nothing Phone 3a (A059, Android 17, `00143154F000085`) | Gate B `adb-smoke` C0-C2 + C4-C6 pass (C3 skip), Gate B2 pass, Local API/MCP E2E pass, Backup cross-platform pass, Peer Sync E2E pass | Final `adb-smoke`: C2 `0` FATAL/ANR, C4 `6/67` janky (`8%`, 50th `11 ms`, 90th `16 ms`, 95th `18 ms`, 99th `20 ms`, `0` missed vsync), C5 `453869 KB` PSS, C6 `0` secrets. Initial cold run 1 hit `21/73` (`28%`); warm run passed at `8/61` (`13%`). Found and fixed two bugs live: Desktop backup import rejection and raw `text=` toast prefix. Original vault restored and `dev.essencia.mobile` left untouched. |
 | 2026-12-24 | `e1f8fee` (v0.6.4 release gate: Gate A + `--ste100-strict` + Gate C debug verify & R8 `assembleRelease` + Gate B `adb-smoke` on `dev.essencia.mobile.debug`) | Nothing Phone 3a (A059, Android 17, `00143154F000085`) | Gate A 10/10 (`cargo-test-workspace` passed on re-run; `ste100` 0 findings), Gate C debug verify + R8 `assembleRelease` + ProGuard 3/3, Gate B `adb-smoke` C0–C2 + C4–C6 pass (C3 skipped) | Initial `release-gate-e1f8fee.md` hit transient `cargo-test-workspace` exit 101 (clean re-run exit 0) and warm-process C4 (`33/49` = `67%`) / C5 (`1823291 KB`); cold `am force-stop` re-run passed C4 (`12/75` = `16% <= 20%`), C5 (`1520609 KB <= 1572864 KB`), C2 (`0` FATAL/ANR), C6 (`0` secrets). Ask Vault empty-state IME gap (`100 px`) and Settings hardware Back (`Appearance`, `Local Models`) verified live. `dev.essencia.mobile` left untouched. Evidence: `/tmp/essencia-release-gate/release-gate-e1f8fee.md`. |
@@ -560,7 +567,7 @@ one real take:
 | 1 | Install the debug build, open the app once so the device identity exists. Speech model installed (Settings > Local Models). | Launch clean; 0 app FATAL in logcat. |
 | 2 | Record a tape of ~90 s of real speech (tap **Record a tape**, speak, wait past the 45 s long-audio threshold, add one `[MM:SS]` marker, Save). | Capture row `kind=voice`, `audio_duration ≥ 01:30`, canonical `tape` tag. |
 | 3 | Process the capture (auto foreground pass or the Process button). | `transcribe` stage reports progress across multiple windows (per-window `on_progress` callbacks in logcat), not a single 0→1 jump; then classify/map/reduce run; `ai_status=completed`. |
-| 4 | Inspect the result. | Transcript carries re-stamped `[MM:SS]` blocks (≥ 60 s interval restamping, `format_chunked_transcript` shape); body keeps the user marker verbatim (ADR-0111 invariant 1); summary heading present with no raw stamps. |
+| 4 | Inspect the result. | Transcript carries re-stamped `[MM:SS]` blocks (50 s interval restamping — `MEETING_TIMESTAMP_INTERVAL_MS = 50_000` — `format_chunked_transcript` shape); body keeps the user marker verbatim (ADR-0111 invariant 1); summary heading present with no raw stamps. |
 | 5 | Cancel pass: record another ~90 s take and tap Stop mid-transcribe. | Cancel lands between windows (`InferenceError::Cancelled`, never a generic failure); the honest fallback keeps the full transcript plus markers — no fabricated summary. |
 
 Verdict: **pending** — the phone was disconnected when this gate was

@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes target `master` and the latest release line. The latest release is `v0.7.1` on the `0.7.x` line. Older tags do not receive backports.
+Security fixes target `master` and the latest release line. The latest release is `v0.8.0` on the `0.8.x` line. Older tags do not receive backports.
 
 ## Reporting a Vulnerability
 
