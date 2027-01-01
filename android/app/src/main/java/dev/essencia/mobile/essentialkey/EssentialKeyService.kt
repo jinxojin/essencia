@@ -25,6 +25,7 @@ import dev.essencia.mobile.capture.ComposerContent
 import dev.essencia.mobile.capture.GesturePrewarm
 import dev.essencia.mobile.capture.MeetingRecorderController
 import dev.essencia.mobile.capture.MeetingRecorderService
+import dev.essencia.mobile.capture.OutlineOrigin
 import dev.essencia.mobile.capture.OverlayComposeHost
 import dev.essencia.mobile.capture.PushToTalk
 import dev.essencia.mobile.capture.PushToTalkSource
@@ -60,6 +61,12 @@ class EssentialKeyService : AccessibilityService() {
         @Volatile
         var instance: EssentialKeyService? = null
             private set
+
+        /** Shade settle wait before a shade-triggered screenshot: the
+         *  notification/QS shade needs this long to clear the screen
+         *  after the activity PendingIntent collapses it, so the
+         *  screenshot never captures the shade itself. */
+        const val SHADE_SETTLE_DELAY_MS = 420L
 
         /** Nothing OS handlers that own the Essential Key single press. */
         val NOTHING_HANDLER_PACKAGES = listOf(
@@ -541,6 +548,8 @@ class EssentialKeyService : AccessibilityService() {
         composerMode: String? = null,
         holdToTalk: Boolean = false,
         pushToTalkSource: PushToTalkSource = PushToTalkSource.ESSENTIAL_KEY,
+        outlineOriginOverride: OutlineOrigin? = null,
+        dismissShadeFirst: Boolean = false,
     ) {
         // Gesture pre-warm (ADR-0033): also covers the notification /
         // assistant entries that call this directly, bypassing perform().
@@ -559,8 +568,23 @@ class EssentialKeyService : AccessibilityService() {
         } else {
             0L
         }
+        if (dismissShadeFirst) {
+            // Shade triggers (notification / QS tile): collapse the
+            // shade first, then wait out the settle delay so the
+            // screenshot lands on the app behind, never the shade.
+            runCatching {
+                performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+            }
+        }
         handler.postDelayed(
-            { takeScreenshotNow(composerMode, pushToTalkSessionId, pushToTalkSource) },
+            {
+                takeScreenshotNow(
+                    composerMode,
+                    pushToTalkSessionId,
+                    pushToTalkSource,
+                    outlineOriginOverride,
+                )
+            },
             delayMs,
         )
     }
@@ -569,6 +593,7 @@ class EssentialKeyService : AccessibilityService() {
         composerMode: String?,
         pushToTalkSessionId: Long = 0L,
         pushToTalkSource: PushToTalkSource = PushToTalkSource.ESSENTIAL_KEY,
+        outlineOriginOverride: OutlineOrigin? = null,
     ) {
         try {
             takeScreenshot(
@@ -608,6 +633,7 @@ class EssentialKeyService : AccessibilityService() {
                                 composerMode,
                                 pushToTalkSessionId,
                                 pushToTalkSource,
+                                outlineOriginOverride,
                             )
                         }
                     }
@@ -635,6 +661,7 @@ class EssentialKeyService : AccessibilityService() {
         composerMode: String?,
         pushToTalkSessionId: Long = 0L,
         pushToTalkSource: PushToTalkSource = PushToTalkSource.ESSENTIAL_KEY,
+        outlineOriginOverride: OutlineOrigin? = null,
     ) {
         val sourcePackage = lastPackage
         val sourceLabel = if (
@@ -657,7 +684,8 @@ class EssentialKeyService : AccessibilityService() {
             var activeRecorder: VoiceRecorder? = null
             val isLocked =
                 (getSystemService(KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
-            val outlineOrigin = resolveOutlineOrigin(pushToTalkSource)
+            val outlineOrigin =
+                outlineOriginOverride ?: resolveOutlineOrigin(pushToTalkSource)
             val shown = overlayHost.show(
                 onDismissCleanup = {
                     val abandoned = activeRecorder
@@ -710,6 +738,7 @@ class EssentialKeyService : AccessibilityService() {
                 title,
                 pushToTalkSessionId,
                 pushToTalkSource,
+                outlineOriginOverride,
             )
             return
         }
@@ -750,6 +779,7 @@ class EssentialKeyService : AccessibilityService() {
         title: String,
         pushToTalkSessionId: Long,
         outlineSource: PushToTalkSource = PushToTalkSource.ESSENTIAL_KEY,
+        outlineOriginOverride: OutlineOrigin? = null,
     ) {
         Thread {
             try {
@@ -769,6 +799,7 @@ class EssentialKeyService : AccessibilityService() {
                             title,
                             pushToTalkSessionId,
                             outlineSource,
+                            outlineOriginOverride,
                         ),
                     )
                 }

@@ -31,15 +31,21 @@ import dev.essencia.mobile.theme.EssenciaIcons
 import dev.essencia.mobile.theme.EssenciaPalette
 import dev.essencia.mobile.theme.EssenciaTheme
 
-/** Screen edge hosting a hardware trigger button for the pre-start outline wrap. */
+/** Screen edge hosting the trigger for the pre-start outline wrap:
+ *  RIGHT for the power button / Essential Key, LEFT for volume-down,
+ *  TOP for shade triggers (notification actions, QS tile) that enter
+ *  from the top of the screen. */
 internal enum class OutlineOriginEdge {
     RIGHT,
     LEFT,
+    TOP,
 }
 
 /**
  * Dynamic anchor point where the pre-start yellow outline wraps from before
- * shrinking together with the screenshot.
+ * shrinking together with the screenshot. [yFraction] is the anchor
+ * fraction along the trigger edge: vertical for RIGHT/LEFT, horizontal
+ * for TOP.
  */
 internal data class OutlineOrigin(
     val edge: OutlineOriginEdge,
@@ -47,6 +53,9 @@ internal data class OutlineOrigin(
 ) {
     companion object {
         val DEFAULT = OutlineOrigin(OutlineOriginEdge.RIGHT, 0.58f)
+
+        /** Shade triggers (notification / QS tile) wrap from top-center. */
+        val TOP_CENTER = OutlineOrigin(OutlineOriginEdge.TOP, 0.5f)
     }
 }
 

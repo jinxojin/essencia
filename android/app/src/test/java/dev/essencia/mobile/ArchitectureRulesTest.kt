@@ -479,8 +479,12 @@ class ArchitectureRulesTest {
         val tileFile = File(root, "capture/EssenciaTileService.kt")
         val tileText = stripLineComments(tileFile.readText())
         assertTrue(
-            "EssenciaTileService must launch CaptureComposerActivity.intent(",
-            tileText.contains("CaptureComposerActivity.intent("),
+            "EssenciaTileService must route through ShortcutTrampolineActivity",
+            tileText.contains("ShortcutTrampolineActivity::class.java"),
+        )
+        assertTrue(
+            "EssenciaTileService must use the shade-screenshot text action",
+            tileText.contains("ACTION_SHADE_SCREENSHOT_TEXT"),
         )
         assertTrue(
             "EssenciaTileService must not target EssenciaActivity::class.java",
@@ -517,6 +521,33 @@ class ArchitectureRulesTest {
         assertTrue(
             "OPEN_ACTIVITY_REQUEST_CODE values must be unique across files: $duplicates",
             duplicates.isEmpty(),
+        )
+    }
+
+    @Test
+    fun captureNotificationUsesActivityPendingIntents() {
+        val root = locateSourcesDir()
+            ?: error("could not locate android sources from ${System.getProperty("user.dir")}")
+        val text = stripLineComments(
+            File(root, "capture/CaptureNotification.kt").readText(),
+        )
+        assertTrue(
+            "CaptureNotification must not use broadcast PendingIntents " +
+                "(they leave the shade open over the screenshot)",
+            !text.contains("PendingIntent.getBroadcast("),
+        )
+        assertTrue(
+            "CaptureNotification actions must be activity PendingIntents",
+            text.contains("PendingIntent.getActivity("),
+        )
+        assertTrue(
+            "CaptureNotification must offer the Tape action",
+            text.contains("\"Tape\""),
+        )
+        assertTrue(
+            "CaptureNotification must not offer an Open action " +
+                "(the body tap opens Essencia)",
+            !text.contains("\"Open\""),
         )
     }
 

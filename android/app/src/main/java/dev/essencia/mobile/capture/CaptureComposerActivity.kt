@@ -16,6 +16,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import dev.essencia.mobile.library.decodeSampled
 import dev.essencia.mobile.theme.EssenciaIcons
+import dev.essencia.mobile.theme.EssenciaPalette
 import dev.essencia.mobile.theme.EssenciaTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -54,6 +55,14 @@ class CaptureComposerActivity : ComponentActivity() {
         /** Hardware button source for the pre-start yellow outline wrap. */
         const val EXTRA_OUTLINE_SOURCE =
             "dev.essencia.mobile.extra.COMPOSER_OUTLINE_SOURCE"
+
+        /** Explicit outline anchor (shade triggers wrap from the top
+         *  edge): edge name + fraction along it. Wins over
+         *  [EXTRA_OUTLINE_SOURCE] when present. */
+        const val EXTRA_OUTLINE_EDGE =
+            "dev.essencia.mobile.extra.COMPOSER_OUTLINE_EDGE"
+        const val EXTRA_OUTLINE_FRACTION =
+            "dev.essencia.mobile.extra.COMPOSER_OUTLINE_FRACTION"
         const val MODE_TEXT = "text"
         const val MODE_VOICE = "voice"
 
@@ -64,6 +73,7 @@ class CaptureComposerActivity : ComponentActivity() {
             title: String,
             pushToTalkSessionId: Long = 0L,
             outlineSource: PushToTalkSource = PushToTalkSource.ESSENTIAL_KEY,
+            outlineOriginOverride: OutlineOrigin? = null,
         ): Intent =
             Intent(context, CaptureComposerActivity::class.java).apply {
                 addFlags(
@@ -79,6 +89,10 @@ class CaptureComposerActivity : ComponentActivity() {
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_PUSH_TO_TALK_SESSION, pushToTalkSessionId)
                 putExtra(EXTRA_OUTLINE_SOURCE, outlineSource.name)
+                if (outlineOriginOverride != null) {
+                    putExtra(EXTRA_OUTLINE_EDGE, outlineOriginOverride.edge.name)
+                    putExtra(EXTRA_OUTLINE_FRACTION, outlineOriginOverride.yFraction)
+                }
             }
     }
 
@@ -91,6 +105,12 @@ class CaptureComposerActivity : ComponentActivity() {
      *  Back runs the reverse-entry animation through it; null before
      *  composition / after dispose falls back to an instant finish. */
     private var cancelRequest: (() -> Unit)? = null
+
+    /** True only for screenshot entries: the live system bars hide
+     *  for those (the screenshot carries its own frozen bars). No-image
+     *  entries keep the live bars visible and clear the nav bar with
+     *  the dock inset instead of hiding/flickering it. */
+    private var hasScreenshotImage: Boolean = false
 
     /** Temp screenshot handed over by the service (ADR-0052);
      *  deleted on destroy — the core copies its bytes on save. */
@@ -117,52 +137,10 @@ class CaptureComposerActivity : ComponentActivity() {
                 }
             },
         )
-        // Fullscreen opaque black window (ADR-0049): the Nothing
-        // Essential capture presentation — the shrunk screenshot
-        // floats on black with the dock below it. Edge-to-edge
-        // restored; icons are always light because the surround is
-        // always black (ExtraDark token), whatever the palette.
-        enableEdgeToEdge()
-        // Device-verification 2026-12-15: the focus-gained hide below
-        // animates the live bars folding up at entry, competing with
-        // the shrink-in. FLAG_FULLSCREEN from creation should keep
-        // the status bar from ever appearing for this window (no
-        // fold to watch); the insets-controller hides remain for
-        // transient-swipe behavior. Needs on-device confirmation
-        // (ignored on some API 35+ edge-to-edge builds).
-        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
-        val insetsController =
-            WindowInsetsControllerCompat(window, window.decorView)
-        this.insetsController = insetsController
-        insetsController.apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-            // Hide the live status bar for the whole presentation
-            // (ADR-0058): the screenshot already contains its own
-            // frozen status bar aligned to the screen rect, so a
-            // visible live bar doubles it during shrink/expand and
-            // its black window background swaps jankily against the
-            // screenshot's bar at finish. Transient swipe reveals
-            // it; the system restores it when this window finishes.
-            // Posted so the hide lands before the first frame.
-            systemBarsBehavior =
-                WindowInsetsControllerCompat
-                    .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            // Synchronous attempt (2026-12-15): hide before first
-            // frame so bars are transparent/gone when the entry
-            // animation starts, not folding during it. May no-op
-            // pre-attach (see onWindowFocusChanged) — harmless.
-            hide(
-                WindowInsetsCompat.Type.statusBars() or
-                    WindowInsetsCompat.Type.navigationBars(),
-            )
-        }
-        window.decorView.post {
-            insetsController.hide(
-                WindowInsetsCompat.Type.statusBars() or
-                    WindowInsetsCompat.Type.navigationBars(),
-            )
-        }
+        // Read the entry extras before touching the window bars: a
+        // screenshot entry hides the live bars (its frozen bars ride
+        // inside the image), a no-image entry must never hide or
+        // flicker them.
         val palette = resolveComposerPalette(this)
         val iconPack = EssenciaIcons.savedIconPack(this)
         val mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_TEXT
@@ -173,8 +151,79 @@ class CaptureComposerActivity : ComponentActivity() {
         val outlineSource = intent.getStringExtra(EXTRA_OUTLINE_SOURCE)
             ?.let { raw -> runCatching { PushToTalkSource.valueOf(raw) }.getOrNull() }
             ?: PushToTalkSource.ESSENTIAL_KEY
-        val outlineOrigin = resolveOutlineOrigin(outlineSource)
+        val outlineOriginOverride = intent.getStringExtra(EXTRA_OUTLINE_EDGE)
+            ?.let { raw ->
+                runCatching { OutlineOriginEdge.valueOf(raw) }.getOrNull()
+            }
+            ?.let { edge ->
+                OutlineOrigin(
+                    edge,
+                    intent.getFloatExtra(EXTRA_OUTLINE_FRACTION, 0.5f),
+                )
+            }
+        val outlineOrigin =
+            outlineOriginOverride ?: resolveOutlineOrigin(outlineSource)
+        hasScreenshotImage = imagePath.isNotBlank()
         tempImagePath = imagePath.takeIf { it.isNotBlank() }
+        // Fullscreen opaque black window (ADR-0049) for screenshot
+        // entries: the Nothing Essential capture presentation — the
+        // shrunk screenshot floats on black with the dock below it.
+        // No-image entries stay translucent over the live screen with
+        // its bars untouched; the dock clears the nav bar through
+        // respectNavigationBarInset below.
+        enableEdgeToEdge()
+        if (hasScreenshotImage) {
+            // Device-verification 2026-12-15: the focus-gained hide
+            // below animates the live bars folding up at entry,
+            // competing with the shrink-in. FLAG_FULLSCREEN from
+            // creation should keep the status bar from ever appearing
+            // for this window (no fold to watch); the
+            // insets-controller hides remain for transient-swipe
+            // behavior. Needs on-device confirmation (ignored on some
+            // API 35+ edge-to-edge builds).
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        }
+        val insetsController =
+            WindowInsetsControllerCompat(window, window.decorView)
+        this.insetsController = insetsController
+        insetsController.apply {
+            // Screenshot entries: icons are always light because the
+            // surround is always black (ExtraDark token), whatever the
+            // palette. No-image entries: bar icons follow the palette
+            // over the live screen behind.
+            val lightBars = !hasScreenshotImage && palette == EssenciaPalette.Light
+            isAppearanceLightStatusBars = lightBars
+            isAppearanceLightNavigationBars = lightBars
+            if (hasScreenshotImage) {
+                // Hide the live status bar for the whole presentation
+                // (ADR-0058): the screenshot already contains its own
+                // frozen status bar aligned to the screen rect, so a
+                // visible live bar doubles it during shrink/expand and
+                // its black window background swaps jankily against the
+                // screenshot's bar at finish. Transient swipe reveals
+                // it; the system restores it when this window finishes.
+                // Posted so the hide lands before the first frame.
+                systemBarsBehavior =
+                    WindowInsetsControllerCompat
+                        .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                // Synchronous attempt (2026-12-15): hide before first
+                // frame so bars are transparent/gone when the entry
+                // animation starts, not folding during it. May no-op
+                // pre-attach (see onWindowFocusChanged) — harmless.
+                hide(
+                    WindowInsetsCompat.Type.statusBars() or
+                        WindowInsetsCompat.Type.navigationBars(),
+                )
+            }
+        }
+        if (hasScreenshotImage) {
+            window.decorView.post {
+                insetsController.hide(
+                    WindowInsetsCompat.Type.statusBars() or
+                        WindowInsetsCompat.Type.navigationBars(),
+                )
+            }
+        }
         // Pre-decode at full resolution BEFORE the first frame
         // (ADR-0060): the async produceState decode landed
         // mid-entry, popping the image in after several black
@@ -199,6 +248,9 @@ class CaptureComposerActivity : ComponentActivity() {
                     pushToTalkSessionId = pushToTalkSessionId,
                     initialBitmap = preloadBitmap,
                     outlineOrigin = outlineOrigin,
+                    // No-image entries keep the live nav bar visible;
+                    // the dock clears it cleanly through the inset.
+                    respectNavigationBarInset = !hasScreenshotImage,
                     onRecorderReady = { recorder = it },
                     onFinish = { finishNoAnimation() },
                     onRegisterCancel = { cancelRequest = it },
@@ -248,7 +300,7 @@ class CaptureComposerActivity : ComponentActivity() {
         // attached window — verified on device, ADR-0058): re-hide
         // on every focus gain, which is also after any transient
         // swipe reveal settles. Guarded to focus gained only.
-        if (hasFocus) {
+        if (hasFocus && hasScreenshotImage) {
             // Both bars: status-only hide was ignored on this OEM
             // (verified on device) — full immersive hide is honored.
             insetsController?.hide(

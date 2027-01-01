@@ -248,6 +248,9 @@ internal fun SettingsCapturePage(
         EssenciaDivider()
         AdwNavigationRow(
             title = "Default assistant app",
+            subtitle = "Turn on Use screenshot in Digital assistant " +
+                "settings. Power-button capture then grabs screenshots " +
+                "without Accessibility.",
             onClick = {
                 try {
                     context.startActivity(
@@ -289,6 +292,7 @@ internal fun SettingsCapturePage(
         EssenciaDivider()
         AdwSwitchRow(
             title = "Capture notification",
+            subtitle = "Text, Voice, and Tape shortcuts.",
             checked = captureNotif,
             onCheckedChange = { enabled ->
                 if (enabled && notifPermissionNeeded) {

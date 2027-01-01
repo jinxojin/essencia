@@ -23,6 +23,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.geometry.CornerRadius
@@ -52,6 +53,70 @@ import dev.essencia.mobile.theme.EssenciaTheme
 import kotlinx.coroutines.flow.first
 import java.io.File
 import kotlin.math.roundToInt
+
+/** Pre-allocated path buffers for the outline wrap, so 120 Hz draw
+ *  frames allocate nothing. One instance per host, remembered. */
+internal class OutlineWrapBuffers {
+    val upperPath = Path()
+    val lowerPath = Path()
+    val segment = Path()
+    val upperMeasure = PathMeasure()
+    val lowerMeasure = PathMeasure()
+}
+
+/**
+ * Shared two-arm yellow outline wrap: a soft halo under a solid core,
+ * both arms sweeping from [origin] around all four rounded corners in
+ * lockstep. Draw-phase only — callers read their animatables inside
+ * `drawBehind`, so frames never recompose. Used by the screenshot
+ * shrink ([CropImageArea], alpha 1) and the decoupled no-image overlay
+ * (alpha dissolves after the wrap lands).
+ */
+internal fun DrawScope.drawOutlineWrap(
+    origin: OutlineOrigin,
+    progress: Float,
+    strokeWidthPx: Float,
+    alpha: Float,
+    color: Color,
+    cornerRadiusPx: Float,
+    buffers: OutlineWrapBuffers,
+) {
+    if (strokeWidthPx <= 0f || progress <= 0f || alpha <= 0f) return
+    val inset = strokeWidthPx / 2f
+    buildOutlineWrapPaths(
+        width = size.width,
+        height = size.height,
+        inset = inset,
+        cornerRadius = (cornerRadiusPx - inset).coerceAtLeast(0f),
+        origin = origin,
+        upperOut = buffers.upperPath,
+        lowerOut = buffers.lowerPath,
+    )
+    buffers.upperMeasure.setPath(buffers.upperPath, false)
+    buffers.lowerMeasure.setPath(buffers.lowerPath, false)
+    val haloColor = color.copy(alpha = 0.35f * alpha)
+    val coreColor = color.copy(alpha = alpha)
+    val haloStroke = Stroke(width = strokeWidthPx * 2.4f, cap = StrokeCap.Round)
+    val coreStroke = Stroke(width = strokeWidthPx, cap = StrokeCap.Round)
+    buffers.segment.reset()
+    buffers.upperMeasure.getSegment(
+        0f,
+        buffers.upperMeasure.length * progress,
+        buffers.segment,
+        true,
+    )
+    drawPath(path = buffers.segment, color = haloColor, style = haloStroke)
+    drawPath(path = buffers.segment, color = coreColor, style = coreStroke)
+    buffers.segment.reset()
+    buffers.lowerMeasure.getSegment(
+        0f,
+        buffers.lowerMeasure.length * progress,
+        buffers.segment,
+        true,
+    )
+    drawPath(path = buffers.segment, color = haloColor, style = haloStroke)
+    drawPath(path = buffers.segment, color = coreColor, style = coreStroke)
+}
 
 /**
  * The shrunk, croppable screenshot (ADR-0049): the captured
@@ -170,12 +235,8 @@ internal fun CropImageArea(
                 }
                 // Reusable Path/PathMeasure buffers for the Essential Key wrap
                 // animation so 120Hz frames allocate nothing.
-                val upperWrapPath = remember { Path() }
-                val lowerWrapPath = remember { Path() }
-                val wrapSegment = remember { Path() }
+                val wrapBuffers = remember { OutlineWrapBuffers() }
                 val cropCutoutPath = remember { Path() }
-                val upperMeasure = remember { PathMeasure() }
-                val lowerMeasure = remember { PathMeasure() }
                 val startScale = maxOf(
                     screenWPxLocal / fit.width,
                     screenHPxLocal / fit.height,
@@ -418,54 +479,14 @@ internal fun CropImageArea(
                                 if (w > 0f && (reverseShrink || outlineProgress > 0f)) {
                                     val inset = w / 2f
                                     if (!reverseShrink && outlineProgress < 1f) {
-                                        val cornerR = (radiusPx - inset).coerceAtLeast(0f)
-                                        buildOutlineWrapPaths(
-                                            width = size.width,
-                                            height = size.height,
-                                            inset = inset,
-                                            cornerRadius = cornerR,
+                                        drawOutlineWrap(
                                             origin = outlineOrigin,
-                                            upperOut = upperWrapPath,
-                                            lowerOut = lowerWrapPath,
-                                        )
-                                        upperMeasure.setPath(upperWrapPath, false)
-                                        lowerMeasure.setPath(lowerWrapPath, false)
-                                        val haloColor = colors.essentialYellow.copy(alpha = 0.35f)
-                                        val haloStroke = Stroke(width = w * 2.4f, cap = StrokeCap.Round)
-                                        val coreStroke = Stroke(width = w, cap = StrokeCap.Round)
-                                        wrapSegment.reset()
-                                        upperMeasure.getSegment(
-                                            0f,
-                                            upperMeasure.length * outlineProgress,
-                                            wrapSegment,
-                                            true,
-                                        )
-                                        drawPath(
-                                            path = wrapSegment,
-                                            color = haloColor,
-                                            style = haloStroke,
-                                        )
-                                        drawPath(
-                                            path = wrapSegment,
+                                            progress = outlineProgress,
+                                            strokeWidthPx = w,
+                                            alpha = 1f,
                                             color = colors.essentialYellow,
-                                            style = coreStroke,
-                                        )
-                                        wrapSegment.reset()
-                                        lowerMeasure.getSegment(
-                                            0f,
-                                            lowerMeasure.length * outlineProgress,
-                                            wrapSegment,
-                                            true,
-                                        )
-                                        drawPath(
-                                            path = wrapSegment,
-                                            color = haloColor,
-                                            style = haloStroke,
-                                        )
-                                        drawPath(
-                                            path = wrapSegment,
-                                            color = colors.essentialYellow,
-                                            style = coreStroke,
+                                            cornerRadiusPx = radiusPx,
+                                            buffers = wrapBuffers,
                                         )
                                     } else {
                                         drawRoundRect(

@@ -231,6 +231,36 @@ class OverlayComposeHostTest {
     }
 
     @Test
+    fun outlineWrapGeometryTopCenterIsSymmetric() {
+        val g = computeOutlineWrapGeometry(
+            width = 1080f,
+            height = 2400f,
+            inset = 6f,
+            cornerRadius = 90f,
+            origin = OutlineOrigin.TOP_CENTER,
+        )
+        assertEquals(OutlineOriginEdge.TOP, OutlineOrigin.TOP_CENTER.edge)
+        // Starts at top-center, meets at bottom-center, equal arms.
+        assertEquals(540f, g.startX, 0.001f)
+        assertEquals(g.top, g.anchorY, 0.001f)
+        assertEquals(540f, g.meetX, 0.001f)
+        assertEquals(g.bottom, g.meetY, 0.001f)
+        assertEquals(g.upperLength, g.lowerLength, 0.01f)
+
+        // Off-center anchors mirror across the vertical midline.
+        val gOff = computeOutlineWrapGeometry(
+            width = 1080f,
+            height = 2400f,
+            inset = 6f,
+            cornerRadius = 90f,
+            origin = OutlineOrigin(OutlineOriginEdge.TOP, 0.25f),
+        )
+        assertEquals(270f, gOff.startX, 0.001f)
+        assertEquals(810f, gOff.meetX, 0.001f)
+        assertEquals(gOff.upperLength, gOff.lowerLength, 0.01f)
+    }
+
+    @Test
     fun outlineStrokeWidthRampsAcrossWrapShrinkSettleAndCancel() {
         assertEquals(5f, resolveOutlineStrokeDp(false, outlineProgress = 0.4f, shrinkFraction = 1f), 0.001f)
         assertEquals(5f, resolveOutlineStrokeDp(false, outlineProgress = 1f, shrinkFraction = 1f), 0.001f)

@@ -75,11 +75,40 @@ internal fun computeOutlineWrapGeometry(
     val right = (width - inset).coerceAtLeast(left)
     val bottom = (height - inset).coerceAtLeast(top)
     val r = cornerRadius.coerceIn(0f, minOf(right - left, bottom - top) / 2f)
+    val arcSpan = (Math.PI * r).toFloat()
+    if (origin.edge == OutlineOriginEdge.TOP) {
+        // Shade triggers anchor on the top edge; the two arms wrap the
+        // left and right sides and meet mirrored on the bottom edge, so
+        // a top-center anchor gives equal-length arms.
+        val anchorX = (width * origin.yFraction).coerceIn(left + r, right - r)
+        val meetX = left + right - anchorX
+        val verticalSpan = ((bottom - top) - 2f * r).coerceAtLeast(0f)
+        val upperLen = (anchorX - left - r).coerceAtLeast(0f) +
+            verticalSpan +
+            (meetX - left - r).coerceAtLeast(0f) +
+            arcSpan
+        val lowerLen = (right - r - anchorX).coerceAtLeast(0f) +
+            verticalSpan +
+            (right - r - meetX).coerceAtLeast(0f) +
+            arcSpan
+        return OutlineWrapGeometry(
+            left = left,
+            top = top,
+            right = right,
+            bottom = bottom,
+            radius = r,
+            startX = anchorX,
+            meetX = meetX,
+            anchorY = top,
+            meetY = bottom,
+            upperLength = upperLen,
+            lowerLength = lowerLen,
+        )
+    }
     val anchorY = (height * origin.yFraction).coerceIn(top + r, bottom - r)
     val meetY = top + bottom - anchorY
     val startX = if (origin.edge == OutlineOriginEdge.RIGHT) right else left
     val meetX = if (origin.edge == OutlineOriginEdge.RIGHT) left else right
-    val arcSpan = (Math.PI * r).toFloat()
     val horizontalSpan = ((right - left) - 2f * r).coerceAtLeast(0f)
     val upperLen = (anchorY - top - r).coerceAtLeast(0f) +
         horizontalSpan +
@@ -105,8 +134,8 @@ internal fun computeOutlineWrapGeometry(
 }
 
 /**
- * Builds two equal-length perimeter arms starting from [origin] on either the
- * right or left screen edge and meeting symmetrically on the opposite edge, so
+ * Builds two perimeter arms starting from [origin] on the right, left,
+ * or top screen edge and meeting symmetrically on the opposite edge, so
  * both yellow strokes wrap all four rounded corners in lockstep.
  */
 internal fun buildOutlineWrapPaths(
@@ -129,7 +158,52 @@ internal fun buildOutlineWrapPaths(
     val anchorY = g.anchorY
     val meetY = g.meetY
 
-    if (origin.edge == OutlineOriginEdge.RIGHT) {
+    if (origin.edge == OutlineOriginEdge.TOP) {
+        // Left arm: top-center anchor across the top-left corner, down
+        // the left edge, and along the bottom to the mirrored meet point.
+        upperOut.moveTo(g.startX, top)
+        upperOut.lineTo(left + r, top)
+        if (r > 0f) {
+            upperOut.arcTo(
+                rect = Rect(left, top, left + 2f * r, top + 2f * r),
+                startAngleDegrees = -90f,
+                sweepAngleDegrees = -90f,
+                forceMoveTo = false,
+            )
+        }
+        upperOut.lineTo(left, bottom - r)
+        if (r > 0f) {
+            upperOut.arcTo(
+                rect = Rect(left, bottom - 2f * r, left + 2f * r, bottom),
+                startAngleDegrees = 180f,
+                sweepAngleDegrees = -90f,
+                forceMoveTo = false,
+            )
+        }
+        upperOut.lineTo(g.meetX, bottom)
+
+        // Right arm: mirrored across the top-right and bottom-right corners.
+        lowerOut.moveTo(g.startX, top)
+        lowerOut.lineTo(right - r, top)
+        if (r > 0f) {
+            lowerOut.arcTo(
+                rect = Rect(right - 2f * r, top, right, top + 2f * r),
+                startAngleDegrees = -90f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+        }
+        lowerOut.lineTo(right, bottom - r)
+        if (r > 0f) {
+            lowerOut.arcTo(
+                rect = Rect(right - 2f * r, bottom - 2f * r, right, bottom),
+                startAngleDegrees = 0f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+        }
+        lowerOut.lineTo(g.meetX, bottom)
+    } else if (origin.edge == OutlineOriginEdge.RIGHT) {
         upperOut.moveTo(right, anchorY)
         upperOut.lineTo(right, top + r)
         if (r > 0f) {
